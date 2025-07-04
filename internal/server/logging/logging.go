@@ -12,7 +12,9 @@ func NewLogger() *slog.Logger {
 	opts := slog.HandlerOptions{
 		Level: slog.LevelDebug,
 	}
-	return slog.New(opts.NewTextHandler(os.Stdout))
+	//return slog.New(opts.NewTextHandler(os.Stdout))
+  th := slog.NewTextHandler(os.Stdout, &opts)
+  return slog.New(th)
 }
 
 // Log a message and then panic
