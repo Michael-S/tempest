@@ -14,7 +14,9 @@ and implements `tieToUser`. Still `Unimplemented`:
 - `openView @?` - create a new `UiView` in the user's keyring ("open this
   document in a new tab")
 - `close @?` - tear down a keyring view/session
-- `getSharedPermissions().subscribe` - `M0-03` returns Unimplemented
+- `getSharedPermissions().subscribe` - `M0-03` returns Unimplemented; the
+  getter is `permsGetter` in `session-context.go` (~line 66), a per-session
+  snapshot of `sessionCtxImpl.perms`
 
 Read the ordinals from `capnp/grain.capnp:454-560` before implementing.
 
@@ -43,6 +45,10 @@ R3. **subscribe**: implement `Getter.subscribe(setter)` by keeping a list of
    pair. A 1-second poller per subscriber is acceptable (and avoids wiring
    every share/grant mutation); say which you chose in the code. Do not leave
    it Unimplemented: apps that use it will hang.
+   Publish the value the same way `permsGetter.Get` does: a `capnp.BitList`
+   built in the setter call's params segment, sized to the app's current
+   permission list (`resolvePermissions` with
+   `viewInfo.Permissions().Len()`), not to the raw grant length.
 R4. Stop the poller when the setter handle is released; never leak goroutines.
 R5. Log at debug with grain/account ids; never log capability contents.
 

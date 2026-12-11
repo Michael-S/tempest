@@ -368,7 +368,6 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 		webSessionThunk := thunk.Go(func() orerr.OrErr[websession.WebSession] {
 			mainView := grain.MainView(c.Bootstrap.AddRef())
 			defer mainView.Release()
-			sessionCtx := grain.SessionContext_ServerToClient(sessionCtxImpl{})
 			// TODO: we shouldn't need to do this for every session we get, only on
 			// grain boot.
 			viewInfoFut, rel := mainView.GetViewInfo(ctx, nil)
@@ -406,6 +405,10 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 			if err = tx.Commit(); err != nil {
 				return orerr.New(websession.WebSession{}, err)
 			}
+
+			// One source of truth: the session context reports exactly the
+			// permissions this session was created with.
+			sessionCtx := grain.SessionContext_ServerToClient(sessionCtxImpl{perms: permissions})
 
 			newSessionFut, rel := mainView.NewSession(
 				ctx,

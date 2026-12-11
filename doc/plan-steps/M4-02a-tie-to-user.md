@@ -25,7 +25,9 @@ are revoked, then work again if the grant returns.
 ## Requirements
 
 R1. `sessionCtxImpl` carries `{accountID, grainID, perms []bool, server *server}`
-   (extend `M0-03`'s struct) and is wired from `getWebSession`.
+   (extend `M0-03`'s struct, which already holds `perms`; it is constructed in
+   `getWebSession` at `server.go:411` from the resolved permission slice) and is
+   wired from `getWebSession`.
 R2. **tieToUser**: wrap `cap` in a `capnp.ClientHook` that, before every
    `Send`, checks the current permissions of `accountID` on `grainID` against
    `requiredPermissions`:

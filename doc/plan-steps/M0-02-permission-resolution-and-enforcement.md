@@ -182,7 +182,7 @@ then take the mutex; do not hold the mutex across database I/O.
 ## Definition of done
 
 - `./scripts/run-tests.sh` passes.
-- `go build ./...` passes.
+- `make build` passes (not `go build ./...`; see `00-index.md` Ground rules).
 - Manual: install `_build/test-app.spk`, create a grain as user A, share to
   user B with only the first permission, open as B, and confirm the app logs
   `X-Sandstorm-Permissions` reflecting the grant (header lands in `M4-01`; until

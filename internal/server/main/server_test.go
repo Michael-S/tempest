@@ -25,6 +25,9 @@ import (
 type fakeMainView struct {
 	permissionCount int
 	gotPermissions  []bool
+	// gotContext is the SessionContext capability passed to the most recent
+	// newSession call (held with an extra reference for the test to query).
+	gotContext grain.SessionContext
 }
 
 func (v *fakeMainView) Restore(context.Context, grain.MainView_restore) error {
@@ -57,6 +60,11 @@ func (v *fakeMainView) NewSession(ctx context.Context, p grain.UiView_newSession
 	for i := 0; i < perms.Len(); i++ {
 		v.gotPermissions[i] = perms.At(i)
 	}
+	if v.gotContext.IsValid() {
+		v.gotContext.Release()
+	}
+	sessCtx := p.Args().Context()
+	v.gotContext = sessCtx.AddRef()
 	results, err := p.AllocResults()
 	if err != nil {
 		return err
@@ -251,6 +259,38 @@ func TestGetWebSessionRejectsNonGrantee(t *testing.T) {
 		AccountID: "id_bob",
 	})
 	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+// TestGetWebSessionContextMatchesPermissions is the automated form of the
+// manual check in M0-03's Definition of done: the permissions an app sees via
+// SessionContext.getSharedPermissions equal the permissions it was given in
+// UserInfo.permissions for a shared (non-owner) grain.
+func TestGetWebSessionContextMatchesPermissions(t *testing.T) {
+	db := openTestDB(t)
+	seedGrain(t, db, "id_alice", "id_bob")
+	grantGrain(t, db, "id_bob", []bool{true, false})
+
+	srv, _ := newTestServer(t, db)
+	view := &fakeMainView{permissionCount: 2}
+	installFakeContainer(srv, view)
+
+	ws, err := srv.getWebSession(
+		context.Background(),
+		webSessionParams{BasePath: "http://ui-abc.example.com"},
+		session.GrainSession{
+			GrainID:   "grain123",
+			SessionID: []byte("sid"),
+			AccountID: "id_bob",
+		},
+	)
+	require.NoError(t, err)
+	ws.Release()
+
+	require.True(t, view.gotContext.IsValid(), "newSession did not receive a SessionContext")
+	defer view.gotContext.Release()
+
+	assert.Equal(t, view.gotPermissions, readSharedPermissions(t, context.Background(), view.gotContext))
+	assert.Equal(t, []bool{true, false}, view.gotPermissions)
 }
 
 func TestGetWebSessionRejectsCookieWithoutAccount(t *testing.T) {

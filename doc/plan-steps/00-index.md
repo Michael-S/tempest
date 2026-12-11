@@ -22,6 +22,21 @@ Every step is scoped to one reviewable change. If a step needs a refactor that
 is not in its Requirements, do the refactor inside the step but call it out in
 the commit message.
 
+Implemented steps carry a `Status:` line in their header and an
+**Implementation notes** section at the end: post-step line numbers, tests that
+were added, and deviations (with the step that will close them). Trust those
+over the Context section, which describes the tree *before* the step.
+
+## Progress
+
+| Step | Status |
+|---|---|
+| `M0-01` | implemented |
+| `M0-02` | implemented |
+| `M0-03` | implemented |
+
+Update this table in the same commit as the step.
+
 ## Split steps
 
 Some plan items were too large for one reviewable change and are split into
@@ -42,6 +57,11 @@ lettered parts: `M3-07a`, `M3-07b`, `M3-07c`. Rules:
   `M0-01: <one-line summary>`. Merge to `main` only after Definition of done.
 - Build: `make build`. Test: `./scripts/run-tests.sh` (optionally with `-v`,
   `-run TestX`).
+- `make build` is the only whole-tree build check. Do **not** use
+  `go build ./...` in a Definition of done: no single `GOOS` compiles
+  everything. On a host `GOOS` it fails on `cmd/webui` (imports
+  `internal/browser`, which is `GOOS=js` only, see `M0-01` Pitfalls); under
+  `GOOS=js GOARCH=wasm` it fails on `pkg/exp/spk` (uses `unix.Mmap`).
 - `scripts/run-tests.sh` runs `go test` over `./internal/server/...`,
   `./internal/common/...`, `./pkg/...`. It deliberately skips
   `internal/browser/...` because that package only builds for `GOOS=js`.
@@ -51,8 +71,9 @@ lettered parts: `M3-07a`, `M3-07b`, `M3-07c`. Rules:
   `TEMPEST_PRIVILEGED_TESTS=1` is set. Never make `./scripts/run-tests.sh`
   fail for an unprivileged developer.
 - Cap'n Proto schemas: edit the `.capnp` file, then `make build` regenerates the
-  `*.capnp.go` files (see `internal/make/make.go`). Check the generated files in
-  with the schema change. **Only ever append fields and methods with new
+  `*.capnp.go` files (see `internal/make/make.go`). Those generated files are
+  gitignored (`.gitignore` line 15, `*.capnp.go`), so do **not** try to commit
+  them and do not hand-edit them. **Only ever append fields and methods with new
   ordinals**; never renumber or reuse an ordinal, or existing grains and
   imported data break.
 - No SQL outside `internal/server/database/`. If a step needs a query, add a

@@ -5,6 +5,10 @@ Plan item: M0.3
 Depends on: M0-02
 Blocks: M4-02a
 Size: half a day
+Status: implemented. Line references in **Context** describe the tree before
+this step; the **Implementation notes** section at the end records post-step
+line numbers and deviations. `subscribe` remains `Unimplemented` by design and
+is carried by `M4-02b`.
 
 ## Context
 
@@ -128,9 +132,14 @@ returned client directly (an in-process client). Do the same with
 ## Definition of done
 
 - `./scripts/run-tests.sh ./internal/server/main/` passes.
-- `go build ./...` passes.
-- A temporary debug log proves the app-visible value equals the grant for a
-  shared grain; remove the log before commit.
+- `make build` passes. (`go build ./...` cannot pass in this tree: `cmd/webui`
+  needs `GOOS=js` and `pkg/exp/spk` needs `unix`; see `00-index.md` Ground
+  rules.)
+- Proof that the app-visible value equals the grant for a shared grain:
+  `TestGetWebSessionContextMatchesPermissions` in `server_test.go` does this
+  without a sandbox (fake container, grant of `[true,false]`, then queries
+  `SessionContext.getSharedPermissions` on the capability `newSession`
+  received). A temporary debug log is only needed if that test is skipped.
 
 ## Pitfalls
 
@@ -149,3 +158,31 @@ returned client directly (an in-process client). Do the same with
   guarantees a new session after a change).
 - `subscribe` returning Unimplemented is acceptable for release 1 but must be
   listed in `M4-02` as follow-up work so it is not forgotten.
+
+## Implementation notes
+
+- `internal/server/main/session-context.go`: `sessionCtxImpl` now carries
+  `perms []bool`; `GetSharedPermissions` (line ~21) allocates `permsGetter`
+  (line ~66) with a copy of the slice, and `permsGetter.Get` (line ~70) builds
+  a `capnp.BitList` in the results segment. `Subscribe` returns
+  `exc.Unimplemented` with prefix
+  `SessionContext.getSharedPermissions.subscribe`; `Shutdown` is a no-op.
+- `internal/server/main/server.go:411`: `sessionCtx` is constructed **after**
+  the permissions transaction commits, from the same `permissions` slice passed
+  to `userInfo.NewPermissions` (R5). It previously sat at the top of the thunk,
+  before `resolvePermissions` ran, so it had to move down; nothing else in the
+  thunk depends on its position. The client is created once per cached grain
+  session, so the value stays consistent with the session cache key that
+  `M0-02` added.
+- Tests: `internal/server/main/session_context_test.go` (new) has
+  `TestGetSharedPermissionsRoundTrip`, `TestGetSharedPermissionsEmpty`, and
+  `TestGetSharedPermissionsSubscribeUnimplemented`. `server_test.go` gained
+  `TestGetWebSessionContextMatchesPermissions` (the automated form of the
+  manual Definition-of-done check) and `fakeMainView` now records the
+  `SessionContext` capability from `newSession`'s params.
+- Deviation (none material): `permsGetter` lives in `session-context.go`
+  rather than its own file; it is ~40 lines including comments.
+- `go build ./...` does not pass in this repository for any single `GOOS`
+  (`cmd/webui` is js-only, `pkg/exp/spk` is unix-only). `make build` builds both
+  and is the correct check; recorded in `00-index.md` Ground rules.
+- No database schema change, so no legacy import mapping applies.

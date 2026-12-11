@@ -170,7 +170,7 @@ plus the tautological join) to observe the failure, then reapply the fix.
 ## Definition of done
 
 - `./scripts/run-tests.sh ./internal/server/database/` passes.
-- `go build ./...` passes.
+- `make build` passes (not `go build ./...`; see `00-index.md` Ground rules).
 - `git diff` touches only `queries.go` and `query_test.go`.
 
 ## Pitfalls

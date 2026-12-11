@@ -199,7 +199,7 @@ duplicated when the same grain is attached again.
 ## Definition of done
 
 - `./scripts/run-tests.sh` passes.
-- `go build ./...` passes.
+- `make build` passes (not `go build ./...`; see `00-index.md` Ground rules).
 - Manual: create a grain, generate a link twice, redeem it twice as the same
   user; the second redemption must not error, and the grain list must contain
   exactly one entry.
