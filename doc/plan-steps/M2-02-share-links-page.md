@@ -10,11 +10,15 @@ Size: 1-2 days
 
 `M0-04` added `UiView.Controller.listSharingTokens` and `revokeSharingToken`,
 backed by `SharingTokensForGrain` / `RevokeSharingToken` on `database.Tx`.
-Nothing in the shell calls them.
+Nothing in the shell calls them yet, but `M0-04` already added the
+`ListSharingTokens` / `RevokeSharingToken` messages and the
+`OpenGrain.SharingTokens` model field (`message.go:413-497`, `model.go:91`), so
+this step is mostly `view.go` plus wiring.
 
 Because `sturdyRefs` stores only `sha256(token)` (`schema.go:86-92`), a listed
 token cannot be re-displayed as a URL. The list identifies entries by the hash
-and shows note, permissions, and creation time.
+and shows note, permissions, and creation time. `SharingTokensForGrain`
+already returns newest-first and filters expired rows.
 
 ## Goal
 
@@ -31,6 +35,11 @@ R1. Shell: a "Shared" focus (or a section on the grain page) listing links for
    iterating `AllUiViews` for the account and calling
    `SharingTokensForGrain` per grain. Keep the per-grain controller method for
    the grain page.
+   **Ownership:** `M0-04` restricts `listSharingTokens`/`revokeSharingToken` to
+   the grain owner (`ErrNotGrainOwner`). In the cross-grain view, skip grains
+   the account merely has grants on (compare `Grain.Owner` from `AllUiViews` to
+   the account id), or surface the error as a per-row "not yours" state. If
+   `M2-04` later grants share rights to non-owners, relax it there.
 R2. Each row shows: grain title (cross-grain view), note (or "(no note)"),
    permission names resolved from the grain's cached `ViewInfo` (fall back to
    "N permissions" when unknown), created date, and a revoke button.
@@ -65,7 +74,9 @@ func (s userSessionImpl) ListSharingTokens(ctx context.Context, p external.UserS
 
 1. `capnp/external.capnp`: `UserSession.listSharingTokens @3` + structs.
 2. `external-api.go`: implementation.
-3. `internal/browser/main/{model,message,view}.go`: views, revoke action.
+3. `internal/browser/main/view.go`: list view + revoke action. The messages and
+   model fields already exist from `M0-04`; wire them to the new view and
+   dispatch `ListSharingTokens` when the view opens (and after a revoke).
 4. `make build`.
 
 ## Tests
@@ -94,3 +105,8 @@ func (s userSessionImpl) ListSharingTokens(ctx context.Context, p external.UserS
   which may differ from the app's current `ViewInfo` after an upgrade. Render
   by index with bounds checks, and say "unknown permission" for indexes past
   the current list.
+- `created` is 0 for rows written before `M0-04` added the column (and for
+  imported data): render "unknown" rather than the Unix epoch.
+- After `revokeSharingToken` returns, refresh with `ListSharingTokens` (or apply
+  `SharingTokenRevoked`, already handled by the `M0-04` message) rather than
+  mutating the slice in place from the view.

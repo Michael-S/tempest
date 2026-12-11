@@ -128,9 +128,19 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 				--
 				-- If grainId is null, then this the root object is a struct of type
 				-- SystemObjectId, from system.capnp.
-				objectId BLOB
+				objectId BLOB,
+
+				-- Unix timestamp at which this entry was created. Nullable,
+				-- because databases created before this column existed (and
+				-- imported rows) have no value for it.
+				createdAt INTEGER
 			)`)
 		throw(err)
+		// Databases created before createdAt was added to the CREATE TABLE
+		// statement above need the column added in place. This helper is the
+		// ad-hoc migration mechanism for now; M5-03 replaces it with a
+		// versioned migration list.
+		throw(addColumnIfMissing(tx, "sturdyRefs", "createdAt", "INTEGER"))
 		_, err = tx.Exec(
 			`-- Entries in users' keyrings -- these hold references to a user's
 			 -- capabilities and give them names that can be used in URLs and such.
@@ -159,4 +169,50 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 		throw(tx.Commit())
 		return DB{sqlDB: sqlDB}
 	})
+}
+
+// addColumnIfMissing adds column to table if the current schema does not
+// already have it. It is idempotent: running it on a database that already
+// has the column is a no-op.
+//
+// This is the placeholder migration mechanism for databases created before a
+// column was added to a CREATE TABLE IF NOT EXISTS statement. M5-03 replaces
+// it with a versioned migration list; keep it unexported and generic until
+// then.
+func addColumnIfMissing(tx *sql.Tx, table, column, decl string) error {
+	rows, err := tx.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var (
+			cid          int
+			name         string
+			typ          string
+			notNull      int
+			defaultValue sql.NullString
+			pk           int
+		)
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == column {
+			found = true
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
+	_, err = tx.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + decl)
+	return err
 }

@@ -8,10 +8,10 @@ Size: 4-5 days
 
 ## Context
 
-`database.InitDB` (`schema.go:18-161`) only runs `CREATE TABLE IF NOT EXISTS`.
-Steps through M3 add columns and tables via an ad-hoc
-`addColumnIfMissing` helper (`M0-04`), and `M1-06` adds nullable columns that
-should eventually be `NOT NULL`.
+`database.InitDB` (`schema.go:15-174`) only runs `CREATE TABLE IF NOT EXISTS`.
+Steps through M3 add columns and tables via the ad-hoc `addColumnIfMissing`
+helper (`schema.go:182`), introduced by `M0-04` for `sturdyRefs.createdAt`; and
+`M1-06` adds nullable columns that should eventually be `NOT NULL`.
 
 There is no schema version, no ordered migration, no backup before change, and
 no way to know whether a given database matches the binary.

@@ -135,7 +135,8 @@ struct UiView {
   # is invalidated.
 
   interface Controller {
-    makeSharingToken @0 (permissions :Identity.PermissionSet, note :Text) -> (token :Text);
+    makeSharingToken @0 (permissions :Identity.PermissionSet, note :Text,
+                         expiresInSeconds :UInt32) -> (token :Text);
     # Make a sharing token, which can be used to construct sharing URLs. The url should be:
     # http(s)://sandstorm.example.net/#/shared/${token}
     #
@@ -145,9 +146,23 @@ struct UiView {
     # Note is a human-readable note regarding the token; this may be displayed in various
     # places in the UI.
     #
+    # expiresInSeconds is the lifetime of the token, in seconds; 0 means it never
+    # expires.
+    #
     # In addition to accessing the UiView from the UI, you can also pass it to
     # ExternalApi.restore, which will return a Util.Getter(Util.KeyValue(Text, UiView)),
     # where the key is as in the collection returned by VisitorSession.view().
+
+    listSharingTokens @1 () -> (tokens :List(SharingTokenInfo));
+    # List the outstanding sharing tokens for this grain, newest first. The
+    # token string itself is not stored (only its hash), so entries identify
+    # themselves by the hash in SharingTokenInfo.id; the URL cannot be shown
+    # again. Requires the caller to own the grain.
+
+    revokeSharingToken @2 (id :Data);
+    # Revoke the token whose hash is id, as returned by listSharingTokens.
+    # Idempotent. Requires the caller to own the grain. This stops new
+    # redemptions; it does not remove grants already redeemed from the token.
   }
 
   interface Keyring extends (Collection.Puller(Text, UiView)) {
@@ -158,4 +173,24 @@ struct UiView {
     attach @0 (controller :Controller);
     # Add a UiView to the keyring.
   }
+}
+
+struct SharingTokenInfo {
+  # An outstanding sharing token, as returned by UiView.Controller.listSharingTokens.
+
+  id @0 :Data;
+  # sha256 hash of the token. The token itself is not stored, so this is the
+  # only handle for the link; it cannot be turned back into a URL.
+
+  note @1 :Text;
+  # The note supplied when the token was created.
+
+  permissions @2 :Identity.PermissionSet;
+  # The permissions the token grants, indexed as in UiView.ViewInfo.permissions.
+  # The length is the length the token was created with, which may differ from
+  # the app's current list after an upgrade.
+
+  created @3 :UInt64;
+  # Unix timestamp (seconds) at which the token was created; 0 if unknown
+  # (rows that predate the column, or imported data).
 }

@@ -27,9 +27,11 @@ The data the picker needs comes from the app:
 `permissions :List(PermissionDef)` (`name`, `title`, `description`, `obsolete`)
 and `roles :List(RoleDef)` (`title`, `verbPhrase`, `permissions`, `default`,
 `obsolete`). `external.UiView` has a `viewInfo @4 :Grain.UiView.ViewInfo` field
-**which the server never sets** in `Sync` (`external-api.go:235-251`) or
-`Restore` (`:99-117`). The server does cache it in `grains.cachedViewInfo` when
-a session is created (`server.go:342-359`).
+that `M0-04` now populates in `Sync` and `Restore` from
+`grains.cachedViewInfo` (`setUiViewViewInfo`, `external-api.go:200`). The shell
+currently keeps only the permission **count** in `Grain.PermissionCount`
+(`model.go:79`), which is enough for the M0-04 share button but not for names,
+tooltips or roles.
 
 ## Goal
 
@@ -39,14 +41,17 @@ get a link with a copy button. The link carries exactly those permissions.
 
 ## Requirements
 
-R1. Server: populate `UiView.viewInfo` in `Sync` and `Restore` from
-   `grains.cachedViewInfo`. If it is NULL (grain never opened), set an empty
-   `ViewInfo` and let the UI say "open the grain once to see its sharing
-   options" - do **not** start a container during a keyring sync.
+R1. **Done in `M0-04`.** `UiView.viewInfo` is populated in `Sync` and
+   `Restore` from `grains.cachedViewInfo`; when it is NULL (grain never opened)
+   the field is left empty and the UI says "open the grain once to see its
+   sharing options" - no container is started during a keyring sync. Verify
+   this still holds and add the tests named below.
 R2. Server: populate `cachedViewInfo` at grain creation too, right after the
    container starts in `pkgController.Create`, so a brand-new grain has a
    `ViewInfo` before first open. Reuse the `GetViewInfo` call already made in
-   `getWebSession`.
+   `getWebSession`. (`M0-04` can only tell "no permissions" from "unknown" when
+   this cache exists; until then an owner who has never opened the grain gets
+   an empty permission set from the share button.)
 R3. Server: `MakeSharingToken` (from `M0-04`) clamps the requested set to the
    caller's own permissions and rejects an empty request when the caller holds
    permissions (R6 of `M0-04`).
@@ -94,11 +99,14 @@ order.
 
 ## Steps
 
-1. `external-api.go`: `SetViewInfo` in `Sync` and `Restore` (decode
-   `cachedViewInfo`).
+1. `external-api.go`: verify `setUiViewViewInfo` (added in `M0-04`) in `Sync`
+   and `Restore`; add the tests below.
 2. `external-api.go` `pkgController.Create`: fetch and store `ViewInfo` after
    start.
-3. `internal/browser/main/model.go`: dialog state; store `ViewInfo` in `Grain`.
+3. `internal/browser/main/model.go`: dialog state; store the full `ViewInfo` in
+   `Grain` (deep copy it into its own message - the struct returned by
+   `view.ViewInfo()` points into the pusher's message. `PermissionCount` from
+   `M0-04` is only a stopgap).
 4. `internal/browser/main/message.go`: `ShareGrain` opens the dialog;
    new `ConfirmShare` message builds the params (permissions, note, expiry) and
    calls the controller.
@@ -141,3 +149,8 @@ Shell logic is wasm-only; verify by `make build` and manually.
   recipient gets zero permissions. Prefer "full access" as the UI default.
 - Do not generate the share URL from `req.Host` in the shell: use
   `m.ServerAddr.Root()` so it is correct behind a proxy.
+- Pass expiry through the `expiresInSeconds` field added to `makeSharingToken`
+  in `M0-04` (`UInt32` seconds, 0 = never); do not invent a new parameter.
+- `ShareGrain` still builds an all-true permission set sized by
+  `Grain.PermissionCount` (the `M0-04` stopgap). Replace that with the picker's
+  set; do not layer the picker on top of "all true".

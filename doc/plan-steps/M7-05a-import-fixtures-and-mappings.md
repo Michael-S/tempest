@@ -39,6 +39,7 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | grain trash state | not imported (dropped by export) | accepted | M1-02a |
 | grain sharing (users/roles) | `grants` | **todo** | M2-04 |
 | grain sharing tokens | `sturdyRefs` (hash-only, token unrecoverable) | accepted gap | M2-04 |
+| share token creation time | `sturdyRefs.createdAt` | not imported; new rows get a timestamp, imported/legacy rows stay NULL ("unknown") | M0-04 |
 | saved capabilities | not importable | accepted gap | M4-03a |
 | invite keys (`signupKeys`) | `invites` | **todo** | M3-02 |
 | sessions | not imported (re-login) | accepted | M3-01 |

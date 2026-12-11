@@ -39,12 +39,17 @@ func uiViewToGrain(view external.UiView) (Grain, error) {
 		throw(err)
 		subdomain, err := view.Subdomain()
 		throw(err)
+		viewInfo, err := view.ViewInfo()
+		throw(err)
+		permissionDefs, err := viewInfo.Permissions()
+		throw(err)
 
 		return Grain{
-			Title:        title,
-			SessionToken: sessionToken,
-			Subdomain:    subdomain,
-			Controller:   view.Controller().AddRef(),
+			Title:           title,
+			SessionToken:    sessionToken,
+			Subdomain:       subdomain,
+			Controller:      view.Controller().AddRef(),
+			PermissionCount: int(permissionDefs.Len()),
 		}
 	})
 }

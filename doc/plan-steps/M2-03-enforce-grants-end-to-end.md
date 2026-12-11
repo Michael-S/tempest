@@ -116,3 +116,8 @@ early for the email-token path; keep the transaction boundaries explicit).
   list shows one entry even with two links - that is the intended dedupe.
 - Anonymous users cannot redeem until `M2-05`; today `Restore` requires a
   `UserSession` credential. Do not silently create accounts here.
+- Pass the token's permission slice exactly, even when every bit is false.
+  `AttachGrain(nil)` stores an empty `appPermissions` string, and
+  `AccountGrainPermissions` reports `ErrNoGrant` for that - so a nil slice makes
+  a redeemed zero-permission link look like no grant at all (see `M0-04`
+  Implementation notes).

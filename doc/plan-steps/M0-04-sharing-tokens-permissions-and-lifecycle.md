@@ -5,6 +5,7 @@ Plan item: M0.4
 Depends on: M0-01, M0-02
 Blocks: M2-01, M2-02, M2-03
 Size: 2-3 days
+Status: implemented (2026-12-11); see Implementation notes.
 
 ## Context
 
@@ -221,3 +222,76 @@ duplicated when the same grain is attached again.
   loosening this one.
 - `RestoreSturdyRef` filters `expires > now`; listing must use the same filter
   or it will show dead links.
+
+## Implementation notes
+
+Status: implemented on 2026-12-11.
+
+- `database/schema.go:136` adds the nullable `createdAt` column;
+  `addColumnIfMissing` (`schema.go:182`) runs right after the `sturdyRefs`
+  DDL, so databases created before this change are migrated in place. `M5-03`
+  can absorb it as written.
+- `Keyring.AttachGrain` (`queries.go:199`) is now an upsert: it reads the
+  existing `sha256` and `appPermissions`, unions in Go (`unionPermissions`,
+  `queries.go:591`), reuses the ref, and writes the row with
+  `ON CONFLICT(id, accountId) DO UPDATE`. A second attach mints no new ref.
+- `SaveSturdyRef` (`queries.go:684`) writes `createdAt = now`.
+- `SharingTokenInfo`, `SharingTokensForGrain` (`queries.go:379`; newest first,
+  expired entries filtered, malformed/non-sharing `objectId`s skipped) and
+  `RevokeSharingToken` (`queries.go:457`) are implemented as specified;
+  `SharingTokenInfo.ID` is the sha256 (R3).
+- `GrainViewInfo` (`queries.go:644`) reads `grains.cachedViewInfo`. It is the
+  source of the app's permission count used to size the caller's set.
+- `capnp/external.capnp`: `makeSharingToken` gained `expiresInSeconds @1`;
+  `listSharingTokens @1`, `revokeSharingToken @2` and the `SharingTokenInfo`
+  struct are appended (new ordinals only).
+- `internal/server/main/viewcontroller.go`: the permission logic is factored
+  into `makeSharingToken` (`:54`) so it can be tested with a `database.Tx`. It
+  resolves the caller with `lookupPermissions` (owner = all permissions),
+  sizes that set to `max(len(want), len(held), cached ViewInfo permissions)`,
+  rejects an empty request when the caller holds any permission
+  (`ErrEmptySharingTokenPermissions`), and clamps element-wise with `min`.
+- Authorization (an addition, the spec did not say): listing and revoking are
+  restricted to the grain owner (`ErrNotGrainOwner`, `:36`). There is no
+  "share" permission bit yet, so anyone else managing links would be
+  surprising. Revisit with `M2-04`.
+- Server now populates `external.UiView.viewInfo` in both `Sync` and `Restore`
+  from `cachedViewInfo` (`setUiViewViewInfo`, `external-api.go:200`). `M2-01`
+  R1 had planned this; the shell needs the permission count, so it moved here.
+- Shell: `Grain.PermissionCount` (`model.go:79`) comes from
+  `viewInfo.permissions` (`grainpusher.go:52`). `ShareGrain` asks for that many
+  permissions, all true; the server clamps. The list/revoke messages and
+  `OpenGrain.SharingTokens` model field are declared at `message.go:63-87` and
+  implemented at `message.go:413-497` for `M2-02` (no UI yet).
+- Tests added:
+  - database: `TestAttachGrainUpsertUnion`, `TestAttachGrainReusesSturdyRef`,
+    `TestAllUiViewsNoDuplicates`, `TestSharingTokensForGrain`,
+    `TestRevokeSharingToken`, `TestGrainViewInfoRoundTrip`,
+    `TestInitMigratesSturdyRefsCreatedAt`.
+  - server/main: `TestMakeSharingTokenRejectsEmptyRequest`,
+    `...ForOwner`, `TestMakeSharingTokenEmptyRequestAllowedWhenCallerHoldsNothing`,
+    `TestMakeSharingTokenClampsToCaller`, `TestMakeSharingTokenOwnerGetsAll`,
+    `TestMakeSharingTokenExpiry`, `TestRequireGrainOwner`.
+  - legacy: `TestImportGrainAttachIsIdempotent` (second attach does not
+    duplicate the imported owner's keyring entry).
+
+### Deviations and follow-ups
+
+- **Empty grants are invisible.** `AttachGrain(nil)` stores `""` in
+  `appPermissions`, and `AccountGrainPermissions` reports `ErrNoGrant` for an
+  empty permission string. This predates the step, but `M2-03` must pass the
+  token's permission slice (even all-false) and never `nil`, or a redeemed
+  zero-permission link looks like no grant at all.
+- **Never-expiry is `time.Unix(math.MaxInt64, 0)` in the DB, but that `Time`
+  compares as the past in Go** (it overflows the internal seconds-since-year-1
+  representation). Compare `.Unix()` values only; SQL integer comparisons are
+  correct. The unit test asserts on `Unix()` for this reason.
+- `makeSharingToken` can only distinguish "the app declares no permissions"
+  from "the grain was never opened" when `cachedViewInfo` exists. For an owner
+  who has never opened the grain, an empty request is allowed and mints an
+  empty token. `M2-01` R2 (write `cachedViewInfo` at grain creation) closes
+  that window.
+- Manual DoD (create a link twice, redeem twice as the same user) was not run
+  in this environment: it needs a privileged `make dev` with containers. The
+  same path is covered by `TestAttachGrainUpsertUnion` and
+  `TestAllUiViewsNoDuplicates`.

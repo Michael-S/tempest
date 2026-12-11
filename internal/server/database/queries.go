@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"time"
 
 	"capnproto.org/go/capnp/v3"
@@ -196,29 +197,62 @@ func (tx Tx) AccountKeyring(id types.AccountID) Keyring {
 }
 
 func (kr Keyring) AttachGrain(grainID types.GrainID, permissions []bool) error {
-	hash, err := kr.tx.SaveSturdyRef(
-		SturdyRefKey{
-			Token:     tokenutil.GenToken(),
-			OwnerType: "userkeyring",
-			Owner:     kr.id,
-		},
-		SturdyRefValue{
-			Expires: time.Unix(math.MaxInt64, 0), // never
-			GrainID: grainID,
-		},
+	// Attaching the same grain to the same account twice is not an error: it
+	// is what happens when a share link is opened twice, or when attach()
+	// follows a sync(). The keyring keeps one row per (id, accountId)
+	// (schema.go), so on a second attach we union the permission sets into
+	// the existing row instead of inserting a duplicate.
+	var (
+		hash     [sha256.Size]byte
+		existing string
 	)
-	if err != nil {
+	var hashBytes []byte
+	err := kr.tx.sqlTx.QueryRow(
+		`SELECT sha256, appPermissions
+		FROM keyringEntries
+		WHERE id = ? AND accountId = ?`,
+		grainID, kr.id,
+	).Scan(&hashBytes, &existing)
+	switch {
+	case err == sql.ErrNoRows:
+		// First attach: mint the sturdyRef that makes the grant live. We
+		// reuse it for the lifetime of the row (see below), so a second
+		// attach never leaks a ref.
+		hash, err = kr.tx.SaveSturdyRef(
+			SturdyRefKey{
+				Token:     tokenutil.GenToken(),
+				OwnerType: "userkeyring",
+				Owner:     kr.id,
+			},
+			SturdyRefValue{
+				Expires: time.Unix(math.MaxInt64, 0), // never
+				GrainID: grainID,
+			},
+		)
+		if err != nil {
+			return err
+		}
+	case err != nil:
 		return err
+	default:
+		// Reuse the existing grant's sturdyRef: minting a new one would
+		// leave the old ref orphaned in sturdyRefs.
+		if len(hashBytes) != len(hash) {
+			return fmt.Errorf("AttachGrain: bad sha256 length %d", len(hashBytes))
+		}
+		copy(hash[:], hashBytes)
+		old, perr := parsePermissions(existing)
+		if perr != nil {
+			return perr
+		}
+		permissions = unionPermissions(old, permissions)
 	}
-	// FIXME: what happens if we share the same grain twice? id will conflict.
-	//
-	// One idea: drop the unique constraint on ID, and when querying OR together
-	// the permissions on all of the entries in the keyring. This mirros what
-	// sandstorm did, where your access to a grain was the union of all grants.
 	_, err = kr.tx.sqlTx.Exec(
 		`INSERT INTO keyringEntries
 			(id, accountId, sha256, appPermissions)
 		VALUES (?, ?, ?, ?)
+		ON CONFLICT(id, accountId) DO UPDATE SET
+			appPermissions = excluded.appPermissions
 	`, grainID, kr.id, hash[:], fmtPermissions(permissions))
 	return err
 }
@@ -289,7 +323,11 @@ func (tx Tx) NewSharingToken(
 	grainID types.GrainID,
 	perms []bool,
 	note string,
+	expires time.Time,
 ) (string, error) {
+	if expires.IsZero() {
+		expires = time.Unix(math.MaxInt64, 0) // never
+	}
 	return exn.Try(func(throw exn.Thrower) string {
 		token := tokenutil.Gen128Base64()
 
@@ -312,14 +350,117 @@ func (tx Tx) NewSharingToken(
 				OwnerType: "external-api",
 			},
 			SturdyRefValue{
-				Expires:  time.Unix(math.MaxInt64, 0), // never
+				Expires:  expires,
 				ObjectID: capnp.Struct(oid),
 			},
 		)
-    err = exc.WrapError("saving sturdyRef", err)
+		err = exc.WrapError("saving sturdyRef", err)
 		throw(err)
 		return token
 	})
+}
+
+// SharingTokenInfo describes an outstanding sharing token for a grain.
+//
+// The token itself is not stored (only its sha256, by design -- see
+// schema.go), so ID is the sha256 hash of the token. It identifies the entry
+// for listing and revocation, but the sharing URL itself can never be
+// reconstructed: it is shown once, when the token is created.
+type SharingTokenInfo struct {
+	ID          []byte
+	Note        string
+	Permissions []bool
+	CreatedAt   time.Time
+}
+
+// SharingTokensForGrain returns the live ('external-api') sharing tokens that
+// point at the given grain. Expired tokens are excluded, matching the filter
+// in RestoreSturdyRef, so a listed token is one a recipient can still redeem.
+func (tx Tx) SharingTokensForGrain(grainID types.GrainID) ([]SharingTokenInfo, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT sha256, objectId, createdAt
+		FROM sturdyRefs
+		WHERE
+			ownerType = 'external-api'
+			AND expires > ?
+		`,
+		time.Now().Unix(),
+	)
+	if err != nil {
+		return nil, exc.WrapError("SharingTokensForGrain", err)
+	}
+	defer rows.Close()
+
+	var ret []SharingTokenInfo
+	for rows.Next() {
+		var (
+			id        []byte
+			objectID  []byte
+			createdAt sql.NullInt64
+		)
+		if err := rows.Scan(&id, &objectID, &createdAt); err != nil {
+			return nil, err
+		}
+		if len(objectID) == 0 {
+			continue
+		}
+		oid, err := decodeCapnp[system.SystemObjectId](objectID)
+		if err != nil {
+			// A malformed or future object type must not make the listing
+			// fail; skip it.
+			continue
+		}
+		if oid.Which() != system.SystemObjectId_Which_sharingToken {
+			continue
+		}
+		st := oid.SharingToken()
+		idText, err := st.GrainId()
+		if err != nil || types.GrainID(idText) != grainID {
+			continue
+		}
+		note, err := st.Note()
+		if err != nil {
+			return nil, err
+		}
+		permList, err := st.Permissions()
+		if err != nil {
+			return nil, err
+		}
+		perms := make([]bool, permList.Len())
+		for i := range perms {
+			perms[i] = permList.At(i)
+		}
+		info := SharingTokenInfo{
+			ID:          append([]byte(nil), id...),
+			Note:        note,
+			Permissions: perms,
+		}
+		if createdAt.Valid {
+			info.CreatedAt = time.Unix(createdAt.Int64, 0)
+		}
+		ret = append(ret, info)
+	}
+	// Newest first; entries with an unknown creation time sort last.
+	sort.SliceStable(ret, func(i, j int) bool {
+		return ret[i].CreatedAt.After(ret[j].CreatedAt)
+	})
+	return ret, rows.Err()
+}
+
+// RevokeSharingToken deletes the sharing token with the given sha256 handle
+// (see SharingTokenInfo.ID). It is idempotent: revoking an unknown or
+// already-revoked token is not an error.
+//
+// Only 'external-api' refs are removed; a recipient's keyring entry (which
+// has its own 'userkeyring' ref) is unaffected. Removing an existing grant is
+// a separate action (M2-04).
+func (tx Tx) RevokeSharingToken(id []byte) error {
+	_, err := tx.sqlTx.Exec(
+		`DELETE FROM sturdyRefs
+		WHERE sha256 = ? AND ownerType = 'external-api'`,
+		id,
+	)
+	return exc.WrapError("RevokeSharingToken", err)
 }
 
 // CredentialAccount returns the account ID associated with the credential.
@@ -443,6 +584,22 @@ func fmtPermissions(perm []bool) string {
 	return string(buf)
 }
 
+// unionPermissions returns the element-wise OR of a and b, with the length of
+// the longer slice. Permissions are bitfields indexed by the app's permission
+// list, so the result must keep every index either side defines. An empty
+// slice contributes nothing.
+func unionPermissions(a, b []bool) []bool {
+	n := len(a)
+	if len(b) > n {
+		n = len(b)
+	}
+	ret := make([]bool, n)
+	for i := range ret {
+		ret[i] = (i < len(a) && a[i]) || (i < len(b) && b[i])
+	}
+	return ret
+}
+
 // encodeCapnp encodes a capnp struct in the format we store in the database,
 // i.e. a single packed segment.
 func encodeCapnp[T ~capnp.StructKind](v T) ([]byte, error) {
@@ -478,6 +635,32 @@ func (tx Tx) SetGrainViewInfo(grainID string, viewInfo grain.UiView_ViewInfo) er
 		grainID,
 	)
 	return err
+}
+
+// GrainViewInfo returns the cached ViewInfo for a grain. The cache is written
+// when a UI session for the grain boots (see main.getWebSession), so ok is
+// false if the grain has never been opened. Callers must not start a
+// container as a side effect of a lookup.
+func (tx Tx) GrainViewInfo(grainID types.GrainID) (viewInfo grain.UiView_ViewInfo, ok bool, err error) {
+	var buf []byte
+	err = tx.sqlTx.QueryRow(
+		`SELECT cachedViewInfo FROM grains WHERE id = ?`,
+		grainID,
+	).Scan(&buf)
+	if err == sql.ErrNoRows {
+		return grain.UiView_ViewInfo{}, false, nil
+	}
+	if err != nil {
+		return grain.UiView_ViewInfo{}, false, exc.WrapError("GrainViewInfo", err)
+	}
+	if len(buf) == 0 {
+		return grain.UiView_ViewInfo{}, false, nil
+	}
+	viewInfo, err = decodeCapnp[grain.UiView_ViewInfo](buf)
+	if err != nil {
+		return grain.UiView_ViewInfo{}, false, exc.WrapError("GrainViewInfo", err)
+	}
+	return viewInfo, true, nil
 }
 
 // A SturdyRefKey is the data by which a sturdyRef may be fetched from the database (using
@@ -525,8 +708,9 @@ func (tx Tx) SaveSturdyRef(k SturdyRefKey, v SturdyRefValue) ([sha256.Size]byte,
 			, expires
 			, grainId
 			, objectId
+			, createdAt
 			)
-			VALUES (?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
 		`,
 		hash[:],
 		k.OwnerType,
@@ -534,6 +718,7 @@ func (tx Tx) SaveSturdyRef(k SturdyRefKey, v SturdyRefValue) ([sha256.Size]byte,
 		v.Expires.Unix(),
 		grainID,
 		objectID,
+		time.Now().Unix(),
 	)
 	return hash, err
 }

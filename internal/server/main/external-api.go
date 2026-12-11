@@ -101,6 +101,7 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 				info, err := tx.GrainInfo(types.GrainID(id))
 				throw(err)
 				throw(view.SetTitle(info.Title))
+				throw(setUiViewViewInfo(tx, info.ID, view))
 				accountID, err := tx.CredentialAccount(api.userSession.Credential)
 				throw(err)
 				sessionToken, err := session.GrainSession{
@@ -192,6 +193,18 @@ func (a authenticatorImpl) SendEmailAuthToken(ctx context.Context, p external.Au
 	})
 }
 
+// setUiViewViewInfo copies the grain's cached ViewInfo into view, if the
+// grain has been opened at least once (the cache is written when a UI session
+// boots, see getWebSession). It never starts a container, and leaves the
+// field empty if there is no cached value.
+func setUiViewViewInfo(tx database.Tx, grainID types.GrainID, view external.UiView) error {
+	viewInfo, ok, err := tx.GrainViewInfo(grainID)
+	if err != nil || !ok {
+		return err
+	}
+	return view.SetViewInfo(viewInfo)
+}
+
 type visitorSessionImpl struct {
 	externalApiImpl
 }
@@ -238,6 +251,7 @@ func (vp viewsPuller) Sync(ctx context.Context, p collection.Puller_sync) error 
 				g, err := external.NewUiView(p.Segment())
 				throw(err)
 				g.SetTitle(uiViewInfo.Grain.Title)
+				throw(setUiViewViewInfo(tx, uiViewInfo.Grain.ID, g))
 				sessionToken, err := session.GrainSession{
 					GrainID:   uiViewInfo.Grain.ID,
 					SessionID: vp.userSession.SessionID,

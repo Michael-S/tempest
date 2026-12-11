@@ -3,6 +3,7 @@ package browsermain
 import (
 	"net/url"
 	"syscall/js"
+	"time"
 
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/internal/browser/intl"
@@ -68,11 +69,30 @@ type Grain struct {
 	SessionToken string
 	Subdomain    string
 	Controller   external.UiView_Controller
+
+	// PermissionCount is the number of permissions the app declares for its
+	// main view (len(ViewInfo.permissions)). It is 0 if the server has not
+	// cached a ViewInfo for the grain yet (it has never been opened). Until
+	// M2-01's picker exists, the share dialog asks for this many
+	// permissions, all granted, and the server clamps to what the caller
+	// holds.
+	PermissionCount int
 }
 
 type OpenGrain struct {
-	DomIndex     int
-	SharingToken string
+	DomIndex      int
+	SharingToken  string
+	SharingTokens []SharingToken
+}
+
+// SharingToken is a plain-Go copy of external.SharingTokenInfo. Capnp structs
+// are only valid while their message is alive, so the model never stores
+// them directly.
+type SharingToken struct {
+	ID          []byte
+	Note        string
+	Permissions []bool
+	Created     time.Time
 }
 
 func initModel(api external.ExternalApi) Model {

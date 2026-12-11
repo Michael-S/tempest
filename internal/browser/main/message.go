@@ -1,10 +1,12 @@
 package browsermain
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
 	"syscall/js"
+	"time"
 
 	"capnproto.org/go/capnp/v3/exc"
 	"zenhack.net/go/jsapi/streams"
@@ -60,6 +62,28 @@ type CloseGrain struct {
 
 type ShareGrain struct {
 	ID types.GrainID
+}
+
+// ListSharingTokens asks the grain controller for the outstanding sharing
+// links. M2-02 renders the result; the messages exist here so the browser
+// model already models the state.
+type ListSharingTokens struct {
+	ID types.GrainID
+}
+
+type SharingTokensResult struct {
+	ID     types.GrainID
+	Tokens []SharingToken
+}
+
+type RevokeSharingToken struct {
+	ID      types.GrainID
+	TokenID []byte
+}
+
+type SharingTokenRevoked struct {
+	ID      types.GrainID
+	TokenID []byte
 }
 
 type EditEmailLogin struct {
@@ -347,17 +371,25 @@ func (msg NewAppPkgFile) Update(m *Model) Cmd {
 }
 
 func (msg ShareGrain) Update(m *Model) Cmd {
-	// TODO: present a UI of some kind; right now we just fetch the token
-	// and then log it.
-	ctrl := m.Grains[msg.ID].Controller.AddRef()
+	// TODO(M2-01): present the permission/role/note/expiry picker. Until
+	// then, ask for every permission the app declares, all granted; the
+	// server intersects that with what the caller actually holds.
+	grain := m.Grains[msg.ID]
+	ctrl := grain.Controller.AddRef()
+	permissionCount := grain.PermissionCount
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		defer ctrl.Release()
 		fut, rel := ctrl.MakeSharingToken(
 			ctx,
 			func(p external.UiView_Controller_makeSharingToken_Params) error {
-				// TODO: fill in permissions and note.
+				perms, err := p.NewPermissions(int32(permissionCount))
+				if err != nil {
+					return err
+				}
+				for i := 0; i < permissionCount; i++ {
+					perms.Set(i, true)
+				}
 				return nil
-
 			},
 		)
 		defer rel()
@@ -376,6 +408,99 @@ func (msg ShareGrain) Update(m *Model) Cmd {
 			Token:   token,
 		})
 	}
+}
+
+func (msg ListSharingTokens) Update(m *Model) Cmd {
+	grain := m.Grains[msg.ID]
+	ctrl := grain.Controller.AddRef()
+	id := msg.ID
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.ListSharingTokens(ctx, nil)
+		defer rel()
+		res, err := fut.Struct()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		infos, err := res.Tokens()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		tokens := make([]SharingToken, 0, infos.Len())
+		for i := 0; i < infos.Len(); i++ {
+			info := infos.At(i)
+			var token SharingToken
+			token.ID, err = info.Id()
+			if err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			token.ID = append([]byte(nil), token.ID...)
+			token.Note, err = info.Note()
+			if err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			permList, err := info.Permissions()
+			if err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			token.Permissions = make([]bool, permList.Len())
+			for j := range token.Permissions {
+				token.Permissions[j] = permList.At(j)
+			}
+			if created := info.Created(); created != 0 {
+				token.Created = time.Unix(int64(created), 0)
+			}
+			tokens = append(tokens, token)
+		}
+		sendMsg(SharingTokensResult{ID: id, Tokens: tokens})
+	}
+}
+
+func (msg SharingTokensResult) Update(m *Model) Cmd {
+	grain := m.OpenGrains[msg.ID]
+	grain.SharingTokens = msg.Tokens
+	m.OpenGrains[msg.ID] = grain
+	return nil
+}
+
+func (msg RevokeSharingToken) Update(m *Model) Cmd {
+	grain := m.Grains[msg.ID]
+	ctrl := grain.Controller.AddRef()
+	id := msg.ID
+	tokenID := append([]byte(nil), msg.TokenID...)
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.RevokeSharingToken(
+			ctx,
+			func(p external.UiView_Controller_revokeSharingToken_Params) error {
+				return p.SetId(tokenID)
+			},
+		)
+		defer rel()
+		if _, err := fut.Struct(); err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		sendMsg(SharingTokenRevoked{ID: id, TokenID: tokenID})
+	}
+}
+
+func (msg SharingTokenRevoked) Update(m *Model) Cmd {
+	grain := m.OpenGrains[msg.ID]
+	remaining := grain.SharingTokens[:0]
+	for _, token := range grain.SharingTokens {
+		if !bytes.Equal(token.ID, msg.TokenID) {
+			remaining = append(remaining, token)
+		}
+	}
+	grain.SharingTokens = remaining
+	m.OpenGrains[msg.ID] = grain
+	return nil
 }
 
 type HaveSharingToken struct {

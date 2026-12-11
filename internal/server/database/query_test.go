@@ -1,7 +1,9 @@
 package database
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"fmt"
 	"math"
 	"os"
 	"testing"
@@ -9,6 +11,7 @@ import (
 
 	"capnproto.org/go/capnp/v3"
 	"github.com/stretchr/testify/assert"
+	"zenhack.net/go/tempest/capnp/grain"
 	"zenhack.net/go/tempest/capnp/identity"
 	utilcp "zenhack.net/go/tempest/capnp/util"
 	"zenhack.net/go/tempest/internal/common/types"
@@ -233,7 +236,166 @@ func TestAccountGrainPermissions(t *testing.T) {
 	}
 }
 
-// testProfile builds an identity.Profile capnp struct for test data.
+// TestAttachGrainUpsertUnion verifies that attaching the same grain to the
+// same account twice unions the permission sets into one keyring row.
+func TestAttachGrainUpsertUnion(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		addTestData(t, tx)
+		addTestAccount(t, tx, "id_carol")
+
+		kr := tx.AccountKeyring("id_carol")
+		assert.NoError(t, kr.AttachGrain("grain123", []bool{true, false}))
+		assert.NoError(t, kr.AttachGrain("grain123", []bool{false, true}))
+
+		perms, err := tx.AccountGrainPermissions("id_carol", "grain123")
+		assert.NoError(t, err)
+		assert.Equal(t, []bool{true, true}, perms)
+	})
+}
+
+// TestAttachGrainReusesSturdyRef verifies that a second attach does not mint
+// a second sturdyRef for the same grant row (which would leak refs).
+func TestAttachGrainReusesSturdyRef(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		addTestData(t, tx)
+		addTestAccount(t, tx, "id_carol")
+
+		kr := tx.AccountKeyring("id_carol")
+		assert.NoError(t, kr.AttachGrain("grain123", []bool{true}))
+		assert.NoError(t, kr.AttachGrain("grain123", []bool{true}))
+
+		var count int
+		err := tx.sqlTx.QueryRow(
+			`SELECT count(*) FROM sturdyRefs
+			WHERE grainId = 'grain123' AND ownerType = 'userkeyring' AND owner = 'id_carol'`,
+		).Scan(&count)
+		assert.NoError(t, err)
+		assert.Equal(t, 1, count)
+	})
+}
+
+// TestAllUiViewsNoDuplicates is the R8 regression: repeated attaches must not
+// produce duplicate rows in the grain list.
+func TestAllUiViewsNoDuplicates(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		addTestData(t, tx)
+		addTestAccount(t, tx, "id_carol")
+
+		kr := tx.AccountKeyring("id_carol")
+		assert.NoError(t, kr.AttachGrain("grain123", nil))
+		assert.NoError(t, kr.AttachGrain("grain123", nil))
+
+		views, err := kr.AllUiViews()
+		assert.NoError(t, err)
+		assert.Equal(t, 1, len(views))
+	})
+}
+
+// TestSharingTokensForGrain lists the live sharing tokens that point at a
+// grain, excluding tokens for other grains and expired entries.
+func TestSharingTokensForGrain(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		addTestData(t, tx)
+		assert.NoError(t, tx.AddGrain(NewGrain{
+			GrainID: "grain456",
+			PkgID:   "abcdef",
+			OwnerID: "id_alice",
+			Title:   "Other Grain",
+		}))
+
+		_, err := tx.NewSharingToken("grain123", []bool{true, false}, "read only", time.Time{})
+		assert.NoError(t, err)
+		_, err = tx.NewSharingToken("grain123", []bool{false, true}, "write", time.Time{})
+		assert.NoError(t, err)
+		_, err = tx.NewSharingToken("grain456", []bool{true}, "other grain", time.Time{})
+		assert.NoError(t, err)
+		_, err = tx.NewSharingToken(
+			"grain123", []bool{true}, "expired",
+			time.Now().Add(-1*time.Hour),
+		)
+		assert.NoError(t, err)
+
+		tokens, err := tx.SharingTokensForGrain("grain123")
+		assert.NoError(t, err)
+		assert.Equal(t, 2, len(tokens))
+
+		byNote := make(map[string]SharingTokenInfo)
+		for _, token := range tokens {
+			assert.NotEmpty(t, token.ID)
+			assert.False(t, token.CreatedAt.IsZero())
+			byNote[token.Note] = token
+		}
+		assert.Equal(t, []bool{true, false}, byNote["read only"].Permissions)
+		assert.Equal(t, []bool{false, true}, byNote["write"].Permissions)
+	})
+}
+
+// TestRevokeSharingToken deletes the token and is idempotent.
+func TestRevokeSharingToken(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		addTestData(t, tx)
+
+		raw, err := tx.NewSharingToken("grain123", []bool{true}, "note", time.Time{})
+		assert.NoError(t, err)
+
+		tokens, err := tx.SharingTokensForGrain("grain123")
+		assert.NoError(t, err)
+		assert.Equal(t, 1, len(tokens))
+
+		assert.NoError(t, tx.RevokeSharingToken(tokens[0].ID))
+
+		tokens, err = tx.SharingTokensForGrain("grain123")
+		assert.NoError(t, err)
+		assert.Empty(t, tokens)
+
+		_, err = tx.RestoreSturdyRef(SturdyRefKey{
+			Token:     []byte(raw),
+			OwnerType: "external-api",
+		})
+		assert.Error(t, err, "revoked token must not restore")
+
+		// Revoking again is a no-op.
+		assert.NoError(t, tx.RevokeSharingToken(tokensID(t, raw)))
+	})
+}
+
+// tokensID returns the sha256 handle for a raw sharing token.
+func tokensID(t *testing.T, raw string) []byte {
+	t.Helper()
+	hash := sha256.Sum256([]byte(raw))
+	return hash[:]
+}
+
+// TestGrainViewInfoRoundTrip covers the cached ViewInfo accessor added for
+// sharing tokens (and used by the shell to know how many permissions exist).
+func TestGrainViewInfoRoundTrip(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		addTestData(t, tx)
+
+		_, ok, err := tx.GrainViewInfo("grain123")
+		assert.NoError(t, err)
+		assert.False(t, ok, "no cached view info before a session boots")
+
+		_, seg := capnp.NewSingleSegmentMessage(nil)
+		viewInfo, err := grain.NewRootUiView_ViewInfo(seg)
+		assert.NoError(t, err)
+		perms, err := viewInfo.NewPermissions(2)
+		assert.NoError(t, err)
+		for i := 0; i < 2; i++ {
+			def := perms.At(i)
+			assert.NoError(t, def.SetName(fmt.Sprintf("perm%d", i)))
+		}
+		assert.NoError(t, tx.SetGrainViewInfo("grain123", viewInfo))
+
+		got, ok, err := tx.GrainViewInfo("grain123")
+		assert.NoError(t, err)
+		assert.True(t, ok)
+		gotPerms, err := got.Permissions()
+		assert.NoError(t, err)
+		assert.Equal(t, 2, gotPerms.Len())
+	})
+}
+
 func testProfile(t *testing.T, name, handle string) identity.Profile {
 	t.Helper()
 	_, seg := capnp.NewSingleSegmentMessage(nil)
@@ -255,6 +417,16 @@ func testProfile(t *testing.T, name, handle string) identity.Profile {
 		t.Fatal(err)
 	}
 	return prof
+}
+
+// addTestAccount adds a non-admin account with a minimal profile.
+func addTestAccount(t *testing.T, tx Tx, id types.AccountID) {
+	t.Helper()
+	assert.NoError(t, tx.AddAccount(NewAccount{
+		ID:      id,
+		Role:    types.RoleUser,
+		Profile: testProfile(t, string(id), string(id)),
+	}))
 }
 
 // addTestData populates the database with some initial data.
