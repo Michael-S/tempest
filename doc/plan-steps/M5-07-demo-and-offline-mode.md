@@ -2,7 +2,7 @@
 
 Milestone: M5 - Deployment and operations
 Plan item: M5.7
-Depends on: M5-02, M4-06
+Depends on: M5-02, M4-06a
 Blocks: M5-08
 Size: 2 days
 
@@ -29,7 +29,7 @@ R1. Settings: `DEMO_MODE` (bool), `DEMO_RESET_INTERVAL` (duration string,
 R2. Demo reset job:
    - deletes all accounts except those with role `admin` created before the
      server's first boot (or a configured `DEMO_KEEP_ACCOUNTS` list)
-   - deletes all grains (use `M1-02`'s permanent delete, which stops containers)
+   - deletes all grains (use `M1-02b`'s permanent delete, which stops containers)
    - deletes all `activity`, `sessions`, `invites` rows
    - keeps packages (so apps remain installed) unless `DEMO_RESET_APPS=true`
    - runs in one transaction for the DB part; filesystem deletion after commit

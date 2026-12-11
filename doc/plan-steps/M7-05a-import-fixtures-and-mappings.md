@@ -1,25 +1,17 @@
-# M7-05 - Legacy import parity gate (v1.0.0 blocker)
+# M7-05a - Import fixtures and mappings
 
 Milestone: M7 - Quality, i18n, a11y
-Plan item: M7.5 (added: decision 2, import parity is a hard v1.0.0 gate)
-Depends on: M5-03, M1-02, M1-06, M1-07, M2-04, M3-01, M3-02, M3-08
-Blocks: v1.0.0 release
-Size: 2-3 weeks
+Plan item: M7.5 (part a of two; part b is `M7-05b`)
+Depends on: M5-03, M1-02a, M1-06, M1-07, M2-04, M3-01, M3-02, M3-04
+Blocks: M7-05b
+Size: 1-2 weeks
 
 ## Context
 
 `internal/server/database/legacy/import.go` imports users, credentials
-(dev/email only), packages and grains from a Sandstorm MongoDB snapshot. It
-ignores:
-
-- sharing and permissions (`importGrains` reads only `_id`, `packageId`,
-  `title`, `userId` - lines 300-311)
-- identities/credentials beyond dev+email (`// TODO: handle github, google,
-  etc.`, line 178)
-- invite keys (`signupKeys`)
-- app ids on packages (the `packages` document has `appId`; the importer reads
-  only `_id` and the manifest, lines 267-287)
-- organizations, if present
+(dev/email only), packages and grains from a Sandstorm MongoDB snapshot. Earlier
+steps add the missing mappings (appIds, owners, grants, invites, OAuth
+credentials); this part proves them with a committed fixture and a matrix test.
 
 Because end users migrate once, at feature parity, **the importer is a product
 surface**: anything Tempest supports that the importer silently drops is data
@@ -27,9 +19,8 @@ loss on the only migration a user will ever do.
 
 ## Goal
 
-A Sandstorm snapshot imports into Tempest with every user-visible feature
-preserved, and a fixture-based test proves it. The parity table below is the
-release checklist.
+A deterministic, anonymised snapshot fixture imports into Tempest with every
+supported feature preserved, and `import_test.go` asserts the matrix row by row.
 
 ## Requirements
 
@@ -45,18 +36,19 @@ release checklist.
 | package `appVersion` | `packages.appVersion` | **todo** | M1-06 |
 | package owner | `packages.ownerAccountId` = NULL | **todo** | M1-07 |
 | grains (id, package, title, owner) | `grains` | done | baseline |
-| grain trash state | not imported (dropped by export) | accepted | M1-02 |
+| grain trash state | not imported (dropped by export) | accepted | M1-02a |
 | grain sharing (users/roles) | `grants` | **todo** | M2-04 |
 | grain sharing tokens | `sturdyRefs` (hash-only, token unrecoverable) | accepted gap | M2-04 |
-| saved capabilities | not importable | accepted gap | M4-03 |
+| saved capabilities | not importable | accepted gap | M4-03a |
 | invite keys (`signupKeys`) | `invites` | **todo** | M3-02 |
 | sessions | not imported (re-login) | accepted | M3-01 |
-| activity history | not imported | accepted | M4-06 |
+| activity history | not imported | accepted | M4-06a |
 | organizations | `orgs` (if present) | optional | M3-08 |
-| settings | not imported | accepted | M3-07 |
+| settings | not imported | accepted | M3-07a |
 
-R1. Implement every "todo" row in its step, in the same commit as the schema
-   change, with an import test (the rule in `00-index.md`).
+R1. Every "todo" row lands in its owning step, in the same commit as the schema
+   change, with an import test (the rule in `00-index.md`). This step does not
+   re-implement them; it verifies them and fixes only gaps the fixture exposes.
 R2. Build a fixture: a small, anonymised Sandstorm snapshot under
    `internal/server/database/legacy/testdata/` containing at least two users
    (one admin, one user), two packages, three grains, one shared grain with two
@@ -66,45 +58,46 @@ R2. Build a fixture: a small, anonymised Sandstorm snapshot under
    script plus the generated files.
 R3. `import_test.go` asserts the full matrix: counts, roles, credentials,
    appIds, grants with exact permission sets, invites redeemable, grains
-   openable (with the fake container).
+   openable (with the `M0-05` fake container).
 R4. Idempotence: importing twice into a fresh DB works; importing into a
    non-empty DB is refused with a clear error (or merges deterministically -
    choose and document; refusal is safer).
-R5. Verification pass at the end of import: compare counts against the snapshot
-   and print a summary (users, credentials by type, packages, grains, grants,
-   invites). Any skipped item prints a warning naming it.
-R6. `tempest import --snapshot-dir ... --dry-run` prints the summary without
-   writing.
-R7. The import tool must run migrations (`M5-03`) and then import, so the
-   resulting DB is at the current version.
-R8. Release gate: `doc/migrate-from-sandstorm.md` (`M5-08`) must match the
-   parity table exactly. A row marked "accepted gap" must have a user-facing
-   consequence sentence.
+R5. Never log credentials or invite tokens; the summary counts only.
+R6. Unknown credential services are reported, not silently dropped.
 
 ## Design
 
 ```go
 func Import(sqlitePath, snapshotDir string, opts Options) (Summary, error) {
-    // 1. InitDB + Migrate
+    // 1. InitDB (migration is M7-05b)
     // 2. importUsers (accounts, then credentials by type)
     // 3. importPackages (with appId from the mongo doc)
     // 4. importGrains (with grants from the users array)
     // 5. importInvites
-    // 6. verify + Summary
+    // 6. Summary
 }
 ```
 
 Credential type mapping: Sandstorm's `services` keys are `dev`, `email`,
 `google`, `github`, `ldap`, `saml`, `password`(?). Map each to a
-`credentials.type` string; unknown services are reported, not silently dropped.
+`credentials.type` string; unknown services are reported.
 
 ## Steps
 
 1. Fixture generator + fixtures.
-2. Extend `import.go` for each todo row.
+2. Extend `import.go` for any gap the fixture exposes (owned rows already
+   landed earlier; fix only what is missing).
 3. `import_test.go` matrix assertions.
-4. Dry-run + summary.
-5. Update the parity table and `doc/migrate-from-sandstorm.md`.
+4. Idempotence/refusal test.
+5. `make build`.
+
+## Tests
+
+- `TestImportFixtureMatrix` (the DoD counts below).
+- `TestImportTwiceRefused`.
+- `TestImportReportsUnknownCredentialService`.
+- `TestImportDoesNotStartContainers`.
+- `TestImportFixtureIsDeterministic` (regenerate and compare bytes).
 
 ## Definition of done
 
@@ -113,7 +106,7 @@ Credential type mapping: Sandstorm's `services` keys are `dev`, `email`,
   distinct appIds and versions, 3 grains, 2 grants with exact permission sets,
   1 redeemable invite, 0 warnings for supported data.
 - A second import into the same DB is refused.
-- `doc/migrate-from-sandstorm.md` matches the table row for row.
+- Regenerating the fixture produces identical bytes.
 
 ## Pitfalls
 
@@ -128,6 +121,4 @@ Credential type mapping: Sandstorm's `services` keys are `dev`, `email`,
 - Grain ids are 22-char base64url in both systems; do not re-encode.
 - The snapshot's `packages` documents may not carry `appId` in old exports.
   Detect and report; do not fabricate one (an app id is a signing key hash).
-- Import must not start containers. If a test needs an openable grain, use the
-  `M0-05` factory fake.
-- Never log credentials or invite tokens; the summary counts only.
+- Import must not start containers.

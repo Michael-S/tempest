@@ -2,8 +2,8 @@
 
 Milestone: M5 - Deployment and operations
 Plan item: M5.4
-Depends on: M5-03, M1-03 (grain backups share the walk code)
-Blocks: M5-05, M5-08
+Depends on: M5-03, M1-03a (grain backups share the walk code)
+Blocks: M5-05a, M5-08
 Size: 3-4 days
 
 ## Context

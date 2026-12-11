@@ -3,7 +3,7 @@
 Milestone: M5 - Deployment and operations
 Plan item: M5.2
 Depends on: M5-01
-Blocks: M5-05, M5-08
+Blocks: M5-05a, M5-08
 Size: 3-4 days
 
 ## Context

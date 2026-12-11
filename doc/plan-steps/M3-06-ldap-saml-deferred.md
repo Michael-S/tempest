@@ -3,6 +3,7 @@
 Milestone: M3 - Accounts, auth providers, admin
 Plan item: M3.6
 Status: **deferred by decision 5 (2026-12-11)**
+Size: deferred (not in the first release)
 Depends on: M3-04
 Blocks: nothing
 

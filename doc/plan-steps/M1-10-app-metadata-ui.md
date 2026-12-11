@@ -3,7 +3,7 @@
 Milestone: M1 - Grain and app lifecycle
 Plan item: M1.10
 Depends on: M1-06, M1-07
-Blocks: M6-01
+Blocks: M6-01b
 Size: 2-3 days
 
 ## Context

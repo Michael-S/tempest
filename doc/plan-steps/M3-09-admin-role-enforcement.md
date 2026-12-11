@@ -2,7 +2,7 @@
 
 Milestone: M3 - Accounts, auth providers, admin
 Plan item: M3.9
-Depends on: M3-07
+Depends on: M3-07b
 Blocks: nothing (M6.3 builds on it)
 Size: 2 days
 
@@ -42,7 +42,7 @@ interface AdminSession {
    `listPackages`.)
 R2. `GetSessions` sets `Admin` only when `role.Encompasses(types.RoleAdmin)`.
    `User` is still set for admins (they are users too).
-R3. Move every admin-only operation from the HTTP `/admin` routes (`M3-07`) to
+R3. Move every admin-only operation from the HTTP `/admin` routes (`M3-07b`) to
    `AdminSession` where the shell needs it; keep the server-rendered HTML admin
    panel as-is for settings/audit (it is not exposed to the shell). The
    `AdminSession` is the programmatic surface; do not duplicate logic - both

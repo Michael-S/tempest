@@ -3,7 +3,7 @@
 Milestone: M0 - Correctness and security foundation
 Plan item: M0.6
 Depends on: M0-02 (cookie carries account id; same schema file)
-Blocks: M4-01, M4-02
+Blocks: M4-01, M4-02a
 Size: 1 day
 
 ## Context

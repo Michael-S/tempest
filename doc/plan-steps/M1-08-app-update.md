@@ -2,8 +2,8 @@
 
 Milestone: M1 - Grain and app lifecycle
 Plan item: M1.8
-Depends on: M1-06, M1-07, M1-03 (backup before update), M1-04
-Blocks: M6-01
+Depends on: M1-06, M1-07, M1-03a (backup before update), M1-04
+Blocks: M6-01b
 Size: 3-4 days
 
 ## Context

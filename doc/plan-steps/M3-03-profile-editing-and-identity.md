@@ -3,7 +3,7 @@
 Milestone: M3 - Accounts, auth providers, admin
 Plan item: M3.3
 Depends on: M0-02, M1-01
-Blocks: M4-01, M4-04
+Blocks: M4-01, M4-04c
 Size: 2-3 days
 
 ## Context

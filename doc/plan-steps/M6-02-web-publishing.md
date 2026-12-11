@@ -2,7 +2,7 @@
 
 Milestone: M6 - Advanced/optional platform
 Plan item: M6.2
-Depends on: M4-09 (IP), M4-04 (powerbox), M0-09
+Depends on: M4-09b (IP), M4-04c (powerbox), M0-09
 Blocks: nothing
 Size: 3-4 weeks
 

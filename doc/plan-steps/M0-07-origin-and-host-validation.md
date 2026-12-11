@@ -3,7 +3,7 @@
 Milestone: M0 - Correctness and security foundation
 Plan item: M0.7
 Depends on: M0-02
-Blocks: M2-03, M6-03
+Blocks: M2-03, M6-03a
 Size: 1-2 days
 
 ## Context
@@ -52,7 +52,7 @@ R1. New setting `TRUST_PROXY` (boolean, default false) in
    real support, not just a schema entry: add `type = (bool = void)` to the
    `Setting` type union usage, a `GetBool` method on `Source` (and on
    `envSource`), and a `schema.Type_Which_bool` branch in `getSettingInfo`.
-   `M3-07` needs the same thing, so do it properly here. The alternative -
+   `M3-07b` needs the same thing, so do it properly here. The alternative -
    encoding the flag as `uint16` 0/1 - avoids the change but makes the admin UI
    lie about the type.
 R2. New helper `func (c HTTPConfig) externalRequest(req *http.Request) (scheme, host string)`

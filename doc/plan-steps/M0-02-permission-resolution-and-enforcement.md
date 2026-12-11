@@ -3,7 +3,7 @@
 Milestone: M0 - Correctness and security foundation
 Plan item: M0.2
 Depends on: M0-01
-Blocks: M0-03, M0-04, M2-01, M2-03, M4-01, M4-02
+Blocks: M0-03, M0-04, M2-01, M2-03, M4-01, M4-02a
 Size: 2-3 days
 Status: implemented. Line references in **Context** describe the tree before
 this step (commit `54663de`); the **Implementation notes** section at the end

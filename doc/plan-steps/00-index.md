@@ -22,6 +22,20 @@ Every step is scoped to one reviewable change. If a step needs a refactor that
 is not in its Requirements, do the refactor inside the step but call it out in
 the commit message.
 
+## Split steps
+
+Some plan items were too large for one reviewable change and are split into
+lettered parts: `M3-07a`, `M3-07b`, `M3-07c`. Rules:
+
+- Each part is its own step file, branch (`step/M3-07b-...`), commit
+  (`M3-07b: ...`), and Definition of done.
+- Parts normally run in order; a part's `Depends on` names the previous part.
+  Where two parts are independent (e.g. `M4-04b`/`M4-04c`), each names the
+  shared predecessor instead.
+- A bare ID in older prose (`M3-07`) means **all** of its parts. Where a
+  dependency needs one specific part, the dependency line names it.
+- Do not start a part before its declared dependencies are merged.
+
 ## Ground rules
 
 - Branch per step: `git switch -c step/M0-01-fix-permissions-sql`; commit as
@@ -57,7 +71,7 @@ existing column must, in the same commit,**
    document why no import mapping exists), and
 2. extend `internal/server/database/legacy/import_test.go` (create it if it does
    not exist) with a case covering the new column/table, and
-3. add a row to the parity table in `M7-05-legacy-import-parity-gate.md`
+3. add a row to the parity table in `M7-05a-import-fixtures-and-mappings.md`
    describing what the importer now covers.
 
 Steps that touch the schema say so in a **Legacy import parity** section that
@@ -86,30 +100,30 @@ mid-step; if a step cannot meet one, stop and raise it.
 | Milestone | Files | Priority | Notes |
 |---|---|---|---|
 | M0 correctness/security | 9 | P0 | Blocks everything. Do not build sharing UI on the broken model. |
-| M1 grain/app lifecycle | 10 | P1 | Needs M0. |
-| M2 sharing/collaboration | 5 | P1 | Needs M0; M2-04 needs M3-07 (account lookup). |
-| M3 accounts/auth/admin | 9 | P1 | M3-06 deferred by decision 5. |
-| M4 app platform APIs | 9 | P0/P1 | Critical path for real apps. M4-04 (powerbox) is the riskiest item. |
-| M5 deployment/ops | 8 | P1 | Mostly independent; can run in parallel after M0. |
-| M6 advanced platform | 7 | P2 | Optional; M6-07 is a scope marker, not work. |
-| M7 quality/i18n/a11y | 5 | P1 | M7-05 is the v1.0.0 import gate. |
+| M1 grain/app lifecycle | 12 | P1 | Needs M0. |
+| M2 sharing/collaboration | 5 | P1 | Needs M0; M2-04 needs M3-07b (account lookup). |
+| M3 accounts/auth/admin | 11 | P1 | M3-06 deferred by decision 5. |
+| M4 app platform APIs | 15 | P0/P1 | Critical path for real apps. M4-04 (powerbox) is the riskiest item. |
+| M5 deployment/ops | 9 | P1 | Mostly independent; can run in parallel after M0. |
+| M6 advanced platform | 10 | P2 | Optional; M6-07 is a scope marker, not work. |
+| M7 quality/i18n/a11y | 8 | P1 | M7-05 is the v1.0.0 import gate. |
 
 ## Critical path
 
 ```
 M0-01 -> M0-02 -> M0-03
         M0-02 -> M0-04 -> M2-01 -> M2-02 -> M2-03
-M0-05 -> M1-06 -> M1-03 (backup metadata needs appId/appVersion)
-M0-02 -> M4-01 -> M4-02 -> M4-03 -> M4-04 -> M4-05
+M0-05 -> M1-06 -> M1-03a -> M1-03b (backup metadata needs appId/appVersion)
+M0-02 -> M4-01 -> M4-02a -> M4-02b -> M4-03a -> M4-04a -> M4-04c -> M4-05
 ```
 
 Notes on ordering that differ from the plan's numbering:
 
-- `M1-03` (grain backup) writes `appId`/`appVersion` into the backup metadata,
-  which only exist after `M1-06`. If you implement in plan order, write empty
-  strings and backfill after `M1-06`; the step file says which.
-- `M2-04` (named grants) needs an account lookup API, which arrives with the
-  admin panel (`M3-07`). Do not start it earlier.
+- `M1-03a` (grain backup download) writes `appId`/`appVersion` into the backup
+  metadata, which only exist after `M1-06`. If you implement in plan order,
+  write empty strings and backfill after `M1-06`; the step file says which.
+- `M2-04` (named grants) needs an account lookup API, which arrives with
+  `M3-07b` (admin users). Do not start it earlier.
 - `M5-03` (versioned migrations) formalises the ad-hoc migration helper that
   `M0-04` introduces. Write `M0-04`'s helper so `M5-03` can absorb it.
 

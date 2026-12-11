@@ -2,7 +2,7 @@
 
 Milestone: M2 - Sharing and collaboration
 Plan item: M2.4
-Depends on: M3-07 (account lookup), M2-03, M0-02
+Depends on: M3-07b (account lookup), M2-03, M0-02
 Blocks: M3-08
 Size: 3-4 days
 
@@ -17,7 +17,7 @@ granted what.
 there is no provenance. Named grants need provenance (who granted, when, which
 role) and a separate revocable row per (grantor, grantee, grain).
 
-Account lookup does not exist until `M3-07` adds the admin user list; this step
+Account lookup does not exist until `M3-07b` adds the admin user list; this step
 needs at least "find account by email/handle" and "list accounts matching a
 prefix".
 

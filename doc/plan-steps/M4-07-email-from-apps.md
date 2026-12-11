@@ -2,7 +2,7 @@
 
 Milestone: M4 - App platform APIs
 Plan item: M4.7
-Depends on: M4-06, M3-07 (settings store)
+Depends on: M4-06b, M3-07a (settings store)
 Blocks: nothing
 Size: 2-3 days
 
@@ -39,7 +39,7 @@ R2. Delivery via `SMTPConfig.SendMail` (`config.go:66-73`), which currently
    - `Message-Id`, `Date`, `References`, `In-Reply-To` from the message if
      present, else generated.
 R3. Capability delivery: apps get the port through the powerbox
-   (`M4-04` descriptor matching) or through a manifest `powerboxApis` entry
+   (`M4-04a` descriptor matching) or through a manifest `powerboxApis` entry
    (`capnp/package.capnp` `PowerboxApi{name, displayInfo, path, tag,
    permissions}`). For release 1, support the manifest path: when a package
    declares an email API, the platform offers the capability at session start

@@ -2,8 +2,8 @@
 
 Milestone: M5 - Deployment and operations
 Plan item: M5.3
-Depends on: M0-04 (the ad-hoc helper), M1-06, M1-02, M2-04, M3-01, M3-02, M3-07
-Blocks: M5-04, M7-05
+Depends on: M0-04 (the ad-hoc helper), M1-06, M1-02a, M2-04, M3-01, M3-02, M3-07a
+Blocks: M5-04, M7-05a
 Size: 4-5 days
 
 ## Context

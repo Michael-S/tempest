@@ -2,8 +2,8 @@
 
 Milestone: M3 - Accounts, auth providers, admin
 Plan item: M3.8
-Depends on: M3-07, M2-04, M2-05
-Blocks: M6-01 (org-scoped app market), M3-09
+Depends on: M3-07b, M2-04, M2-05
+Blocks: M6-01b (org-scoped app market), M3-09
 Size: 4-5 days
 
 ## Context

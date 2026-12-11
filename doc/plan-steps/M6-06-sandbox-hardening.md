@@ -2,7 +2,7 @@
 
 Milestone: M6 - Advanced/optional platform
 Plan item: M6.6
-Depends on: M0-08, M0-07, M6-05
+Depends on: M0-08, M0-07, M6-05a, M6-05b
 Blocks: nothing
 Size: 3-4 weeks
 

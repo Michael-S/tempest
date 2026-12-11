@@ -3,7 +3,7 @@
 Milestone: M0 - Correctness and security foundation
 Plan item: M0.3
 Depends on: M0-02
-Blocks: M4-02
+Blocks: M4-02a
 Size: half a day
 
 ## Context

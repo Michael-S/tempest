@@ -2,7 +2,7 @@
 
 Milestone: M5 - Deployment and operations
 Plan item: M5.6
-Depends on: M5-01 (GetCertificate), M3-07 (settings store)
+Depends on: M5-01 (GetCertificate), M3-07a (settings store)
 Blocks: M5-08
 Size: 3-4 days
 

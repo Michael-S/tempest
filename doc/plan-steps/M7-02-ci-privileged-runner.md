@@ -2,7 +2,7 @@
 
 Milestone: M7 - Quality, i18n, a11y
 Plan item: M7.2
-Depends on: M7-01, M0-08
+Depends on: M7-01a, M7-01b, M0-08
 Blocks: nothing
 Size: 1-2 weeks
 

@@ -1,10 +1,10 @@
-# M7-01 - End-to-end test suite
+# M7-01a - E2E harness and core journeys
 
 Milestone: M7 - Quality, i18n, a11y
-Plan item: M7.1
-Depends on: M0-05 (install e2e), M1-02, M1-03, M2-03
-Blocks: M7-02
-Size: 3-4 weeks
+Plan item: M7.1 (part a of two; part b is `M7-01b`)
+Depends on: M0-05 (install e2e), M1-02a/b, M1-03a/b, M2-03
+Blocks: M7-01b
+Size: 2 weeks
 
 ## Context
 
@@ -17,9 +17,10 @@ README's install bug went unnoticed for two years because of it.
 
 ## Goal
 
-A single suite that runs the real server in-process (httptest + a temp
-localstatedir) and walks the user journeys in the plan's exit criteria, using
-the test app and, where available, real apps.
+A harness that runs the real server in-process (httptest + a temp
+localstatedir) and five core journeys: install/open, sharing, revocation,
+trash/restore/delete, and backup/restore. Lifecycle and identity journeys plus
+real apps are `M7-01b`.
 
 ## Requirements
 
@@ -44,31 +45,23 @@ R2. Journeys (one test each, all against the real stack):
 3. revoke link -> B's next request denied
 4. rename -> trash -> restore -> permanent delete
 5. backup download -> restore upload -> data intact
-6. restart -> new pid -> app works
-7. install v2 -> update grain -> data intact
-8. uninstall blocked by grain -> delete grain -> uninstall succeeds
-9. anonymous visitor redeems a link
-10. logout -> session rejected
 
 R3. Each test must be independent (fresh temp dir), parallel-safe
    (`t.Parallel()` with unique ports or `httptest` handlers), and leave no
    processes behind (`t.Cleanup` kills containers).
-R4. Real-app tests (EtherCalc, Davros, Wekan, ttrss) live in
-   `internal/e2e/apps_test.go` and are skipped unless the `.spk` files are
-   present (`TEMPEST_APPS_DIR`), because they are large and licensed
-   separately. Document how to fetch them.
-R5. Runtime: the whole suite under 5 minutes on a laptop with the test app;
-   real-app tests may take longer and are opt-in.
-R6. `make check` runs `./scripts/run-tests.sh` (unit) and a new
+R4. Runtime: this part under 3 minutes on a laptop with the test app.
+R5. `make check` runs `./scripts/run-tests.sh` (unit) and a new
    `./scripts/run-e2e.sh` (this suite). Keep them separate so the fast loop
    stays fast.
+R6. Make `config.Localstatedir` injectable (a prerequisite refactor): the
+   harness must use a temp dir, not the compiled-in one. Keep the production
+   path unchanged.
 
 ## Design
 
 The harness needs a `servermain.Server` constructor that accepts a config
 struct and a DB rather than reading the environment. `newServer` is unexported;
-add `servermain.NewForTest(cfg, lg, db, store)` or export `New`. Keep the
-production path unchanged.
+add `servermain.NewForTest(cfg, lg, db, store)` or export `New`.
 
 Ports: use `httptest.NewServer(srv.Handler())` and derive `BASE_URL` from its
 URL. The grain routes need a host header of `ui-<id>.<root>`; use a custom
@@ -77,15 +70,24 @@ URL. The grain routes need a host header of `ui-<id>.<root>`; use a custom
 
 ## Steps
 
-1. `servermain.NewForTest` + `Options`.
+1. Injectable `config.Localstatedir` + `servermain.NewForTest`.
 2. `internal/e2e/harness.go`.
-3. The ten journey tests.
+3. The five core journey tests.
 4. `scripts/run-e2e.sh`, `Makefile`.
 5. `doc/develop/testing.md`.
+6. `make build`.
+
+## Tests
+
+The journeys above are the tests. Additionally:
+
+- `TestHarnessCleanupLeavesNoProcesses` (pgrep check).
+- `TestHarnessUsesTempLocalstatedir`.
 
 ## Definition of done
 
-- `./scripts/run-e2e.sh` passes from a clean checkout after `make build && make test-app`.
+- `./scripts/run-e2e.sh` passes from a clean checkout after
+  `make build && make test-app`.
 - Each journey test fails if its feature is reverted (spot-check two).
 - No leaked `tempest-sandbox-launcher` processes after the run (`pgrep` check in
   the script).
@@ -97,7 +99,5 @@ URL. The grain routes need a host header of `ui-<id>.<root>`; use a custom
 - Sealed cookies are tied to the session key file; the harness must create one
   per temp dir, not reuse the developer's.
 - Container startup is slow (~1s); do not start one per assertion.
-- Real apps need `sandstorm-http-bridge` inside the bundle and a writable
-  `/var`; the harness must use a real `config.Localstatedir` (a temp dir), not
-  the compiled-in one. That means `config` must become injectable - a
-  prerequisite refactor; do it first and keep it small.
+- The `config` refactor touches many call sites; do it as its own commit and
+  keep the compiled-in default for production.

@@ -1,33 +1,31 @@
-# M7-03 - Internationalization and accessibility
+# M7-03a - Translation catalog and string extraction
 
 Milestone: M7 - Quality, i18n, a11y
-Plan item: M7.3
-Depends on: M1-10, M2-01, M3-07
-Blocks: nothing
-Size: 3-4 weeks
+Plan item: M7.3 (part a of two; part b is `M7-03b`)
+Depends on: M1-10, M2-01, M3-07c (admin pages)
+Blocks: M7-03b
+Size: 2 weeks
 
 ## Context
 
 `internal/browser/intl` exists (two Go files) but strings are hard-coded in the
 shell (`view.go`, `message.go`) and in the server-rendered pages
 (`server.go:196-212` as of M0-02; `:181-197` before it, and the admin panel from
-`M3-07`). There is no locale
-workflow, no translation files, and no a11y audit.
+`M3-07c`). There is no locale workflow, no translation files, and no a11y audit.
 
-Dark mode is implemented per the roadmap; responsive layout is unaudited.
+Accessibility and responsive layout are `M7-03b`.
 
 ## Goal
 
 All user-facing strings go through a translation catalog with an extraction
-workflow; the shell is keyboard-navigable, screen-reader-labelled, and passes a
-contrast check; layout works at 360px width.
+workflow, a CI gate, and a documented process for adding a locale.
 
 ## Requirements
 
 R1. Catalog format: JSON per locale (`internal/browser/intl/locales/en.json`),
    flat keys (`grains.empty`, `share.create`, ...). `intl.L10N` loads the
    catalog for the request's `Accept-Language` (the server already parses it in
-   `webSessionParams`, `server.go:43-46`).
+   `webSessionParams`, `server.go:43-46`). Embed catalogs with `go:embed`.
 R2. Extraction: a `go generate` tool that scans for `intl.T("key")` and fails on
    literals in view code. Add a CI check (`M7-02` lint job) that fails when a
    key is used but missing from `en.json`, or present but unused.
@@ -37,45 +35,47 @@ R4. Pluralisation and interpolation: support `{count}` placeholders and simple
    `one`/`other` forms; do not build a full ICU stack.
 R5. Locale negotiation: `Accept-Language` -> best match with fallback to `en`;
    `?lang=xx` override stored in a cookie for the shell.
-R6. A11y:
-   - every interactive element reachable by Tab in a logical order; visible
-     focus ring
-   - `aria-label` on icon-only buttons; `role="dialog"` + focus trap + Escape
-     on modals (share dialog, confirmations)
-   - the grain iframe has a `title` attribute
-   - colour contrast >= 4.5:1 for text in both themes; verify with a scripted
-     check on the palette
-   - `prefers-reduced-motion` respected
-R7. Responsive: the grain list, app grid, and share dialog usable at 360x640;
-   the top bar collapses.
-R8. Document the translation workflow in `doc/develop/i18n.md`; a new locale is
-   one JSON file.
+R6. Document the translation workflow in `doc/develop/i18n.md`; a new locale is
+   one JSON file. Include the key-naming conventions and the review rules for
+   translated strings.
+
+## Design
+
+```go
+//go:embed locales/*.json
+var localeFS embed.FS
+
+func (l *L10N) T(key string, args ...any) string {
+    // lookup key in negotiated catalog, fallback en, fallback key
+}
+```
+
+The extraction tool parses Go ASTs for `intl.T("...")` and template files for
+`{{ T "..." }}`; its output is sorted so the CI diff is stable.
 
 ## Steps
 
-1. `intl` catalog loader + `T()`.
+1. `intl` catalog loader + `T()` + `go:embed`.
 2. Replace literals in the shell.
-3. Server template funcs.
+3. Server template funcs; convert the login/signup/admin pages.
 4. Extraction tool + CI gate.
-5. A11y fixes + focus trap.
-6. Responsive CSS.
-7. `make build`.
+5. `doc/develop/i18n.md`.
+6. `make build`.
 
 ## Tests
 
 - `TestCatalogLoadsAndFallsBack`.
 - `TestMissingKeyFailsCI` (the extraction tool's own test).
+- `TestUnusedKeyFailsCI`.
 - `TestLocaleNegotiation`.
 - `TestPluralForms`.
-- `TestContrastRatios` (parse the palette, compute ratios).
-- Manual: keyboard-only pass through install -> create -> share; VoiceOver/NVDA
-  smoke test recorded in `doc/develop/i18n.md`.
+- `TestNoHardcodedStringsInShell` (AST/grep gate).
 
 ## Definition of done
 
 - No hard-coded user-facing strings in `internal/browser/main` (grep gate).
-- Lighthouse accessibility >= 95 on the grain list and share dialog.
-- 360px layout has no horizontal scroll.
+- `go generate` produces no diff; a missing/unused key fails the check.
+- A new locale can be added by dropping in one JSON file, with no code change.
 
 ## Pitfalls
 
@@ -85,5 +85,4 @@ R8. Document the translation workflow in `doc/develop/i18n.md`; a new locale is
   boundary); map error codes to keys in the shell.
 - Do not translate `PermissionDef.name` or `RoleDef` titles from apps - those
   come from the app's own localization.
-- A focus trap must not trap focus when the dialog closes; restore focus to the
-  trigger element.
+- Server-rendered pages and the shell share keys; do not fork the catalog.

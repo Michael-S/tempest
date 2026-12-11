@@ -3,6 +3,7 @@
 Milestone: M6 - Advanced/optional platform
 Plan item: M6.7
 Status: **out of scope** (plan section 8, decision 8)
+Size: scope marker (no implementation work)
 Depends on: nothing
 Blocks: nothing
 

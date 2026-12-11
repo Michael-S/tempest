@@ -3,7 +3,7 @@
 Milestone: M1 - Grain and app lifecycle
 Plan item: M1.5
 Depends on: M1-01, M1-04 (Controller holds `*server`)
-Blocks: M7-01
+Blocks: M7-01a
 Size: 2 days
 
 ## Context

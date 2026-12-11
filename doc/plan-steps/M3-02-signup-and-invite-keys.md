@@ -2,7 +2,7 @@
 
 Milestone: M3 - Accounts, auth providers, admin
 Plan item: M3.2
-Depends on: M3-01, M3-07 (admin UI to issue invites), M0-05
+Depends on: M3-01, M3-07b (admin UI to issue invites), M0-05
 Blocks: M3-08
 Size: 3-4 days
 

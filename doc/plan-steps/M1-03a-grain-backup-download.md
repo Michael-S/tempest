@@ -1,10 +1,10 @@
-# M1-03 - Grain backup download and restore
+# M1-03a - Grain backup download
 
 Milestone: M1 - Grain and app lifecycle
-Plan item: M1.3
-Depends on: M1-06 (needs `appId`/`appVersion` for metadata), M1-02
-Blocks: M1-08 (update backs up first), M7-01
-Size: 3-4 days
+Plan item: M1.3 (part a of two; part b is `M1-03b`)
+Depends on: M1-06 (needs `appId`/`appVersion` for metadata), M1-02a
+Blocks: M1-03b, M1-08, M7-01a
+Size: 2 days
 
 ## Context
 
@@ -26,8 +26,8 @@ the data improves.
 ## Goal
 
 `GET /grain/<id>/backup` streams a zip containing `metadata` and the grain's
-`var/` tree, owner-only. `POST /grain/restore` accepts such a zip and creates a
-new grain, refusing incompatible app versions with a clear error.
+`var/` tree, owner-only. The format is exactly what `M1-03b` (and Sandstorm)
+reads back; the restore endpoint is not part of this step.
 
 ## Requirements
 
@@ -47,34 +47,18 @@ R4. `metadata.users` lists the grain's keyring entries (account ids + login
    credentials' scoped ids) so a restore can rebuild sharing where possible.
    Keep it simple: account id and role string; do not include secrets.
 R5. Backup must be consistent with a running grain: stop the container first
-   (use `dropGrainRuntime` from `M1-02`), or accept a torn snapshot. Choose
-   "stop, snapshot, leave stopped" and document it - the next request respawns
-   the grain. Do **not** snapshot while the app writes.
-R6. `POST /grain/restore` (multipart or raw body; raw `application/zip` is
-   simpler) reads the zip, validates `metadata`, then:
-   - finds an installed package with `appId` equal to `metadata.appId`
-   - if `metadata.appVersion` is greater than the installed `appVersion`, reject
-     with 409 and a message naming both versions
-   - creates a new grain id, a new `grains` row with the metadata title
-     (suffixed " (restored)" if a grain with that title exists), copies `var/`
-     into the new sandbox dir, attaches the owner's keyring entry
-   - returns the new grain id (JSON `{"id": "..."}`)
-R7. Zip-slip protection: reject any entry whose cleaned name escapes the target
-   (`..`, absolute paths, backslashes). Reject entries over a configurable size
-   limit (default 2 GiB total, 256 MiB per file) to avoid zip bombs.
-R8. Import/restore must set file modes from the zip but never setuid/setgid
-   bits, and never create symlinks pointing outside the tree.
-R9. `Makefile`/README: document the two endpoints in `M5-08`; here just keep
-   them discoverable in code comments.
+   (use `dropGrainRuntime` from `M1-02a`), then snapshot. Choose "stop,
+   snapshot, leave stopped" and document it - the next request respawns the
+   grain. Do **not** snapshot while the app writes.
+R6. Never include the grain id in `metadata`; Sandstorm's format does not have
+   it (the new id is assigned on restore).
 
 ## Design
-
-Writer:
 
 ```go
 zw := zip.NewWriter(w)
 mw, _ := zw.CreateHeader(&zip.FileHeader{Name: "metadata", Method: zip.Store, Modified: time.Now()})
-mw.Write(metaBytes)          // capnp.Canonicalize + single segment
+mw.Write(metaBytes) // capnp.Canonicalize + single segment, raw (unpacked)
 filepath.WalkDir(sandboxDir, func(p string, d fs.DirEntry, err error) error {
     rel, _ := filepath.Rel(sandboxDir, p)
     if rel == "." { return nil }
@@ -85,36 +69,21 @@ filepath.WalkDir(sandboxDir, func(p string, d fs.DirEntry, err error) error {
 return zw.Close()
 ```
 
-`grain.GrainInfo` is written with `capnp.Canonicalize` then
-`packed.Pack` (same convention as `encodeCapnp` in `queries.go:448-455`) or raw
-`seg.Data()`. Pick one and document it in the code: the restore path is the
-only reader, but Sandstorm compatibility is a stated goal, and Sandstorm writes
-a raw (unpacked) canonical message. Use raw canonical, no packing.
-
-Restore:
-
-```go
-zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))  // or stream to temp file
-for _, f := range zr.File {
-    name := filepath.Clean(strings.ReplaceAll(f.Name, "\\", "/"))
-    if strings.HasPrefix(name, "..") || filepath.IsAbs(name) { return errZipSlip }
-    ...
-}
-```
-
-Streaming a large upload: write to a temp file under `config.TempDir`, then
-`zip.OpenReader`. Do not `io.ReadAll` the request body.
+`grain.GrainInfo` is written with `capnp.Canonicalize` and raw `seg.Data()` (no
+`packed.Pack`): the restore path is the only reader, but Sandstorm compatibility
+is a stated goal and Sandstorm writes a raw canonical message. Document this in
+the code.
 
 ## Steps
 
-1. `internal/server/main/backup.go` (new): `writeGrainBackup`, `readGrainBackup`,
-   metadata encode/decode, title sanitising.
-2. `internal/server/main/server.go`: two routes on the root host, before the
-   static file server.
+1. `internal/server/main/backup.go` (new): `writeGrainBackup`, metadata
+   encode, title sanitising, sandbox walk.
+2. `internal/server/main/server.go`: the `GET` route on the root host, before
+   the static file server.
 3. `internal/browser/main/view.go` + `message.go`: a "Download backup" link
-   (`<a href>` on the root origin, so the browser handles the download) and an
-   upload form on the grains page.
+   (`<a href>` on the root origin, so the browser handles the download).
 4. Tests.
+5. `make build`.
 
 ## Tests
 
@@ -123,13 +92,8 @@ Streaming a large upload: write to a temp file under `config.TempDir`, then
   that `var/<file>` bytes match.
 - `TestBackupStopsContainer`: fake container is killed before the walk.
 - `TestBackupRequiresOwner`: viewer gets 403.
-- `TestRestoreRoundTrip`: backup -> delete grain -> restore -> new grain has the
-  same `var/` contents and title.
-- `TestRestoreRejectsNewerAppVersion`: metadata appVersion 5, installed 4 -> 409.
-- `TestRestoreRejectsZipSlip`: entry `../../etc/passwd` -> 400, nothing written
-  outside.
-- `TestRestoreRejectsSymlinkEscape`.
-- `TestRestoreUnknownAppId`: 404/409 with a clear message.
+- `TestBackupSanitisesTitle`: a title with quotes/newlines does not break the
+  `Content-Disposition` header.
 
 ## Legacy import parity
 
@@ -140,8 +104,8 @@ Record in `M7-05` that Sandstorm grain backups restore into Tempest (same
 ## Definition of done
 
 - `./scripts/run-tests.sh` passes; `make build` passes.
-- Manual: download a grain backup, `unzip -l` it, restore it through the UI, open
-  the restored grain, confirm data is present.
+- Manual: download a grain backup and `unzip -l` it; `metadata` is at the root
+  and `var/` contains the sandbox contents.
 
 ## Pitfalls
 
@@ -152,8 +116,6 @@ Record in `M7-05` that Sandstorm grain backups restore into Tempest (same
   not preserve group/other write bits.
 - `zip.Writer` writes to `w` directly; if the client disconnects mid-stream you
   get a write error, not a panic. Log at debug and return.
-- Do not include `metadata` in the walk (it is not on disk) and do not include
-  the grain id in `metadata` - Sandstorm's format does not have it; the new id
-  is assigned at restore.
-- The title is attacker-controlled from a zip: sanitise before putting it in
-  `Content-Disposition` and before storing it in the DB.
+- Do not include `metadata` in the walk (it is not on disk).
+- Stopping the grain is a visible side effect; say so in the UI/response
+  comment and log at debug.

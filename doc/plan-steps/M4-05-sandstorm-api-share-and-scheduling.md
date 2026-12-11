@@ -2,7 +2,7 @@
 
 Milestone: M4 - App platform APIs
 Plan item: M4.5
-Depends on: M4-03, M4-06 (activity), M2-01
+Depends on: M4-03a, M4-06a (activity), M2-01
 Blocks: nothing
 Size: 4-5 days
 

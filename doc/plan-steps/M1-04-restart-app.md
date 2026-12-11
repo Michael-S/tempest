@@ -2,7 +2,7 @@
 
 Milestone: M1 - Grain and app lifecycle
 Plan item: M1.4
-Depends on: M1-01 (Controller pattern), M1-02 (`dropGrainRuntime`)
+Depends on: M1-01 (Controller pattern), M1-02a (`dropGrainRuntime`)
 Blocks: M1-08, M1-09
 Size: half a day
 

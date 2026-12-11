@@ -3,7 +3,7 @@
 Milestone: M3 - Accounts, auth providers, admin
 Plan item: M3.1
 Depends on: M0-07 (cookie/HTTPS fixes)
-Blocks: M3-02, M3-07
+Blocks: M3-02, M3-07b
 Size: 2-3 days
 
 ## Context
