@@ -101,11 +101,16 @@ func Main() {
 	if err != nil {
 		app.SendMessage(LoginSessionResult{Result: orerr.New(Sessions{}, err)})
 	} else {
+		sessions := Sessions{}
+		if capnp.Client(res.Visitor()).IsValid() {
+			sessions.Visitor = res.Visitor().AddRef()
+		}
+		// A visitor has no user session at all; do not AddRef a null client.
+		if capnp.Client(res.User()).IsValid() {
+			sessions.User = res.User().AddRef()
+		}
 		app.SendMessage(LoginSessionResult{
-			Result: orerr.New(Sessions{
-				Visitor: res.Visitor().AddRef(),
-				User:    res.User().AddRef(),
-			}, nil),
+			Result: orerr.New(sessions, nil),
 		})
 	}
 	<-ctx.Done()

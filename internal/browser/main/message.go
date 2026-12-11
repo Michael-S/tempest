@@ -233,10 +233,23 @@ func (msg SpawnGrain) Update(m *Model) Cmd {
 	}
 }
 
+// ErrVisitorCannotInstall is the UI-side twin of the server's
+// ErrInsufficientRole. The wasm shell cannot share the server's error value,
+// so it carries the same text.
+var ErrVisitorCannotInstall = errors.New(
+	"your account is a visitor; ask an admin to grant the user role",
+)
+
 func (msg LoginSessionResult) Update(m *Model) Cmd {
 	m.LoginSessions = maybe.New(msg.Result)
 	sess, err := msg.Result.Get()
 	if err != nil {
+		return nil
+	}
+	if !sess.HasUser() {
+		// A visitor has no user session capability; there are no packages
+		// to list and calling ListPackages would hit a null client. The
+		// Apps page explains how to get the role.
 		return nil
 	}
 	return func(ctx context.Context, sendMsg func(Msg)) {
@@ -292,28 +305,25 @@ func (msg SubmitEmailToken) Update(m *Model) Cmd {
 }
 
 func (msg NewAppPkgFile) Update(m *Model) Cmd {
-	var (
-		userSess external.UserSession
-		err      error
-	)
 	res, ok := m.LoginSessions.Get()
-	if ok {
-		login, err := res.Get()
-		if err == nil {
-			userSess = login.User.AddRef()
+	if !ok {
+		return func(ctx context.Context, sendMsg func(Msg)) {
+			sendMsg(NewError{Err: errors.New("No login session yet; can't install app")})
 		}
 	}
-	return func(ctx context.Context, sendMsg func(Msg)) {
-		if !ok {
-			sendMsg(NewError{
-				Err: errors.New("No login session yet; can't install app"),
-			})
-			return
-		}
-		if err != nil {
+	login, err := res.Get()
+	if err != nil {
+		return func(ctx context.Context, sendMsg func(Msg)) {
 			sendMsg(NewError{Err: err})
-			return
 		}
+	}
+	if !login.HasUser() {
+		return func(ctx context.Context, sendMsg func(Msg)) {
+			sendMsg(NewError{Err: ErrVisitorCannotInstall})
+		}
+	}
+	userSess := login.User.AddRef()
+	return func(ctx context.Context, sendMsg func(Msg)) {
 		defer userSess.Release()
 		c := js.Global().Get("console")
 		c.Call("log", msg.Name, msg.Size, msg.Reader.Value)

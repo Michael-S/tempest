@@ -199,6 +199,13 @@ func viewModal(dialog, closeBtn vdom.VNode) vdom.VNode {
 }
 
 func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
+	// Visitors cannot install apps or create grains. Say so instead of
+	// offering controls that would fail against a null capability.
+	if !m.HasUser() {
+		return h("div", a{"class": "visitor-notice"}, nil,
+			t(m.L10N, "Your account is a visitor; ask an admin to grant the user role before installing or creating apps."),
+		)
+	}
 	var appItems []vdom.VNode
 	for id, pkg := range m.Packages {
 		manifest, err := pkg.Manifest()

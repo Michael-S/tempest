@@ -55,9 +55,18 @@ func Unpack(tmpDir string, r io.Reader) (ExtractedPackageMetadata, error) {
 	return exn.Try(func(throw exn.Thrower) ExtractedPackageMetadata {
 		dir, err := os.MkdirTemp(tmpDir, "unpack-spk-*")
 		throw(err)
+		// On failure remove everything we created; on success the caller takes
+		// ownership of dest (meta.Dir) and we only remove the scratch files.
+		success := false
+		defer func() {
+			if success {
+				os.RemoveAll(filepath.Join(dir, "tmp"))
+				return
+			}
+			os.RemoveAll(dir)
+		}()
 		tmp := filepath.Join(dir, "tmp")
 		throw(os.Mkdir(tmp, 0700))
-		// TODO: defer delete tmp, on error dir as well.
 		dest := filepath.Join(dir, "dest")
 
 		// For computing the package id:
@@ -154,6 +163,7 @@ func Unpack(tmpDir string, r io.Reader) (ExtractedPackageMetadata, error) {
 			manifest, err := spk.ReadRootManifest(msg)
 			throw(err)
 
+			success = true
 			return ExtractedPackageMetadata{
 				Dir:      dest,
 				AppID:    appID,

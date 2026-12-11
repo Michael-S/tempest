@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,13 +16,10 @@ import (
 	cpserver "capnproto.org/go/capnp/v3/server"
 	"zenhack.net/go/tempest/capnp/collection"
 	"zenhack.net/go/tempest/capnp/external"
-	"zenhack.net/go/tempest/capnp/grain"
 	utilcp "zenhack.net/go/tempest/capnp/util"
 	grainagent "zenhack.net/go/tempest/internal/capnp/grain-agent"
 	"zenhack.net/go/tempest/internal/capnp/system"
 	"zenhack.net/go/tempest/internal/common/types"
-	"zenhack.net/go/tempest/internal/config"
-	"zenhack.net/go/tempest/internal/server/container"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
@@ -53,6 +51,9 @@ func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalA
 		role, err := tx.CredentialRole(api.userSession.Credential)
 		throw(err)
 
+		// Every known account is at least a visitor, so the visitor session
+		// is always present. The user session is absent for visitors; the
+		// shell must check for that rather than calling a null capability.
 		visitor := visitorSessionImpl{
 			externalApiImpl: api,
 		}
@@ -63,9 +64,8 @@ func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalA
 			results.SetUser(external.UserSession_ServerToClient(user))
 		}
 
-		// TODO: admin
+		// TODO(M3-09): set an admin session when the role encompasses admin.
 	})
-	return nil
 }
 
 func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_restore) error {
@@ -374,9 +374,14 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(pc.userSession.Credential)
 		exn.WrapThrow(th, "getting account id", err)
+		role, err := tx.CredentialRole(pc.userSession.Credential)
+		exn.WrapThrow(th, "getting role", err)
+		if !role.Encompasses(types.RoleUser) {
+			th(ErrInsufficientRole)
+		}
 
 		err = os.MkdirAll(
-			config.Localstatedir+"/sandstorm/grains/"+string(grainID)+"/sandbox",
+			filepath.Join(grainsDir, string(grainID), "sandbox"),
 			0770,
 		)
 		exn.WrapThrow(th, "creating grain sandbox directory", err)
@@ -420,17 +425,15 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 
 		// TODO: maybe change container.Command so it can take tx instead of a DB?
 		// But probably we shouldn't do the actual spawning in a tx anyway.
-		c, err := container.Command{
-			Log:     pc.server.log,
-			DB:      pc.server.db,
-			GrainID: grainID,
-			Api:     grain.SandstormApi_ServerToClient(sandstormApiImpl{}),
-			Args:    []string{startArg},
-		}.Start(context.TODO())
-		exn.WrapThrow(th, "starting container", err)
+		var start containerStarter
 		pc.server.state.With(func(state *serverState) {
-			state.containers.containersByGrainID[grainID] = c
+			start = state.startContainer
+			if start == nil {
+				start = state.containers.Start
+			}
 		})
+		_, err = start(context.TODO(), pc.server.log, pc.server.db, grainID, []string{startArg})
+		exn.WrapThrow(th, "starting container", err)
 	})
 
 }

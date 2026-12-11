@@ -65,7 +65,34 @@ type server struct {
 type serverState struct {
 	grainSessions map[grainSessionKey]grainSession
 	containers    ContainerSet
+
+	// Seams for tests: nil means "use the real sandbox". Production never
+	// sets these; a test injects a fake container to avoid needing root.
+	//
+	// newContainer returns the container for an existing grain (the Continue
+	// grain path), and startContainer starts a newly-created grain with the
+	// given agent arguments (the init grain path).
+	newContainer   containerFactory
+	startContainer containerStarter
 }
+
+// containerFactory obtains the running container for an existing grain.
+type containerFactory func(
+	ctx context.Context,
+	lg *slog.Logger,
+	db database.DB,
+	grainID types.GrainID,
+) (container.Container, error)
+
+// containerStarter starts a container for a grain that does not have one yet,
+// passing args to the grain agent.
+type containerStarter func(
+	ctx context.Context,
+	lg *slog.Logger,
+	db database.DB,
+	grainID types.GrainID,
+	args []string,
+) (container.Container, error)
 
 func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session.Store) *server {
 	return &server{
@@ -361,7 +388,11 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 		if ok {
 			return gs.webSession
 		}
-		c, err := state.containers.Get(context.Background(), s.log, s.db, sess.GrainID)
+		newContainer := state.newContainer
+		if newContainer == nil {
+			newContainer = state.containers.Get
+		}
+		c, err := newContainer(context.Background(), s.log, s.db, sess.GrainID)
 		if err != nil {
 			return thunk.Ready(orerr.New(websession.WebSession{}, err))
 		}

@@ -13,6 +13,14 @@ import (
 // server error.
 var ErrNoAccess = errors.New("no access to grain")
 
+// ErrInsufficientRole is returned when an operation requires a role the
+// account does not have (e.g. a visitor trying to install an app or create a
+// grain). It is an authorization outcome, presented to the user as a normal
+// UI error, not an internal failure.
+var ErrInsufficientRole = errors.New(
+	"your account is a visitor; ask an admin to grant the user role",
+)
+
 // lookupPermissions fetches an account's raw permissions on a grain, without
 // sizing them to the app's current permission list (which is not known until
 // the grain's container has booted).

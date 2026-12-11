@@ -5,6 +5,7 @@ import (
 	"syscall/js"
 	"time"
 
+	"capnproto.org/go/capnp/v3"
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/internal/browser/intl"
 	"zenhack.net/go/tempest/internal/common/types"
@@ -45,6 +46,26 @@ type Model struct {
 type Sessions struct {
 	Visitor external.VisitorSession
 	User    external.UserSession
+}
+
+// HasUser reports whether the logged-in account has the user role. A visitor
+// gets no UserSession capability at all, so this is a validity check rather
+// than a nil comparison.
+func (s Sessions) HasUser() bool {
+	return capnp.Client(s.User).IsValid()
+}
+
+// HasUser reports whether the current login sessions grant the user role.
+func (m Model) HasUser() bool {
+	res, ok := m.LoginSessions.Get()
+	if !ok {
+		return false
+	}
+	sessions, err := res.Get()
+	if err != nil {
+		return false
+	}
+	return sessions.HasUser()
 }
 
 type ServerAddr struct {

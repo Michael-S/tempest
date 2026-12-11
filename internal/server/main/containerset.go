@@ -42,13 +42,19 @@ func (cset *ContainerSet) Get(ctx context.Context, lg *slog.Logger, db database.
 	if ok {
 		return c, nil
 	}
+	return cset.Start(ctx, lg, db, grainID, []string{continueArg})
+}
+
+// Start launches a container for grainID with the given grain agent arguments
+// and records it, so later lookups do not spawn a second one.
+func (cset *ContainerSet) Start(ctx context.Context, lg *slog.Logger, db database.DB, grainID types.GrainID, args []string) (container.Container, error) {
 	api := grain.SandstormApi_ServerToClient(sandstormApiImpl{})
 	c, err := container.Command{
 		Log:     lg,
 		DB:      db,
 		GrainID: grainID,
 		Api:     api,
-		Args:    []string{continueArg},
+		Args:    args,
 	}.Start(ctx)
 	if err == nil {
 		cset.containersByGrainID[grainID] = c

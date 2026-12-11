@@ -33,7 +33,7 @@ clean:
 	find * -type f -name '*.capnp.go' -delete
 	find * -type f -name '*.cgr' -delete
 	find * -type d -empty -delete
-check: all
+check: all test-app
 	./scripts/run-tests.sh
 nuke: clean
 	rm -f config.json

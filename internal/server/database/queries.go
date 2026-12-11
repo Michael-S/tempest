@@ -26,6 +26,10 @@ import (
 // AddPackage adds a package to the database, initally marked as not ready.
 // The caller must then move the extracted package to the right location,
 // and then call ReadyPackage to complete installation.
+//
+// It is idempotent: installing a package that is already present is a no-op,
+// so reinstalling the same .spk succeeds (and a retry after a failed install
+// does not trip over the primary key).
 func (tx Tx) AddPackage(pkg Package) error {
 	manifestBlob, err := encodeCapnp(pkg.Manifest)
 	if err != nil {
@@ -35,6 +39,7 @@ func (tx Tx) AddPackage(pkg Package) error {
 		`INSERT INTO
 			packages(id, manifest, ready)
 			VALUES (?, ?, ?)
+			ON CONFLICT(id) DO NOTHING
 		`,
 		pkg.ID,
 		manifestBlob,
@@ -46,6 +51,24 @@ func (tx Tx) AddPackage(pkg Package) error {
 func (tx Tx) ReadyPackage(id types.ID[Package]) error {
 	_, err := tx.sqlTx.Exec(`UPDATE packages SET ready = true WHERE id = ?`, id)
 	return exc.WrapError("ReadyPackage", err)
+}
+
+// PackageByID returns the stored manifest for id, and whether the package is
+// ready for use. It returns sql.ErrNoRows if there is no such package.
+func (tx Tx) PackageByID(id types.ID[Package]) (pkg Package, ready bool, err error) {
+	var manifestBlob []byte
+	err = tx.sqlTx.QueryRow(
+		`SELECT id, manifest, ready FROM packages WHERE id = ?`,
+		id,
+	).Scan(&pkg.ID, &manifestBlob, &ready)
+	if err != nil {
+		return Package{}, false, exc.WrapError("PackageByID", err)
+	}
+	pkg.Manifest, err = decodeCapnp[spk.Manifest](manifestBlob)
+	if err != nil {
+		return Package{}, false, err
+	}
+	return pkg, ready, nil
 }
 
 // CredentialPackages returns a list of all packages installed for the user

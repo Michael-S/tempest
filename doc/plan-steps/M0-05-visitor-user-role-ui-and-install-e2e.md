@@ -5,6 +5,7 @@ Plan item: M0.5
 Depends on: M0-02
 Blocks: M1-06, M1-07, M2-01, M7-01a
 Size: 2-3 days
+Status: implemented (2026-12-11); see Implementation notes.
 
 ## Context
 
@@ -174,3 +175,52 @@ func (s Sessions) HasUser() bool { return capnp.Client(s.User).IsValid() }
   channel so the caller sees the error rather than a hang.
 - Do not "fix" this by auto-promoting new accounts to `user`. That would make
   every email login able to install apps - the opposite of Sandstorm's model.
+
+## Implementation notes
+
+- R1: `externalApiImpl.GetSessions` (`external-api.go:39`) always sets
+  `Visitor` and sets `User` only when `role.Encompasses(types.RoleUser)`. The
+  admin session is still absent (`external.capnp` has no `AdminSession` yet);
+  the `TODO(M3-09)` marks where it lands.
+- R2/R3: `Sessions` gained `HasUser()` (validity check on the `User` client,
+  `model.go:54`) and `Model.HasUser()` (`model.go:59`). The shell
+  (`main.go:100`) only `AddRef`s capabilities that are valid; `NewAppPkgFile`
+  (`message.go:307`) and the login handler refuse to call `ListPackages` /
+  `InstallPackage` without a user session and surface
+  `ErrVisitorCannotInstall` (`message.go:236`) as a normal `NewError`. The
+  Apps page (`view.go:201`) replaces the install control with the role notice
+  when `!HasUser()`.
+- R4: `AddPackage` (`queries.go:29`) is `INSERT ... ON CONFLICT(id) DO
+  NOTHING`, and the install stream reports the stored row via the new
+  `PackageByID` (`queries.go:58`). Reinstall keeps the existing package
+  directory and only re-runs `ReadyPackage`.
+- R5: `spk.Unpack` (`unpack.go:54`) now removes its scratch tree on every
+  error path (and the `tmp/` scratch on success); `installStream.install`
+  (`install-app.go:71`) removes the unpacked directory and its parent on
+  every path. On failure it records `s.installErr` and closes `ready`, so
+  `GetPackage` returns the error instead of hanging.
+- R6: `serverState` gained `newContainer containerFactory` and
+  `startContainer containerStarter` (`server.go:65-95`); nil means "use the
+  sandbox". `getWebSession` resolves `newContainer` and `Create` resolves
+  `startContainer`, defaulting to `ContainerSet.Get`/`Start`
+  (`containerset.go:50`, which now owns the spawn-and-register logic).
+  A second seam was needed because `Create` must pass the init-grain launch
+  command while `Get` passes the continue-grain command; the spec's single
+  factory signature cannot carry those args.
+- Install/Create paths use package-level `tempDir`/`packagesDir`/`grainsDir`
+  (`install-app.go:22`) initialised from `config`, so tests can redirect them
+  to `t.TempDir()` without root. Production behaviour is unchanged.
+- R7/R8: `install_e2e_test.go` adds `TestGetSessionsVisitorHasNoUserCap`,
+  `TestGetSessionsUserHasBoth`, `TestInstallPackageTwice`,
+  `TestInstallStreamCleansUpOnError`, `TestInstallCreateOpenE2E` and
+  `TestCreateGrainAsVisitorFails`. `Create` now checks the credential role and
+  returns `ErrInsufficientRole` (`permissions.go:16`) for visitors.
+  `Makefile` `check` depends on `all test-app`.
+- `make test-app` needs Sandstorm's `spk` tool, which resolves
+  `usr/include/sandstorm/package.capnp` and the bridge binaries relative to
+  its own `bin/` directory. It is not on `PATH` in every dev environment;
+  install/bundle `spk` before running `make check`.
+- The manual DoD (log in as a dev visitor, see the notice, promote with
+  `tempest-make-user`, restart, install) was not run here because it needs a
+  privileged `make dev`; `TestGetSessionsVisitorHasNoUserCap` and
+  `TestInstallCreateOpenE2E` cover the same paths in-process.
