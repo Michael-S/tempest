@@ -5,6 +5,7 @@ package database
 import (
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -222,30 +223,66 @@ func (kr Keyring) AttachGrain(grainID types.GrainID, permissions []bool) error {
 	return err
 }
 
+// ErrNoGrant is returned when an account holds no (live) grant on a grain.
+// Callers should treat it as an authorization outcome, not a database
+// failure.
+var ErrNoGrant = errors.New("account has no grant on grain")
+
+// AccountGrainPermissions returns the union (bitwise OR) of every live grant
+// the account holds on the grain's root view.
+//
+// An account may hold more than one grant on the same grain (e.g. a share
+// link was redeemed twice); the resulting access is the union of all of them.
+// If the account holds no grant, ErrNoGrant is returned.
 func (tx Tx) AccountGrainPermissions(accountID types.AccountID, grainID types.GrainID) (permissions []bool, err error) {
-	row := tx.sqlTx.QueryRow(
+	rows, err := tx.sqlTx.Query(
 		`SELECT
 			keyringEntries.appPermissions
 		FROM
-			sturdyRefs, keyringEntries
+			sturdyRefs
+			JOIN keyringEntries ON keyringEntries.sha256 = sturdyRefs.sha256
 		WHERE
-			keyringEntries.sha256 = keyringEntries.sha256
-			AND sturdyRefs.grainId = ?
+			sturdyRefs.grainId = ?
 			AND sturdyRefs.objectId is null
 			AND sturdyRefs.ownerType = 'userkeyring'
 			AND sturdyRefs.owner = ?
-			AND sturdyRefs.expires > ?
+			-- expires is nullable in the schema; a NULL means "never
+			-- expires":
+			AND (sturdyRefs.expires is null OR sturdyRefs.expires > ?)
 		`,
 		grainID,
 		accountID,
 		time.Now().Unix(),
 	)
-	var perm string
-	err = row.Scan(&perm)
 	if err != nil {
+		return nil, exc.WrapError("AccountGrainPermissions", err)
+	}
+	defer rows.Close()
+
+	var union []bool
+	for rows.Next() {
+		var perm string
+		if err := rows.Scan(&perm); err != nil {
+			return nil, err
+		}
+		bits, err := parsePermissions(perm)
+		if err != nil {
+			return nil, err
+		}
+		if len(bits) > len(union) {
+			union = append(union, make([]bool, len(bits)-len(union))...)
+		}
+		for i, b := range bits {
+			union[i] = union[i] || b
+		}
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return parsePermissions(perm)
+	if union == nil {
+		return nil, ErrNoGrant
+	}
+	return union, nil
 }
 
 func (tx Tx) NewSharingToken(

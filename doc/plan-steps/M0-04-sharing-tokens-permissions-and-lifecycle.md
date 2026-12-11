@@ -26,9 +26,9 @@ Three defects, all in the share path:
    permissions" to the recipient.
 
 2. **Sharing the same grain twice to the same account fails.**
-   `Keyring.AttachGrain` (`queries.go:197-223`) inserts a row into
+   `Keyring.AttachGrain` (`queries.go:198-235`) inserts a row into
    `keyringEntries`, which has `UNIQUE (id, accountId)` (`schema.go:156`) and
-   `id` is the grain id for root views. The FIXME at `queries.go:212-218`
+   `id` is the grain id for root views. The FIXME at `queries.go:213-219`
    documents it. Opening a share link twice, or `attach` after `sync`, inserts a
    duplicate and errors.
 

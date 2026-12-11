@@ -52,7 +52,7 @@ R1. `cookie.GrainSession` gains `accountId @2 :Text` (append only). Set it at
    string; treat empty account id as "no access" and return 403 rather than
    falling back to all-true.
 R2. New `database` query `GrainOwner(grainID) (types.AccountID, error)`
-   (there is already an unexported `getGrainOwner` at `queries.go:366-373`;
+   (there is already an unexported `getGrainOwner` at `queries.go:403-413`;
    export it).
 R3. New helper in `internal/server/main`:
    `func resolvePermissions(tx database.Tx, accountID types.AccountID, grainID types.GrainID, n int) ([]bool, error)`

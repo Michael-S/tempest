@@ -2,14 +2,17 @@ package database
 
 import (
 	"database/sql"
+	"math"
 	"os"
 	"testing"
+	"time"
 
 	"capnproto.org/go/capnp/v3"
 	"github.com/stretchr/testify/assert"
 	"zenhack.net/go/tempest/capnp/identity"
 	utilcp "zenhack.net/go/tempest/capnp/util"
 	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/server/tokenutil"
 )
 
 // Test the CredentialAccount method
@@ -50,20 +53,185 @@ func TestUiViews(t *testing.T) {
 	})
 }
 
-/*
+// TestAccountGrainPermissions covers the union-of-grants semantics of
+// AccountGrainPermissions, including the ErrNoGrant sentinel.
 func TestAccountGrainPermissions(t *testing.T) {
-	testWithTx(t, func(tx Tx) {
-		addTestData(t, tx)
+	// addKeyringGrant inserts a keyring entry granting perms on grainID to
+	// accountID. It bypasses Keyring.AttachGrain so that a single account can
+	// hold several grants on the same grain (AttachGrain reuses the grain ID
+	// as the keyring entry ID, which collides on the second attach).
+	addKeyringGrant := func(t *testing.T, tx Tx, id string, accountID types.AccountID, grainID types.GrainID, perms []bool) {
+		t.Helper()
+		hash, err := tx.SaveSturdyRef(
+			SturdyRefKey{
+				Token:     tokenutil.GenToken(),
+				OwnerType: "userkeyring",
+				Owner:     accountID,
+			},
+			SturdyRefValue{
+				Expires: time.Unix(math.MaxInt64, 0), // never
+				GrainID: grainID,
+			},
+		)
+		assert.NoError(t, err)
+		_, err = tx.sqlTx.Exec(
+			`INSERT INTO keyringEntries (id, accountId, sha256, appPermissions)
+			 VALUES (?, ?, ?, ?)`,
+			id, accountID, hash[:], fmtPermissions(perms),
+		)
+		assert.NoError(t, err)
+	}
 
-		expectedPerm := []bool{true, false, true}
-		_, err := tx.NewSharingToken("id_bob", "grain123", expectedPerm, "Test share")
-		require.NoError(t, err)
-		actualPerm, err := tx.AccountGrainPermissions("id_bob", "grain123")
-		require.NoError(t, err)
-		require.Equal(t, expectedPerm, actualPerm)
-	})
+	addCarol := func(t *testing.T, tx Tx) {
+		t.Helper()
+		assert.NoError(t, tx.AddAccount(NewAccount{
+			ID:      "id_carol",
+			Role:    types.RoleUser,
+			Profile: testProfile(t, "Carol", "carol"),
+		}))
+	}
+
+	tests := []struct {
+		name     string
+		setup    func(t *testing.T, tx Tx)
+		account  types.AccountID
+		grain    types.GrainID
+		expected []bool
+		noGrant  bool
+		wantErr  bool
+	}{
+		{
+			name: "owner with no keyring entry",
+			setup: func(t *testing.T, tx Tx) {
+				// AddGrain attached grain123 to alice; drop that entry so the
+				// owner genuinely has no grant row.
+				_, err := tx.sqlTx.Exec(
+					`DELETE FROM keyringEntries WHERE id = 'grain123' AND accountId = 'id_alice'`,
+				)
+				assert.NoError(t, err)
+			},
+			account: "id_alice",
+			grain:   "grain123",
+			noGrant: true,
+		},
+		{
+			name: "single grant",
+			setup: func(t *testing.T, tx Tx) {
+				addKeyringGrant(t, tx, "grain123", "id_bob", "grain123", []bool{true, false})
+			},
+			account:  "id_bob",
+			grain:    "grain123",
+			expected: []bool{true, false},
+		},
+		{
+			name: "union of two grants",
+			setup: func(t *testing.T, tx Tx) {
+				addKeyringGrant(t, tx, "grant1", "id_bob", "grain123", []bool{true, false})
+				addKeyringGrant(t, tx, "grant2", "id_bob", "grain123", []bool{false, true})
+			},
+			account:  "id_bob",
+			grain:    "grain123",
+			expected: []bool{true, true},
+		},
+		{
+			name: "different lengths",
+			setup: func(t *testing.T, tx Tx) {
+				addKeyringGrant(t, tx, "grant1", "id_bob", "grain123", []bool{true})
+				addKeyringGrant(t, tx, "grant2", "id_bob", "grain123", []bool{false, true, true})
+			},
+			account:  "id_bob",
+			grain:    "grain123",
+			expected: []bool{true, true, true},
+		},
+		{
+			name: "expired grant",
+			setup: func(t *testing.T, tx Tx) {
+				addKeyringGrant(t, tx, "grain123", "id_bob", "grain123", []bool{true})
+				_, err := tx.sqlTx.Exec(
+					`UPDATE sturdyRefs SET expires = 1 WHERE grainId = 'grain123' AND owner = 'id_bob'`,
+				)
+				assert.NoError(t, err)
+			},
+			account: "id_bob",
+			grain:   "grain123",
+			noGrant: true,
+		},
+		{
+			name: "other grain",
+			setup: func(t *testing.T, tx Tx) {
+				assert.NoError(t, tx.AddGrain(NewGrain{
+					GrainID: "grain456",
+					PkgID:   "abcdef",
+					OwnerID: "id_alice",
+					Title:   "Other Grain",
+				}))
+				addKeyringGrant(t, tx, "grain456", "id_bob", "grain456", []bool{true})
+			},
+			account: "id_bob",
+			grain:   "grain123",
+			noGrant: true,
+		},
+		{
+			name: "other account",
+			setup: func(t *testing.T, tx Tx) {
+				addCarol(t, tx)
+				addKeyringGrant(t, tx, "grain123", "id_carol", "grain123", []bool{true})
+			},
+			account: "id_bob",
+			grain:   "grain123",
+			noGrant: true,
+		},
+		{
+			name: "objectId set",
+			setup: func(t *testing.T, tx Tx) {
+				addKeyringGrant(t, tx, "grain123", "id_bob", "grain123", []bool{true})
+				_, err := tx.sqlTx.Exec(
+					`UPDATE sturdyRefs SET objectId = x'00' WHERE grainId = 'grain123' AND owner = 'id_bob'`,
+				)
+				assert.NoError(t, err)
+			},
+			account: "id_bob",
+			grain:   "grain123",
+			noGrant: true,
+		},
+		{
+			name: "malformed permissions are an error, not ErrNoGrant",
+			setup: func(t *testing.T, tx Tx) {
+				addKeyringGrant(t, tx, "grain123", "id_bob", "grain123", []bool{true})
+				_, err := tx.sqlTx.Exec(
+					`UPDATE keyringEntries SET appPermissions = 'x' WHERE id = 'grain123' AND accountId = 'id_bob'`,
+				)
+				assert.NoError(t, err)
+			},
+			account: "id_bob",
+			grain:   "grain123",
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testWithTx(t, func(tx Tx) {
+				addTestData(t, tx)
+				tc.setup(t, tx)
+
+				perms, err := tx.AccountGrainPermissions(tc.account, tc.grain)
+				if tc.noGrant {
+					assert.ErrorIs(t, err, ErrNoGrant)
+					assert.Nil(t, perms)
+					return
+				}
+				if tc.wantErr {
+					assert.Error(t, err)
+					assert.NotErrorIs(t, err, ErrNoGrant)
+					return
+				}
+				assert.NoError(t, err)
+				assert.Equal(t, tc.expected, perms)
+			})
+		})
+	}
 }
-*/
 
 // testProfile builds an identity.Profile capnp struct for test data.
 func testProfile(t *testing.T, name, handle string) identity.Profile {

@@ -12,7 +12,7 @@ There is no soft delete. `grains` has no `deletedAt`; the only deletion anywhere
 is `sturdyRefs.grainId REFERENCES grains(id) ON DELETE CASCADE`
 (`schema.go:120`), which nothing triggers.
 
-`AllUiViews` (`queries.go:320-364`) selects every grain joined through the
+`AllUiViews` (`queries.go:357-401`) selects every grain joined through the
 keyring, so any row we keep for undo would appear in the list unless filtered.
 
 Containers live in `serverState.containers` (`containerset.go`) and are only

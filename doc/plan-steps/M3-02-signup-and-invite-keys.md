@@ -10,7 +10,7 @@ Size: 3-4 days
 
 Accounts are created only by `tempest-make-user` (`cmd/tempest-make-user`) or
 implicitly as visitors on first credential login
-(`CredentialAccount`, `queries.go:290-317`). There is no self-service signup,
+(`CredentialAccount`, `queries.go:327-354`). There is no self-service signup,
 no invite keys, and no way to grant the `user` role without shell access.
 
 Sandstorm's model: an admin creates an invite key (a URL), the invitee signs up,

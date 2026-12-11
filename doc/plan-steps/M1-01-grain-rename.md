@@ -10,7 +10,7 @@ Size: half a day
 
 `grains.title` is written once at creation
 (`database.NewGrain` -> `AddGrain`, `queries.go:134-143`) and read by
-`GrainInfo` (`queries.go:153-159`) and `AllUiViews` (`queries.go:320-364`).
+`GrainInfo` (`queries.go:153-159`) and `AllUiViews` (`queries.go:357-401`).
 There is no `UPDATE grains SET title` anywhere.
 
 The shell renders the title from `external.UiView.title`, which the server fills

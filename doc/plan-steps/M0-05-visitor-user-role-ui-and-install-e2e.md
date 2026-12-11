@@ -14,7 +14,7 @@ when installing apps through the web UI. This is not a capnp regression.
 - `internal/server/main/external-api.go:41-69` (`GetSessions`) always sets
   `results.SetVisitor(...)`, but sets `results.SetUser(...)` only when
   `role.Encompasses(types.RoleUser)`.
-- `internal/server/database/queries.go:290-317` (`CredentialAccount`) creates
+- `internal/server/database/queries.go:327-354` (`CredentialAccount`) creates
   every unknown credential's account with `Role: types.RoleVisitor`.
 - `internal/browser/main/main.go:106-107` stores both capabilities
   unconditionally:

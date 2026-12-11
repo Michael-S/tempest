@@ -21,7 +21,7 @@ Size: 5-6 days
 
 The storage already exists: `sturdyRefs` with `ownerType='grain'`, `owner` =
 grain id, `grainId`, and `objectId` (a capnp `AppObjectId`), plus
-`SaveSturdyRef`/`RestoreSturdyRef`/`DeleteSturdyRef` (`queries.go:461-547`).
+`SaveSturdyRef`/`RestoreSturdyRef`/`DeleteSturdyRef` (`queries.go:500-586`).
 
 The blocker: `sandstormApiImpl` is an empty struct constructed in two places
 (`containerset.go:48`, `external-api.go:408`) with no access to the DB, the

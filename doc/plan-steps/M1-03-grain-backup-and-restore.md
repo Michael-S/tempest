@@ -86,7 +86,7 @@ return zw.Close()
 ```
 
 `grain.GrainInfo` is written with `capnp.Canonicalize` then
-`packed.Pack` (same convention as `encodeCapnp` in `queries.go:410-417`) or raw
+`packed.Pack` (same convention as `encodeCapnp` in `queries.go:447-454`) or raw
 `seg.Data()`. Pick one and document it in the code: the restore path is the
 only reader, but Sandstorm compatibility is a stated goal, and Sandstorm writes
 a raw (unpacked) canonical message. Use raw canonical, no packing.

@@ -20,7 +20,7 @@ So a share link opened by someone who is not logged in cannot show the grain.
 Sandstorm creates an anonymous visitor identity on first visit, lets them open
 shared grains, and remembers them via a cookie.
 
-`database.CredentialAccount` (`queries.go:290-317`) already creates an account
+`database.CredentialAccount` (`queries.go:327-354`) already creates an account
 with role `visitor` for any unseen credential, so the machinery exists - it just
 needs an anonymous credential to hang off.
 
@@ -82,7 +82,7 @@ func (s *server) anonymousSession(w http.ResponseWriter, req *http.Request) (ses
 ```
 
 Note `CredentialAccount` does not set a profile (`NewAccount{ID, Role}` leaves
-`Profile` zero, `queries.go:302-305`). R4 needs an explicit `Profile` with
+`Profile` zero, `queries.go:339-342`). R4 needs an explicit `Profile` with
 `displayName`.
 
 ## Steps

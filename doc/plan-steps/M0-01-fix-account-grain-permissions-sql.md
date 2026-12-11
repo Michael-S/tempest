@@ -5,10 +5,14 @@ Plan item: M0.1
 Depends on: nothing
 Blocks: M0-02, M0-03, M0-04, M2-03
 Size: half a day
+Status: implemented. Line references below are annotated with the tree before
+this step (`54663de`) and after it, since the fix shifts everything below
+`queries.go:225`.
 
 ## Context
 
-`internal/server/database/queries.go:225-249` implements
+`internal/server/database/queries.go:225-249` (line numbers as of commit
+`54663de`; after this step it is `queries.go:237-286`) implements
 `(tx Tx) AccountGrainPermissions(accountID, grainID) ([]bool, error)`.
 
 It is wrong in three ways:
@@ -31,15 +35,18 @@ It is wrong in three ways:
    which callers cannot distinguish from a database failure. `viewcontroller.go`
    wraps that as "failed to fetch permissions" and fails the request.
 
-`query_test.go:52-66` contains a **commented-out** `TestAccountGrainPermissions`.
-Do not uncomment it: it calls a 4-argument `NewSharingToken(grainID, accountID,
+`query_test.go:52-66` (as of `54663de`) contains a **commented-out**
+`TestAccountGrainPermissions`. Do not uncomment it: it calls a 4-argument
+`NewSharingToken(grainID, accountID,
 perms, note)` that no longer exists (the real signature at `queries.go:251-255`
+as of `54663de`; `queries.go:288-292` after this step
 is 3 arguments, no account), it imports `require` which the file does not, and
 it expects a *sharing token* to create a keyring grant - which it does not: a
 share token is an `external-api` sturdyRef, not a `keyringEntries` row. Delete
 the block as part of this step and replace it with the tests below.
 
-`fmtPermissions`/`parsePermissions` (`queries.go:375-406`) encode a permission
+`fmtPermissions`/`parsePermissions` (`queries.go:375-406` as of `54663de`;
+`queries.go:413-445` after this step) encode a permission
 set as a string of `t`/`f`. `fmtPermissions(nil)` is `""` and
 `parsePermissions("")` is an empty slice, not an error - rely on that, do not
 "fix" it.
@@ -147,8 +154,18 @@ Helper: `addTestData` creates `grain123` through `AddGrain`, which calls
 raw `INSERT INTO grains`, or `DELETE FROM keyringEntries WHERE id = 'grain123'`
 inside the test. Do not assume the table starts empty.
 
-The union test must fail before the fix. Prove it by temporarily restoring the
-tautological join, observing failure, then fixing.
+`Keyring.AttachGrain` cannot produce the "two grants" rows yet: `keyringEntries`
+has `UNIQUE (id, accountId)` and `AttachGrain` reuses the grain ID as the entry
+ID, so the second attach fails on that constraint (the upsert that fixes this
+arrives in `M0-04`). Build the multi-grant cases directly: call
+`tx.SaveSturdyRef` with a `userkeyring` key, then `INSERT INTO keyringEntries`
+with a distinct `id`. The reference test helper does exactly this.
+
+The union test must fail against the pre-fix implementation. Restoring only the
+tautological join predicate is **not** enough to see the failure: with `Query`
+and the OR loop still in place, the cross join exposes every keyring entry and
+the union can still come out right. Restore the whole pre-fix body (`QueryRow`
+plus the tautological join) to observe the failure, then reapply the fix.
 
 ## Definition of done
 
@@ -171,3 +188,6 @@ tautological join, observing failure, then fixing.
   `NULL` in theory (schema says nullable, code always writes a value). If you
   make it nullable-aware, treat `NULL` as "never expires" and say so in a
   comment.
+- On a non-js host `go build ./...` fails only on `cmd/webui`, which imports
+  `syscall/js`. That failure is pre-existing and unrelated: check the rest with
+  `go build $(go list ./... | grep -v cmd/webui)`.

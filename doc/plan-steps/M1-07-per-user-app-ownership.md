@@ -8,7 +8,7 @@ Size: 1 day
 
 ## Context
 
-`CredentialPackages` (`queries.go:49-77`) has this comment and behaviour:
+`CredentialPackages` (`queries.go:52-97`) has this comment and behaviour:
 
 ```go
 // Note: we don't yet handle app installation, so we behave as if all
