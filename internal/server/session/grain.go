@@ -8,6 +8,7 @@ import (
 type GrainSession struct {
 	GrainID   types.GrainID `capnp:"grainId"`
 	SessionID []byte        `capnp:"sessionId"`
+	AccountID string        `capnp:"accountId"`
 }
 
 func (sess *GrainSession) Unseal(store Store, payload Payload) error {

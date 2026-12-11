@@ -120,7 +120,8 @@ is the one user-visible interruption in the whole import.
 - `session.UserSession.SessionID` is `[]byte` in capnp and `GenSessionID()`
   returns `[]byte`; the table stores the base64url string. Be consistent or the
   lookup silently misses.
-- The dev login handler (`server.go:199-212`) has a TODO about checking whether
+- The dev login handler (`server.go:214-227` as of M0-02; `:199-212` before
+  it) has a TODO about checking whether
   the credential is linked; it writes a cookie for any name. That is a
   development-only shortcut - keep it, but make sure it also creates a session
   row so logout works in dev.

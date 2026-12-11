@@ -44,7 +44,8 @@ R3. `pkgController.Create` re-checks access: the caller must own the package or
    the package must be global or the caller must be admin. Do not rely on the
    list having filtered it - the controller capability can be held from an
    earlier session.
-R4. `ListPackages` (`external-api.go:287-323`) naturally follows
+R4. `ListPackages` (`external-api.go:291-327` as of M0-02; `:287-323` before it)
+   naturally follows
    `CredentialPackages`; no extra filtering.
 R5. Install of a package that already exists globally by the same user is a
    no-op returning the existing package (idempotence from `M0-05`).

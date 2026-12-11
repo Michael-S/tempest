@@ -8,7 +8,7 @@ Size: 1 day
 
 ## Context
 
-`internal/server/main/server.go:387` hardcodes:
+`internal/server/main/server.go:428` (as of M0-02; `:387` on `54663de`) hardcodes:
 
 ```go
 p.SetTabId([]byte("TODO"))
@@ -19,14 +19,15 @@ browser tab so an app can implement per-tab behaviour (independent undo stacks,
 "only one instance per tab", etc.). Every session currently shares the literal
 `"TODO"`, so apps that key state by tab id collapse all tabs into one.
 
-Additionally, `grainSessionKey` (`server.go:84-92`) does not include a tab
+Additionally, `grainSessionKey` (`server.go:85-98` as of M0-02; `:84-92` on
+`54663de`) does not include a tab
 identity, so two browser tabs opening the same grain share one `WebSession`.
 That is wrong: `UiSession`s are per-tab in Sandstorm, and sharing one means one
 tab's navigation state leaks into the other.
 
 The grain iframe is loaded from `ui-<subdomain>.<root>` with a one-time
 `sandstorm-sid` token that the server exchanges for a `sandstorm-grain-session`
-cookie (`server.go:126-142`). That init request is the natural place to learn a
+cookie (`server.go:131-147` as of M0-02; `:126-142` on `54663de`). That init request is the natural place to learn a
 tab id: the shell can put it in the query string.
 
 ## Goal

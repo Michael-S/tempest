@@ -5,12 +5,16 @@ Plan item: M0.2
 Depends on: M0-01
 Blocks: M0-03, M0-04, M2-01, M2-03, M4-01, M4-02
 Size: 2-3 days
+Status: implemented. Line references in **Context** describe the tree before
+this step (commit `54663de`); the **Implementation notes** section at the end
+records post-step line numbers and deviations.
 
 ## Context
 
-`internal/server/main/server.go:317-413` (`getWebSession`) builds the
+`internal/server/main/server.go:317-413` (`getWebSession`; `server.go:332-454`
+after this step) builds the
 `grain.UiView_newSession_Params` for every app session. At lines 374-383 it
-sends **all permissions = true**:
+(`server.go:418-423` after this step) sends **all permissions = true**:
 
 ```go
 // For now, just give the user all permissions.
@@ -34,9 +38,9 @@ Two structural problems block a naive fix:
    permissions.
 
 Grain session cookies are minted in three places, all of which have the account
-available: `external-api.go:104-109` (`Restore` on a share token),
-`external-api.go:238-243` (`viewsPuller.Sync`) and
-`external-api.go:389-394` (`pkgController.Create`).
+available: `external-api.go:104-109` (`Restore` on a share token; `:106-112`
+after this step), `external-api.go:238-243` (`viewsPuller.Sync`; `:241-247`)
+and `external-api.go:389-394` (`pkgController.Create`; `:393-399`).
 
 ## Goal
 
@@ -52,8 +56,8 @@ R1. `cookie.GrainSession` gains `accountId @2 :Text` (append only). Set it at
    string; treat empty account id as "no access" and return 403 rather than
    falling back to all-true.
 R2. New `database` query `GrainOwner(grainID) (types.AccountID, error)`
-   (there is already an unexported `getGrainOwner` at `queries.go:403-413`;
-   export it).
+   (there is already an unexported `getGrainOwner` at `queries.go:403-413` as
+   of `54663de`; `queries.go:404-414` after this step; export it).
 R3. New helper in `internal/server/main`:
    `func resolvePermissions(tx database.Tx, accountID types.AccountID, grainID types.GrainID, n int) ([]bool, error)`
    - if account is the grain owner: `make([]bool, n)` all `true`
@@ -208,3 +212,50 @@ then take the mutex; do not hold the mutex across database I/O.
   permissions on redemption. Land `M2-03` (or at minimum its attach-on-redeem
   part) in the same release, or share links regress. Do not "fix" it here by
   falling back to all-true.
+
+## Implementation notes
+
+- `internal/capnp/cookie.capnp`: appended `accountId @2 :Text`. The generated
+  `*.capnp.go` files are gitignored in this repository, so nothing generated is
+  committed; `make build` regenerates them.
+- `internal/server/session/grain.go`: added `AccountID` to `GrainSession`;
+  `TestGrainSealUnseal` now also asserts the round trip (it previously only
+  asserted no error).
+- `internal/server/database/queries.go`: `getGrainOwner` is now the exported
+  `GrainOwner`.
+- `internal/server/main/permissions.go` (new): `ErrNoAccess`,
+  `resolvePermissions`, and `permissionsDigest` (both built on an unexported
+  `lookupPermissions`; the digest is computed before the app's permission count
+  is known, which is why it is separate from `resolvePermissions`).
+- `internal/server/main/server.go`: `grainSessionKey` gained `permissions`;
+  `getWebSession` rejects an empty `sess.AccountID` and missing grants with
+  `ErrNoAccess`, resolves permissions from the database inside the session
+  thunk, and the `ui-` handler maps `ErrNoAccess` to 403.
+- `internal/server/main/external-api.go`: all three mint sites set `AccountID`.
+- Tests: `permissions_test.go` has the four `TestResolvePermissions*` tests plus
+  `TestPermissionsDigest`; `server_test.go` has
+  `TestGetWebSessionSendsRealPermissions`,
+  `TestGetWebSessionOwnerGetsAllPermissions`,
+  `TestGetWebSessionRejectsNonGrantee`, and
+  `TestGetWebSessionRejectsCookieWithoutAccount`. The last two go through the
+  real HTTP handler.
+- Deviation: `TestGrainSessionCacheInvalidatedOnPermissionChange` is not
+  implemented end to end. No database API currently changes or revokes a live
+  keyring grant (that arrives with `M0-04`'s grant lifecycle), so a test cannot
+  mutate the grant between two `getWebSession` calls. `TestPermissionsDigest`
+  pins the key inputs (`owner`, `tf`, `ErrNoAccess`) instead. Add the
+  end-to-end test with `M0-04`.
+- Deviation: `TestGetWebSessionSendsRealPermissions` seeds
+  `state.containers.containersByGrainID` with a fake container rather than
+  introducing `M0-05`'s `containerFactory` seam early. It asserts exactly the
+  `newSession` permissions the manual check in the Definition of done asks for.
+- Manual DoD: not run, because it needs `sudo make dev` and a privileged
+  sandbox. The equivalent assertion (viewer B receives `[true,false]`, owner
+  receives all) is covered by the two `TestGetWebSession*Permissions` tests
+  against a fake container.
+- This step does not change the database schema, so no legacy import mapping
+  applies.
+- Share links: `ExternalApi.Restore` now mints a cookie with an account id but
+  still adds no keyring grant, so redeeming one gets 403 until `M2-03` attaches
+  the token's permissions on redemption. That is the correct end state per the
+  Pitfalls section above; do not fall back to all-true.

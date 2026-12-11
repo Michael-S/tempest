@@ -58,7 +58,7 @@ R1. New setting `TRUST_PROXY` (boolean, default false) in
 R2. New helper `func (c HTTPConfig) externalRequest(req *http.Request) (scheme, host string)`
    that returns `req.TLS`/`req.Host` normally, and `X-Forwarded-Proto`/
    `X-Forwarded-Host` (first value) when `TrustProxy` is set. Use it in
-   `webSessionParams.FromRequest` (`server.go:36-47`) and in cookie writing
+   `webSessionParams.FromRequest` (`server.go:37-48`) and in cookie writing
    (`session.WriteCookie` currently compares `req.URL.Scheme == "https"`, which
    is almost always empty on server requests - pass an explicit `isHTTPS bool`
    or set `req.URL.Scheme` before calling).

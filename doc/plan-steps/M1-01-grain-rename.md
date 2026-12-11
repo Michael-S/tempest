@@ -14,7 +14,8 @@ Size: half a day
 There is no `UPDATE grains SET title` anywhere.
 
 The shell renders the title from `external.UiView.title`, which the server fills
-from `AllUiViews`/`Restore` (`external-api.go:237`, `:103`). So a rename is:
+from `AllUiViews`/`Restore` (`external-api.go:240`, `:103`; `:237` before
+M0-02). So a rename is:
 update the row, and the next keyring sync shows it.
 
 There is no shell->server call for this. `UiView.Controller` currently has
@@ -102,7 +103,8 @@ M1: owner, or `role.Encompasses(types.RoleAdmin)`.
 
 - `UiView.Controller` is implemented by value (`uiViewControllerImpl`), and
   `external.UiView_Controller_ServerToClient` is called in three places
-  (`external-api.go:111`, `:245`, `:395`). Adding a method needs no change at
+  (`external-api.go:114`, `:249`, `:400`; before M0-02 these were `:111`,
+  `:245`, `:395`). Adding a method needs no change at
   those sites, but the struct must keep satisfying the interface - build the
   whole module, not just `internal/server`.
 - Titles are user input that ends up in the shell's HTML; the shell builds DOM

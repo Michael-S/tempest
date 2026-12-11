@@ -52,7 +52,8 @@ R5. New `func identityForAccount(tx database.Tx, accountID types.AccountID) (ide
    `identity.Identity_ServerToClient(identityImpl{profile})`.
 R6. `SandstormApi.getIdentityId(identity) -> id`: implement by snapshotting the
    capability and type-asserting `identityImpl` (same pattern as
-   `viewsPuller.Attach`, `external-api.go:262-274`). Return the account id.
+   `viewsPuller.Attach`, `external-api.go:266-278` as of M0-02; `:262-274`
+   before it). Return the account id.
    For foreign identities (another server), return `Unimplemented` with a clear
    message.
 R7. `UserInfo` (built in `getWebSession`) is populated from the same profile:

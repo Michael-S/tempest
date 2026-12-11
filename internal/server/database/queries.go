@@ -400,12 +400,13 @@ func (kr Keyring) AllUiViews() ([]UiViewInfo, error) {
 	return ret, rows.Err()
 }
 
-func (tx Tx) getGrainOwner(grainID types.GrainID) (accountID types.AccountID, err error) {
+// GrainOwner returns the account id of the owner of the given grain.
+func (tx Tx) GrainOwner(grainID types.GrainID) (accountID types.AccountID, err error) {
 	err = tx.sqlTx.QueryRow(
 		`SELECT ownerId FROM grains WHERE id = ?`,
 		grainID,
 	).Scan(&accountID)
-	err = exc.WrapError("getGrainOwner", err)
+	err = exc.WrapError("GrainOwner", err)
 	return
 }
 

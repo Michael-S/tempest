@@ -101,9 +101,12 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 				info, err := tx.GrainInfo(types.GrainID(id))
 				throw(err)
 				throw(view.SetTitle(info.Title))
+				accountID, err := tx.CredentialAccount(api.userSession.Credential)
+				throw(err)
 				sessionToken, err := session.GrainSession{
 					GrainID:   info.ID,
 					SessionID: api.userSession.SessionID,
+					AccountID: string(accountID),
 				}.Seal(api.sessionStore)
 				throw(err)
 				throw(view.SetSessionToken(sessionToken))
@@ -238,6 +241,7 @@ func (vp viewsPuller) Sync(ctx context.Context, p collection.Puller_sync) error 
 				sessionToken, err := session.GrainSession{
 					GrainID:   uiViewInfo.Grain.ID,
 					SessionID: vp.userSession.SessionID,
+					AccountID: string(accountID),
 				}.Seal(vp.sessionStore)
 				throw(err)
 				g.SetSessionToken(sessionToken)
@@ -389,6 +393,7 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 		sessionToken, err := session.GrainSession{
 			GrainID:   grainID,
 			SessionID: pc.userSession.SessionID,
+			AccountID: string(accountID),
 		}.Seal(pc.sessionStore)
 		exn.WrapThrow(th, "creating grain session token", err)
 		th(v.SetSessionToken(sessionToken))

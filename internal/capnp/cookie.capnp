@@ -31,4 +31,11 @@ struct GrainSession {
 
   sessionId @1 :Data;
   # The session id (from UserSession)
+
+  accountId @2 :Text;
+  # The id of the account that owned sessionId when this cookie was
+  # minted. The server re-checks this account's grants against the
+  # database on every request; the cookie supplies identity only.
+  # Cookies minted before this field existed unseal with an empty
+  # string, which is treated as "no access".
 }

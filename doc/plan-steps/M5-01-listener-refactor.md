@@ -66,7 +66,8 @@ R5. Graceful shutdown: on SIGINT/SIGTERM, `Shutdown(ctx)` with a 30s deadline
 R6. `TLSConfig`: minimum TLS 1.2, `NextProtos: ["h2","http/1.1"]`,
    `CurvePreferences` default, and `GetCertificate` (not `Certificates`) so
    `M5-06` can hot-reload ACME certs without a restart.
-R7. The redirect from HTTP to HTTPS (`server.go:108-115`) must not redirect
+R7. The redirect from HTTP to HTTPS (`server.go:111-118` as of M0-02;
+   `:108-115` on `54663de`) must not redirect
    `/health` if `M5-08` adds one, and must preserve the query string (it does).
 
 ## Design

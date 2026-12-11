@@ -13,7 +13,8 @@ Size: 3-4 days
 `dev` and `email` are used; `types.Credential` is `{Type, ScopedID}`.
 
 Login is hardcoded: `/login/dev` (GET form, POST cookie) and
-`/login/email/{token}` in `server.go:181-274`. Adding Google/GitHub means either
+`/login/email/{token}` in `server.go:196-289` as of M0-02; `:181-274` before
+it). Adding Google/GitHub means either
 copy-pasting that logic per provider or introducing a small interface.
 
 ## Goal

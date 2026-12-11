@@ -14,6 +14,11 @@ func TestGrainSealUnseal(t *testing.T) {
 			GrainID:   "RfLg3jgaJMXq4cqMpGonwL",
 			SessionID: []byte("1234"),
 		},
+		{
+			GrainID:   "RfLg3jgaJMXq4cqMpGonwL",
+			SessionID: []byte("1234"),
+			AccountID: "id_alice",
+		},
 	}
 	for i, c := range cases {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
@@ -37,4 +42,5 @@ func testGrainSealUnseal(t *testing.T, sess GrainSession) {
 		// just ignored though:
 		CookieName: "TODO",
 	}))
+	assert.Equal(t, sess, sessOut)
 }

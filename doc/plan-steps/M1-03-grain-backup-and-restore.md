@@ -9,7 +9,7 @@ Size: 3-4 days
 ## Context
 
 Grain storage is `config.GrainsDir + "/" + grainID + "/sandbox"` (created in
-`pkgController.Create`, `external-api.go:360-364`; the launcher bind-mounts it
+`pkgController.Create`, `external-api.go:364-368`; the launcher bind-mounts it
 at `/var`, `c/sandbox-launcher.c:244-246`). Nothing reads or writes it from Go
 except that mkdir.
 
@@ -86,7 +86,7 @@ return zw.Close()
 ```
 
 `grain.GrainInfo` is written with `capnp.Canonicalize` then
-`packed.Pack` (same convention as `encodeCapnp` in `queries.go:447-454`) or raw
+`packed.Pack` (same convention as `encodeCapnp` in `queries.go:448-455`) or raw
 `seg.Data()`. Pick one and document it in the code: the restore path is the
 only reader, but Sandstorm compatibility is a stated goal, and Sandstorm writes
 a raw (unpacked) canonical message. Use raw canonical, no packing.

@@ -66,7 +66,8 @@ R7. Existing accounts: if the signup credential already maps to an account,
    creating a duplicate (respect `credentials` PK).
 R8. Shell: admin invite management page (part of `M3-07`'s admin panel) and a
    signup page that does not require the shell bundle (plain HTML like
-   `/login/dev` at `server.go:181-197` is acceptable for release 1).
+   `/login/dev` at `server.go:196-212` as of M0-02; `:181-197` before it) is
+   acceptable for release 1).
 
 ## Design
 

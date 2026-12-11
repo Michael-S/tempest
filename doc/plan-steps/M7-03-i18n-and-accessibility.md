@@ -10,7 +10,8 @@ Size: 3-4 weeks
 
 `internal/browser/intl` exists (two Go files) but strings are hard-coded in the
 shell (`view.go`, `message.go`) and in the server-rendered pages
-(`server.go:181-197`, and the admin panel from `M3-07`). There is no locale
+(`server.go:196-212` as of M0-02; `:181-197` before it, and the admin panel from
+`M3-07`). There is no locale
 workflow, no translation files, and no a11y audit.
 
 Dark mode is implemented per the roadmap; responsive layout is unaudited.

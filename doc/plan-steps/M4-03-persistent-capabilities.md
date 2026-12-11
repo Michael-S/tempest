@@ -21,10 +21,11 @@ Size: 5-6 days
 
 The storage already exists: `sturdyRefs` with `ownerType='grain'`, `owner` =
 grain id, `grainId`, and `objectId` (a capnp `AppObjectId`), plus
-`SaveSturdyRef`/`RestoreSturdyRef`/`DeleteSturdyRef` (`queries.go:500-586`).
+`SaveSturdyRef`/`RestoreSturdyRef`/`DeleteSturdyRef` (`queries.go:501-587` as of
+M0-02; `:500-586` on `54663de`).
 
 The blocker: `sandstormApiImpl` is an empty struct constructed in two places
-(`containerset.go:48`, `external-api.go:408`) with no access to the DB, the
+(`containerset.go:48`, `external-api.go:413` as of M0-02; `:408` before it) with no access to the DB, the
 grain id, or the grain's `MainView`. That must change first.
 
 ## Goal
@@ -143,7 +144,7 @@ startup; document any app that does not).
 ## Pitfalls
 
 - `SandstormApi` is per-grain, not per-session. Do not construct it per session
-  (the current `external-api.go:408` does exactly that - fix it).
+  (the current `external-api.go:413` as of M0-02; `:408` before it - fix it).
 - `mainView.restore` must be called on the *live* bootstrap connection; after a
   container restart the old client is dead. Rebuild `mainView` when the
   container is (re)created; never cache it across restarts.

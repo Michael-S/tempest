@@ -38,7 +38,8 @@ R2. capnp memory limits:
    - inbound (browser -> server): `rpc.Options` on `/_capnp-api` sets
      `Network`/`MessageLimits`; cap message size at 16 MiB and traversal limit
      at 64 MiB. Check the go-capnp API (`rpc.Options.BootstrapClient` is set
-     today at `server.go:305-308`; look for `MessageLimits`/`Pool`).
+     today at `server.go:320-323` as of M0-02; `:305-308` before it; look for
+     `MessageLimits`/`Pool`).
    - outbound (server -> grain): same limits on the container connection
      (`container.go:180-183`).
    - grain -> server: the `SandstormApi` server should reject oversized

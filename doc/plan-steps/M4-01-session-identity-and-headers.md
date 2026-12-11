@@ -10,7 +10,8 @@ Size: 2-3 days
 
 `grain.UiView.newSession` takes `UserInfo` (`capnp/identity.capnp:92+`):
 `displayName`, `preferredHandle`, `pictureUrl`, `pronouns`, `permissions`,
-`identityId` (and a deprecated permissions blob). `server.go:366-395` fills only
+`identityId` (and a deprecated permissions blob). `server.go:410-439` as of
+M0-02 (`:366-395` on `54663de`) fills only
 `permissions`.
 
 This matters more than it looks: **`sandstorm-http-bridge`, which every real app
@@ -51,7 +52,8 @@ R2. Fill `displayName` (LocalizedText), `preferredHandle`, `pronouns`,
 R3. `permissions` from `M0-02`'s resolution. No change here beyond passing the
    same slice to both `UserInfo` and `sessionCtxImpl` (`M0-03`).
 R4. Tab id: `newSession`'s `tabId` from `M0-06`; nothing else to do.
-R5. `sessionType` = `websession.WebSession_TypeID` (already set, `server.go:385`).
+R5. `sessionType` = `websession.WebSession_TypeID` (already set, `server.go:426`
+   as of M0-02; `:385` on `54663de`).
 R6. Add a header-whitelist regression test: a request with
    `X-Sandstorm-User-Id: attacker` must not reach the app (the filter drops it).
    Put it in `pkg/exp/websession/handler_test.go`, asserting on the

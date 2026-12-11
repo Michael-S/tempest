@@ -33,7 +33,8 @@ R1. Schema: `grains.deletedAt INTEGER` (nullable, Unix seconds). Add to the
    in `M0-04`.
 R2. `AllUiViews` filters `grains.deletedAt IS NULL`. Add a sibling
    `AllTrashedViews` (or a bool parameter) for the trash view.
-R3. `getWebSession` (`server.go:317`) refuses a trashed grain with 410 Gone
+R3. `getWebSession` (`server.go:332` as of M0-02; `:317` on `54663de`)
+   refuses a trashed grain with 410 Gone
    (distinct from 403), so an open tab stops working on the next request.
 R4. `database` methods:
    - `TrashGrain(grainID, now)` sets `deletedAt`

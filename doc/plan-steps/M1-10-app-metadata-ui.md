@@ -53,7 +53,8 @@ R3. The shell requests the icon URL for the highest installed version of each
 R4. Creating a grain shows the manifest's actions: a dropdown of
    `Action.title` + `nounPhrase` (`"New spreadsheet"` etc.), defaulting to
    action 0. `pkgController.Create` already takes `actionIndex`
-   (`external-api.go:339-345`); pass the selected index.
+   (`external-api.go:343-349` as of M0-02; `:339-345` before it); pass the
+   selected index.
 R5. Localised text: use `LocalizedText.defaultText` for now; full i18n is
    `M7-03`. Add a helper `localizedText(lt) string` in the shell rather than
    sprinkling `DefaultText()`.

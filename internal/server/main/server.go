@@ -2,6 +2,7 @@ package servermain
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -85,6 +86,10 @@ type grainSessionKey struct {
 	userSessionID string
 	grainID       types.GrainID
 
+	// A digest of the account's permissions as stored in the database, so
+	// that a cached session is not reused after a grant changes.
+	permissions string
+
 	// Things that go in WebSession.Params.
 	basePath            string
 	userAgent           string
@@ -163,6 +168,16 @@ func (s *server) Handler() http.Handler {
 				var wsp webSessionParams
 				wsp.FromRequest(req)
 				session, err := s.getWebSession(req.Context(), wsp, sess)
+				if errors.Is(err, ErrNoAccess) {
+					w.WriteHeader(http.StatusForbidden)
+					s.log.Debug(
+						"Access to grain UI denied",
+						"error", err,
+						"grainID", sess.GrainID,
+						"accountID", sess.AccountID,
+					)
+					return
+				}
 				if err != nil {
 					w.WriteHeader(http.StatusInternalServerError)
 					s.log.Error(
@@ -315,10 +330,27 @@ func (s *server) Handler() http.Handler {
 }
 
 func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess session.GrainSession) (websession.WebSession, error) {
+	// The cookie carries the account that minted it; it does not carry any
+	// authority. An empty id means the cookie predates the field (or was
+	// not minted for an account), and grants nothing.
+	accountID := types.AccountID(sess.AccountID)
+	if accountID == "" {
+		return websession.WebSession{}, ErrNoAccess
+	}
+
+	// Resolve the account's permissions up front: they are part of the
+	// cache key (so a changed grant produces a new session) and the
+	// request must fail with 403 before we spin up a container. Do not
+	// hold the state mutex across this database I/O.
+	permissionsKey, err := s.grainPermissionsDigest(sess.GrainID, accountID)
+	if err != nil {
+		return websession.WebSession{}, err
+	}
 
 	key := grainSessionKey{
 		userSessionID: string(sess.SessionID),
 		grainID:       sess.GrainID,
+		permissions:   permissionsKey,
 
 		basePath:            wsp.BasePath,
 		userAgent:           wsp.UserAgent,
@@ -346,20 +378,32 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 			if err != nil {
 				return orerr.New(websession.WebSession{}, err)
 			}
+			viewInfoPermissions, err := viewInfo.Permissions()
+			if err != nil {
+				return orerr.New(websession.WebSession{}, err)
+			}
 			tx, err := s.db.Begin()
 			if err != nil {
 				return orerr.New(websession.WebSession{}, err)
 			}
 			defer tx.Rollback()
+
+			// Size the permissions to the app's current list; the app may
+			// have gained or lost permissions since the grant was stored.
+			// Re-resolve against the database rather than trusting the
+			// cached digest: the cookie supplies identity, the database
+			// supplies authority.
+			permissions, err := resolvePermissions(
+				tx, accountID, sess.GrainID, viewInfoPermissions.Len(),
+			)
+			if err != nil {
+				return orerr.New(websession.WebSession{}, err)
+			}
+
 			if err = tx.SetGrainViewInfo(string(sess.GrainID), viewInfo); err != nil {
 				return orerr.New(websession.WebSession{}, err)
 			}
 			if err = tx.Commit(); err != nil {
-				return orerr.New(websession.WebSession{}, err)
-			}
-
-			viewInfoPermissions, err := viewInfo.Permissions()
-			if err != nil {
 				return orerr.New(websession.WebSession{}, err)
 			}
 
@@ -371,15 +415,12 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 						return err
 					}
 
-					// For now, just give the user all permissions.
-					// we'll store & retrieve this info properly
-					// later on.
-					permissions, err := userInfo.NewPermissions(int32(viewInfoPermissions.Len()))
+					userPermissions, err := userInfo.NewPermissions(int32(len(permissions)))
 					if err != nil {
 						return err
 					}
-					for i := 0; i < permissions.Len(); i++ {
-						permissions.Set(i, true)
+					for i, granted := range permissions {
+						userPermissions.Set(i, granted)
 					}
 
 					p.SetSessionType(websession.WebSession_TypeID)
@@ -410,6 +451,17 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 	})
 	webSession, err := webSessionThunk.Force().Get()
 	return webSession.AddRef(), err
+}
+
+// grainPermissionsDigest computes the part of the grain session cache key
+// that depends on the account's grants, using a short read transaction.
+func (s *server) grainPermissionsDigest(grainID types.GrainID, accountID types.AccountID) (string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	return permissionsDigest(tx, accountID, grainID)
 }
 
 func (s *server) Release() {
