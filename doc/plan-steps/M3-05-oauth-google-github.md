@@ -1,0 +1,118 @@
+# M3-05 - Google and GitHub OAuth login
+
+Milestone: M3 - Accounts, auth providers, admin
+Plan item: M3.5
+Depends on: M3-04
+Blocks: nothing (M3-06 is deferred)
+Size: 3-4 days
+
+## Context
+
+`M3-04` gives the provider interface and routes. This step implements two
+providers and their settings.
+
+Sandstorm supports Google, GitHub, and generic OIDC/SAML. The first release
+ships Google and GitHub only (decision 5).
+
+## Goal
+
+A user can log in with Google or GitHub. First login links the provider identity
+to an existing account when the email matches and is verified, or creates a
+visitor account otherwise. Tokens are never stored.
+
+## Requirements
+
+R1. Settings (append to `capnp/settings.capnp`):
+   `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+   `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
+   and optional `OAUTH_REDIRECT_BASE` (defaults to `BASE_URL`) for deployments
+   behind a proxy with a different external URL.
+   Secrets must be read from the environment or the settings store, never
+   logged. Add a redaction rule to `internal/server/logging` for any setting
+   whose name ends in `_SECRET`, `_PASSWORD`, or `_KEY`.
+R2. Google: authorization-code flow with PKCE, scopes `openid email profile`,
+   `response_type=code`, `access_type=online` (no refresh token),
+   `prompt=select_account`. Verify the ID token's `iss`, `aud` (= client id),
+   `exp`, and `email_verified` before trusting the email.
+R3. GitHub: authorization-code flow with PKCE, scopes `read:user user:email`.
+   GitHub's `/user` email may be null; call `/user/emails` and require a
+   `primary && verified` address.
+R4. `scopedId` = the provider's stable subject: Google `sub`, GitHub numeric
+   `id` (as string). Never the email (it can change).
+R5. Account linking rules:
+   - existing `(type, scopedId)` -> log in to that account
+   - else, if a verified email matches exactly one account's `email` credential
+     -> link a new `credentials` row `(type, scopedId)` to that account, `login
+     = true`, and log in
+   - else -> create a visitor account (or apply an invite if the login started
+     from one, `M3-02`), with display name from the provider and
+     `preferredHandle` derived from the email local part, sanitised
+R6. Do not overwrite an existing profile on subsequent logins; only fill empty
+   fields on first link.
+R7. Provider errors (user denied, bad state, network) render a friendly page and
+   log at debug with the provider's error code.
+R8. No refresh/access tokens stored. Do not request offline access.
+
+## Design
+
+```go
+type googleProvider struct{ clientID, clientSecret, redirectBase string }
+func (p googleProvider) LoginURL(state auth.State) (string, error) {
+    v := url.Values{
+        "client_id": {p.clientID}, "redirect_uri": {p.redirectBase + "/login/google/callback"},
+        "response_type": {"code"}, "scope": {"openid email profile"},
+        "state": {state.Value}, "code_challenge": {state.PKCEChallenge},
+        "code_challenge_method": {"S256"}, "prompt": {"select_account"},
+    }
+    return "https://accounts.google.com/o/oauth2/v2/auth?" + v.Encode(), nil
+}
+```
+
+Use `golang.org/x/oauth2` (already an indirect dependency via `lego`; add it
+directly) with a custom `Endpoint`, or hand-roll two `http.PostForm` calls. Hand
+rolling is ~80 lines and avoids a new dependency; either is acceptable, but do
+not vendor a full OIDC library for two providers.
+
+## Steps
+
+1. `capnp/settings.capnp`: five settings.
+2. `internal/server/auth/google.go`, `github.go`.
+3. `internal/server/main/main.go`: register providers whose settings are present.
+4. `internal/server/logging`: secret redaction.
+5. `make build`.
+
+## Tests
+
+Use `httptest` servers with the provider endpoints injected (make the token/user
+endpoints configurable fields, defaulting to the real URLs):
+
+- `TestGoogleLoginURLContainsPKCEAndState`.
+- `TestGoogleCallbackRejectsBadIssuer` / `BadAudience` / `UnverifiedEmail`.
+- `TestGoogleCallbackNewUserCreatesVisitor`.
+- `TestGoogleCallbackLinksByVerifiedEmail`.
+- `TestGoogleCallbackExistingScopedId`.
+- `TestGitHubRequiresVerifiedPrimaryEmail`.
+- `TestGitHubUsesNumericIDAsScopedID`.
+- `TestSecretsNotLogged`: set a secret, trigger an error, assert the log output
+  does not contain it.
+
+## Definition of done
+
+- `./scripts/run-tests.sh` passes; `make build` passes.
+- Manual (requires real credentials): log in with GitHub on a dev instance;
+  account appears with the right handle; second login goes straight in.
+
+## Pitfalls
+
+- Redirect URI must match exactly what is registered with the provider,
+  including scheme and port. `BASE_URL` includes the port; build the redirect
+  from it, not from `req.Host` (which is the proxy's).
+- Google's `sub` is stable per client id; if the client id changes, all links
+  break. Document that changing `GOOGLE_CLIENT_ID` requires re-linking.
+- GitHub returns `email: null` for users with private email; the `/user/emails`
+  call is mandatory, not an optimisation.
+- Do not trust `email_verified` from GitHub's `/user` - it has no such field;
+  only `/user/emails` entries carry `verified`.
+- If two accounts have the same email (possible: email credential + imported
+  account), refuse to auto-link and show "an account with this email already
+  exists; log in with email and link from account settings" - do not pick one.

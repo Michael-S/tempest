@@ -1,0 +1,114 @@
+# M3-09 - Enforce the admin role distinctly
+
+Milestone: M3 - Accounts, auth providers, admin
+Plan item: M3.9
+Depends on: M3-07
+Blocks: nothing (M6.3 builds on it)
+Size: 2 days
+
+## Context
+
+`GetSessions` (`external-api.go:41-69`) returns `Visitor` and (for role >= user)
+`User`. There is a `// TODO: admin` at line 66. `types.Role.Encompasses`
+(`internal/common/types/types.go:67-81`) makes `admin` encompass `user`, so
+admins get the user session but no distinct capability, and user-facing APIs
+return data admins do not need (e.g. every package they can see is the same as
+a user's).
+
+`external.capnp` has no `AdminSession` interface.
+
+## Goal
+
+Admin is a distinct capability with its own API surface. User APIs stop carrying
+admin-only data. Every admin operation goes through `AdminSession`, so a
+compromised user session cannot perform admin actions.
+
+## Requirements
+
+R1. Append to `capnp/external.capnp`:
+
+```capnp
+struct Sessions { visitor @0 :VisitorSession; user @1 :UserSession; admin @2 :AdminSession; }
+interface AdminSession {
+  users @0 (into :Collection.Pusher(Text, AccountInfo));
+  setRole @1 (accountId :Text, role :Text);
+  disable @2 (accountId :Text, disabled :Bool);
+  deleteUser @3 (accountId :Text, deleteGrains :Bool);
+  stats @4 () -> (users :UInt32, grains :UInt32, packages :UInt32, diskBytes :UInt64);
+}
+```
+
+   (Adjust to match the `Collection.Pusher` shape already used by
+   `listPackages`.)
+R2. `GetSessions` sets `Admin` only when `role.Encompasses(types.RoleAdmin)`.
+   `User` is still set for admins (they are users too).
+R3. Move every admin-only operation from the HTTP `/admin` routes (`M3-07`) to
+   `AdminSession` where the shell needs it; keep the server-rendered HTML admin
+   panel as-is for settings/audit (it is not exposed to the shell). The
+   `AdminSession` is the programmatic surface; do not duplicate logic - both
+   call the same `internal/server/main/adminops` functions.
+R4. User-facing APIs must not expose admin data:
+   - `ListPackages` returns only the caller's/global packages (`M1-07`), never
+     other users' packages.
+   - `findAccounts` (`M2-04`) applies its privacy rules to admins too? No -
+     admins get full lookup; that is an admin capability, so move it to
+     `AdminSession.lookupAccounts` and keep `UserSession.findAccounts` exact-only.
+R5. Role changes take effect on the next request: permission resolution is
+   per-request (`M0-02`), but the *capabilities* in `Sessions` are minted once
+   per websocket connection. The shell must re-fetch sessions after a role
+   change, or the server must drop the connection. Simplest: `setRole` on self
+   is forbidden; for others, their existing connection keeps old capabilities
+   until reload - document it, and have the admin UI say "changes apply on the
+   user's next page load".
+R6. Server-rendered admin routes and `AdminSession` both require the same
+   `authorizeAdmin(tx, accountID)` helper.
+
+## Design
+
+```go
+func (api externalApiImpl) GetSessions(...) {
+    ...
+    if role.Encompasses(types.RoleUser) { results.SetUser(...) }
+    if role.Encompasses(types.RoleAdmin) {
+        results.SetAdmin(external.AdminSession_ServerToClient(adminSessionImpl{api}))
+    }
+}
+```
+
+## Steps
+
+1. `capnp/external.capnp`: `AdminSession` + `Sessions.admin`.
+2. `internal/server/main/admin.go`: factor operations into plain functions taking
+   `(tx, actor, args)`; call from both HTTP and capnp.
+3. `external-api.go`: `adminSessionImpl`; `GetSessions` wiring.
+4. `internal/browser/main/{model,message,view}.go`: store `Admin` capability,
+   guard admin UI on validity (same pattern as `HasUser`, `M0-05`).
+5. `make build`.
+
+## Tests
+
+- `TestGetSessionsAdminHasAllThree`.
+- `TestGetSessionsUserHasNoAdmin`.
+- `TestAdminSessionRejectsNonAdmin`: construct `adminSessionImpl` with a user
+  credential -> permission error (defence in depth; the capability should not be
+  handed out, but a forged client must not work).
+- `TestUserListPackagesExcludesForeignPackages` (regression for R4).
+- `TestUserFindAccountsExactOnly`.
+- `TestAdminSetRoleAppliesOnNextRequest`.
+
+## Definition of done
+
+- `./scripts/run-tests.sh` passes; `make build` passes.
+- Manual: admin sees an admin nav item; a user does not, and calling the admin
+  routes directly returns 403.
+
+## Pitfalls
+
+- `Sessions` is a capnp struct; adding a field is compatible, but the shell
+  compiled against the old schema will see a null `admin` client. Rebuild the
+  wasm bundle with the server (they are versioned together in this repo).
+- Do not make `AdminSession` persistent or savable - it is per-connection and
+  must not leak into `SandstormApi.save`.
+- An admin acting on their own account must be blocked for destructive actions
+  (delete, disable, demote) - enforce in the shared operation function, not only
+  in the UI.
