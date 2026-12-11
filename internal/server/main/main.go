@@ -19,8 +19,8 @@ func Main() {
 	initStorage()
 	lg := logging.NewLogger()
 	cfg := ConfigFromSettings(lg, settings.Environ)
-	httpAddr := ":" + cfg.HTTP.Port
-	httpsAddr := ":" + cfg.HTTP.TLSPort
+	httpAddr := listenAddress(cfg.HTTP.BindAddress, cfg.HTTP.Port)
+	httpsAddr := listenAddress(cfg.HTTP.BindAddress, cfg.HTTP.TLSPort)
 	db := util.Must(database.Open())
 	sessionStore := session.NewStore(util.Must(session.GetKeys()))
 	srv := newServer(cfg, lg, db, sessionStore)

@@ -82,6 +82,8 @@
 /* struct sock_fprog/sock_filter */
 #include <linux/filter.h>
 
+#include <linux/ipv6.h>
+
 #include <linux/seccomp.h>
 
 #define SANDSTORM_STATE   LOCALSTATEDIR "/sandstorm"
@@ -190,7 +192,10 @@ int main(int argc, char **argv) {
 	   for details. */
 	REQUIRE(mount("", "/", "", MS_REC|MS_PRIVATE, "") == 0);
 
-	/* Set up a loopback interface in the new network namespace. */
+	/* Set up a loopback interface in the new network namespace.  We assign
+	   both IPv4 and IPv6 loopback addresses: existing Sandstorm apps and
+	   sandstorm-http-bridge hardcode 127.0.0.1, while IPv6-aware runtimes
+	   may expect ::1. */
 	{
 		/* Socket to make ioctls: */
 		int sockfd = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
@@ -209,6 +214,25 @@ int main(int argc, char **argv) {
 		memset(&ifr.ifr_ifru, 0, sizeof ifr.ifr_ifru);
 		ifr.ifr_ifru.ifru_flags = IFF_LOOPBACK | IFF_UP | IFF_RUNNING;
 		REQUIRE(ioctl(sockfd, SIOCSIFFLAGS, &ifr) >= 0);
+
+		close(sockfd);
+	}
+
+	/* Assign ::1/128 to lo as well.  This needs a separate AF_INET6 socket
+	   and struct in6_ifreq; the ioctl interface is not shared with IPv4. */
+	{
+		int sockfd = socket(AF_INET6, SOCK_DGRAM, IPPROTO_IPV6);
+		REQUIRE(sockfd >= 0);
+
+		unsigned int ifindex = if_nametoindex("lo");
+		REQUIRE(ifindex != 0);
+
+		struct in6_ifreq ifr6;
+		memset(&ifr6, 0, sizeof ifr6);
+		REQUIRE(inet_pton(AF_INET6, "::1", &ifr6.ifr6_addr) == 1);
+		ifr6.ifr6_prefixlen = 128;
+		ifr6.ifr6_ifindex = (int)ifindex;
+		REQUIRE(ioctl(sockfd, SIOCSIFADDR, &ifr6) >= 0);
 
 		close(sockfd);
 	}

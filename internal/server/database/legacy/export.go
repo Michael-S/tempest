@@ -3,9 +3,11 @@ package legacy
 import (
 	"context"
 	"encoding/binary"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"zenhack.net/go/util/exn"
 
@@ -21,10 +23,11 @@ import (
 //
 // Parameters:
 //
+// mongoHost - Host on which mongo is listening (e.g. "127.0.0.1" or "::1")
 // mongoPort - Port on which mongo is listening
 // passwdFile - File storing the mongo user password
 // snapshotDir - Directory in which to store the snapshot
-func Export(mongoPort int, passwdFile string, snapshotDir string) error {
+func Export(mongoHost string, mongoPort int, passwdFile string, snapshotDir string) error {
 	return exn.Try0(func(throw exn.Thrower) {
 		passwd, err := os.ReadFile(passwdFile)
 		throw(err)
@@ -32,10 +35,15 @@ func Export(mongoPort int, passwdFile string, snapshotDir string) error {
 		throw(os.MkdirAll(snapshotDir, 0700))
 
 		ctx := context.Background()
+		host := strings.TrimSpace(mongoHost)
+		if len(host) >= 2 && host[0] == '[' && host[len(host)-1] == ']' {
+			host = host[1 : len(host)-1]
+		}
 		client, err := mongo.Connect(
 			ctx,
 			options.Client().ApplyURI(
-				"mongodb://sandstorm:"+string(passwd)+"@127.0.0.1:"+strconv.Itoa(mongoPort),
+				"mongodb://sandstorm:"+string(passwd)+"@"+
+					net.JoinHostPort(host, strconv.Itoa(mongoPort)),
 			),
 		)
 		throw(err)

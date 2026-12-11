@@ -50,6 +50,13 @@ const adminSettings: List(Setting) = [
     type = (text = void),
     default = (text = "http://local.sandstorm.io"),
   ),
+  ( # Address on which to listen for HTTP and HTTPS.  Empty means all
+    # interfaces (the default).  Examples: "127.0.0.1", "0.0.0.0", "::",
+    # "[::]", "2001:db8::1".  Hostnames are also accepted.
+    name = "BIND_ADDRESS",
+    type = (text = void),
+    default = (text = ""),
+  ),
   ( # Port to listen on for regular (non-encrypted) HTTP.
     # Note this these *does not* need to agree with `BASE_URL`, which can be
     # useful if you're putting Tempest behind a reverse proxy.

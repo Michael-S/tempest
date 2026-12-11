@@ -1,0 +1,94 @@
+package servermain
+
+import (
+	"io"
+	"log/slog"
+	"net"
+	"strings"
+	"testing"
+)
+
+func TestListenAddress(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		bind, port string
+		want       string
+	}{
+		{"", "6080", ":6080"},
+		{"127.0.0.1", "6080", "127.0.0.1:6080"},
+		{"0.0.0.0", "6080", "0.0.0.0:6080"},
+		{"::", "6080", "[::]:6080"},
+		{"[::]", "6080", "[::]:6080"},
+		{"2001:db8::1", "6080", "[2001:db8::1]:6080"},
+		{"[2001:db8::1]", "6080", "[2001:db8::1]:6080"},
+		{"  ::  ", "6080", "[::]:6080"},
+		{"example.com", "6080", "example.com:6080"},
+	}
+
+	for _, c := range cases {
+		if got := listenAddress(c.bind, c.port); got != c.want {
+			t.Errorf("listenAddress(%q, %q) = %q, want %q", c.bind, c.port, got, c.want)
+		}
+	}
+}
+
+func TestHTTPConfigBaseURL(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		cfg  HTTPConfig
+		want string
+	}{
+		{HTTPConfig{RootDomain: "example.com", DefaultTLS: false}, "http://example.com"},
+		{HTTPConfig{RootDomain: "example.com", DefaultTLS: true}, "https://example.com"},
+		{HTTPConfig{RootDomain: "[::1]:6080", DefaultTLS: false}, "http://[::1]:6080"},
+	}
+
+	for _, c := range cases {
+		if got := c.cfg.BaseURL(); got != c.want {
+			t.Errorf("BaseURL() = %q, want %q", got, c.want)
+		}
+	}
+}
+
+type fakeSource map[string]string
+
+func (f fakeSource) GetString(name string) string { return f[name] }
+func (f fakeSource) GetUint16(string) uint16      { return 0 }
+
+func TestHTTPConfigFromSettings(t *testing.T) {
+	t.Parallel()
+
+	src := fakeSource{
+		"BASE_URL":     "https://example.com",
+		"BIND_ADDRESS": "::1",
+		"HTTP_PORT":    "6080",
+		"HTTPS_PORT":   "6443",
+	}
+	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := HTTPConfigFromSettings(lg, src)
+
+	if cfg.BindAddress != "::1" {
+		t.Errorf("BindAddress = %q, want %q", cfg.BindAddress, "::1")
+	}
+	if got, want := listenAddress(cfg.BindAddress, cfg.Port), "[::1]:6080"; got != want {
+		t.Errorf("HTTP listen address = %q, want %q", got, want)
+	}
+	if got, want := cfg.BaseURL(), "https://example.com"; got != want {
+		t.Errorf("BaseURL = %q, want %q", got, want)
+	}
+}
+
+func TestListenAddressIPv6Loopback(t *testing.T) {
+	t.Parallel()
+
+	l, err := net.Listen("tcp", listenAddress("::1", "0"))
+	if err != nil {
+		t.Skipf("IPv6 loopback is not available: %v", err)
+	}
+	defer l.Close()
+	if !strings.HasPrefix(l.Addr().String(), "[::1]:") {
+		t.Errorf("listener bound to %q, want an [::1] address", l.Addr())
+	}
+}

@@ -88,8 +88,9 @@ mkdir ../sandstormexport
 ```
 
 If your sandstorm installation is in a non-standard path or mongoDB is
-listening on a different port, you may have to supply additional
-options; see `sandstorm-import-tool --help` to see the full list.
+listening on a different host or port, you may have to supply additional
+options; see `sandstorm-import-tool --help` to see the full list (for example
+`--mongo-host ::1`).
 
 The source server must already be on MongoDB 7, which current Sandstorm
 requires (run `sandstorm migrate-mongo` first if it is still on 2.6). The
@@ -132,6 +133,24 @@ with sudo, you will have to pass the `--preserve-env`/`-E` flag:
 ```
 sudo --preserve-env -u sandstorm -g sandstorm ./_build/tempest
 ```
+
+## IPv6-only deployments
+
+Set `BIND_ADDRESS` to the address to listen on, for example
+`BIND_ADDRESS='::'` or `BIND_ADDRESS='[::]'`. An empty value (the default)
+listens on all interfaces.
+
+`BASE_URL` should be a DNS name with a wildcard `AAAA` record, because grain
+UIs are served from `ui-<id>.<BASE_URL host>`. An IPv6 literal is accepted for
+testing the root routes (Tempest logs a warning), but per-grain subdomains
+cannot work with one.
+
+Tempest's sandbox assigns both `127.0.0.1` and `::1` to its loopback interface.
+Existing Sandstorm app bundles still require an IPv4 loopback because
+`sandstorm-http-bridge` hardcodes `127.0.0.1`, so "IPv6-only" here means no
+external IPv4 connectivity, not a kernel built without IPv4 support. The DNS
+resolver, SMTP server and any ACME/DNS providers must also be reachable over
+IPv6.
 
 For development purposes, the Makefile includes a `dev` target that will
 rebuild, reinstall, and then spawn tempest; simply run:

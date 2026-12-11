@@ -11,6 +11,7 @@ import (
 )
 
 var (
+	mongoHost  = flag.String("mongo-host", "127.0.0.1", "Host on which mongo is listening (export only)")
 	mongoPort  = flag.Int("mongo-port", 6081, "Port on which mongo is listening (export only)")
 	passwdFile = flag.String("passwd-file", "/opt/sandstorm/var/mongo/passwd",
 		"File storing the mongo user password (export only)")
@@ -28,7 +29,7 @@ func main() {
 	}
 	switch args[0] {
 	case "export":
-		util.Chkfatal(legacy.Export(*mongoPort, *passwdFile, *snapshotDir))
+		util.Chkfatal(legacy.Export(*mongoHost, *mongoPort, *passwdFile, *snapshotDir))
 	case "import":
 		util.Chkfatal(legacy.Import(*sqlitePath, *snapshotDir))
 	}

@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/smtp"
 	"net/url"
+	"strings"
 
 	"log/slog"
 	"zenhack.net/go/tempest/internal/server/logging"
@@ -18,10 +19,34 @@ type Config struct {
 
 type HTTPConfig struct {
 	RootDomain        string // Main Tempest domain name
+	BindAddress       string // Address to listen on; empty means all interfaces
 	Port              string
 	TLSPort           string
 	CertFile, KeyFile string
 	DefaultTLS        bool
+}
+
+// BaseURL returns the configured external base URL (scheme + host/port).
+func (c HTTPConfig) BaseURL() string {
+	scheme := "http"
+	if c.DefaultTLS {
+		scheme = "https"
+	}
+	return scheme + "://" + c.RootDomain
+}
+
+// listenAddress combines a bind address and port into an address suitable for
+// net.Listen.  An empty bind address means all interfaces.  IPv6 literals may
+// be given with or without brackets.
+func listenAddress(bind, port string) string {
+	bind = strings.TrimSpace(bind)
+	if bind == "" {
+		return ":" + port
+	}
+	if len(bind) >= 2 && bind[0] == '[' && bind[len(bind)-1] == ']' {
+		bind = bind[1 : len(bind)-1]
+	}
+	return net.JoinHostPort(bind, port)
 }
 
 type SMTPConfig struct {
@@ -68,13 +93,23 @@ func HTTPConfigFromSettings(lg *slog.Logger, src settings.Source) HTTPConfig {
 	if baseURL.Path != "" {
 		logging.Panic(lg, "parsing BASE_URL: must not have a path")
 	}
+	// Grain UIs are served from per-grain hosts (ui-<id>.<root>), so an IP
+	// literal cannot work for them.  Warn rather than reject, because a
+	// literal is still useful for testing the root routes on IPv6 loopback.
+	if net.ParseIP(baseURL.Hostname()) != nil {
+		lg.Warn(
+			"BASE_URL uses an IP literal; per-grain ui-* subdomains will not work. Use a DNS name with wildcard A/AAAA records.",
+			"base-url", baseURLStr,
+		)
+	}
 	cfg := HTTPConfig{
-		DefaultTLS: baseURL.Scheme == "https",
-		RootDomain: baseURL.Host,
-		Port:       src.GetString("HTTP_PORT"),
-		TLSPort:    src.GetString("HTTPS_PORT"),
-		CertFile:   src.GetString("HTTPS_CERT_FILE"),
-		KeyFile:    src.GetString("HTTPS_KEY_FILE"),
+		DefaultTLS:  baseURL.Scheme == "https",
+		RootDomain:  baseURL.Host,
+		BindAddress: src.GetString("BIND_ADDRESS"),
+		Port:        src.GetString("HTTP_PORT"),
+		TLSPort:     src.GetString("HTTPS_PORT"),
+		CertFile:    src.GetString("HTTPS_CERT_FILE"),
+		KeyFile:     src.GetString("HTTPS_KEY_FILE"),
 	}
 	return cfg
 }

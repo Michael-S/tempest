@@ -181,7 +181,7 @@ func (a authenticatorImpl) SendEmailAuthToken(ctx context.Context, p external.Au
 				"",
 				"Login in as " + addr + " by visiting:",
 				"",
-				cfg.HTTP.RootDomain + "/login/email/" + token,
+				a.api.server.cfg.HTTP.BaseURL() + "/login/email/" + token,
 				"",
 				"Or entering " + token + " at the login prompt.",
 			}, "\r\n")),
