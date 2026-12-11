@@ -1,0 +1,83 @@
+# M5-08 - Operational documentation
+
+Milestone: M5 - Deployment and operations
+Plan item: M5.8
+Depends on: M5-01..M5-07
+Blocks: v1.0.0 release
+Size: 2-3 days
+
+## Context
+
+`README.md` is a build guide (208 lines). `doc/` contains `roadmap.md` and
+little else. Sandstorm ships an extensive `docs/` tree (install, administer,
+develop, use). Plan section 3.8 marks developer docs as missing and section 5
+M5.8 asks for operational docs.
+
+## Goal
+
+An operator who has never seen Tempest can install, configure TLS and DNS,
+create users, back up, upgrade, and troubleshoot using only `doc/`. A developer
+can package an app and debug a grain.
+
+## Requirements
+
+R1. `doc/` structure (MkDocs-compatible, since Sandstorm uses `mkdocs.yml`; add
+   a minimal `mkdocs.yml`):
+
+```
+doc/index.md
+doc/install.md            prerequisites, configure, make install, systemd, first admin
+doc/configure.md          every setting, env vs DB, restart-required markers
+doc/tls.md                ACME DNS-01, wildcard DNS, reverse proxy, self-signed
+doc/users.md              invites, roles, disabling, deleting, orgs
+doc/sharing.md            links vs named grants, revocation semantics, visitors
+doc/backup.md             server backup/restore, grain backup, what is not included
+doc/upgrade.md            update channels, minFromVersion, rollback, migration notes
+doc/migrate-from-sandstorm.md   the import tool, MongoDB 7 requirement, what maps and what does not
+doc/troubleshoot.md       logs, debug log per grain, common failures
+doc/hardening.md          sandbox model, what it does and does not protect against
+doc/develop/packaging.md  spk, signing keys, manifest fields, API versions
+doc/develop/debugging.md  grain debug log, X-Sandstorm headers, capnp tracing
+doc/develop/api-compat.md compatibility matrix and known gaps
+```
+
+R2. Every command in the docs must be copy-pasteable and tested by a script
+   (`scripts/doc-check.sh`) that greps for `tempest ...` invocations and checks
+   the subcommands exist (`tempest --help`).
+R3. `doc/migrate-from-sandstorm.md` is the most important page for v1.0.0: it
+   must state exactly what the importer covers, referencing the parity table in
+   `M7-05`, including the known gaps (sessions, activity, saved caps, possibly
+   app ids).
+R4. `README.md` shrinks to: what Tempest is, a 5-line quick start, and links into
+   `doc/`.
+R5. Troubleshooting must include the top five real failures discovered while
+   building: `ui-*` DNS not resolving, wildcard cert missing, visitor role
+   cannot install, `unshare` denied (namespaces), and MongoDB version mismatch
+   during import.
+R6. Hardening doc must be honest: namespaces, seccomp, no user namespace,
+   no cgroup limits until `M6-05`, capnp connection memory unbounded until
+   `M6-06`.
+
+## Steps
+
+1. Write the pages (this step is mostly writing; no code).
+2. `scripts/doc-check.sh` + wire into `make check`.
+3. `mkdocs.yml`.
+4. Trim `README.md`.
+
+## Definition of done
+
+- `scripts/doc-check.sh` passes.
+- A fresh reader can follow `doc/install.md` on a clean Debian/Ubuntu VM to a
+  working instance with a TLS cert and one admin user, without reading source.
+- Every setting in `capnp/settings.capnp` appears in `doc/configure.md`
+  (script-checkable: extract names from the schema and grep the doc).
+
+## Pitfalls
+
+- Docs drift immediately. The schema-derived settings check and the subcommand
+  check are the two that catch the most rot; keep them in `make check`.
+- Do not document features that are behind a deferred step (`M3-06`, `M6-*`)
+  as available. Use an explicit "not yet implemented" list.
+- The reverse-proxy section must specify that `TRUST_PROXY` (`M0-07`) is
+  required and what breaks without it (cookies, redirects, origins).
