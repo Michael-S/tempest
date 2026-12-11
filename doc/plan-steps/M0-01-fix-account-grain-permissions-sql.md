@@ -31,6 +31,14 @@ It is wrong in three ways:
    which callers cannot distinguish from a database failure. `viewcontroller.go`
    wraps that as "failed to fetch permissions" and fails the request.
 
+`query_test.go:52-66` contains a **commented-out** `TestAccountGrainPermissions`.
+Do not uncomment it: it calls a 4-argument `NewSharingToken(grainID, accountID,
+perms, note)` that no longer exists (the real signature at `queries.go:251-255`
+is 3 arguments, no account), it imports `require` which the file does not, and
+it expects a *sharing token* to create a keyring grant - which it does not: a
+share token is an `external-api` sturdyRef, not a `keyringEntries` row. Delete
+the block as part of this step and replace it with the tests below.
+
 `fmtPermissions`/`parsePermissions` (`queries.go:375-406`) encode a permission
 set as a string of `t`/`f`. `fmtPermissions(nil)` is `""` and
 `parsePermissions("")` is an empty slice, not an error - rely on that, do not
@@ -104,18 +112,23 @@ predicates meaningful.
 
 1. Add `ErrNoGrant` and rewrite the method in
    `internal/server/database/queries.go`.
-2. Add the table-driven test described below to
-   `internal/server/database/query_test.go` (the file already exists; follow its
-   style - it uses `testify/require`).
-3. Check that `viewcontroller.go:34` still compiles. It will now see
+2. Delete the commented-out `TestAccountGrainPermissions` at
+   `query_test.go:52-66` (see Context for why it cannot be revived as written).
+3. Add the table-driven test described below to
+   `internal/server/database/query_test.go`. That file already has the helpers
+   you need: `testWithTx(t, func(tx Tx) {...})` opens a fresh database and
+   commits, and `addTestData(t, tx)` seeds accounts `id_alice` / `id_bob` and
+   grain `grain123` owned by alice. It uses `testify/assert` (not `require`).
+4. Check that `viewcontroller.go:34` still compiles. It will now see
    `ErrNoGrant` for accounts with no grant; leave behaviour unchanged here,
    `M0-02` fixes the semantics.
-4. Run `./scripts/run-tests.sh ./internal/server/database/`.
+5. Run `./scripts/run-tests.sh ./internal/server/database/`.
 
 ## Tests
 
 `TestAccountGrainPermissions` in `internal/server/database/query_test.go`,
-using an in-memory DB (`sql.Open("sqlite3", ":memory:")` then `InitDB`):
+wrapping the body in `testWithTx`. The database is in-memory by default; set
+`TEST_DB_PATH` to inspect it after a failure (`openTestDB` honours it):
 
 | Case | Setup | Expect |
 |---|---|---|
@@ -128,9 +141,11 @@ using an in-memory DB (`sql.Open("sqlite3", ":memory:")` then `InitDB`):
 | other account | attach G to C, ask about B | `ErrNoGrant` |
 | objectId set | attach, then set `objectId` non-null | `ErrNoGrant` |
 
-Helper: `AddGrain` attaches the owner with `nil` permissions, which encodes as
-`""` - so "owner, no keyring entry" needs a raw `INSERT INTO grains` or an
-explicit `DELETE FROM keyringEntries` after `AddGrain`.
+Helper: `addTestData` creates `grain123` through `AddGrain`, which calls
+`AttachGrain(grainID, nil)` - so alice already has one keyring entry encoding
+`""`. For the "owner, no keyring entry" case, either add a second grain with a
+raw `INSERT INTO grains`, or `DELETE FROM keyringEntries WHERE id = 'grain123'`
+inside the test. Do not assume the table starts empty.
 
 The union test must fail before the fix. Prove it by temporarily restoring the
 tautological join, observing failure, then fixing.

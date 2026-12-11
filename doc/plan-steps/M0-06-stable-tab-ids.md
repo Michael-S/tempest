@@ -26,7 +26,7 @@ tab's navigation state leaks into the other.
 
 The grain iframe is loaded from `ui-<subdomain>.<root>` with a one-time
 `sandstorm-sid` token that the server exchanges for a `sandstorm-grain-session`
-cookie (`server.go:121-142`). That init request is the natural place to learn a
+cookie (`server.go:126-142`). That init request is the natural place to learn a
 tab id: the shell can put it in the query string.
 
 ## Goal
@@ -40,8 +40,9 @@ same tab keeps its id.
 R1. The shell generates a tab id once per browser tab and persists it in
    `sessionStorage` (survives reload, not tab duplication - duplicating a tab
    must produce a new id, which `sessionStorage` gives you).
-R2. The id is a 128-bit random value, base64url-encoded (22 chars), same
-   convention as grain ids (`tokenutil.Gen128Base64`).
+R2. The id is a 128-bit random value, base64url-encoded (22 chars):
+   `tokenutil.Gen128Base64()` returns exactly that (`internal/server/tokenutil`),
+   and grain ids happen to use the same 22-char base64url shape.
 R3. The iframe URL includes it: `.../_sandstorm-init?sandstorm-sid=<token>&path=<p>&sandstorm-tab=<id>`.
    Construct the URL in `internal/browser/main/view.go` around line 436 where
    `grainUrl := m.ServerAddr.Subdomain("ui-" + grain.Subdomain)` is built.

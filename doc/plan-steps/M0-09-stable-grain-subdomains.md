@@ -29,10 +29,10 @@ Consequences:
    `sandstorm-sid` token. In-flight state and any per-host browser storage are
    lost.
 2. The router matches `ui-{subdomain:[a-zA-Z0-9]+}` (`server.go:117`). Grain IDs
-   are base64url (`newGrainID` in `external-api.go:330-337`,
-   `tokenutil.Gen128Base64`), so they can contain `-` and `_`. The Sandstorm
-   convention `ui-<grainID>` therefore cannot be routed with the current
-   pattern.
+   are base64url: `newGrainID` (`external-api.go:330-337`) base64url-encodes 64
+   random bytes and truncates the text to 22 characters, so a grain id can
+   contain `-` and `_`. The Sandstorm convention `ui-<grainID>` therefore cannot
+   be routed with the current pattern.
 
 `c/sandbox-launcher.c:121-133` already validates grain IDs as base64url
 (alnum plus `-` and `_`), so the ID alphabet is fixed.

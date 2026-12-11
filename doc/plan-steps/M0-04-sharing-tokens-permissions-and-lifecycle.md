@@ -34,7 +34,23 @@ Three defects, all in the share path:
 
 3. **No listing or revocation.** `sturdyRefs` rows with
    `ownerType = 'external-api'` and a `sharingToken` object id are invisible:
-   nothing queries them, and `DeleteSturdyRef` has no callers.
+   nothing queries them. `DeleteSturdyRef` has exactly one caller today
+   (`server.go:239`, redeeming an email login token); nothing ever deletes a
+   share token.
+
+4. **The permission clamp can panic.** `viewcontroller.go:37-39` reads:
+
+   ```go
+   if len(perms) < wantPerms.Len() { perms = perms[:wantPerms.Len()] }
+   ```
+
+   The condition is inverted. When the caller holds fewer permissions than were
+   requested, the reslice is out of range and the RPC panics; when the caller
+   holds more, the following loop indexes `wantPerms` past its end. The correct
+   operation is to resize to `min(len(perms), wantPerms.Len())`. This is
+   reachable today with any app that declares more permissions than the caller
+   was granted, and it becomes reachable in normal use once `M2-01` sends real
+   permission sets.
 
 Also: `sturdyRefs` has no creation timestamp, so a share list cannot show "created".
 
@@ -46,6 +62,8 @@ takes the union, and the owner can list and revoke outstanding links.
 
 ## Requirements
 
+R0. Fix the clamp in `viewcontroller.go` (`min`, not a one-sided reslice) and
+   add the regression test from defect 4 before anything else.
 R1. `Keyring.AttachGrain` is an upsert: on conflict of `(id, accountId)`, set
    `appPermissions` to the element-wise OR of the existing and new values.
    SQLite syntax: `INSERT INTO ... ON CONFLICT(id, accountId) DO UPDATE SET

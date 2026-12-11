@@ -45,8 +45,16 @@ headers, and only then.
 ## Requirements
 
 R1. New setting `TRUST_PROXY` (boolean, default false) in
-   `capnp/settings.capnp`; `Config.HTTP.TrustProxy`. Add a
-   `GetBool` to `internal/server/settings` if one does not exist.
+   `capnp/settings.capnp`; `Config.HTTP.TrustProxy`.
+   Note: `settings.Source` currently has only `GetString` and `GetUint16`, and
+   `getSettingInfo` only accepts `schema.Type_Which_text` / `_uint16`
+   (`internal/server/settings/settings.go`). A boolean setting therefore needs
+   real support, not just a schema entry: add `type = (bool = void)` to the
+   `Setting` type union usage, a `GetBool` method on `Source` (and on
+   `envSource`), and a `schema.Type_Which_bool` branch in `getSettingInfo`.
+   `M3-07` needs the same thing, so do it properly here. The alternative -
+   encoding the flag as `uint16` 0/1 - avoids the change but makes the admin UI
+   lie about the type.
 R2. New helper `func (c HTTPConfig) externalRequest(req *http.Request) (scheme, host string)`
    that returns `req.TLS`/`req.Host` normally, and `X-Forwarded-Proto`/
    `X-Forwarded-Host` (first value) when `TrustProxy` is set. Use it in
@@ -107,8 +115,10 @@ comparison is consistent.
 
 ## Steps
 
-1. `capnp/settings.capnp`: add `TRUST_PROXY` boolean setting with default false.
-2. `internal/server/settings`: boolean getter if missing.
+1. `capnp/settings.capnp`: add `TRUST_PROXY` with a boolean type and default
+   false; regenerate.
+2. `internal/server/settings`: `GetBool` on `Source` + `envSource`, and the
+   `schema.Type_Which_bool` branch in `getSettingInfo`.
 3. `internal/server/main/config.go`: `TrustProxy` field + `externalRequest`.
 4. `internal/server/main/server.go`: middleware, origin check, init-path check,
    use `externalRequest` in `webSessionParams`.

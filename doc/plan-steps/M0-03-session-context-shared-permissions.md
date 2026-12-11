@@ -65,12 +65,15 @@ type sessionCtxImpl struct{ perms []bool }
 func (c sessionCtxImpl) GetSharedPermissions(ctx context.Context, p grain.SessionContext_getSharedPermissions) error {
     res, err := p.AllocResults()
     if err != nil { return err }
-    return res.SetVar(grain... /* Util.Getter(PermissionSet) */)
+    return res.SetVar(utilcp.Getter_ServerToClient(permsGetter{perms: c.perms}))
 }
 ```
 
-The concrete type is `utilcp.Getter` specialised on `Identity.PermissionSet`.
-Generate it with a small server type in `internal/server/main/permissions-getter.go`:
+`Getter` is **not** generic in the generated Go: `type Getter capnp.Client`
+(`capnp/util/util.capnp.go:2672`), so there is no
+`Identity_PermissionSet` specialisation to look for. The value is passed as a
+`capnp.Ptr` through `Getter_get_Results.SetValue(v capnp.Ptr)`. Build a bool
+list in the results message:
 
 ```go
 type permsGetter struct{ perms []bool }
@@ -78,17 +81,25 @@ type permsGetter struct{ perms []bool }
 func (g permsGetter) Get(ctx context.Context, p utilcp.Getter_get) error {
     res, err := p.AllocResults()
     if err != nil { return err }
-    value, err := res.NewValue(int32(len(g.perms)))
+    lst, err := capnp.NewBitList(res.Segment(), int32(len(g.perms)))
     if err != nil { return err }
-    for i, b := range g.perms { value.Set(i, b) }
-    return nil
+    for i, b := range g.perms { lst.Set(i, b) }
+    return res.SetValue(lst.ToPtr())
 }
+
+func (permsGetter) Subscribe(context.Context, utilcp.Getter_subscribe) error {
+    return exc.New(exc.Unimplemented, "SessionContext.getSharedPermissions.subscribe", "live updates not implemented")
+}
+
+func (permsGetter) Shutdown() {}
 ```
 
-Register with the generic server helper for the specialised type (the generated
-package provides `utilcp.Getter_ServerToClient`; check the generated signature
-for `Identity_PermissionSet` specialisation and follow what
-`capnp/external.capnp.go` does for `Keyring`).
+`pkg/exp/util/assign/getter.go` is a working implementation of this exact
+interface (`fixedGetter` with `Get`/`Subscribe`/`Shutdown`) - copy its shape. If
+you only need a static value and already have it encoded in a message,
+`assign.FixedGetter(ptr)` (used at `external-api.go:117`) is an alternative; it
+takes ownership of the pointer's message, so it does not fit a per-session slice
+without building a message first.
 
 ## Steps
 
@@ -109,9 +120,10 @@ for `Identity_PermissionSet` specialisation and follow what
 - `TestGetSharedPermissionsSubscribeUnimplemented`: assert the exception type is
   `exc.Unimplemented`.
 
-Use `capnp.Client` directly with a `rpc.NewConn` over `net.Pipe()` if the
-generated client requires a transport; `pkg/exp/websession/handler_test.go`
-shows the local-call pattern used in this repo.
+No transport is needed: `pkg/exp/websession/handler_test.go:79` calls
+`websession.WebSession_ServerToClient(impl)` and then invokes methods on the
+returned client directly (an in-process client). Do the same with
+`grain.SessionContext_ServerToClient(sessionCtxImpl{...})`.
 
 ## Definition of done
 
@@ -122,8 +134,14 @@ shows the local-call pattern used in this repo.
 
 ## Pitfalls
 
-- `Identity.PermissionSet` is `List(Bool)`, not a struct. `NewValue(n)` takes an
-  `int32` length.
+- `Identity.PermissionSet` is `List(Bool)`, which go-capnp represents as a
+  **`capnp.BitList`**, not a struct and not `BoolList`. There is no `NewValue`
+  helper on the results: allocate with `capnp.NewBitList(res.Segment(), n)` (an
+  `int32` length), set bits with `lst.Set(i, bool)`, and pass `lst.ToPtr()` to
+  `SetValue`. `UserInfo.NewPermissions(n)` (`capnp/identity/identity.capnp.go:755`)
+  is the same call, and is what `server.go` already uses.
+- The list must live in the results message (`res.Segment()`), not in the
+  session's own message, or the pointer dangles after the call returns.
 - The Getter is returned through `AllocResults().SetVar(...)`. The field is
   named `var` in the schema, which generates a Go method `SetVar`.
 - Do not cache the Getter across sessions; it is per-`SessionContext`, and a
