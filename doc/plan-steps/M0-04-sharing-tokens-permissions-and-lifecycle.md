@@ -1,0 +1,205 @@
+# M0-04 - Sharing tokens: permissions, duplicates, listing, revocation
+
+Milestone: M0 - Correctness and security foundation
+Plan item: M0.4
+Depends on: M0-01, M0-02
+Blocks: M2-01, M2-02, M2-03
+Size: 2-3 days
+
+## Context
+
+Three defects, all in the share path:
+
+1. **Tokens get empty permissions.** `internal/browser/main/message.go:349-379`
+   (`ShareGrain.Update`) calls `ctrl.MakeSharingToken` with a params builder that
+   sets nothing (`// TODO: fill in permissions and note.`). Server side,
+   `internal/server/main/viewcontroller.go:20-47` intersects the caller's
+   permissions with the *requested* set, and then truncates to the requested
+   length:
+
+   ```go
+   if len(perms) < wantPerms.Len() { perms = perms[:wantPerms.Len()] }
+   ```
+
+   With `wantPerms.Len() == 0` the result is an empty slice, so the token grants
+   nothing. Combined with M0-02 this now matters: apps will report "no
+   permissions" to the recipient.
+
+2. **Sharing the same grain twice to the same account fails.**
+   `Keyring.AttachGrain` (`queries.go:197-223`) inserts a row into
+   `keyringEntries`, which has `UNIQUE (id, accountId)` (`schema.go:156`) and
+   `id` is the grain id for root views. The FIXME at `queries.go:212-218`
+   documents it. Opening a share link twice, or `attach` after `sync`, inserts a
+   duplicate and errors.
+
+3. **No listing or revocation.** `sturdyRefs` rows with
+   `ownerType = 'external-api'` and a `sharingToken` object id are invisible:
+   nothing queries them, and `DeleteSturdyRef` has no callers.
+
+Also: `sturdyRefs` has no creation timestamp, so a share list cannot show "created".
+
+## Goal
+
+A share link carries the permissions the sharer chose (bounded by what the
+sharer holds), attaching the same grain to the same account twice succeeds and
+takes the union, and the owner can list and revoke outstanding links.
+
+## Requirements
+
+R1. `Keyring.AttachGrain` is an upsert: on conflict of `(id, accountId)`, set
+   `appPermissions` to the element-wise OR of the existing and new values.
+   SQLite syntax: `INSERT INTO ... ON CONFLICT(id, accountId) DO UPDATE SET
+   appPermissions = ?` with the union computed in Go after reading the existing
+   row inside the same transaction.
+R2. `sturdyRefs` gains a nullable `createdAt INTEGER` column. Add it to the
+   `CREATE TABLE` statement **and** apply an idempotent
+   `ALTER TABLE sturdyRefs ADD COLUMN createdAt INTEGER` guarded by a
+   `PRAGMA table_info(sturdyRefs)` check, because existing databases were
+   created with the old statement. `SaveSturdyRef` writes `time.Now().Unix()`.
+R3. New `database` method
+   `SharingTokensForGrain(grainID types.GrainID) ([]SharingTokenInfo, error)`
+   returning `{Token string, Note string, Permissions []bool, CreatedAt time.Time}`.
+   Implementation: select `sha256, objectId, createdAt` from `sturdyRefs` where
+   `ownerType='external-api' AND expires > now`, decode each `objectId` as
+   `system.SystemObjectId`, keep `sharingToken` entries whose `grainId` matches,
+   and read `note`/`permissions`.
+   **Problem:** the token itself is not stored (only its sha256, by design -
+   see `schema.go:86-92`). The listing therefore cannot return the token
+   string. Return `sha256` as the handle instead and call it `ID`, plus a
+   `Revoke(token)` that takes the sha256. The UI shows note/permissions/date
+   and a revoke button; it cannot re-display the URL. Document that in the UI
+   text ("link was shown once at creation").
+R4. New `database` method `RevokeSharingToken(id []byte) error` deleting by
+   `sha256` and `ownerType='external-api'`. Idempotent.
+R5. New `external.UiView_Controller` methods (append only, ordinals `@1`, `@2`):
+   `listSharingTokens @1 () -> (tokens :List(SharingTokenInfo));`
+   `revokeSharingToken @2 (id :Data);`
+   with `struct SharingTokenInfo { id @0 :Data; note @1 :Text; permissions @2
+   :Identity.PermissionSet; created @3 :UInt64; }` (Unix seconds).
+R6. `MakeSharingToken` refuses (typed error) when the requested set is empty and
+   the caller holds at least one permission: an empty request almost always
+   means a UI bug, and silently creating a useless link is what caused this bug.
+   Exception: if the caller genuinely holds zero permissions on the grain,
+   return the empty-permission token.
+R7. Expiry policy: default is no expiry (`time.Unix(math.MaxInt64,0)`, as today).
+   `MakeSharingToken` gains an optional `expiresInSeconds :UInt32` (append to
+   the params struct, ordinal `@1`); 0 means never. The UI exposes it in
+   `M2-01`.
+R8. `AllUiViews` must not emit duplicate rows per grain once multiple entries
+   exist. It already joins keyring entries; with R1 the upsert keeps one row per
+   `(id, accountId)`, so duplicates cannot arise for a single account. Add a
+   regression test anyway (two accounts sharing to the same viewer is `M2-04`).
+
+## Design
+
+Upsert in `AttachGrain`:
+
+```go
+func (kr Keyring) AttachGrain(grainID types.GrainID, perms []bool) error {
+    // 1. read existing entry (if any) inside tx
+    var existing string
+    err := kr.tx.sqlTx.QueryRow(
+        `SELECT appPermissions FROM keyringEntries WHERE id = ? AND accountId = ?`,
+        grainID, kr.id).Scan(&existing)
+    if err != nil && err != sql.ErrNoRows { return err }
+    merged := perms
+    if err == nil {
+        old, perr := parsePermissions(existing)
+        if perr != nil { return perr }
+        merged = union(old, perms)
+    }
+    // 2. mint the sturdyRef only if there is no row yet (one ref per grant row)
+    ...
+    // 3. upsert the entry
+}
+```
+
+Important: the sturdyRef row is what makes the grant live. If you mint a new
+ref on every attach you leak refs; if you skip minting when a row exists you
+must reuse the existing `sha256`. Read the existing row's `sha256` in step 1 and
+reuse it.
+
+Schema migration helper (the thing `M5-03` will absorb):
+
+```go
+func addColumnIfMissing(tx *sql.Tx, table, column, decl string) error {
+    rows, err := tx.Query(`PRAGMA table_info(` + table + `)`)
+    // scan names; if column absent, ALTER TABLE ... ADD COLUMN
+}
+```
+
+Call it right after the `CREATE TABLE IF NOT EXISTS sturdyRefs` statement in
+`InitDB`. Keep it unexported and generic; `M5-03` replaces it with a versioned
+migration list.
+
+## Steps
+
+1. `internal/server/database/schema.go`: add `createdAt INTEGER` to the
+   `sturdyRefs` DDL and the idempotent ALTER.
+2. `internal/server/database/queries.go`: `SaveSturdyRef` writes `createdAt`;
+   rewrite `AttachGrain` as an upsert; add `SharingTokenInfo`,
+   `SharingTokensForGrain`, `RevokeSharingToken`.
+3. `capnp/external.capnp`: append `listSharingTokens`/`revokeSharingToken` to
+   `UiView.Controller` and the `SharingTokenInfo` struct. Append
+   `expiresInSeconds` to `makeSharingToken`'s params.
+4. `internal/server/main/viewcontroller.go`: implement both new methods;
+   R6/R7 validation in `MakeSharingToken`.
+5. `internal/browser/main/message.go`: request the caller's full permission set
+   as the default (a real picker is `M2-01`); add `ListSharingTokens` and
+   `RevokeSharingToken` messages and model fields.
+6. `make build`; commit generated files.
+
+## Tests
+
+`internal/server/database/query_test.go`:
+
+- `TestAttachGrainUpsertUnion`: attach twice with `[true,false]`, `[false,true]`
+  -> one row, `[true,true]`; `AccountGrainPermissions` returns `[true,true]`.
+- `TestAttachGrainReusesSturdyRef`: after two attaches, `SELECT count(*) FROM
+  sturdyRefs` for that grain/owner is 1.
+- `TestSharingTokensForGrain`: create two tokens with different notes and
+  permissions; list returns both with correct note/permissions/created; a token
+  for another grain is excluded.
+- `TestRevokeSharingToken`: revoke, then `RestoreSturdyRef` fails; revoking
+  again is a no-op.
+
+`internal/server/main/viewcontroller_test.go`:
+
+- `TestMakeSharingTokenRejectsEmptyRequest` (caller holds perms)
+- `TestMakeSharingTokenClampsToCaller`: caller `[true,false]`, request
+  `[true,true]` -> token `[true,false]`.
+
+## Legacy import parity
+
+`sturdyRefs.createdAt` is nullable and the importer does not create sturdyRefs
+for sharing (Sandstorm sharing import is `M7-05`). No importer change is
+required in this step; record that in `M7-05`'s parity table. The `keyringEntries`
+upsert changes no columns, so `importGrains`/`AddGrain` keep working unchanged -
+but add an import test that a grain whose owner keyring entry exists is not
+duplicated when the same grain is attached again.
+
+## Definition of done
+
+- `./scripts/run-tests.sh` passes.
+- `go build ./...` passes.
+- Manual: create a grain, generate a link twice, redeem it twice as the same
+  user; the second redemption must not error, and the grain list must contain
+  exactly one entry.
+- A fresh DB and a DB created before this change both start (proves the ALTER
+  path).
+
+## Pitfalls
+
+- `keyringEntries.sha256` is `UNIQUE NOT NULL REFERENCES sturdyRefs(sha256)`;
+  deleting a sturdyRef with `ON DELETE CASCADE` from `grains` will cascade, but
+  `keyringEntries` has no `ON DELETE` clause - delete the entry first when
+  revoking a *grant*, and remember token revocation only removes the
+  `external-api` ref, not the recipient's keyring entry.
+- `fmtPermissions(nil)` is `""`; a union with an empty old value must not grow
+  the slice.
+- `ON CONFLICT ... DO UPDATE` requires the exact unique index to exist; with
+  `UNIQUE(id, accountId)` it does. Do not drop that constraint - the upsert
+  depends on it, and `M2-04` adds a *separate* grants table rather than
+  loosening this one.
+- `RestoreSturdyRef` filters `expires > now`; listing must use the same filter
+  or it will show dead links.

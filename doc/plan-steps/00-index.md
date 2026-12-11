@@ -1,0 +1,139 @@
+# Tempest implementation steps
+
+One file per step in `../tempest_plan.md`. Each file is written so that a fresh
+LLM session (or a new engineer) can implement that step without re-deriving the
+state of the codebase. Read the step's **Context** first; it states what exists
+today, with file paths and line numbers as of 2026-12-11 (commit `54663de`).
+
+Repository: `/home/mswierczek/Documents/projects/tempest`
+Plan: `/home/mswierczek/Documents/projects/tempest_plan.md`
+Reference implementation (read-only): `/home/mswierczek/Documents/projects/sandstorm_code`
+
+## How to use a step file
+
+1. Check **Depends on**. If any dependency is not complete, stop and do that first.
+2. Read **Context** and **Goal**.
+3. Implement **Requirements** in the order of **Steps**.
+4. Make **Tests** pass.
+5. Satisfy **Definition of done** (it lists the exact commands).
+6. Commit.
+
+Every step is scoped to one reviewable change. If a step needs a refactor that
+is not in its Requirements, do the refactor inside the step but call it out in
+the commit message.
+
+## Ground rules
+
+- Branch per step: `git switch -c step/M0-01-fix-permissions-sql`; commit as
+  `M0-01: <one-line summary>`. Merge to `main` only after Definition of done.
+- Build: `make build`. Test: `./scripts/run-tests.sh` (optionally with `-v`,
+  `-run TestX`).
+- `scripts/run-tests.sh` runs `go test` over `./internal/server/...`,
+  `./internal/common/...`, `./pkg/...`. It deliberately skips
+  `internal/browser/...` because that package only builds for `GOOS=js`.
+  Changes under `internal/browser/` are type-checked by `make build`
+  (tinygo/wasm), not by the test script.
+- Tests that need root (namespaces, mounts, cgroups) must be skipped unless
+  `TEMPEST_PRIVILEGED_TESTS=1` is set. Never make `./scripts/run-tests.sh`
+  fail for an unprivileged developer.
+- Cap'n Proto schemas: edit the `.capnp` file, then `make build` regenerates the
+  `*.capnp.go` files (see `internal/make/make.go`). Check the generated files in
+  with the schema change. **Only ever append fields and methods with new
+  ordinals**; never renumber or reuse an ordinal, or existing grains and
+  imported data break.
+- No SQL outside `internal/server/database/`. If a step needs a query, add a
+  method on `database.Tx` or `database.DB`.
+
+## Hard rule: legacy import parity (v1.0.0 gate)
+
+`internal/server/database/legacy/import.go` must keep working for every schema
+Tempest ships. End users migrate from Sandstorm once, at feature parity, so the
+importer is a supported product surface, not a dev convenience.
+
+Therefore: **any step that changes the database schema or the meaning of an
+existing column must, in the same commit,**
+
+1. update `import.go` so imported data lands in the new shape (or explicitly
+   document why no import mapping exists), and
+2. extend `internal/server/database/legacy/import_test.go` (create it if it does
+   not exist) with a case covering the new column/table, and
+3. add a row to the parity table in `M7-05-legacy-import-parity-gate.md`
+   describing what the importer now covers.
+
+Steps that touch the schema say so in a **Legacy import parity** section that
+names the exact mapping required. `M7-05` is the release gate that proves the
+whole matrix.
+
+## Decisions locked in (2026-12-11)
+
+These were agreed before this series was written. Do not re-litigate them
+mid-step; if a step cannot meet one, stop and raise it.
+
+| # | Decision |
+|---|---|
+| 1 | Compatibility matrix for "done": `cmd/test-app`, EtherCalc, Davros, Wekan, ttrss. M4 steps are written against these. |
+| 2 | Sandstorm/MongoDB import must reach parity by v1.0.0. Import is a release gate (see above), not a one-shot bootstrap. |
+| 3 | Admin and user roles diverge now, starting in M0 (`M0-05`, `M3-09`). `admin` is no longer "user with a nicer label". |
+| 4 | Sharing is link-only for the first release. The data model is fixed in M0 so named grants (M2-04) are additive, not a rewrite. |
+| 5 | LDAP/SAML are **not** in the first release (`M3-06` is deferred). Email + Google + GitHub OAuth ship in M3. |
+| 6 | Grain view subdomains must be stable per grain and route-compatible with base64url grain IDs (`M0-09`). |
+| 7 | `installPackage: call on null client` is a visitor-role authorization bug, not a capnp regression (`M0-05`). |
+| 8 | Sandcats, the hosted app market service, payments, and Oasis/Blackrock orchestration stay out of scope; stated once here, not repeated per file. |
+| 9 | Every step ends with build/test commands and new named tests; privileged tests are env-gated. |
+
+## Milestones
+
+| Milestone | Files | Priority | Notes |
+|---|---|---|---|
+| M0 correctness/security | 9 | P0 | Blocks everything. Do not build sharing UI on the broken model. |
+| M1 grain/app lifecycle | 10 | P1 | Needs M0. |
+| M2 sharing/collaboration | 5 | P1 | Needs M0; M2-04 needs M3-07 (account lookup). |
+| M3 accounts/auth/admin | 9 | P1 | M3-06 deferred by decision 5. |
+| M4 app platform APIs | 9 | P0/P1 | Critical path for real apps. M4-04 (powerbox) is the riskiest item. |
+| M5 deployment/ops | 8 | P1 | Mostly independent; can run in parallel after M0. |
+| M6 advanced platform | 7 | P2 | Optional; M6-07 is a scope marker, not work. |
+| M7 quality/i18n/a11y | 5 | P1 | M7-05 is the v1.0.0 import gate. |
+
+## Critical path
+
+```
+M0-01 -> M0-02 -> M0-03
+        M0-02 -> M0-04 -> M2-01 -> M2-02 -> M2-03
+M0-05 -> M1-06 -> M1-03 (backup metadata needs appId/appVersion)
+M0-02 -> M4-01 -> M4-02 -> M4-03 -> M4-04 -> M4-05
+```
+
+Notes on ordering that differ from the plan's numbering:
+
+- `M1-03` (grain backup) writes `appId`/`appVersion` into the backup metadata,
+  which only exist after `M1-06`. If you implement in plan order, write empty
+  strings and backfill after `M1-06`; the step file says which.
+- `M2-04` (named grants) needs an account lookup API, which arrives with the
+  admin panel (`M3-07`). Do not start it earlier.
+- `M5-03` (versioned migrations) formalises the ad-hoc migration helper that
+  `M0-04` introduces. Write `M0-04`'s helper so `M5-03` can absorb it.
+
+## Step file template
+
+```
+# Mx-yy - Title
+Milestone / Plan item / Depends on / Blocks / Size
+## Context        what exists now, with paths and line numbers
+## Goal           observable end state
+## Requirements   numbered, testable
+## Design         approach, with sketches for non-obvious parts
+## Steps          ordered edits by file
+## Tests          named tests and what they assert
+## Legacy import parity   (schema-touching steps only)
+## Definition of done      exact commands + checklist
+## Pitfalls       things in the current code that will bite you
+```
+
+## Environment
+
+- Go toolchain and `capnp`/`capnpc-go`/`tinygo`/`bpf_asm` are expected on
+  `PATH`; `Makefile` prepends `~/.local/bin` and `~/.local/go/bin` when present.
+- `make test-app` produces `_build/test-app.spk` from `cmd/test-app`. Several
+  tests use it; CI must run `make test-app` before `./scripts/run-tests.sh`.
+- Dev server: `sudo --preserve-env make dev`. Config is environment-only; see
+  `capnp/settings.capnp` and `env.sh.example`.

@@ -1,0 +1,158 @@
+# M0-01 - Fix AccountGrainPermissions SQL
+
+Milestone: M0 - Correctness and security foundation
+Plan item: M0.1
+Depends on: nothing
+Blocks: M0-02, M0-03, M0-04, M2-03
+Size: half a day
+
+## Context
+
+`internal/server/database/queries.go:225-249` implements
+`(tx Tx) AccountGrainPermissions(accountID, grainID) ([]bool, error)`.
+
+It is wrong in three ways:
+
+1. The join predicate is a tautology:
+
+   ```sql
+   WHERE keyringEntries.sha256 = keyringEntries.sha256
+   ```
+
+   It should join `keyringEntries.sha256 = sturdyRefs.sha256`. As written, the
+   query cross-joins every sturdyRef with every keyring entry and returns
+   whichever row SQLite produces first - the permissions of an unrelated grain.
+
+2. It uses `QueryRow` and scans a single `appPermissions` string, so it cannot
+   represent the union of several grants (an account can hold more than one
+   entry for the same grain; see `M0-04`).
+
+3. It returns `(nil, sql.ErrNoRows)` when the account simply has no grant,
+   which callers cannot distinguish from a database failure. `viewcontroller.go`
+   wraps that as "failed to fetch permissions" and fails the request.
+
+`fmtPermissions`/`parsePermissions` (`queries.go:375-406`) encode a permission
+set as a string of `t`/`f`. `fmtPermissions(nil)` is `""` and
+`parsePermissions("")` is an empty slice, not an error - rely on that, do not
+"fix" it.
+
+## Goal
+
+`AccountGrainPermissions` returns the union (bitwise OR) of every live grant the
+account holds on the grain's root view, and reports "no grant" with a sentinel
+error so callers can treat it as an authorization outcome rather than a bug.
+
+## Requirements
+
+R1. The join is `keyringEntries.sha256 = sturdyRefs.sha256`.
+R2. All matching rows are read (use `Query`, not `QueryRow`), and their
+    permission strings are unioned element-wise. The result length is the
+    maximum length seen across rows.
+R3. Zero rows returns `nil, ErrNoGrant` where `ErrNoGrant` is an exported
+    sentinel (`var ErrNoGrant = errors.New("account has no grant on grain")`)
+    in package `database`.
+R4. Rows with `sturdyRefs.objectId IS NOT NULL` are excluded: those are
+    app-saved objects, not the root view. Keep that predicate.
+R5. Expired sturdyRefs (`expires <= now`) are excluded. Keep that predicate.
+R6. A malformed `appPermissions` string still returns the parse error, not
+    `ErrNoGrant`.
+R7. Callers in `internal/server/main` continue to compile; update them in
+    `M0-02` if the signature changes. Keep the signature
+    `([]bool, error)` so this step is self-contained.
+
+## Design
+
+```go
+var ErrNoGrant = errors.New("account has no grant on grain")
+
+func (tx Tx) AccountGrainPermissions(accountID types.AccountID, grainID types.GrainID) ([]bool, error) {
+    rows, err := tx.sqlTx.Query(
+        `SELECT keyringEntries.appPermissions
+         FROM sturdyRefs
+         JOIN keyringEntries ON keyringEntries.sha256 = sturdyRefs.sha256
+         WHERE sturdyRefs.grainId = ?
+           AND sturdyRefs.objectId IS NULL
+           AND sturdyRefs.ownerType = 'userkeyring'
+           AND sturdyRefs.owner = ?
+           AND sturdyRefs.expires > ?`,
+        grainID, accountID, time.Now().Unix())
+    if err != nil { return nil, exc.WrapError("AccountGrainPermissions", err) }
+    defer rows.Close()
+
+    var union []bool
+    for rows.Next() {
+        var perm string
+        if err := rows.Scan(&perm); err != nil { return nil, err }
+        bits, err := parsePermissions(perm)
+        if err != nil { return nil, err }
+        if len(bits) > len(union) {
+            union = append(union, make([]bool, len(bits)-len(union))...)
+        }
+        for i, b := range bits { union[i] = union[i] || b }
+    }
+    if err := rows.Err(); err != nil { return nil, err }
+    if union == nil { return nil, ErrNoGrant }
+    return union, nil
+}
+```
+
+Note the ordering of the join: start from `sturdyRefs` (the table that owns
+grain/owner/expiry) and join the entry table. That keeps the existing
+predicates meaningful.
+
+## Steps
+
+1. Add `ErrNoGrant` and rewrite the method in
+   `internal/server/database/queries.go`.
+2. Add the table-driven test described below to
+   `internal/server/database/query_test.go` (the file already exists; follow its
+   style - it uses `testify/require`).
+3. Check that `viewcontroller.go:34` still compiles. It will now see
+   `ErrNoGrant` for accounts with no grant; leave behaviour unchanged here,
+   `M0-02` fixes the semantics.
+4. Run `./scripts/run-tests.sh ./internal/server/database/`.
+
+## Tests
+
+`TestAccountGrainPermissions` in `internal/server/database/query_test.go`,
+using an in-memory DB (`sql.Open("sqlite3", ":memory:")` then `InitDB`):
+
+| Case | Setup | Expect |
+|---|---|---|
+| owner, no keyring entry | account A owns grain G, no attach | `ErrNoGrant` |
+| single grant | attach G to B with `[true,false]` | `[true,false]` |
+| union of two grants | attach G to B twice, `[true,false]` and `[false,true]` | `[true,true]` |
+| different lengths | `[true]` and `[false,true,true]` | `[true,true,true]` |
+| expired grant | attach, then set `sturdyRefs.expires` to the past | `ErrNoGrant` |
+| other grain | attach G2 to B, ask about G | `ErrNoGrant` |
+| other account | attach G to C, ask about B | `ErrNoGrant` |
+| objectId set | attach, then set `objectId` non-null | `ErrNoGrant` |
+
+Helper: `AddGrain` attaches the owner with `nil` permissions, which encodes as
+`""` - so "owner, no keyring entry" needs a raw `INSERT INTO grains` or an
+explicit `DELETE FROM keyringEntries` after `AddGrain`.
+
+The union test must fail before the fix. Prove it by temporarily restoring the
+tautological join, observing failure, then fixing.
+
+## Definition of done
+
+- `./scripts/run-tests.sh ./internal/server/database/` passes.
+- `go build ./...` passes.
+- `git diff` touches only `queries.go` and `query_test.go`.
+
+## Pitfalls
+
+- `AddGrain` (`queries.go:134-143`) calls `AttachGrain(grainID, nil)`, so every
+  grain you create in a test already has one keyring entry with empty
+  permissions. That entry counts as "a grant of zero permissions", not "no
+  grant" - the union of one empty entry is `[]`, not `ErrNoGrant`. Test the
+  sentinel case explicitly.
+- `keyringEntries.sha256` is `BLOB` and `sturdyRefs.sha256` is the primary key;
+  comparing them is the intended join. Do not join on `id`.
+- Do not add `GROUP BY`/`MAX()` SQL aggregation: the union is element-wise on
+  encoded strings, so it belongs in Go.
+- `sturdyRefs.expires` is a Unix timestamp in an `INTEGER` column and may be
+  `NULL` in theory (schema says nullable, code always writes a value). If you
+  make it nullable-aware, treat `NULL` as "never expires" and say so in a
+  comment.
