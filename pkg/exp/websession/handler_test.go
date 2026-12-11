@@ -49,7 +49,9 @@ func TestGetBody(t *testing.T) {
 
 				assert.Equal(t, http.StatusOK, rec.Code)
 				assert.Equal(t, expected, rec.Body.String())
-				if c.callExpectSize {
+				// Non-streamed responses always get a Content-Length;
+				// streamed responses only get one if the app supplied it.
+				if !c.stream || c.callExpectSize {
 					assert.Equal(t,
 						strconv.Itoa(len(expected)),
 						rec.Result().Header.Get("Content-Length"),

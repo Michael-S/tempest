@@ -5,7 +5,10 @@ import (
 	"os"
 	"testing"
 
+	"capnproto.org/go/capnp/v3"
 	"github.com/stretchr/testify/assert"
+	"zenhack.net/go/tempest/capnp/identity"
+	utilcp "zenhack.net/go/tempest/capnp/util"
 	"zenhack.net/go/tempest/internal/common/types"
 )
 
@@ -62,24 +65,43 @@ func TestAccountGrainPermissions(t *testing.T) {
 }
 */
 
+// testProfile builds an identity.Profile capnp struct for test data.
+func testProfile(t *testing.T, name, handle string) identity.Profile {
+	t.Helper()
+	_, seg := capnp.NewSingleSegmentMessage(nil)
+	prof, err := identity.NewRootProfile(seg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	displayName, err := utilcp.NewLocalizedText(seg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := displayName.SetDefaultText(name); err != nil {
+		t.Fatal(err)
+	}
+	if err := prof.SetDisplayName(displayName); err != nil {
+		t.Fatal(err)
+	}
+	if err := prof.SetPreferredHandle(handle); err != nil {
+		t.Fatal(err)
+	}
+	return prof
+}
+
 // addTestData populates the database with some initial data.
 func addTestData(t *testing.T, tx Tx) {
+	t.Helper()
 	accounts := []NewAccount{
 		{
-			ID:   "id_alice",
-			Role: types.RoleAdmin,
-			Profile: Profile{
-				DisplayName:     "Alice",
-				PreferredHandle: "alice",
-			},
+			ID:      "id_alice",
+			Role:    types.RoleAdmin,
+			Profile: testProfile(t, "Alice", "alice"),
 		},
 		{
-			ID:   "id_bob",
-			Role: types.RoleUser,
-			Profile: Profile{
-				DisplayName:     "Bob",
-				PreferredHandle: "bob",
-			},
+			ID:      "id_bob",
+			Role:    types.RoleUser,
+			Profile: testProfile(t, "Bob", "bob"),
 		},
 	}
 

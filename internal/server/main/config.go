@@ -5,7 +5,7 @@ import (
 	"net/smtp"
 	"net/url"
 
-	"golang.org/x/exp/slog"
+	"log/slog"
 	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/tempest/internal/server/settings"
 	"zenhack.net/go/util"

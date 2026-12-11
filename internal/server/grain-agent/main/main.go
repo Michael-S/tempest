@@ -15,7 +15,7 @@ import (
 	"os/exec"
 
 	"capnproto.org/go/capnp/v3"
-	"golang.org/x/exp/slog"
+	"log/slog"
 	spk "zenhack.net/go/tempest/capnp/package"
 	grainagent "zenhack.net/go/tempest/internal/capnp/grain-agent"
 	"zenhack.net/go/tempest/internal/server/logging"

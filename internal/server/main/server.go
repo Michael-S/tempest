@@ -11,7 +11,7 @@ import (
 	"capnproto.org/go/capnp/v3/rpc/transport"
 	"github.com/gobwas/ws"
 	"github.com/gorilla/mux"
-	"golang.org/x/exp/slog"
+	"log/slog"
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/capnp/grain"
 	websession "zenhack.net/go/tempest/capnp/web-session"

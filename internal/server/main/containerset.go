@@ -5,7 +5,7 @@ import (
 	"encoding/base64"
 
 	"capnproto.org/go/capnp/v3"
-	"golang.org/x/exp/slog"
+	"log/slog"
 	"zenhack.net/go/tempest/capnp/grain"
 	grainagent "zenhack.net/go/tempest/internal/capnp/grain-agent"
 	"zenhack.net/go/tempest/internal/common/types"

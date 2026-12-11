@@ -21,14 +21,15 @@ I am still digging into it.
 
 To build tempest, you will need:
 
-- Go 1.20 or later
-- [tinygo](https://tinygo.org/)
+- Go 1.27.5 or later
+- [tinygo](https://tinygo.org/) 0.45.0 or later (requires Go 1.26+)
   - If the build complains about missing `wasm-opt`, you may also need
     to install the `binaryen` package.
 - Standard C development tools (make, a C compiler, etc).
 - The `bpf_asm` command, included in the linux kernel source tree.
-- capnp (command line tool) version 0.8 or later.
-- capnpc-go code generator plugin
+- capnp (command line tool) version 1.0.1 or later.
+- capnpc-go code generator plugin (matching the capnproto.org/go/capnp/v3
+  version in go.mod; `go install capnproto.org/go/capnp/v3/capnpc-go@latest`)
 
 `bpf_asm` is not packaged in all distributions; if your distro does
 not have a package for it, you can install it from source. You will
@@ -43,22 +44,13 @@ make bpf_asm
 install -Dm755 -t /usr/local/bin/ bpf_asm
 ```
 
-You will also need to separately check out the source for go-capnp:
-
-```
-mkdir ../deps
-cd ../deps
-git clone https://github.com/capnproto/go-capnp
-cd -
-```
-
-And then update line 10 of your `go.mod` file to reference it. I am unsure
-why we can't use that dependency normally.
-
 Then, run the configure script and then `make`. The configure script
-accepts most of the same options as typical gnu packages. Additionally
-you will need to supply the paths to the repository checked out above
-via the `--with-go-capnp` flag.
+accepts most of the same options as typical gnu packages.
+
+The go-capnp schemas needed by the code generator are taken from the
+`capnproto.org/go/capnp/v3` module in the build's module graph, so no
+separate checkout is required. If you need to use a different checkout,
+pass its path via `--with-go-capnp`.
 
 Finally, it is possible to share grain & app storage with an existing
 Sandstorm installation. If you want to do this, you will need to specify
@@ -98,6 +90,10 @@ mkdir ../sandstormexport
 If your sandstorm installation is in a non-standard path or mongoDB is
 listening on a different port, you may have to supply additional
 options; see `sandstorm-import-tool --help` to see the full list.
+
+The source server must already be on MongoDB 7, which current Sandstorm
+requires (run `sandstorm migrate-mongo` first if it is still on 2.6). The
+import tool cannot read a pre-migration MongoDB 2.6 data directory directly.
 
 You can then import the snapshot into tempest via:
 

@@ -190,9 +190,29 @@ func buildConfig(r *BuildRecord) {
 	}
 }
 
+func capnpStdDir(c Config) string {
+	dir := c.WithGoCapnp
+	if dir == "" {
+		// Resolve the module directory from the build's own module graph,
+		// so no separate checkout of go-capnp is required.
+		cmd := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "capnproto.org/go/capnp/v3")
+		cmd.Env = append(cmd.Env, os.Environ()...)
+		out, err := cmd.Output()
+		if err != nil {
+			return ""
+		}
+		dir = strings.TrimSpace(string(out))
+	}
+	return dir + "/std"
+}
+
 func buildCapnp(r *BuildRecord) {
 	log.Println("Compiling capnp schema")
 	c := readConfig()
+	stdDir := capnpStdDir(c)
+	if stdDir == "" {
+		log.Fatal("could not locate go-capnp std schema directory; pass --with-go-capnp")
+	}
 	dirs := []string{
 		"capnp",
 		"internal/capnp",
@@ -210,7 +230,7 @@ func buildCapnp(r *BuildRecord) {
 				"compile",
 				"-o-",
 				"--src-prefix="+d+"/",
-				"-I", c.WithGoCapnp+"/std",
+				"-I", stdDir,
 				"-I", "capnp",
 				file,
 			)
@@ -218,10 +238,14 @@ func buildCapnp(r *BuildRecord) {
 			cgr, err := cmd.Output()
 			chkfatal(err)
 			cgrPath := file + ".cgr"
+			pkgDir := file[:len(file)-len(".capnp")]
+			goFile := pkgDir + "/" + filepath.Base(pkgDir) + ".capnp.go"
 			oldSig, ok := r.Files[cgrPath]
-			if !ok || oldSig.Stamp.Size != int64(len(cgr)) {
+			_, statErr := os.Stat(goFile)
+			goFileMissing := statErr != nil
+			if !ok || oldSig.Stamp.Size != int64(len(cgr)) || goFileMissing {
 				hash := sha256.Sum256(cgr)
-				if !bytes.Equal(hash[:], oldSig.Hash) {
+				if goFileMissing || !bytes.Equal(hash[:], oldSig.Hash) {
 					log.Printf("Generating go code for %q", file)
 					chkfatal(os.WriteFile(cgrPath, cgr, 0644))
 					cmd := exec.Command("capnpc-go")
@@ -249,9 +273,17 @@ func findWasmExecJs(cfg Config) (string, error) {
 			return "", fmt.Errorf("can't find tinygo executable: %w", err)
 		}
 		prefix := filepath.Dir(filepath.Dir(tinygoExe))
-		candidates := []string{"/lib", "/lib32", "/lib64", "/share"}
+		candidates := []string{"", "/lib", "/lib32", "/lib64", "/share"}
 		suffix := "/tinygo/targets/wasm_exec.js"
 		for _, c := range candidates {
+			if c == "" {
+				// Release tarballs put targets/ directly under the root.
+				path := prefix + "/targets/wasm_exec.js"
+				if _, err := os.Stat(path); err == nil {
+					return path, nil
+				}
+				continue
+			}
 			path := prefix + c + suffix
 			if _, err := os.Stat(path); err == nil {
 				return path, nil
@@ -262,15 +294,22 @@ func findWasmExecJs(cfg Config) (string, error) {
 	// Regular go toolchain
 	cmd := exec.Command("go", "env", "GOROOT")
 	cmd.Env = append(cmd.Env, os.Environ()...)
-	goroot, err := cmd.Output()
+	gorootBytes, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("could not determine GOROOT: %v", err)
 	}
-	path := strings.TrimSpace(string(goroot)) + "/misc/wasm/wasm_exec.js"
-	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("could not stat %q: %v", path, err)
+	goroot := strings.TrimSpace(string(gorootBytes))
+	// Go 1.24 moved wasm_exec.js from misc/wasm to lib/wasm.
+	candidates := []string{
+		goroot + "/lib/wasm/wasm_exec.js",
+		goroot + "/misc/wasm/wasm_exec.js",
 	}
-	return path, nil
+	for _, path := range candidates {
+		if _, err := os.Stat(path); err == nil {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("could not find wasm_exec.js under %q", goroot)
 }
 
 func buildWebui(r *BuildRecord, cfg Config) error {

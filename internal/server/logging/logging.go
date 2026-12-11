@@ -4,7 +4,7 @@ package logging
 import (
 	"os"
 
-	"golang.org/x/exp/slog"
+	"log/slog"
 )
 
 // Create a new logger with our preferred settings.
@@ -13,8 +13,8 @@ func NewLogger() *slog.Logger {
 		Level: slog.LevelDebug,
 	}
 	//return slog.New(opts.NewTextHandler(os.Stdout))
-  th := slog.NewTextHandler(os.Stdout, &opts)
-  return slog.New(th)
+	th := slog.NewTextHandler(os.Stdout, &opts)
+	return slog.New(th)
 }
 
 // Log a message and then panic
