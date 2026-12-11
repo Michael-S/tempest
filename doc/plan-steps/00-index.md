@@ -17,6 +17,10 @@ Reference implementation (read-only): `/home/mswierczek/Documents/projects/sands
 4. Make **Tests** pass.
 5. Satisfy **Definition of done** (it lists the exact commands).
 6. Commit.
+7. Merge the step branch into `main` and delete it: once the Definition of done
+   is met the step is finished, and finished work belongs on `main`. Do not
+   leave completed steps parked on feature branches (later steps build on
+   `main`, and a chain of unmerged branches makes dependencies ambiguous).
 
 Every step is scoped to one reviewable change. If a step needs a refactor that
 is not in its Requirements, do the refactor inside the step but call it out in
@@ -55,7 +59,10 @@ lettered parts: `M3-07a`, `M3-07b`, `M3-07c`. Rules:
 ## Ground rules
 
 - Branch per step: `git switch -c step/M0-01-fix-permissions-sql`; commit as
-  `M0-01: <one-line summary>`. Merge to `main` only after Definition of done.
+  `M0-01: <one-line summary>`. **Merge each finished step to `main` as soon as
+  its Definition of done is met** (`git switch main && git merge --ff-only
+  step/<name>`, then delete the branch; use a real merge commit if `main` has
+  moved). Never start the next step from an unmerged branch.
 - Build: `make build`. Test: `./scripts/run-tests.sh` (optionally with `-v`,
   `-run TestX`).
 - `make build` is the only whole-tree build check. Do **not** use
