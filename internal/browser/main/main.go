@@ -9,9 +9,7 @@ import (
 	"capnproto.org/go/capnp/v3/rpc/transport"
 	"zenhack.net/go/tea"
 	"zenhack.net/go/tea/vdom"
-	"zenhack.net/go/tempest/capnp/collection"
 	"zenhack.net/go/tempest/capnp/external"
-	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/util/orerr"
 	wscapnpjs "zenhack.net/go/websocket-capnp/js"
 )
@@ -82,19 +80,11 @@ func Main() {
 	if err != nil {
 		app.SendMessage(NewError{Err: err})
 	} else {
-		go func() {
-			syncFut, rel := viewsRes.Views().Sync(ctx, func(p collection.Puller_sync_Params) error {
-				p.SetInto(collection.Pusher_ServerToClient(pusher[types.GrainID, external.UiView]{
-					sendMsg: app.SendMessage,
-					hooks:   grainPusher{},
-				}))
-				return nil
-			})
-			defer rel()
-			if _, err := syncFut.Struct(); err != nil {
-				app.SendMessage(NewError{Err: err})
-			}
-		}()
+		// Retain the keyring so mutating actions (e.g. rename) can
+		// resync the grain list. The app processes messages in order,
+		// so ResyncGrains observes the capability SetViews stored.
+		app.SendMessage(SetViews{Views: viewsRes.Views().AddRef()})
+		app.SendMessage(ResyncGrains{})
 	}
 
 	res, err := sessionsFut.Struct()

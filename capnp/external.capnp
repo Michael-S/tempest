@@ -163,6 +163,14 @@ struct UiView {
     # Revoke the token whose hash is id, as returned by listSharingTokens.
     # Idempotent. Requires the caller to own the grain. This stops new
     # redemptions; it does not remove grants already redeemed from the token.
+
+    rename @3 (title :Text);
+    # Rename the grain. The title is trimmed of leading and trailing
+    # whitespace, and must be non-empty and at most 255 bytes. Requires the
+    # caller to own the grain or hold the admin role.
+    #
+    # The rename does not restart the grain's container; it takes effect in
+    # every UI after the owner's keyring is next synced.
   }
 
   interface Keyring extends (Collection.Puller(Text, UiView)) {

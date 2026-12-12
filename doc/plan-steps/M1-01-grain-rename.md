@@ -1,5 +1,7 @@
 # M1-01 - Grain rename
 
+Status: implemented
+
 Milestone: M1 - Grain and app lifecycle
 Plan item: M1.1
 Depends on: M0-04 (extends `UiView.Controller`), M0-09
@@ -111,3 +113,63 @@ M1: owner, or `role.Encompasses(types.RoleAdmin)`.
   via `zenhack.net/go/tea` vnodes which escape text. Do not use innerHTML.
 - Do not rename the grain directory on disk. The directory is keyed by grain ID
   (`config.GrainsDir + "/" + grainID`), not title.
+
+## Implementation notes
+
+Post-step line numbers (tree after this step):
+
+- `internal/server/database/queries.go`: `RenameGrain` `189-217`;
+  `ErrNoSuchGrain` `324` (next to `ErrNoGrant`); everything after the new
+  method shifted down by 33 lines, and everything after `ErrNoSuchGrain` by 38
+  (`CredentialAccount` `529-558`, `AllUiViews` `559-605`,
+  `Keyring.AttachGrain` `255-331`, `SharingTokensForGrain` `440-517`,
+  `RevokeSharingToken` `518-528`, `GrainViewInfo` `705-744`,
+  `SaveSturdyRef` `745-787`, `RestoreSturdyRef` `788-826`).
+- `internal/server/main/viewcontroller.go`: `uiViewControllerImpl` `19-23`;
+  `ErrInvalidTitle` `40-42`; `maxGrainTitleLen` `46`; `authorizeGrainWrite`
+  `51-78`; `renameGrain` `79-95`; `Rename` `265-275`.
+- Shell: `SetViews` `message.go:562`, `syncGrains` `:570`, `ResyncGrains`
+  `:584`, `EditGrainTitle` `:592`, `RenameGrain` `:599`, `GrainRenamed`
+  `:620`; `ClearGrains` controller release `:172-177`; `viewRenameForm`
+  `view.go:400`; `Model.Views` `model.go:46`; `Grain.RenameInput`
+  `model.go:102`.
+
+Deviations:
+
+1. **No `LoadGrains` resync message existed.** `message.go` had no such
+   message: the grain list was populated by one one-shot `Sync` in
+   `main.go`, and the model did not retain the keyring capability, so the
+   shell had no way to refresh it. Resolved with the user by keeping the
+   keyring in `Model.Views` (set by `SetViews` from `main.go`) and adding
+   `ResyncGrains`, which re-runs the same `Sync`/`pusher` path
+   (`syncGrains`). `GrainRenamed` also updates the title optimistically, then
+   returns `ResyncGrains` so the server's (trimmed) title wins.
+2. **`ErrNoAccess` already existed** (`permissions.go:14`) as the "no grant"
+   authorization error; the rename path returns it for a non-owner,
+   non-admin caller. `ErrNotGrainOwner` stays specific to the sharing-token
+   methods. Admin rights are checked with `tx.CredentialRole` +
+   `Role.Encompasses(RoleAdmin)`.
+3. **Title bounds are bytes, not runes**, matching the design sketch
+   (`len(title) > 255`). A 255-byte title is accepted; 256 is rejected.
+   Titles are trimmed before validation and storage, so `"  New title  "`
+   persists as `"New title"`.
+4. **R5 follow-up recorded** in `M4-01` (grain title is not yet passed to the
+   app). No mechanism was invented here.
+5. **No legacy-import parity work was needed:** the step changes no database
+   table or column, only `capnp/external.capnp` (`rename @3`) and a query that
+   writes the existing `grains.title` column.
+6. **`ClearGrains` now releases the replaced controllers.** It previously
+   replaced the grain map outright, which was harmless when it ran once at
+   startup. `ResyncGrains` makes it run on every rename, so it now releases
+   each old `UiView.Controller` first; otherwise every refresh would leak one
+   capability reference per grain.
+
+Tests added in `internal/server/main/rename_test.go`: `TestRenameGrainPersists`,
+`TestRenameGrainOwnerOnly`, `TestRenameGrainAdminAllowed`,
+`TestRenameGrainRejectsEmptyAndLong`, `TestRenameGrainMissingRow`. The
+owner-only test was verified to fail when `renameGrain` skips
+`authorizeGrainWrite`.
+
+Manual UI check not run (no installed dev server in this environment); the
+equivalent assertions are the tests above plus `make build`, which
+type-checks the wasm shell.

@@ -2,8 +2,10 @@ package servermain
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"math"
+	"strings"
 	"time"
 
 	"capnproto.org/go/capnp/v3/exc"
@@ -31,6 +33,64 @@ var ErrEmptySharingTokenPermissions = errors.New(
 // ErrNotGrainOwner is returned when a caller who does not own the grain tries
 // to list or revoke its sharing tokens.
 var ErrNotGrainOwner = errors.New("only the grain owner can manage sharing links")
+
+// ErrInvalidTitle is returned when a grain title is empty after trimming
+// whitespace, or longer than maxGrainTitleLen bytes. It is a user error:
+// the shell displays it like any other failed action.
+var ErrInvalidTitle = errors.New(
+	"invalid grain title: it must be non-empty and at most 255 bytes",
+)
+
+// maxGrainTitleLen bounds a grain title. Titles are rendered in the shell and
+// in sharing UI, so they are kept to a length that fits those surfaces.
+const maxGrainTitleLen = 255
+
+// authorizeGrainWrite verifies that the credential's account may modify the
+// grain: it must own the grain or hold the admin role. Otherwise ErrNoAccess
+// is returned; a grain id with no row is ErrNoSuchGrain.
+func authorizeGrainWrite(tx database.Tx, cred types.Credential, grainID types.GrainID) error {
+	accountID, err := tx.CredentialAccount(cred)
+	if err != nil {
+		return exc.WrapError("no account for credential", err)
+	}
+	owner, err := tx.GrainOwner(grainID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return database.ErrNoSuchGrain
+		}
+		return exc.WrapError("fetching grain owner", err)
+	}
+	if owner == accountID {
+		return nil
+	}
+	role, err := tx.CredentialRole(cred)
+	if err != nil {
+		return exc.WrapError("fetching caller role", err)
+	}
+	if role.Encompasses(types.RoleAdmin) {
+		return nil
+	}
+	return ErrNoAccess
+}
+
+// renameGrain validates and stores a new title for the grain, after checking
+// that the caller may modify it. It does not touch the grain's cached
+// ViewInfo or its container: the title is not the app's business.
+func renameGrain(
+	tx database.Tx,
+	cred types.Credential,
+	grainID types.GrainID,
+	title string,
+) error {
+	title = strings.TrimSpace(title)
+	if title == "" || len(title) > maxGrainTitleLen {
+		return ErrInvalidTitle
+	}
+	if err := authorizeGrainWrite(tx, cred, grainID); err != nil {
+		return err
+	}
+	return tx.RenameGrain(grainID, title)
+}
 
 // requireGrainOwner verifies that accountID owns grainID.
 func requireGrainOwner(tx database.Tx, accountID types.AccountID, grainID types.GrainID) error {
@@ -198,6 +258,18 @@ func (c uiViewControllerImpl) RevokeSharingToken(ctx context.Context, p external
 		throw(exc.WrapError("no account for credential", err))
 		throw(requireGrainOwner(tx, accountID, c.GrainID))
 		throw(tx.RevokeSharingToken(id))
+		throw(tx.Commit())
+	})
+}
+
+func (c uiViewControllerImpl) Rename(ctx context.Context, p external.UiView_Controller_rename) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		title, err := p.Args().Title()
+		throw(err)
+		tx, err := c.DB.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(renameGrain(tx, c.Session.Credential, c.GrainID, title))
 		throw(tx.Commit())
 	})
 }

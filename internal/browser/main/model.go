@@ -40,6 +40,11 @@ type Model struct {
 	API           external.ExternalApi
 	LoginSessions maybe.Maybe[orerr.OrErr[Sessions]]
 
+	// Views is the visitor's grain keyring. It is retained so that a
+	// mutating action (e.g. a rename) can re-run Sync and refresh the
+	// grain list without reloading the page.
+	Views external.UiView_Keyring
+
 	LoginForm LoginForm
 }
 
@@ -90,6 +95,11 @@ type Grain struct {
 	SessionToken string
 	Subdomain    string
 	Controller   external.UiView_Controller
+
+	// RenameInput is the in-progress value of the rename box for this
+	// grain. It is local UI state; the authoritative title comes from the
+	// keyring sync.
+	RenameInput string
 
 	// PermissionCount is the number of permissions the app declares for its
 	// main view (len(ViewInfo.permissions)). It is 0 if the server has not

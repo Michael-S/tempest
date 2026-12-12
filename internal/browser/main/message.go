@@ -86,6 +86,34 @@ type SharingTokenRevoked struct {
 	TokenID []byte
 }
 
+// SetViews stores the visitor's grain keyring, so that actions which change
+// grain metadata can resync it.
+type SetViews struct {
+	Views external.UiView_Keyring
+}
+
+// ResyncGrains re-runs the keyring Sync, refreshing the grain list from the
+// server. Send it after a mutating action (e.g. a rename).
+type ResyncGrains struct{}
+
+// EditGrainTitle updates the local draft of a grain's new title.
+type EditGrainTitle struct {
+	ID       types.GrainID
+	NewValue string
+}
+
+// RenameGrain asks the grain controller to rename the grain.
+type RenameGrain struct {
+	ID    types.GrainID
+	Title string
+}
+
+// GrainRenamed records a successful rename and refreshes the keyring.
+type GrainRenamed struct {
+	ID    types.GrainID
+	Title string
+}
+
 type EditEmailLogin struct {
 	NewValue string
 }
@@ -142,6 +170,12 @@ func (msg RemoveGrain) Update(m *Model) Cmd {
 }
 
 func (ClearGrains) Update(m *Model) Cmd {
+	// A resync (see ResyncGrains) pushes Clear then one Upsert per grain,
+	// so release the controllers of the snapshot being replaced rather
+	// than leaking them on every refresh.
+	for _, grain := range m.Grains {
+		grain.Controller.Release()
+	}
 	m.Grains = make(map[types.GrainID]Grain)
 	return nil
 }
@@ -523,6 +557,75 @@ func (msg HaveSharingToken) Update(m *Model) Cmd {
 	grain.SharingToken = msg.Token
 	m.OpenGrains[msg.GrainID] = grain
 	return nil
+}
+
+func (msg SetViews) Update(m *Model) Cmd {
+	m.Views.Release()
+	m.Views = msg.Views
+	return nil
+}
+
+// syncGrains runs one keyring Sync into a pusher that feeds the model. It
+// blocks until the server has pushed the full snapshot.
+func syncGrains(ctx context.Context, views external.UiView_Keyring, sendMsg func(Msg)) {
+	syncFut, rel := views.Sync(ctx, func(p collection.Puller_sync_Params) error {
+		p.SetInto(collection.Pusher_ServerToClient(pusher[types.GrainID, external.UiView]{
+			sendMsg: sendMsg,
+			hooks:   grainPusher{},
+		}))
+		return nil
+	})
+	defer rel()
+	if _, err := syncFut.Struct(); err != nil {
+		sendMsg(NewError{Err: err})
+	}
+}
+
+func (msg ResyncGrains) Update(m *Model) Cmd {
+	views := m.Views.AddRef()
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer views.Release()
+		syncGrains(ctx, views, sendMsg)
+	}
+}
+
+func (msg EditGrainTitle) Update(m *Model) Cmd {
+	grain := m.Grains[msg.ID]
+	grain.RenameInput = msg.NewValue
+	m.Grains[msg.ID] = grain
+	return nil
+}
+
+func (msg RenameGrain) Update(m *Model) Cmd {
+	grain := m.Grains[msg.ID]
+	ctrl := grain.Controller.AddRef()
+	id := msg.ID
+	title := msg.Title
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.Rename(ctx, func(p external.UiView_Controller_rename_Params) error {
+			return p.SetTitle(title)
+		})
+		defer rel()
+		if _, err := fut.Struct(); err != nil {
+			// Validation (empty/too long) and authorization failures
+			// arrive here; surface them as ordinary UI errors.
+			sendMsg(NewError{Err: err})
+			return
+		}
+		sendMsg(GrainRenamed{ID: id, Title: title})
+	}
+}
+
+func (msg GrainRenamed) Update(m *Model) Cmd {
+	grain := m.Grains[msg.ID]
+	grain.Title = msg.Title
+	grain.RenameInput = ""
+	m.Grains[msg.ID] = grain
+	// The optimistic title above keeps the tab and list consistent
+	// immediately; the sync makes the server's (trimmed) title
+	// authoritative.
+	return ResyncGrains{}.Update(m)
 }
 
 func (msg Navigate) Update(m *Model) Cmd {

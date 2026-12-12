@@ -183,6 +183,39 @@ func (tx Tx) GrainInfo(grainID types.GrainID) (GrainInfo, error) {
 	return result, exc.WrapError("GrainInfo", err)
 }
 
+// RenameGrain sets the title of the grain. The caller is responsible for
+// validating the title; this method only stores it. ErrNoSuchGrain is
+// returned if no grain has the given id.
+func (tx Tx) RenameGrain(grainID types.GrainID, title string) error {
+	result, err := tx.sqlTx.Exec(
+		`UPDATE grains SET title = ? WHERE id = ?`,
+		title,
+		grainID,
+	)
+	if err != nil {
+		return exc.WrapError("RenameGrain", err)
+	}
+	// A reported count of 0 means the WHERE clause matched nothing (SQLite
+	// counts matched rows, so re-setting the current title still reports
+	// 1). Distinguish "unknown id" from a driver that reports changed
+	// rows only, so the caller gets ErrNoSuchGrain or a plain success.
+	n, err := result.RowsAffected()
+	if err != nil {
+		return exc.WrapError("RenameGrain", err)
+	}
+	if n == 0 {
+		var exists int
+		err := tx.sqlTx.QueryRow(
+			`SELECT 1 FROM grains WHERE id = ?`, grainID,
+		).Scan(&exists)
+		if err == sql.ErrNoRows {
+			return ErrNoSuchGrain
+		}
+		return exc.WrapError("RenameGrain", err)
+	}
+	return nil
+}
+
 func (tx Tx) AccountProfile(accountID types.AccountID) (identity.Profile, error) {
 	var (
 		buf []byte
@@ -284,6 +317,11 @@ func (kr Keyring) AttachGrain(grainID types.GrainID, permissions []bool) error {
 // Callers should treat it as an authorization outcome, not a database
 // failure.
 var ErrNoGrant = errors.New("account has no grant on grain")
+
+// ErrNoSuchGrain is returned when an operation names a grain id that has no
+// row in the grains table. Callers should treat it as a not-found outcome,
+// not a database failure.
+var ErrNoSuchGrain = errors.New("no such grain")
 
 // AccountGrainPermissions returns the union (bitwise OR) of every live grant
 // the account holds on the grain's root view.

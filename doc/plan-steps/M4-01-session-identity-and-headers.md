@@ -66,6 +66,13 @@ R8. Add an end-to-end test: install test-app, create a grain, open a session as
    a user with a profile, request `/whoami`, assert the id matches the account
    id and the permissions string matches the grant.
 
+R9. Follow-up from `M1-01` R5: a renamed grain's title is not yet visible to
+   the app. `capnp/grain.capnp`'s `SandstormApi` has a TODO about exposing it.
+   Decide here whether to pass the grain title to the app (e.g. via
+   `UserInfo`/`SessionContext` or an app-facing `GrainInfo`), or record an
+   explicit decision that the app keeps the title it was created with. Do not
+   invent a new capability in `M1-01`.
+
 ## Design
 
 ```go

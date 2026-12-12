@@ -390,8 +390,33 @@ func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID
 	kids := []vdom.VNode{titleRow}
 	if isFocused {
 		kids = append(kids, viewOpenGrainMenu(l10n, ms, id))
+		kids = append(kids, viewRenameForm(l10n, ms, id, grain.RenameInput))
 	}
 	return h("li", a{"class": classes}, nil, kids...)
+}
+
+// viewRenameForm renders the rename box for the focused grain. The title is
+// validated by the server; the client only avoids an obviously empty submit.
+func viewRenameForm(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, value string) vdom.VNode {
+	buttonAttrs := a{"type": "button"}
+	if strings.TrimSpace(value) == "" {
+		buttonAttrs["disabled"] = "disabled"
+	}
+	return h("div", a{"class": "rename-grain-form"}, nil,
+		h("input", a{
+			"name":        "title",
+			"placeholder": l10n.Fmt("New title"),
+			"value":       value,
+		}, e{
+			"input": events.OnInput(func(v string) {
+				ms.Send(EditGrainTitle{ID: id, NewValue: v})
+			}),
+		}),
+		h("button", buttonAttrs,
+			e{"click": ms.Event(RenameGrain{ID: id, Title: value})},
+			t(l10n, "Rename"),
+		),
+	)
 }
 
 func viewNavLinks(links ...vdom.VNode) vdom.VNode {
