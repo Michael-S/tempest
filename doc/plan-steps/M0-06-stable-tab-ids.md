@@ -5,6 +5,8 @@ Plan item: M0.6
 Depends on: M0-02 (cookie carries account id; same schema file)
 Blocks: M4-01, M4-02a
 Size: 1 day
+Status: implemented (2026-12-12); see Implementation notes. Context line
+numbers below describe the tree before this step.
 
 ## Context
 
@@ -131,3 +133,52 @@ decoded values first, then set `TabID`, then `WriteCookie`.
 - The `sandstorm-sid` token is single-use and the init request redirects to
   `path`; make sure the redirect preserves nothing else (the tab id is already
   in the cookie).
+
+## Implementation notes
+
+Post-step line numbers (after this 2026-12-12 change):
+
+- R1/R2: `internal/browser/main/tabid.go` (new) mints the id with
+  `crypto.getRandomValues` into 16 bytes, base64url (`RawURLEncoding`, 22
+  chars), and memoises it in `sessionStorage["tempest-tab-id"]` behind a
+  `sync.Once`. `validTabID` there mirrors the server check.
+- R3: `viewGrainIframe` (`internal/browser/main/view.go:441`, now `:447`)
+  sets `sandstorm-tab` on the `/_sandstorm-init` URL.
+- R4: `cookie.GrainSession` gained `tabId @3 :Text` (`internal/capnp/cookie.capnp`);
+  `session.GrainSession.TabID` (`internal/server/session/grain.go:12`).
+  `/_sandstorm-init` (`server.go:164`) unseals the sid, then sets
+  `sess.TabID = tabIDFromQuery(...)` (`server.go:180`) *after* unsealing,
+  because `Unseal` replaces the struct. `tabIDFromQuery`/`validTabID`
+  (`server.go:532-547`) replace a missing or malformed value with
+  `tokenutil.Gen128Base64()` instead of rejecting.
+- R5: `SetTabId([]byte(sess.TabID))` at `server.go:490` (was `"TODO"` at
+  `:428` before this step).
+- R6: `grainSessionKey.tabID` (`server.go:114-130`) is part of the cache key
+  (`server.go:404`), so two tabs get two `WebSession`s.
+- R7: `getWebSession` (`server.go:379`) generates an id when the cookie has
+  none (never hands `""` to the app), and the grain handler's default branch
+  (`server.go:204-214`) rewrites the cookie with the generated id so reloads
+  keep one session. The old cookie also gets its `TabID` persisted on the
+  first ordinary request, not just on the next init.
+- Tests: `internal/server/main/tabid_test.go` adds
+  `TestTabIDFromQueryIsStored`, `TestTabIDGeneratedWhenAbsent`,
+  `TestTabIDRejectsGarbage`, `TestTwoTabsTwoSessions`,
+  `TestSameTabReusesSession` and `TestGeneratedTabIDReachesTheApp`; the last
+  one covers R7 (an empty `TabID` cookie produces a valid, non-empty tab id
+  at the app). `fakeMainView` (`server_test.go`) now records `gotTabID` so
+  the tests can assert what the app was told. `session/grain_test.go` gained
+  a seal/unseal round-trip case carrying `TabID`.
+- All six new tests were verified to fail with the fix reverted (session key
+  without `tabID`, `"TODO"` tab id, no init/rewrite handling).
+- Deviation from R1's parenthetical: browsers copy `sessionStorage` when a
+  tab is duplicated, so a duplicated tab starts out sharing the original's
+  tab id (and thus its `WebSession`). Strict per-tab uniqueness would need
+  cross-tab coordination; `tabid.go` documents the trade-off. Nothing in the
+  first release depends on duplicated tabs being distinct.
+- No database schema change, so the legacy-import parity rule does not
+  apply. The generated `*.capnp.go` files are gitignored; `make build`
+  regenerated the cookie bindings.
+- Manual DoD (two tabs in a live dev server, reload keeps the id) was not
+  run because it needs `sudo make dev`; `TestTwoTabsTwoSessions`,
+  `TestSameTabReusesSession` and `TestTabIDFromQueryIsStored` cover the same
+  paths in-process.

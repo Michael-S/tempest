@@ -38,4 +38,11 @@ struct GrainSession {
   # database on every request; the cookie supplies identity only.
   # Cookies minted before this field existed unseal with an empty
   # string, which is treated as "no access".
+
+  tabId @3 :Text;
+  # Identifies the browser tab this session belongs to (from the
+  # shell's sessionStorage). Sandstorm exposes it to apps as
+  # UiView.newSession's tabId so an app can keep per-tab state.
+  # Cookies minted before this field existed unseal with an empty
+  # string; the server replaces it with a fresh id.
 }

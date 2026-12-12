@@ -25,6 +25,8 @@ import (
 type fakeMainView struct {
 	permissionCount int
 	gotPermissions  []bool
+	// gotTabID is the tab id passed to the most recent newSession call.
+	gotTabID string
 	// gotContext is the SessionContext capability passed to the most recent
 	// newSession call (held with an extra reference for the test to query).
 	gotContext grain.SessionContext
@@ -60,6 +62,11 @@ func (v *fakeMainView) NewSession(ctx context.Context, p grain.UiView_newSession
 	for i := 0; i < perms.Len(); i++ {
 		v.gotPermissions[i] = perms.At(i)
 	}
+	tabID, err := p.Args().TabId()
+	if err != nil {
+		return err
+	}
+	v.gotTabID = string(tabID)
 	if v.gotContext.IsValid() {
 		v.gotContext.Release()
 	}

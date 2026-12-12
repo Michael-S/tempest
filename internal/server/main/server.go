@@ -2,6 +2,7 @@ package servermain
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/embed"
 	"zenhack.net/go/tempest/internal/server/session"
+	"zenhack.net/go/tempest/internal/server/tokenutil"
 	"zenhack.net/go/util/orerr"
 	"zenhack.net/go/util/sync/mutex"
 	"zenhack.net/go/util/thunk"
@@ -113,6 +115,10 @@ type grainSessionKey struct {
 	userSessionID string
 	grainID       types.GrainID
 
+	// The browser tab the session belongs to. UiSessions are per-tab, so
+	// two tabs viewing the same grain must not share one WebSession.
+	tabID string
+
 	// A digest of the account's permissions as stored in the database, so
 	// that a cached session is not reused after a grant changes.
 	permissions string
@@ -168,6 +174,10 @@ func (s *server) Handler() http.Handler {
 						"reason", "unsealing sandstorm-sid failed",
 					)
 				}
+				// The shell puts the browser tab's id in the query. A
+				// missing or malformed value gets a fresh id rather than
+				// a rejection, so old bookmarks and share links work.
+				sess.TabID = tabIDFromQuery(query.Get("sandstorm-tab"))
 				session.WriteCookie(s.sessionStore, req, w, sess)
 				http.Redirect(w, req, query.Get("path"), http.StatusSeeOther)
 				// TODO(perf): when doing the redirect,
@@ -192,6 +202,16 @@ func (s *server) Handler() http.Handler {
 					},
 				)
 			default:
+				if sess.TabID == "" {
+					// A cookie minted before per-tab ids existed: assign
+					// one and persist it, so reloads keep this tab's
+					// session instead of minting a new one per request.
+					sess.TabID = tokenutil.Gen128Base64()
+					if err := session.WriteCookie(s.sessionStore, req, w, sess); err != nil {
+						s.log.Error("failed to rewrite grain session cookie",
+							"error", err)
+					}
+				}
 				var wsp webSessionParams
 				wsp.FromRequest(req)
 				session, err := s.getWebSession(req.Context(), wsp, sess)
@@ -357,6 +377,13 @@ func (s *server) Handler() http.Handler {
 }
 
 func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess session.GrainSession) (websession.WebSession, error) {
+	// Sessions are per browser tab. A cookie that carries no tab id (minted
+	// before per-tab ids existed, or by a caller that did not go through
+	// /_sandstorm-init) gets a fresh one; never pass "" to the app.
+	if sess.TabID == "" {
+		sess.TabID = tokenutil.Gen128Base64()
+	}
+
 	// The cookie carries the account that minted it; it does not carry any
 	// authority. An empty id means the cookie predates the field (or was
 	// not minted for an account), and grants nothing.
@@ -377,6 +404,7 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 	key := grainSessionKey{
 		userSessionID: string(sess.SessionID),
 		grainID:       sess.GrainID,
+		tabID:         sess.TabID,
 		permissions:   permissionsKey,
 
 		basePath:            wsp.BasePath,
@@ -459,7 +487,7 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 
 					p.SetSessionType(websession.WebSession_TypeID)
 					p.SetContext(sessionCtx)
-					p.SetTabId([]byte("TODO"))
+					p.SetTabId([]byte(sess.TabID))
 					params, err := websession.NewParams(p.Segment())
 					if err != nil {
 						return err
@@ -496,6 +524,26 @@ func (s *server) grainPermissionsDigest(grainID types.GrainID, accountID types.A
 	}
 	defer tx.Rollback()
 	return permissionsDigest(tx, accountID, grainID)
+}
+
+// tabIDFromQuery returns the tab id carried by the shell's iframe URL, or a
+// fresh one when it is absent or malformed. Old bookmarks and share links
+// carry no tab id, and must still work.
+func tabIDFromQuery(tab string) string {
+	if validTabID(tab) {
+		return tab
+	}
+	return tokenutil.Gen128Base64()
+}
+
+// validTabID reports whether tab looks like a base64url-encoded random id of
+// sane length. The shell sends 22 characters (128 bits).
+func validTabID(tab string) bool {
+	if len(tab) < 16 || len(tab) > 64 {
+		return false
+	}
+	_, err := base64.RawURLEncoding.DecodeString(tab)
+	return err == nil
 }
 
 func (s *server) Release() {

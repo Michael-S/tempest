@@ -444,6 +444,7 @@ func viewGrainIframe(m Model, id types.GrainID) vdom.VNode {
 	qv := grainUrl.Query()
 	qv.Set("sandstorm-sid", grain.SessionToken)
 	qv.Set("path", "/")
+	qv.Set("sandstorm-tab", tabID())
 	grainUrl.Path = "/_sandstorm-init"
 	grainUrl.RawQuery = qv.Encode()
 	class := "grain-iframe"
