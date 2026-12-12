@@ -31,7 +31,7 @@ doc/configure.md          every setting, env vs DB, restart-required markers
 doc/tls.md                ACME DNS-01, wildcard DNS, reverse proxy, self-signed
 doc/users.md              invites, roles, disabling, deleting, orgs
 doc/sharing.md            links vs named grants, revocation semantics, visitors
-doc/backup.md             server backup/restore, grain backup, what is not included
+doc/backup.md             server backup/restore, grain backup and restore, what is not included
 doc/upgrade.md            update channels, minFromVersion, rollback, migration notes
 doc/migrate-from-sandstorm.md   the import tool, MongoDB 7 requirement, what maps and what does not
 doc/troubleshoot.md       logs, debug log per grain, common failures

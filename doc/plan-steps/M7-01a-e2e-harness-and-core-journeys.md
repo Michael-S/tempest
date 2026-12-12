@@ -15,6 +15,12 @@ README's install bug went unnoticed for two years because of it.
 
 `M0-05` adds the container-factory seam and the first install/create/open test.
 
+Journey 5's endpoints exist as of `M1-03b`: `GET /grain/{id}/backup` streams a
+zip (`metadata` + `var/`) and `POST /grain/restore` takes a raw
+`application/zip` body and returns `{"id": "<new grain id>"}` with 201. A
+failure is a 4xx with a plain-text reason, so the harness can assert on the
+status without parsing JSON.
+
 ## Goal
 
 A harness that runs the real server in-process (httptest + a temp

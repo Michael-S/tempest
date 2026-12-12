@@ -31,7 +31,8 @@ the data: `encodeGrainBackupMetadata` now writes the package row's real
 `var/` tree, owner-only. The format is what `M1-03b` reads back; it is
 Tempest-native (`var/` and unframed canonical metadata), not the layout
 Sandstorm's own backup tool emits — see Implementation notes, deviation 1.
-The restore endpoint is not part of this step.
+The restore endpoint is not part of this step; `M1-03b` implements it against
+this format.
 
 ## Requirements
 
@@ -106,8 +107,9 @@ the code.
 No schema change in this step. The importer does not need to produce backups.
 Do **not** record Sandstorm backup compatibility in `M7-05`: Sandstorm's
 backup tool writes `data/` entries and a framed metadata message, while this
-step (and `M1-03b`) define Tempest's own `var/` + unframed format. Metadata
-restores are a future feature, not an import-parity item.
+step (and `M1-03b`) define Tempest's own `var/` + unframed format. Restoring
+metadata is implemented by `M1-03b` for Tempest archives only; it is not an
+import-parity item.
 
 ## Definition of done
 
@@ -166,9 +168,11 @@ Deviations:
    `src/sandstorm/backup.c++` binds `<grain>/sandbox` at `.../data` and zips
    `data/*`; it never produces `var/`. This step keeps `var/` because R3, the
    Pitfalls, and `M1-03b` are written against it. Consequence: a Sandstorm
-   grain backup is **not** directly restorable in Tempest, and vice versa. If
-   cross-restore is wanted, the restore side can accept both prefixes without
-   changing this archive.
+   grain backup is **not** directly restorable in Tempest, and vice versa.
+   `M1-03b` keeps it that way: it reads only `var/` and an unframed metadata
+   message, so a Sandstorm archive fails at metadata decoding (its message is
+   framed) and its `data/` entries would be ignored. Accepting both prefixes
+   on the restore side remains possible without changing this archive.
 2. **Metadata is unframed raw canonical capnp.** `capnp.Canonicalize` returns
    `seg.Data()`, so `metadata` is one segment with no stream header and is read
    with `&capnp.Message{Arena: capnp.SingleSegment(data)}` (what `M1-03b` must
@@ -188,8 +192,8 @@ Deviations:
    Tempest-only concept. Each user records `identityId` = account id,
    `credentialIds` = `"<type>:<scopedId>"` for login credentials only (the
    type is needed to look the credential up again on restore), and the
-   account profile. Roles are not restored through metadata; `M1-03b` handles
-   ownership/sharing separately.
+   account profile. Roles are not restored through metadata: `M1-03b` makes
+   the restoring caller the sole owner and does not recreate sharing.
 5. **Authorization uses a new read-only query.** `CredentialAccount` creates
    an account for an unknown credential, which is wrong for a `GET`; added
    `database.Tx.CredentialAccountID` (returns `""` when absent). A valid

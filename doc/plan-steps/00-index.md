@@ -49,6 +49,7 @@ over the Context section, which describes the tree *before* the step.
 | `M1-02b` | implemented |
 | `M1-03a` | implemented |
 | `M1-06` | implemented |
+| `M1-03b` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -167,9 +168,11 @@ Notes on ordering that differ from the plan's numbering:
 - `M1-03a` (grain backup download) writes `appId`/`appVersion` into the backup
   metadata. `appVersion` is read from the package manifest, which already
   exists; `appId` only exists after `M1-06`. `M1-03a` was implemented in plan
-  order with an empty `appId`; `M1-06` (done next, ahead of `M1-03b`) fills it
-  from the package row, so `M1-03b` can rely on metadata carrying a non-empty
-  `appId` for any package installed after `M1-06`.
+  order with an empty `appId`; `M1-06` (done next, ahead of `M1-03b`) filled it
+  from the package row, so `M1-03b` relies on metadata carrying a non-empty
+  `appId` for any package installed after `M1-06`. `M1-03b` (restore) is done;
+  it rejects archives whose `appId` is empty with 400 and archives naming an
+  app that is not installed with 409.
 - `M2-04` (named grants) needs an account lookup API, which arrives with
   `M3-07b` (admin users). Do not start it earlier.
 - `M5-03` (versioned migrations) formalises the ad-hoc migration helper that
