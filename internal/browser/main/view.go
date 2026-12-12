@@ -478,7 +478,29 @@ func viewOpenGrainMenu(l10n intl.L10N, ms tea.MessageSender[Model], id types.Gra
 			"#/share-grain/"+string(id),
 		),
 		viewDownloadBackupItem(l10n, id),
+		viewRestartGrainMenuItem(l10n, ms, id, title),
 		viewTrashGrainMenuItem(l10n, ms, id, title),
+	)
+}
+
+// viewRestartGrainMenuItem renders the "Restart app" control. It asks for
+// confirmation in the browser, because an app that keeps state in memory
+// loses it; the grain's data on disk is untouched.
+func viewRestartGrainMenuItem(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, title string) vdom.VNode {
+	onRestart := func(vdom.Event) any {
+		msg := l10n.Fmt(
+			"Restart %0? Unsaved state in the app will be lost.",
+			title,
+		)
+		if js.Global().Call("confirm", msg).Bool() {
+			ms.Send(RestartGrain{ID: id})
+		}
+		return nil
+	}
+	return h("button",
+		a{"class": "open-grain-menu-item open-grain-menu-restart-item"},
+		e{"click": &onRestart},
+		t(l10n, "Restart app"),
 	)
 }
 
@@ -597,12 +619,18 @@ func (f Focus) HasGrain() bool {
 func viewGrainIframe(m Model, id types.GrainID) vdom.VNode {
 	grain := m.Grains[id]
 	grainUrl := m.ServerAddr.Subdomain("ui-" + grain.Subdomain)
-	qv := grainUrl.Query()
-	qv.Set("sandstorm-sid", grain.SessionToken)
-	qv.Set("path", "/")
-	qv.Set("sandstorm-tab", tabID())
+	qvs := grainUrl.Query()
+	qvs.Set("sandstorm-sid", grain.SessionToken)
+	qvs.Set("path", "/")
+	qvs.Set("sandstorm-tab", tabID())
+	if reload := m.OpenGrains[id].ReloadCount; reload > 0 {
+		// After a restart the old iframe is dead. A changed URL makes the
+		// browser load the fresh container; the init handler ignores
+		// unknown query parameters.
+		qvs.Set("sandstorm-reload", strconv.Itoa(reload))
+	}
 	grainUrl.Path = "/_sandstorm-init"
-	grainUrl.RawQuery = qv.Encode()
+	grainUrl.RawQuery = qvs.Encode()
 	class := "grain-iframe"
 	if !m.CurrentFocus.HasGrain() || m.FocusedGrain != id {
 		class += " grain-iframe--inactive"

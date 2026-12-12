@@ -123,6 +123,11 @@ type OpenGrain struct {
 	DomIndex      int
 	SharingToken  string
 	SharingTokens []SharingToken
+
+	// ReloadCount is bumped after a successful restart. It is part of the
+	// iframe's URL, so changing it navigates the iframe to the freshly
+	// started container instead of leaving a dead page in place.
+	ReloadCount int
 }
 
 // SharingToken is a plain-Go copy of external.SharingTokenInfo. Capnp structs

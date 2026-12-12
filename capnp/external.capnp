@@ -199,6 +199,15 @@ struct UiView {
     # shell only offers it there. Not reversible. Requires the caller to own
     # the grain or hold the admin role. Trashed grains older than 30 days are
     # deleted by a background job regardless.
+
+    restart @7 ();
+    # Restart the grain's app: its container is stopped and its cached
+    # sessions are dropped, so the next request starts a fresh container and
+    # session. In-flight requests fail cleanly. The grain's data and directory
+    # are untouched. Returns once the old process has actually exited, so a
+    # subsequent request cannot race it for the sandbox directory. Restarting
+    # a trashed grain fails instead of starting one. Requires the caller to
+    # own the grain or hold the admin role.
   }
 
   interface Keyring extends (Collection.Puller(Text, UiView)) {

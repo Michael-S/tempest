@@ -334,3 +334,37 @@ func (c uiViewControllerImpl) DeletePermanently(ctx context.Context, p external.
 // errNoServer is returned by lifecycle actions that need the running server
 // but were built without one.
 var errNoServer = errors.New("controller has no server")
+
+// Restart stops the grain's container and drops its cached sessions. The next
+// request starts a fresh container and session; the grain's data is untouched.
+//
+// The old process is waited for before returning, so a request that arrives
+// right after a restart cannot race the old process for the sandbox directory.
+// The wait happens outside the state lock (dropGrainRuntime kills outside it
+// too).
+func (c uiViewControllerImpl) Restart(ctx context.Context, p external.UiView_Controller_restart) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		tx, err := c.DB.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
+		trashed, err := tx.GrainTrashed(c.GrainID)
+		throw(err)
+		// Nothing is written; release the read transaction before the
+		// process is stopped.
+		throw(tx.Rollback())
+		if trashed {
+			// A trashed grain has no business running: answer like any
+			// other request for it (410) instead of spawning one.
+			throw(ErrGrainTrashed)
+		}
+		if c.Server == nil {
+			throw(errNoServer)
+		}
+		killed, had := c.Server.dropGrainRuntime(c.GrainID)
+		c.Server.log.Info("restarting grain", "grain", c.GrainID, "wasRunning", had)
+		if had {
+			killed.Wait()
+		}
+	})
+}

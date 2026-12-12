@@ -147,6 +147,18 @@ type GrainPurged struct {
 	ID types.GrainID
 }
 
+// RestartGrain asks the grain controller to restart the app: the server stops
+// the container and drops the cached sessions for the grain.
+type RestartGrain struct {
+	ID types.GrainID
+}
+
+// GrainRestarted records a successful restart and reloads the grain's iframe,
+// which now points at a fresh container and session.
+type GrainRestarted struct {
+	ID types.GrainID
+}
+
 // UpsertTrashedGrain adds or replaces a grain in the trash list.
 type UpsertTrashedGrain struct {
 	ID    types.GrainID
@@ -853,6 +865,37 @@ func (msg GrainPurged) Update(m *Model) Cmd {
 		delete(m.TrashedGrains, msg.ID)
 	}
 	return ResyncGrains{}.Update(m)
+}
+
+func (msg RestartGrain) Update(m *Model) Cmd {
+	grain, ok := m.Grains[msg.ID]
+	if !ok {
+		return nil
+	}
+	ctrl := grain.Controller.AddRef()
+	id := msg.ID
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.Restart(ctx, nil)
+		defer rel()
+		if _, err := fut.Struct(); err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		sendMsg(GrainRestarted{ID: id})
+	}
+}
+
+// GrainRestarted bumps the grain's reload counter, which changes its iframe
+// URL and makes the browser navigate it to the freshly started container.
+func (msg GrainRestarted) Update(m *Model) Cmd {
+	grain, ok := m.OpenGrains[msg.ID]
+	if !ok {
+		return nil
+	}
+	grain.ReloadCount++
+	m.OpenGrains[msg.ID] = grain
+	return nil
 }
 
 func (msg Navigate) Update(m *Model) Cmd {
