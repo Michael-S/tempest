@@ -231,7 +231,9 @@ Behaviour worth knowing:
   `M2-01` first. This step was implemented with the plan's ordering; the only
   thing that needs `M2-03` is the DoD's private-window redemption check
   (`ExternalApi.Restore` still attaches no keyring entry, so a recipient gets
-  403). Deferred to `M2-03` with the user's agreement on 2026-12-12.
+  403). Deferred to `M2-03` with the user's agreement on 2026-12-12; `M2-03`
+  landed the attach-on-redeem and covers the path with automated tests, but its
+  manual DoD (two accounts, private window) is still outstanding.
 - **`viewInfoKnown @9` is an addition.** R1 wants "open the grain once" when the
   cache is NULL, and R7 wants "this app does not define permissions" when the
   app declares none; both states have an empty permission list, so the shell

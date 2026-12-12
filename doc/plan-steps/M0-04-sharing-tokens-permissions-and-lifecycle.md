@@ -282,7 +282,8 @@ Status: implemented on 2026-12-11.
   `appPermissions`, and `AccountGrainPermissions` reports `ErrNoGrant` for an
   empty permission string. This predates the step, but `M2-03` must pass the
   token's permission slice (even all-false) and never `nil`, or a redeemed
-  zero-permission link looks like no grant at all.
+  zero-permission link looks like no grant at all. (Done in `M2-03`:
+  `external-api.go` builds a `[]bool` of `permissions.len`.)
 - **Never-expiry is `time.Unix(math.MaxInt64, 0)` in the DB, but that `Time`
   compares as the past in Go** (it overflows the internal seconds-since-year-1
   representation). Compare `.Unix()` values only; SQL integer comparisons are

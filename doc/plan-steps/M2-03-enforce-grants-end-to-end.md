@@ -5,6 +5,7 @@ Plan item: M2.3
 Depends on: M0-02, M0-04, M2-01, M2-02
 Blocks: M2-04, M2-05, M4-01
 Size: 2-3 days
+Status: implemented (2026-12-12); see Implementation notes.
 
 ## Context
 
@@ -125,3 +126,99 @@ early for the email-token path; keep the transaction boundaries explicit).
   `AccountGrainPermissions` reports `ErrNoGrant` for that - so a nil slice makes
   a redeemed zero-permission link look like no grant at all (see `M0-04`
   Implementation notes).
+
+## Implementation notes
+
+Status: implemented on 2026-12-12; merged to `main` (`e46e89d`).
+
+Post-step line map:
+
+- `internal/server/main/external-api.go:40` `ErrSharingLinkInvalid`; `:82`
+  `Restore`. The anonymous guard is `:90`; the token bits are read at `:117`
+  and attached at `:140`; the transaction commits at `:175` before the `UiView`
+  is returned; the info log (`share link redeemed`, grain/account/permissions)
+  is at `:176`.
+- `internal/server/main/external-api.go:426` `viewsPuller.Attach`: still calls
+  `AttachGrain(ctrl.GrainID, nil)` (`:451`), with the comment explaining that it
+  is an idempotent re-attach after `Restore` wrote the bits. The RPC carries no
+  permissions and must not overwrite.
+- Tests: `internal/server/main/redeem_test.go` - `TestRedeemAddsGrainToKeyring`
+  (`:35`), `TestRedeemTwiceUnionsPermissions` (`:56`),
+  `TestRedeemThenSessionHasTokenPermissions` (`:82`),
+  `TestRedeemDoesNotGrantMoreThanToken` (`:112`),
+  `TestRedeemExpiredLinkRejected` (`:142`), `TestTamperedTokenRejected`
+  (`:168`), `TestAnonymousCannotRedeem` (`:196`), `TestRedeemLogsAtInfo`
+  (`:215`). `TestRevokedTokenCannotBeRedeemed` already existed
+  (`sharing_links_test.go:276`) and still passes. The new file reuses
+  `restoreSharingToken`, `mintTestToken`, `installFakeContainer` and
+  `fakeMainView` from the existing server tests.
+
+What changed, and why:
+
+1. **Attach-on-redeem (R1).** In the sharing-token case, `Restore` reads the
+   token's permission list, resolves the caller's account, and calls
+   `AccountKeyring(account).AttachGrain(grain, perms)` before building the view.
+   The upsert unions with any existing grant and reuses the row's sturdyRef, so
+   redeeming twice yields one list entry, one `sturdyRefs` row, and the union
+   (R5, verified by `TestRedeemTwiceUnionsPermissions`).
+2. **One message for bad links (R2).** `RestoreSturdyRef` filters
+   `expires > now` and a revoke deletes the row, so unknown, expired and revoked
+   all return `sql.ErrNoRows`. `Restore` maps that (via `errors.Is`, which
+   survives `exc.WrapError`) to `ErrSharingLinkInvalid`, "this link has expired
+   or been revoked". A tampered token is the same case and the same message,
+   because the key is `sha256(token)` (R7).
+3. **Anonymous callers are refused (not in the step text; see Deviations).**
+   Redemption now writes a grant, and `CredentialAccount` creates a visitor
+   account for an unseen credential. `Restore` therefore returns
+   `ErrNotLoggedIn` when the credential type is empty, before any lookup, so a
+   share link cannot mint accounts (Pitfall 5). `M2-05` R3 removes this guard.
+4. **No clamping at attach (R4).** The bits are stored exactly as the token has
+   them; `getWebSession` sizes the keyring union to the app's current
+   permission list, and `sessionCtxImpl` reports the same list. There is no
+   second code path, only tests: `TestRedeemThenSessionHasTokenPermissions`
+   (app declares 2) and `TestRedeemDoesNotGrantMoreThanToken` (app declares 3;
+   the third bit stays false).
+5. **R6 needed no shell change.** `Navigate`'s `shared/` branch already
+   restores, then `UpsertGrain` is applied: `message.go:343` navigates from
+   `FocusLoadShared` to `#/grain/<id>`, and the sidebar renders `Model.Grains`
+   (`view.go:73`), so the grain is listed immediately - the keyring sync is not
+   needed for the redeemed grain to appear. The post-restore `attach()` call is
+   now a no-op union (see above).
+6. **R8 logging** is one `Info` line after the commit, so a rolled-back
+   redemption logs nothing.
+
+Behaviour worth knowing:
+
+- The owner redeeming their own link unions the token's bits into their existing
+  (possibly empty) keyring row. Harmless: owner resolution ignores the row and
+  grants every permission.
+- A recipient's `keyringEntries.id` is the grain id (one row per account per
+  grain), so two links on the same grain produce one list entry with the union,
+  not two.
+- `Restore` now commits on the sharing-token path. The `defer tx.Rollback()` is
+  still there and is a no-op after a commit; error paths still roll back.
+- Returning `ErrNotLoggedIn` in `Restore` also covers the (unused) non-system
+  object path, since the guard is before the lookup. Nothing calls `Restore`
+  anonymously today.
+
+### Deviations and follow-ups
+
+- **The anonymous guard is an addition.** The step's Pitfall 5 says "today
+  `Restore` requires a `UserSession` credential", which was not quite true: it
+  called `CredentialAccount` unconditionally and would create an account for an
+  empty credential. With R1 that becomes a real vulnerability (unauthenticated
+  grant writes), so `Restore` now refuses empty credentials explicitly.
+  `M2-05` R3 is updated to say it removes this guard rather than "verify" that
+  restore works anonymously.
+- **R3 policy check is deferred, as specified.** `TODO(M3-08)` at
+  `external-api.go:130`; visitors may redeem any link, matching Sandstorm's
+  default until the "disallow outside collaboration" setting exists.
+- **Manual DoD not run.** It needs a privileged `make dev`, a second account
+  and a private window (it is the deferred check from `M2-01` as well). The
+  restore -> keyring -> `getWebSession` -> app-permission path is covered by
+  the tests above; the browser step (navigate + list) is unchanged code
+  verified by reading `message.go`/`view.go`, not by running a browser.
+- **Legacy import parity: not applicable.** No schema change and no column
+  meaning changed; `import.go` is untouched. M0-04's rule that an
+  all-false token must still be passed as an explicit slice is honoured
+  (`external-api.go:119-126`).

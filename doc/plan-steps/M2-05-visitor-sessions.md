@@ -42,8 +42,11 @@ R1. On any request to `/_capnp-api` without a valid user session, mint an
    `/_sandstorm-init`, not for every static asset request.
 R2. `GetSessions` accepts an anonymous credential and returns `Visitor` (no
    `User`).
-R3. `ExternalApi.Restore` works for anonymous sessions (it already keys off
-   `userSession.Credential`; verify).
+R3. `ExternalApi.Restore` works for anonymous sessions. `M2-03` added an
+   explicit `ErrNotLoggedIn` guard (redemption writes a grant, and
+   `CredentialAccount` would otherwise create an account for the empty
+   credential); remove that guard as part of this step, once R1 mints a real
+   anonymous credential before the shell calls `Restore`.
 R4. The anonymous account's display name is `"Anonymous"` plus a short suffix
    derived from the account id, and `preferredHandle` is `""`. Set it at
    creation; do not leave an empty `Profile` (apps render it).

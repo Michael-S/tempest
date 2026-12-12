@@ -57,6 +57,7 @@ over the Context section, which describes the tree *before* the step.
 | `M1-09` | implemented |
 | `M2-01` | implemented |
 | `M2-02` | implemented |
+| `M2-03` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -195,6 +196,17 @@ Notes on ordering that differ from the plan's numbering:
   Implementation notes). The later planned `findAccounts @4` (`M3-07b`),
   `convertAnonymous @5` (`M2-05`) and `activity @6` (`M4-06a`) keep their
   ordinals.
+- `M2-03` makes `ExternalApi.Restore` attach the token's permission bits to the
+  caller's keyring before returning the `UiView`, so a redeemed link no longer
+  403s in `getWebSession`. It also refuses anonymous callers (`ErrNotLoggedIn`)
+  rather than letting `CredentialAccount` invent a visitor account; `M2-05` is
+  what replaces that guard. Unknown, expired and revoked tokens all report
+  "this link has expired or been revoked". The shell's
+  `UiView.Keyring.attach` stays for the post-restore refresh but is now a
+  no-op union on the redemption path; it cannot carry permissions.
+  `M2-01`'s deferred manual redemption check is still manual (it needs a
+  privileged `make dev` and a second account); `M2-03`'s automated tests cover
+  the same path at the capnp level.
 - `M1-07` made installed apps per-user: `CredentialPackages` returns the
   caller's packages plus global (NULL owner) rows, `Package.controller`
   re-checks ownership, and restore (`M1-03b`) refuses a backup naming another
