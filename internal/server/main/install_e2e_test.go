@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -16,10 +17,12 @@ import (
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/capnp/grain"
 	spk "zenhack.net/go/tempest/capnp/package"
+	utilcp "zenhack.net/go/tempest/capnp/util"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/container"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
+	"zenhack.net/go/tempest/pkg/exp/util/bytestream"
 )
 
 // testAppSPK returns the path to the test-app package, skipping the test when
@@ -136,7 +139,7 @@ func installTestApp(t *testing.T, us userSessionImpl, spkPath string) string {
 	defer f.Close()
 
 	stream := external.Package_InstallStream_ServerToClient(
-		startInstallStream(us, nil, f),
+		startInstallStream(us, nil, f, false),
 	)
 	defer stream.Release()
 
@@ -184,7 +187,7 @@ func TestInstallStreamCleansUpOnError(t *testing.T) {
 	us := testUserSession(srv, store, types.Credential{Type: "dev", ScopedID: "alice"})
 
 	stream := external.Package_InstallStream_ServerToClient(
-		startInstallStream(us, nil, bytes.NewReader([]byte("this is not an spk"))),
+		startInstallStream(us, nil, bytes.NewReader([]byte("this is not an spk")), false),
 	)
 	defer stream.Release()
 
@@ -222,6 +225,154 @@ func fakeContainerFactories(t *testing.T, srv *server, view *fakeMainView) {
 			return mk(), nil
 		}
 	})
+}
+
+// installTestAppViaUserSession drives the installPackage RPC (rather than the
+// stream constructor directly) so the global flag and the server's role check
+// are exercised, then returns the installed package id.
+func installTestAppViaUserSession(
+	t *testing.T,
+	us userSessionImpl,
+	spkPath string,
+	global bool,
+) (string, error) {
+	t.Helper()
+	f, err := os.Open(spkPath)
+	require.NoError(t, err)
+	defer f.Close()
+
+	sess := external.UserSession_ServerToClient(us)
+	defer sess.Release()
+
+	fut, rel := sess.InstallPackage(context.Background(),
+		func(p external.UserSession_installPackage_Params) error {
+			p.SetGlobal(global)
+			return nil
+		})
+	defer rel()
+	res, err := fut.Struct()
+	if err != nil {
+		return "", err
+	}
+
+	stream := res.Stream()
+	defer capnp.Client(stream).Release()
+
+	// The RPC hands back a write-side ByteStream; feed the archive through it
+	// and close (done) before asking for the package.
+	wc := bytestream.ToWriteCloser(context.Background(), utilcp.ByteStream(stream))
+	_, err = io.Copy(wc, f)
+	if err != nil {
+		return "", err
+	}
+	if err := wc.Close(); err != nil {
+		return "", err
+	}
+
+	gpFut, gpRel := stream.GetPackage(context.Background(), nil)
+	defer gpRel()
+	gpRes, err := gpFut.Struct()
+	if err != nil {
+		return "", err
+	}
+	return gpRes.Id()
+}
+
+func TestAdminGlobalInstall(t *testing.T) {
+	spkPath := testAppSPK(t)
+	db := openTestDB(t)
+	overrideDataDirs(t)
+	srv, store := newTestServer(t, db)
+
+	adminCred := types.Credential{Type: "dev", ScopedID: "admin"}
+	addTestAccountWithRole(t, db, "id_admin", types.RoleAdmin, adminCred)
+	id, err := installTestAppViaUserSession(
+		t, testUserSession(srv, store, adminCred), spkPath, true)
+	require.NoError(t, err)
+
+	// A user who did not install it exists before we read the package table;
+	// holding a transaction open across AddAccount would block the writer.
+	bobCred := types.Credential{Type: "dev", ScopedID: "bob"}
+	addTestAccountWithRole(t, db, "id_bob", types.RoleUser, bobCred)
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	pkg, ready, err := tx.PackageByID(types.ID[database.Package](id))
+	require.NoError(t, err)
+	require.True(t, ready)
+	assert.Equal(t, types.AccountID(""), pkg.Owner,
+		"a global install has no owner")
+
+	// A user who did not install it sees it.
+	bobPkgs, err := tx.CredentialPackages(bobCred)
+	require.NoError(t, err)
+	require.Len(t, bobPkgs, 1)
+	assert.Equal(t, types.ID[database.Package](id), bobPkgs[0].ID)
+	require.NoError(t, tx.Rollback())
+
+	// Reinstalling it without global must not take it away from everyone.
+	_, err = installTestAppViaUserSession(
+		t, testUserSession(srv, store, bobCred), spkPath, false)
+	require.NoError(t, err)
+	tx, err = db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	pkg, _, err = tx.PackageByID(types.ID[database.Package](id))
+	require.NoError(t, err)
+	assert.Equal(t, types.AccountID(""), pkg.Owner,
+		"a global package stays global when a user reinstalls it")
+}
+
+func TestNonAdminGlobalInstallRejected(t *testing.T) {
+	spkPath := testAppSPK(t)
+	db := openTestDB(t)
+	overrideDataDirs(t)
+	srv, store := newTestServer(t, db)
+
+	cred := types.Credential{Type: "dev", ScopedID: "alice"}
+	addTestAccountWithRole(t, db, "id_alice", types.RoleUser, cred)
+	_, err := installTestAppViaUserSession(
+		t, testUserSession(srv, store, cred), spkPath, true)
+	require.Error(t, err, "a non-admin must not install globally")
+	assert.True(t,
+		errors.Is(err, ErrInsufficientRole) ||
+			strings.Contains(err.Error(), ErrInsufficientRole.Error()),
+		"expected the role error, got %v", err)
+}
+
+func TestCreateGrainFromForeignPackageRejected(t *testing.T) {
+	db := openTestDB(t)
+	overrideDataDirs(t)
+	srv, store := newTestServer(t, db)
+	cred := types.Credential{Type: "dev", ScopedID: "bob"}
+	addTestAccountWithRole(t, db, "id_bob", types.RoleUser, cred)
+
+	// The controller capability names alice's package; a caller who copied it
+	// from an earlier list must not create a grain from it.
+	ctrl := external.Package_Controller_ServerToClient(pkgController{
+		visitorSessionImpl: testUserSession(srv, store, cred).visitor,
+		pkg: database.Package{
+			ID:       "pkg_alice",
+			Owner:    "id_alice",
+			Manifest: testManifest(t, 1),
+		},
+	})
+	defer ctrl.Release()
+
+	fut, rel := ctrl.Create(
+		context.Background(),
+		func(p external.Package_Controller_create_Params) error {
+			p.SetActionIndex(0)
+			return p.SetTitle("should not exist")
+		},
+	)
+	defer rel()
+	_, err := fut.Struct()
+	require.Error(t, err, "a foreign package must not create a grain")
+	assert.True(t,
+		errors.Is(err, ErrInsufficientRole) ||
+			strings.Contains(err.Error(), ErrInsufficientRole.Error()),
+		"expected the role error, got %v", err)
 }
 
 func TestInstallCreateOpenE2E(t *testing.T) {

@@ -63,6 +63,8 @@ func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalA
 			results.SetUser(external.UserSession_ServerToClient(user))
 		}
 
+		results.SetIsAdmin(role.Encompasses(types.RoleAdmin))
+
 		// TODO(M3-09): set an admin session when the role encompasses admin.
 	})
 }
@@ -406,6 +408,12 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 		if !role.Encompasses(types.RoleUser) {
 			th(ErrInsufficientRole)
 		}
+		// The controller capability may be held from an earlier session, or
+		// copied by a caller, so list filtering alone is not an access check.
+		// Admit only the owner's package, a global package, or an admin.
+		if !packageAccessibleTo(role, accountID, pc.pkg) {
+			th(ErrInsufficientRole)
+		}
 
 		err = os.MkdirAll(
 			filepath.Join(grainsDir, string(grainID), "sandbox"),
@@ -472,10 +480,29 @@ type userSessionImpl struct {
 }
 
 func (s userSessionImpl) InstallPackage(ctx context.Context, p external.UserSession_installPackage) error {
+	global := p.Args().Global()
+	if global {
+		// Reject before creating the stream: an unauthorized global install
+		// must fail at the call, not asynchronously through getPackage.
+		tx, err := s.visitor.server.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		role, err := tx.CredentialRole(s.visitor.userSession.Credential)
+		if err != nil {
+			return err
+		}
+		if !role.Encompasses(types.RoleAdmin) {
+			return ErrInsufficientRole
+		}
+	}
 	results, err := p.AllocResults()
 	if err != nil {
 		return err
 	}
-	results.SetStream(external.Package_InstallStream_ServerToClient(newInstallStream(s)))
+	results.SetStream(external.Package_InstallStream_ServerToClient(
+		newInstallStream(s, global),
+	))
 	return nil
 }

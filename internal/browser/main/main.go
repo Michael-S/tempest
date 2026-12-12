@@ -111,6 +111,7 @@ func Main() {
 		if capnp.Client(res.User()).IsValid() {
 			sessions.User = res.User().AddRef()
 		}
+		sessions.IsAdmin = res.IsAdmin()
 		app.SendMessage(LoginSessionResult{
 			Result: orerr.New(sessions, nil),
 		})

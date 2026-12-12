@@ -59,6 +59,12 @@ type installStream struct {
 	cancel      context.CancelFunc
 	userSession userSessionImpl
 
+	// global requests a server-wide install (owner NULL). Installing globally
+	// requires the admin role; the server re-checks it here even though
+	// UserSession.installPackage checks it too, because the stream runs
+	// asynchronously.
+	global bool
+
 	ready chan struct{}
 
 	// installErr is written before ready is closed when installation fails,
@@ -75,19 +81,26 @@ func (s *installStream) Shutdown() {
 	}
 }
 
-func newInstallStream(userSession userSessionImpl) *installStream {
+func newInstallStream(userSession userSessionImpl, global bool) *installStream {
 	r, w := bytestream.PipeServer()
-	return startInstallStream(userSession, w, r)
+	return startInstallStream(userSession, w, r, global)
 }
 
 // startInstallStream installs the .spk read from r. bs is the ByteStream the
 // caller writes the archive to; tests that supply r directly pass nil.
-func startInstallStream(userSession userSessionImpl, bs util.ByteStream_Server, r io.Reader) *installStream {
+// global requests a global install and requires the admin role.
+func startInstallStream(
+	userSession userSessionImpl,
+	bs util.ByteStream_Server,
+	r io.Reader,
+	global bool,
+) *installStream {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &installStream{
 		ByteStream_Server: bs,
 		cancel:            cancel,
 		userSession:       userSession,
+		global:            global,
 		ready:             make(chan struct{}),
 	}
 	go s.install(ctx, r)
@@ -126,10 +139,21 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 		// Sandstorm's base32 text format so it matches imported packages.
 		accountID, err := tx.CredentialAccountID(s.userSession.visitor.userSession.Credential)
 		throw(err)
+		owner := accountID
+		if s.global {
+			role, err := tx.CredentialRole(s.userSession.visitor.userSession.Credential)
+			throw(err)
+			if !role.Encompasses(types.RoleAdmin) {
+				throw(ErrInsufficientRole)
+			}
+			// A global install has no owner (NULL), so it is visible to
+			// every account.
+			owner = ""
+		}
 		throw(tx.AddPackage(database.Package{
 			ID:          types.ID[database.Package](id),
 			AppID:       meta.AppID.String(),
-			Owner:       accountID,
+			Owner:       owner,
 			InstallTime: time.Now(),
 			Manifest:    meta.Manifest,
 		}))

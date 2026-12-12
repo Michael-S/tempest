@@ -41,6 +41,11 @@ interface ExternalApi {
 struct Sessions {
   visitor @0 :VisitorSession;
   user @1 :UserSession;
+  isAdmin @2 :Bool;
+  # True when the account's role encompasses admin. The shell uses it to
+  # show admin-only controls (e.g. installing a package for everyone). It is
+  # a convenience for presentation only; the server re-checks the role on
+  # every privileged operation.
 }
 
 interface Authenticator {
@@ -104,9 +109,11 @@ struct Package {
 interface UserSession {
   # A UserSession provides operations that require the 'user' role.
 
-  installPackage @0 () -> (stream :Package.InstallStream);
+  installPackage @0 (global :Bool) -> (stream :Package.InstallStream);
   # Install a package. If the stream is dropped before calling done(), installation
-  # is cancelled.
+  # is cancelled. `global` requests a server-wide install visible to every
+  # account; it requires the admin role. Without it the package is owned by the
+  # caller and visible only to them after installation.
 
   listPackages @1 (into :Collection.Pusher(Text, Package));
   # List the packages that the caller has installed.

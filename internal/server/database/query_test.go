@@ -18,6 +18,71 @@ import (
 	"zenhack.net/go/tempest/internal/server/tokenutil"
 )
 
+func TestCredentialPackagesFiltersByOwner(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		addTestData(t, tx)
+		assert.NoError(t, tx.AddPackage(Package{
+			ID:    "pkg_alice",
+			Owner: "id_alice",
+		}))
+		assert.NoError(t, tx.ReadyPackage("pkg_alice"))
+
+		bobPkgs, err := tx.CredentialPackages(types.Credential{
+			Type:     "dev",
+			ScopedID: "Bob Dev User",
+		})
+		assert.NoError(t, err)
+		ids := packageIDs(bobPkgs)
+		assert.NotContains(t, ids, "pkg_alice",
+			"another user's package must not be listed")
+		assert.Contains(t, ids, "abcdef",
+			"NULL owner means global and is listed")
+
+		alicePkgs, err := tx.CredentialPackages(types.Credential{
+			Type:     "dev",
+			ScopedID: "Alice Dev Admin",
+		})
+		assert.NoError(t, err)
+		assert.Contains(t, packageIDs(alicePkgs), "pkg_alice",
+			"the owner sees their own package")
+	})
+}
+
+func TestCredentialPackagesIncludesGlobal(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		addTestData(t, tx)
+		assert.NoError(t, tx.AddPackage(Package{
+			ID: "pkg_global",
+		}))
+		assert.NoError(t, tx.ReadyPackage("pkg_global"))
+
+		bobPkgs, err := tx.CredentialPackages(types.Credential{
+			Type:     "dev",
+			ScopedID: "Bob Dev User",
+		})
+		assert.NoError(t, err)
+		assert.Contains(t, packageIDs(bobPkgs), "pkg_global")
+
+		// A credential the database has never seen creates a fresh visitor
+		// account; global packages are visible to it as well.
+		carolPkgs, err := tx.CredentialPackages(types.Credential{
+			Type:     "dev",
+			ScopedID: "Carol Dev Visitor",
+		})
+		assert.NoError(t, err)
+		assert.Contains(t, packageIDs(carolPkgs), "pkg_global")
+		assert.Contains(t, packageIDs(carolPkgs), "abcdef")
+	})
+}
+
+func packageIDs(pkgs []Package) []string {
+	ids := make([]string, len(pkgs))
+	for i, pkg := range pkgs {
+		ids[i] = string(pkg.ID)
+	}
+	return ids
+}
+
 // Test the CredentialAccount method
 func TestCredentialAccount(t *testing.T) {
 	testWithTx(t, func(tx Tx) {

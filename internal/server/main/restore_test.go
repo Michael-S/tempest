@@ -305,6 +305,34 @@ func TestRestoreUnknownAppId(t *testing.T) {
 		"the error must name the app the server is missing")
 }
 
+func TestRestoreForeignAppRejected(t *testing.T) {
+	db := openTestDB(t)
+	tx := beginTestTx(t, db)
+	manifest := testManifest(t, 1)
+	manifest.SetAppVersion(4)
+	require.NoError(t, tx.AddPackage(database.Package{
+		ID:       "pkg_alice",
+		AppID:    "app123",
+		Owner:    "id_alice",
+		Manifest: manifest,
+	}))
+	require.NoError(t, tx.ReadyPackage("pkg_alice"))
+	addTestAccount(t, tx, "id_bob")
+	bobCred := addTestCredential(t, tx, "id_bob")
+	require.NoError(t, tx.Commit())
+
+	redirectGrainsDir(t)
+	redirectTempDir(t)
+	srv, store := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	archive := validBackupZip(t, "Test grain", 4, nil)
+	rec := restoreRequest(t, srv, store, bobCred, archive)
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Contains(t, rec.Body.String(), "not for this account",
+		"another user's private app must not be restorable by name")
+}
+
 func TestRestoreRejectsMissingAppId(t *testing.T) {
 	db := openTestDB(t)
 	cred := seedRestoreApp(t, db, 4)

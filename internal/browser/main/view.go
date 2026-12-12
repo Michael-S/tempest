@@ -299,7 +299,7 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 		})
 		return nil
 	}
-	return h("div", nil, nil,
+	uploadControls := []vdom.VNode{
 		h("label",
 			a{"for": "package"},
 			nil,
@@ -308,7 +308,32 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 			a{"type": "file", "name": "package"},
 			e{"change": &onPkgChange},
 		),
-		h("ul", nil, nil, appItems...),
+	}
+	// Only admins may install for everyone; the checkbox must be set before
+	// choosing the file, because selection starts the install immediately.
+	if m.IsAdmin() {
+		globalAttrs := a{"type": "checkbox", "name": "install-global"}
+		if m.InstallGlobal {
+			globalAttrs["checked"] = ""
+		}
+		onGlobalChange := func(e vdom.Event) any {
+			checked := e.Value.Get("target").Get("checked").Bool()
+			ms.Send(EditInstallGlobal{Global: checked})
+			return nil
+		}
+		uploadControls = append(uploadControls,
+			h("label",
+				a{"for": "install-global"},
+				nil,
+				t(m.L10N, "Install for everyone")),
+			h("input",
+				globalAttrs,
+				e{"change": &onGlobalChange},
+			),
+		)
+	}
+	return h("div", nil, nil,
+		append(uploadControls, h("ul", nil, nil, appItems...))...,
 	)
 }
 

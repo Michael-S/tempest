@@ -21,6 +21,20 @@ var ErrInsufficientRole = errors.New(
 	"your account is a visitor; ask an admin to grant the user role",
 )
 
+// packageAccessibleTo reports whether the account may create grains from pkg.
+// A global package (NULL owner) is usable by everyone; a private package only
+// by its owner; an admin may use any installed package. The capability that
+// carries a package (Package.controller) can outlive the list that produced
+// it, so callers must check this rather than rely on list filtering alone.
+func packageAccessibleTo(
+	role types.Role,
+	accountID types.AccountID,
+	pkg database.Package,
+) bool {
+	return role.Encompasses(types.RoleAdmin) ||
+		pkg.Owner == "" || pkg.Owner == accountID
+}
+
 // lookupPermissions fetches an account's raw permissions on a grain, without
 // sizing them to the app's current permission list (which is not known until
 // the grain's container has booted).

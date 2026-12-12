@@ -54,11 +54,20 @@ type Model struct {
 	TrashedViews external.UiView_Keyring
 
 	LoginForm LoginForm
+
+	// InstallGlobal is the admin-only "Install for everyone" checkbox state.
+	// The server still checks the admin role; this only decides the flag sent
+	// with installPackage.
+	InstallGlobal bool
 }
 
 type Sessions struct {
 	Visitor external.VisitorSession
 	User    external.UserSession
+
+	// IsAdmin is copied from external.Sessions; it is presentation state,
+	// not an authorization check. The server re-checks the role.
+	IsAdmin bool
 }
 
 // HasUser reports whether the logged-in account has the user role. A visitor
@@ -79,6 +88,19 @@ func (m Model) HasUser() bool {
 		return false
 	}
 	return sessions.HasUser()
+}
+
+// IsAdmin reports whether the current login sessions grant the admin role.
+func (m Model) IsAdmin() bool {
+	res, ok := m.LoginSessions.Get()
+	if !ok {
+		return false
+	}
+	sessions, err := res.Get()
+	if err != nil {
+		return false
+	}
+	return sessions.IsAdmin
 }
 
 type ServerAddr struct {

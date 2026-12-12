@@ -90,7 +90,7 @@ func (s *server) handleGrainRestore(w http.ResponseWriter, req *http.Request) {
 	// role requirement as creating one through the app UI (pkgController.Create):
 	// a visitor may not. Unlike the backup path this may mint an account for an
 	// unknown credential, which is correct for a creating operation.
-	accountID, err := s.restoreAccountID(sess)
+	accountID, role, err := s.restoreAccountID(sess)
 	if err != nil {
 		if errors.Is(err, errRestoreNeedsUserRole) {
 			http.Error(w, "restoring a grain requires the user role", http.StatusForbidden)
@@ -114,7 +114,7 @@ func (s *server) handleGrainRestore(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	pkg, err := s.packageForRestore(meta)
+	pkg, err := s.packageForRestore(accountID, role, meta)
 	if err != nil {
 		s.respondRestoreError(w, err)
 		return
@@ -145,26 +145,27 @@ func (s *server) handleGrainRestore(w http.ResponseWriter, req *http.Request) {
 // hold the user role.
 var errRestoreNeedsUserRole = errors.New("restoring a grain requires the user role")
 
-// restoreAccountID resolves the session's account and checks its role.
-func (s *server) restoreAccountID(sess session.UserSession) (types.AccountID, error) {
+// restoreAccountID resolves the session's account and role, and checks that
+// the account holds the user role.
+func (s *server) restoreAccountID(sess session.UserSession) (types.AccountID, types.Role, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer tx.Rollback()
 
 	accountID, err := tx.CredentialAccount(sess.Credential)
 	if err != nil {
-		return "", fmt.Errorf("resolving credential: %w", err)
+		return "", "", fmt.Errorf("resolving credential: %w", err)
 	}
 	role, err := tx.CredentialRole(sess.Credential)
 	if err != nil {
-		return "", fmt.Errorf("resolving role: %w", err)
+		return "", "", fmt.Errorf("resolving role: %w", err)
 	}
 	if !role.Encompasses(types.RoleUser) {
-		return "", errRestoreNeedsUserRole
+		return "", "", errRestoreNeedsUserRole
 	}
-	return accountID, nil
+	return accountID, role, nil
 }
 
 // receiveRestoreUpload copies the request body to a temp file and returns its
@@ -272,7 +273,15 @@ func readGrainBackupMetadata(archivePath string) (grainBackupMetadata, error) {
 // checks that the server can run its data. A backup made by a newer version
 // of the app may need schema migrations the installed version does not have,
 // so it is refused rather than opened.
-func (s *server) packageForRestore(meta grainBackupMetadata) (database.Package, error) {
+//
+// Only packages the caller may use count as "installed": a global package,
+// their own, or any package for an admin. Another user's private package must
+// not be reachable by naming its appId in a backup.
+func (s *server) packageForRestore(
+	accountID types.AccountID,
+	role types.Role,
+	meta grainBackupMetadata,
+) (database.Package, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return database.Package{}, err
@@ -288,6 +297,17 @@ func (s *server) packageForRestore(meta grainBackupMetadata) (database.Package, 
 			"the backup is for app %q, which is not installed on this server; "+
 				"install the app first, then restore the backup", meta.AppID)
 	}
+	var accessible []database.Package
+	for _, candidate := range pkgs {
+		if packageAccessibleTo(role, accountID, candidate) {
+			accessible = append(accessible, candidate)
+		}
+	}
+	if len(accessible) == 0 {
+		return database.Package{}, restoreErr(http.StatusConflict,
+			"app %q is installed, but not for this account; ask its owner to "+
+				"install it for everyone, or install your own copy", meta.AppID)
+	}
 	// PackagesByAppId returns the newest appVersion first: restoring an older
 	// backup into the newest installed version is an upgrade, which is what a
 	// user expects from "restore" on a server that has moved on.
@@ -297,7 +317,7 @@ func (s *server) packageForRestore(meta grainBackupMetadata) (database.Package, 
 	// start against it.
 	var newestReady database.Package
 	haveReady := false
-	for _, candidate := range pkgs {
+	for _, candidate := range accessible {
 		_, ready, err := tx.PackageByID(candidate.ID)
 		if err != nil {
 			return database.Package{}, fmt.Errorf("reading package %q: %w", candidate.ID, err)

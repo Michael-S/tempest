@@ -61,8 +61,13 @@ func (tx Tx) AddPackage(pkg Package) error {
 					ELSE packages.appId END,
 				appVersion = excluded.appVersion,
 				minUpgradableAppVersion = excluded.minUpgradableAppVersion,
-				ownerAccountId = COALESCE(excluded.ownerAccountId,
-					packages.ownerAccountId),
+				-- A global row (NULL owner) stays global: reinstalling it as a
+				-- private package must not take it away from other users.
+				ownerAccountId = CASE
+					WHEN packages.ownerAccountId IS NULL THEN NULL
+					ELSE COALESCE(excluded.ownerAccountId,
+						packages.ownerAccountId)
+				END,
 				installTime = COALESCE(packages.installTime,
 					excluded.installTime)
 		`,
@@ -241,13 +246,24 @@ func (tx Tx) SetPackageVersions(id types.ID[Package], appVersion, minUpgradableA
 	return exc.WrapError("SetPackageVersions", err)
 }
 
-// CredentialPackages returns a list of all packages installed for the user
-// associated with the credential.
+// CredentialPackages returns the packages visible to the user associated with
+// the credential: packages they installed plus global packages.
+//
+// A NULL ownerAccountId means "installed globally" (by an admin, or imported
+// from Sandstorm, where apps are server-wide) and is visible to everyone.
+// This is the backward-compatibility rule for rows created before per-user
+// ownership existed.
 func (tx Tx) CredentialPackages(cred types.Credential) ([]Package, error) {
-	// Note: we don't yet handle app installation, so we behave as if all
-	// packages are installed for all users. When that changes, we will
-	// have to actually filter by account.
-	rows, err := tx.sqlTx.Query("SELECT " + packageColumns + " FROM packages")
+	accountID, err := tx.CredentialAccount(cred)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.sqlTx.Query(
+		`SELECT `+packageColumns+` FROM packages
+		WHERE ownerAccountId IS NULL OR ownerAccountId = ?
+		ORDER BY appId, appVersion DESC`,
+		accountID,
+	)
 	if err != nil {
 		return nil, exc.WrapError("CredentialPackages", err)
 	}
@@ -256,11 +272,11 @@ func (tx Tx) CredentialPackages(cred types.Credential) ([]Package, error) {
 	for rows.Next() {
 		pkg, err := scanPackage(rows)
 		if err != nil {
-			return nil, err
+			return nil, exc.WrapError("CredentialPackages", err)
 		}
 		ret = append(ret, pkg)
 	}
-	return ret, nil
+	return ret, exc.WrapError("CredentialPackages", rows.Err())
 }
 
 type NewGrain struct {

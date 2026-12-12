@@ -227,6 +227,13 @@ type NewAppPkgFile struct {
 	Reader streams.ReadableStreamDefaultReader
 }
 
+// The admin-only "Install for everyone" checkbox changed. The file input
+// starts the install on selection, so the flag must be set before choosing
+// the file.
+type EditInstallGlobal struct {
+	Global bool
+}
+
 // The user has selected a backup zip to restore as a new grain.
 type RestoreBackupFile struct {
 	File js.Value
@@ -453,6 +460,11 @@ func (msg SubmitEmailToken) Update(m *Model) Cmd {
 	}
 }
 
+func (msg EditInstallGlobal) Update(m *Model) Cmd {
+	m.InstallGlobal = msg.Global
+	return nil
+}
+
 func (msg NewAppPkgFile) Update(m *Model) Cmd {
 	res, ok := m.LoginSessions.Get()
 	if !ok {
@@ -472,11 +484,16 @@ func (msg NewAppPkgFile) Update(m *Model) Cmd {
 		}
 	}
 	userSess := login.User.AddRef()
+	global := m.InstallGlobal && m.IsAdmin()
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		defer userSess.Release()
 		c := js.Global().Get("console")
 		c.Call("log", msg.Name, msg.Size, msg.Reader.Value)
-		ipFut, rel := userSess.InstallPackage(ctx, nil)
+		ipFut, rel := userSess.InstallPackage(ctx,
+			func(p external.UserSession_installPackage_Params) error {
+				p.SetGlobal(global)
+				return nil
+			})
 		defer rel()
 
 		// FIXME: See issue #11; probably a capnp bug but

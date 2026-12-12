@@ -107,6 +107,20 @@ func TestImportPackagesCarryAppIdentity(t *testing.T) {
 	assert.Equal(t, uint32(7), b.AppVersion)
 	assert.True(t, b.InstallTime.IsZero(),
 		"a document with no timestamp leaves the install time unknown")
+
+	// Sandstorm apps are server-wide, so imported packages have a NULL owner
+	// and must be visible to an account the import did not create.
+	freshPkgs, err := tx.CredentialPackages(types.Credential{
+		Type:     "dev",
+		ScopedID: "Newly Seeded Visitor",
+	})
+	require.NoError(t, err)
+	freshIDs := make([]string, len(freshPkgs))
+	for i, pkg := range freshPkgs {
+		freshIDs[i] = string(pkg.ID)
+	}
+	assert.Contains(t, freshIDs, "pkgA")
+	assert.Contains(t, freshIDs, "pkgB")
 }
 
 // TestImportGrainAttachIsIdempotent imports a grain and then re-attaches it
