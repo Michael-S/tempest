@@ -66,6 +66,15 @@ interface VisitorSession {
   #
   # In the case where the view is the root UiView of a grain, the key is the
   # same as the grain id.
+  #
+  # Only live grains are included; trashed grains are returned by
+  # trashedViews.
+
+  trashedViews @1 () -> (views :UiView.Keyring);
+  # Get the ui views into grains in the caller's keyring that are in the
+  # trash and can still be restored. The keys are as in views(). A grain
+  # appears in exactly one of views() and trashedViews(): moving a grain to
+  # the trash removes it from the former and adds it to the latter.
 }
 
 struct Package {
@@ -171,6 +180,17 @@ struct UiView {
     #
     # The rename does not restart the grain's container; it takes effect in
     # every UI after the owner's keyring is next synced.
+
+    trash @4 ();
+    # Move the grain to the trash: it disappears from the keyring and its
+    # container stops. The data is kept, and restore() returns the grain to
+    # the keyring. Idempotent. Requires the caller to own the grain or hold
+    # the admin role.
+
+    restore @5 ();
+    # Restore the grain from the trash, returning it to the keyring. The next
+    # request starts the container again. Idempotent. Requires the caller to
+    # own the grain or hold the admin role.
   }
 
   interface Keyring extends (Collection.Puller(Text, UiView)) {

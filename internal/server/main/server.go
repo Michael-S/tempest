@@ -36,6 +36,12 @@ type webSessionParams struct {
 	AcceptableLanguages []string
 }
 
+// ErrGrainTrashed is returned when a request names a grain that is in the
+// trash. It maps to 410 Gone, which is distinct from 403: the caller may
+// still have permission, but the resource is intentionally unavailable until
+// the owner restores it.
+var ErrGrainTrashed = errors.New("grain is in the trash")
+
 func (p *webSessionParams) FromRequest(cfg HTTPConfig, req *http.Request) {
 	scheme, host := cfg.externalRequest(req)
 	p.BasePath = scheme + "://" + host
@@ -233,6 +239,16 @@ func (s *server) Handler() http.Handler {
 				var wsp webSessionParams
 				wsp.FromRequest(s.cfg.HTTP, req)
 				session, err := s.getWebSession(req.Context(), wsp, sess)
+				if errors.Is(err, ErrGrainTrashed) {
+					w.WriteHeader(http.StatusGone)
+					s.log.Debug(
+						"Access to trashed grain UI denied",
+						"error", err,
+						"grainID", sess.GrainID,
+						"accountID", sess.AccountID,
+					)
+					return
+				}
 				if errors.Is(err, ErrNoAccess) {
 					w.WriteHeader(http.StatusForbidden)
 					s.log.Debug(
@@ -422,6 +438,17 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 		return websession.WebSession{}, ErrNoAccess
 	}
 
+	// A trashed grain is gone from the user's point of view, even for its
+	// owner and an admin. Check before resolving permissions or starting a
+	// container: an open tab must start failing on its next request.
+	trashed, err := s.grainTrashed(sess.GrainID)
+	if err != nil {
+		return websession.WebSession{}, err
+	}
+	if trashed {
+		return websession.WebSession{}, ErrGrainTrashed
+	}
+
 	// Resolve the account's permissions up front: they are part of the
 	// cache key (so a changed grant produces a new session) and the
 	// request must fail with 403 before we spin up a container. Do not
@@ -554,6 +581,54 @@ func (s *server) grainPermissionsDigest(grainID types.GrainID, accountID types.A
 	}
 	defer tx.Rollback()
 	return permissionsDigest(tx, accountID, grainID)
+}
+
+// grainTrashed reports whether the grain is in the trash. A missing grain is
+// reported as ErrNoAccess: the request named something the caller cannot use,
+// and 403 is the right answer for a stale cookie.
+func (s *server) grainTrashed(grainID types.GrainID) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	trashed, err := tx.GrainTrashed(grainID)
+	if errors.Is(err, database.ErrNoSuchGrain) {
+		return false, ErrNoAccess
+	}
+	if err != nil {
+		return false, err
+	}
+	return trashed, nil
+}
+
+// dropGrainRuntime stops the grain's container and forgets its cached
+// sessions, without touching the grain's row or its data. Trash uses it so a
+// trashed grain stops running; M1-02b reuses it before deleting the directory.
+//
+// The container is killed after the state lock is released: an in-flight
+// request that still holds a reference may fail with 410 or 500, which is
+// accepted. The caller that removes the directory must call Wait itself,
+// outside the lock.
+func (s *server) dropGrainRuntime(grainID types.GrainID) {
+	var killed container.Container
+	found := false
+	s.state.With(func(st *serverState) {
+		if c, ok := st.containers.containersByGrainID[grainID]; ok {
+			killed = c
+			found = true
+			delete(st.containers.containersByGrainID, grainID)
+		}
+		for k := range st.grainSessions {
+			if k.grainID == grainID {
+				st.grainSessions[k].Release()
+				delete(st.grainSessions, k)
+			}
+		}
+	})
+	if found {
+		killed.Kill()
+	}
 }
 
 // tabIDFromQuery returns the tab id carried by the shell's iframe URL, or a

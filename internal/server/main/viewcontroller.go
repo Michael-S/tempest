@@ -20,6 +20,11 @@ type uiViewControllerImpl struct {
 	GrainID types.GrainID
 	Session session.UserSession
 	DB      database.DB
+	// Server is the running server, so lifecycle actions can touch runtime
+	// state (containers, cached sessions). It is nil for a controller that
+	// was built in isolation, e.g. in a unit test; those callers must be
+	// able to use the database-only paths.
+	Server *server
 }
 
 // ErrEmptySharingTokenPermissions is returned when a caller asks for a
@@ -271,5 +276,34 @@ func (c uiViewControllerImpl) Rename(ctx context.Context, p external.UiView_Cont
 		defer tx.Rollback()
 		throw(renameGrain(tx, c.Session.Credential, c.GrainID, title))
 		throw(tx.Commit())
+	})
+}
+
+func (c uiViewControllerImpl) Trash(ctx context.Context, p external.UiView_Controller_trash) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		tx, err := c.DB.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
+		throw(tx.TrashGrain(c.GrainID, time.Now()))
+		throw(tx.Commit())
+		// Stop the container only after the row is committed, so a failed
+		// transaction leaves a running grain intact. dropGrainRuntime takes
+		// the state lock itself and kills outside it.
+		if c.Server != nil {
+			c.Server.dropGrainRuntime(c.GrainID)
+		}
+	})
+}
+
+func (c uiViewControllerImpl) Restore(ctx context.Context, p external.UiView_Controller_restore) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		tx, err := c.DB.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
+		throw(tx.RestoreGrain(c.GrainID))
+		throw(tx.Commit())
+		// The next request starts the container; do not spawn it eagerly.
 	})
 }

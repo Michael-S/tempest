@@ -118,6 +118,7 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 					GrainID: info.ID,
 					Session: api.userSession,
 					DB:      api.server.db,
+					Server:  api.server,
 				})))
 				throw(kv.SetValue(view.ToPtr()))
 				throw(results.SetCap(capnp.Client(assign.FixedGetter(kv.ToPtr()))))
@@ -221,8 +222,23 @@ func (s visitorSessionImpl) Views(ctx context.Context, p external.VisitorSession
 	}))
 }
 
+func (s visitorSessionImpl) TrashedViews(ctx context.Context, p external.VisitorSession_trashedViews) error {
+	res, err := p.AllocResults()
+	if err != nil {
+		return err
+	}
+	return res.SetViews(external.UiView_Keyring_ServerToClient(viewsPuller{
+		externalApiImpl: s.externalApiImpl,
+		trashed:         true,
+	}))
+}
+
 type viewsPuller struct {
 	externalApiImpl
+
+	// trashed selects AllTrashedViews instead of AllUiViews; the shell gets
+	// one puller for each list and syncs them separately.
+	trashed bool
 }
 
 func (viewsPuller) Key(ctx context.Context, p collection.Puller_key) error {
@@ -240,7 +256,13 @@ func (vp viewsPuller) Sync(ctx context.Context, p collection.Puller_sync) error 
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(vp.userSession.Credential)
 		throw(err)
-		info, err := tx.AccountKeyring(accountID).AllUiViews()
+		keyring := tx.AccountKeyring(accountID)
+		var info []database.UiViewInfo
+		if vp.trashed {
+			info, err = keyring.AllTrashedViews()
+		} else {
+			info, err = keyring.AllUiViews()
+		}
 		throw(err)
 
 		throw(into.Clear(ctx, nil))
@@ -265,6 +287,7 @@ func (vp viewsPuller) Sync(ctx context.Context, p collection.Puller_sync) error 
 					GrainID: uiViewInfo.Grain.ID,
 					Session: vp.userSession,
 					DB:      vp.server.db,
+					Server:  vp.server,
 				}))
 				p.SetValue(g.ToPtr())
 				return nil
@@ -425,6 +448,7 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 			GrainID: grainID,
 			Session: pc.userSession,
 			DB:      pc.server.db,
+			Server:  pc.server,
 		})))
 		exn.WrapThrow(th, "commiting database transaction", tx.Commit())
 

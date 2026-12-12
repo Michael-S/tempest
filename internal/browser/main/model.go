@@ -29,6 +29,10 @@ type Model struct {
 	OpenGrains map[types.GrainID]OpenGrain
 	Packages   map[types.ID[external.Package]]external.Package
 
+	// TrashedGrains is the keyring's trashed grains, fetched through
+	// TrashedViews. A grain is in exactly one of Grains and TrashedGrains.
+	TrashedGrains map[types.GrainID]Grain
+
 	// Keeps track of the order we need to display grain iframes in.
 	// Grain iframes must never change order or be detached from the
 	// DOM, or they will reload the page within them, losing state.
@@ -44,6 +48,10 @@ type Model struct {
 	// mutating action (e.g. a rename) can re-run Sync and refresh the
 	// grain list without reloading the page.
 	Views external.UiView_Keyring
+
+	// TrashedViews is the keyring's trash list, synced independently of
+	// Views. It may be invalid if the server did not provide it.
+	TrashedViews external.UiView_Keyring
 
 	LoginForm LoginForm
 }
@@ -85,6 +93,7 @@ const (
 	FocusApps
 	FocusOpenGrain
 	FocusShareGrain
+	FocusTrash
 	FocusLoadShared
 
 	InitialFocus = FocusGrainList
@@ -137,7 +146,9 @@ func initModel(api external.ExternalApi) Model {
 		Grains:     make(map[types.GrainID]Grain),
 		OpenGrains: make(map[types.GrainID]OpenGrain),
 		Packages:   make(map[types.ID[external.Package]]external.Package),
-		API:        api,
+
+		TrashedGrains: make(map[types.GrainID]Grain),
+		API:           api,
 	}
 }
 

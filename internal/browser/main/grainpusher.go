@@ -31,6 +31,31 @@ func (gp grainPusher) Clear() Msg {
 	return ClearGrains{}
 }
 
+// trashedGrainPusher is grainPusher for the trash keyring: its messages
+// address the TrashedGrains map instead of Grains.
+type trashedGrainPusher struct{}
+
+var _ pusherHooks[types.GrainID, external.UiView] = trashedGrainPusher{}
+
+func (trashedGrainPusher) Upsert(id types.GrainID, view external.UiView) (Msg, error) {
+	return exn.Try(func(throw exn.Thrower) Msg {
+		grain, err := uiViewToGrain(view)
+		throw(err)
+		return UpsertTrashedGrain{
+			ID:    id,
+			Grain: grain,
+		}
+	})
+}
+
+func (trashedGrainPusher) Remove(id types.GrainID) Msg {
+	return RemoveTrashedGrain{ID: id}
+}
+
+func (trashedGrainPusher) Clear() Msg {
+	return ClearTrashedGrains{}
+}
+
 func uiViewToGrain(view external.UiView) (Grain, error) {
 	return exn.Try(func(throw exn.Thrower) Grain {
 		title, err := view.Title()

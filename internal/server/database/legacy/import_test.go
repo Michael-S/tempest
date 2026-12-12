@@ -71,3 +71,32 @@ func TestImportGrainAttachIsIdempotent(t *testing.T) {
 	require.Equal(t, 1, len(views))
 	assert.Equal(t, "Imported Grain", views[0].Grain.Title)
 }
+
+// TestImportGrainsAreLive covers the M1-02a legacy-parity requirement: the
+// Sandstorm export drops trashed grains, so every imported grain must land
+// with deletedAt NULL (live). If a future change starts setting deletedAt in
+// importGrains, this fails.
+func TestImportGrainsAreLive(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users")
+	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "grains", bson.M{
+		"_id":       "grain123",
+		"packageId": "pkg123",
+		"title":     "Imported Grain",
+		"userId":    "id_alice",
+	})
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer sqlDB.Close()
+
+	var deletedAt sql.NullInt64
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT deletedAt FROM grains WHERE id = ?`, "grain123",
+	).Scan(&deletedAt))
+	assert.False(t, deletedAt.Valid, "imported grains must be live")
+}

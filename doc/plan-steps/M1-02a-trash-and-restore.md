@@ -1,5 +1,7 @@
 # M1-02a - Trash and restore
 
+Status: implemented
+
 Milestone: M1 - Grain and app lifecycle
 Plan item: M1.2 (part a of two; part b is `M1-02b`)
 Depends on: M1-01 (Controller pattern), M0-02
@@ -127,3 +129,73 @@ Sandstorm's export drops trashed grains).
   `dropGrainRuntime` must not `Wait()` under the state lock.
 - Keep `dropGrainRuntime` free of any assumption that the grain is being
   permanently deleted; `M1-02b` calls it for purge.
+
+## Implementation notes
+
+Post-step line numbers (tree after this step; Context references above stay
+anchored to commit `54663de`):
+
+- `internal/server/database/schema.go`: `InitDB` 18-185; the
+  `grains.deletedAt` column 85; its `addColumnIfMissing` call 88;
+  `addColumnIfMissing` 186-222.
+- `internal/server/database/queries.go`: `TrashGrain` 219-253,
+  `RestoreGrain` 255-272, `GrainTrashed` 274-288; `AllUiViews` 630-632,
+  `AllTrashedViews` 635-639, `allUiViews` 641-691. Everything after
+  `RenameGrain` shifted by +71 lines relative to `54663de`.
+- `internal/server/main/server.go`: `ErrGrainTrashed` 39-44; the 410 branch
+  in `Handler` 242-251; the trashed check in `getWebSession` 441-451;
+  `grainTrashed` 589-612; `dropGrainRuntime` 613-636.
+- `internal/server/main/viewcontroller.go`: `uiViewControllerImpl.Server`
+  24-28; `Trash` 282-297; `Restore` 299-309. The three controller
+  construction sites in `external-api.go` (Restore, keyring Sync, Create)
+  now set `Server`.
+- `capnp/external.capnp`: `VisitorSession.trashedViews @1` line 73;
+  `UiView.Controller.trash @4` line 184; `restore @5` line 190.
+- Shell: `Model.TrashedGrains` model.go:31-34, `Model.TrashedViews`
+  model.go:51-54, `FocusTrash` model.go:96; `message.go`:
+  `UpsertTrashedGrain` 222-226, `ClearTrashedGrains` 234-242,
+  `SetTrashedViews` 629-636, `ResyncGrains` 651-662, `TrashGrain` 703-720,
+  `RestoreGrain` 722-745, `GrainTrashed` 746-753, `GrainRestored` 755-761;
+  `trashedGrainPusher` in `grainpusher.go`; `viewTrash` in `view.go`.
+
+Deviations:
+
+1. **The step had no API for the trash list.** `AllTrashedViews` alone was
+   unreachable from the shell, which would make the trash view empty after a
+   reload. Added `VisitorSession.trashedViews @1`, returning a
+   `UiView.Keyring` whose `viewsPuller` has `trashed = true` and syncs
+   `AllTrashedViews()`. The shell keeps the capability in
+   `Model.TrashedViews` and `ResyncGrains` syncs both keyrings.
+2. **`uiViewControllerImpl` needed the server.** Trash must call
+   `dropGrainRuntime`, which lives on `*server`; added a `Server` field and
+   set it at every construction site. It is nil-safe for controllers built
+   in isolation by tests.
+3. **`container.Container.Kill` is now nil-safe.** Test doubles in
+   `installFakeContainer`/`fakeContainerFactories` carry a bootstrap client
+   but no `cancel` func, so the old unconditional `c.cancel()` panicked when
+   a test trashed a fake-backed grain. Real containers are unaffected.
+4. **Added `database.GrainTrashed`.** `getWebSession` needs a boolean before
+   resolving permissions; returning the raw `deletedAt` would leak a schema
+   detail through the server package. A missing grain maps to `ErrNoAccess`
+   (403), preserving the pre-step behaviour for stale cookies; only an
+   existing trashed grain is 410.
+5. **Confirmation is the browser's `confirm()`**, not an in-app modal.
+   Trashing is reversible, and the shell had no dialog state to reuse.
+6. **Tests are split by package.** All six named tests exist:
+   `TestTrashHidesFromKeyring`, `TestRestoreReturnsToKeyring`,
+   `TestRestoreKeepsOriginalTrashTime`, `TestTrashRestoreAreIdempotent`
+   (database package); `TestTrashStopsContainer`,
+   `TestTrashedGrainSessionIs410` (server package). Extras:
+   `TestTrashRestoreMissingGrain`, `TestGrainTrashed`, `TestRestoreThenOpen`.
+   `TestTrashedGrainSessionIs410` was verified to fail (500 instead of 410)
+   with the trashed check disabled, and `TestTrashStopsContainer` to fail
+   with the `dropGrainRuntime` call disabled.
+7. **Legacy parity:** `M7-05a` already had the "grain trash state | not
+   imported (dropped by export) | accepted | M1-02a" row. Added
+   `TestImportGrainsAreLive` to `legacy/import_test.go`, which asserts
+   imported rows have `deletedAt IS NULL`; `importGrains` required no change.
+
+Manual DoD not run (no installed dev server in this environment). The
+equivalent assertions are covered by the tests above, `make build` (which
+type-checks the wasm shell including the new trash view), and the full test
+script.

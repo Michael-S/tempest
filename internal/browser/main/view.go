@@ -1,6 +1,7 @@
 package browsermain
 
 import (
+	"strconv"
 	"strings"
 	"syscall/js"
 
@@ -36,6 +37,8 @@ func (m Model) pageTitle() string {
 		return "Tempest - " + m.Grains[m.FocusedGrain].Title
 	case FocusGrainList:
 		return "Tempest - Grains"
+	case FocusTrash:
+		return "Tempest - Trash"
 	case FocusApps:
 		return "Tempest - Apps"
 	case FocusLoadShared:
@@ -84,6 +87,8 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 			}
 		case FocusShareGrain:
 			content = m.viewShareGrainDialog(ms)
+		case FocusTrash:
+			content = m.viewTrash(ms)
 		case FocusLoadShared:
 			content = t(m.L10N, "Loading...")
 		default:
@@ -127,6 +132,9 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 					),
 					h("a", a{"href": "#/grains"}, nil,
 						t(m.L10N, "Grains"),
+					),
+					h("a", a{"href": "#/trash"}, nil,
+						t(m.L10N, "Trash (%0)", strconv.Itoa(len(m.TrashedGrains))),
 					),
 				),
 				h("h2", nil, nil, t(m.L10N, "Grains")),
@@ -389,7 +397,7 @@ func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID
 	)
 	kids := []vdom.VNode{titleRow}
 	if isFocused {
-		kids = append(kids, viewOpenGrainMenu(l10n, ms, id))
+		kids = append(kids, viewOpenGrainMenu(l10n, ms, id, grain.Title))
 		kids = append(kids, viewRenameForm(l10n, ms, id, grain.RenameInput))
 	}
 	return h("li", a{"class": classes}, nil, kids...)
@@ -426,13 +434,72 @@ func viewNavLinks(links ...vdom.VNode) vdom.VNode {
 	return h("nav", nil, nil, h("ul", a{"class": "nav-links"}, nil, links...))
 }
 
-func viewOpenGrainMenu(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID) vdom.VNode {
+func viewOpenGrainMenu(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, title string) vdom.VNode {
 	return viewNavLinks(
 		viewOpenGrainMenuItem(
 			l10n,
 			"Share access",
 			"share",
 			"#/share-grain/"+string(id),
+		),
+		viewTrashGrainMenuItem(l10n, ms, id, title),
+	)
+}
+
+// viewTrashGrainMenuItem renders the destructive "Trash" control. It asks for
+// confirmation in the browser before sending the message; trashing is
+// reversible, so a second in-app dialog would be overkill.
+func viewTrashGrainMenuItem(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, title string) vdom.VNode {
+	onTrash := func(vdom.Event) any {
+		msg := l10n.Fmt("Move %0 to the trash? You can restore it later.", title)
+		if js.Global().Call("confirm", msg).Bool() {
+			ms.Send(TrashGrain{ID: id})
+		}
+		return nil
+	}
+	return h("button",
+		a{"class": "open-grain-menu-item open-grain-menu-trash-item"},
+		e{"click": &onTrash},
+		t(l10n, "Trash"),
+	)
+}
+
+// viewTrash renders the trash list: every trashed grain with a restore
+// control. Trashed grains are not links, so they cannot be opened.
+func (m Model) viewTrash(ms tea.MessageSender[Model]) vdom.VNode {
+	if len(m.TrashedGrains) == 0 {
+		return h("div", a{"class": "trash-grain-list"}, nil,
+			h("h2", nil, nil, t(m.L10N, "Trash")),
+			t(m.L10N, "The trash is empty."),
+		)
+	}
+	kvs := maps.Items(m.TrashedGrains)
+	slices.SortOn(kvs, func(kv maps.KV[types.GrainID, Grain]) string {
+		return kv.Value.Title
+	})
+	var rows []vdom.VNode
+	for _, kv := range kvs {
+		rows = append(rows, viewTrashedGrain(m.L10N, ms, kv.Key, kv.Value))
+	}
+	return h("div", a{"class": "trash-grain-list"}, nil,
+		h("h2", nil, nil, t(m.L10N, "Trash")),
+		h("p", nil, nil,
+			t(m.L10N, "Trashed grains stay here until the owner restores or deletes them."),
+		),
+		h("ul", a{"class": "nav-links"}, nil, rows...),
+	)
+}
+
+func viewTrashedGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, grain Grain) vdom.VNode {
+	onRestore := func(vdom.Event) any {
+		ms.Send(RestoreGrain{ID: id})
+		return nil
+	}
+	return h("li", a{"class": "trashed-grain"}, nil,
+		h("span", a{"class": "trashed-grain__title"}, nil, builder.T(grain.Title)),
+		h("button", a{"type": "button"},
+			e{"click": &onRestore},
+			t(l10n, "Restore"),
 		),
 	)
 }

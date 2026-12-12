@@ -41,9 +41,17 @@ func (c Container) Pid() int { return c.pid }
 // software).
 //
 // Does not wait for shutdown to complete; see Wait().
+//
+// Kill is safe on the zero value and on test doubles, which have no process
+// to signal (see the Pid field): there may be no bootstrap client and no
+// cancel func.
 func (c Container) Kill() {
-	c.Bootstrap.Release()
-	c.cancel()
+	if c.Bootstrap.IsValid() {
+		c.Bootstrap.Release()
+	}
+	if c.cancel != nil {
+		c.cancel()
+	}
 }
 
 // Wait blocks until the container has shut down and then returns.

@@ -216,6 +216,77 @@ func (tx Tx) RenameGrain(grainID types.GrainID, title string) error {
 	return nil
 }
 
+// TrashGrain marks the grain as deleted at now, which hides it from AllUiViews
+// and exposes it through AllTrashedViews. It is idempotent: trashing a grain
+// that is already in the trash keeps the first timestamp. ErrNoSuchGrain is
+// returned if no grain has the given id.
+func (tx Tx) TrashGrain(grainID types.GrainID, now time.Time) error {
+	result, err := tx.sqlTx.Exec(
+		`UPDATE grains SET deletedAt = ? WHERE id = ? AND deletedAt IS NULL`,
+		now.Unix(),
+		grainID,
+	)
+	if err != nil {
+		return exc.WrapError("TrashGrain", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return exc.WrapError("TrashGrain", err)
+	}
+	if n == 0 {
+		// Either the grain is already trashed (idempotent success) or the
+		// id is unknown. Only the latter is an error.
+		var exists int
+		err := tx.sqlTx.QueryRow(
+			`SELECT 1 FROM grains WHERE id = ?`, grainID,
+		).Scan(&exists)
+		if err == sql.ErrNoRows {
+			return ErrNoSuchGrain
+		}
+		return exc.WrapError("TrashGrain", err)
+	}
+	return nil
+}
+
+// RestoreGrain clears the grain's deletedAt, returning it to AllUiViews. It is
+// idempotent: restoring a live grain does nothing. ErrNoSuchGrain is returned
+// if no grain has the given id.
+func (tx Tx) RestoreGrain(grainID types.GrainID) error {
+	result, err := tx.sqlTx.Exec(
+		`UPDATE grains SET deletedAt = NULL WHERE id = ?`,
+		grainID,
+	)
+	if err != nil {
+		return exc.WrapError("RestoreGrain", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return exc.WrapError("RestoreGrain", err)
+	}
+	if n == 0 {
+		// SQLite reports matched rows, so a live grain still reports 1.
+		// Zero means the id does not exist.
+		return ErrNoSuchGrain
+	}
+	return nil
+}
+
+// GrainTrashed reports whether the grain is in the trash. ErrNoSuchGrain is
+// returned if no grain has the given id.
+func (tx Tx) GrainTrashed(grainID types.GrainID) (bool, error) {
+	var deletedAt sql.NullInt64
+	err := tx.sqlTx.QueryRow(
+		`SELECT deletedAt FROM grains WHERE id = ?`, grainID,
+	).Scan(&deletedAt)
+	if err == sql.ErrNoRows {
+		return false, ErrNoSuchGrain
+	}
+	if err != nil {
+		return false, exc.WrapError("GrainTrashed", err)
+	}
+	return deletedAt.Valid, nil
+}
+
 func (tx Tx) AccountProfile(accountID types.AccountID) (identity.Profile, error) {
 	var (
 		buf []byte
@@ -555,8 +626,24 @@ func (tx Tx) CredentialAccount(cred types.Credential) (types.AccountID, error) {
 	return accountID, err
 }
 
-// AllUiViews returns all the UiViews in the keyring.
+// AllUiViews returns all the live UiViews in the keyring.
 func (kr Keyring) AllUiViews() ([]UiViewInfo, error) {
+	return kr.allUiViews(false)
+}
+
+// AllTrashedViews returns the UiViews in the keyring whose grain has been
+// moved to the trash. It is the counterpart of AllUiViews for the trash view;
+// a grain appears in exactly one of the two.
+func (kr Keyring) AllTrashedViews() ([]UiViewInfo, error) {
+	return kr.allUiViews(true)
+}
+
+func (kr Keyring) allUiViews(trashed bool) ([]UiViewInfo, error) {
+	deletedAtPredicate := "grains.deletedAt IS NULL"
+	if trashed {
+		deletedAtPredicate = "grains.deletedAt IS NOT NULL"
+	}
+	// deletedAtPredicate is one of two constants above, never user input.
 	rows, err := kr.tx.sqlTx.Query(
 		`SELECT
 			grains.id,
@@ -571,6 +658,7 @@ func (kr Keyring) AllUiViews() ([]UiViewInfo, error) {
 			AND sturdyRefs.ownerType = 'userkeyring'
 			AND sturdyRefs.owner = ?
 			AND sturdyRefs.expires > ?
+			AND `+deletedAtPredicate+`
 		`,
 
 		kr.id,

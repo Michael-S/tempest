@@ -8,6 +8,7 @@ import (
 	"syscall/js"
 	"time"
 
+	"capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/exc"
 	"zenhack.net/go/jsapi/streams"
 	"zenhack.net/go/tea"
@@ -114,6 +115,44 @@ type GrainRenamed struct {
 	Title string
 }
 
+// TrashGrain asks the grain controller to move the grain to the trash.
+type TrashGrain struct {
+	ID types.GrainID
+}
+
+// RestoreGrain asks the grain controller to restore a trashed grain.
+type RestoreGrain struct {
+	ID types.GrainID
+}
+
+// GrainTrashed records a successful trash and refreshes the grain lists.
+type GrainTrashed struct {
+	ID types.GrainID
+}
+
+// GrainRestored records a successful restore and refreshes the grain lists.
+type GrainRestored struct {
+	ID types.GrainID
+}
+
+// UpsertTrashedGrain adds or replaces a grain in the trash list.
+type UpsertTrashedGrain struct {
+	ID    types.GrainID
+	Grain Grain
+}
+
+type RemoveTrashedGrain struct {
+	ID types.GrainID
+}
+
+type ClearTrashedGrains struct{}
+
+// SetTrashedViews stores the visitor's trash keyring, so a trash or restore
+// can resync the trash list.
+type SetTrashedViews struct {
+	Views external.UiView_Keyring
+}
+
 type EditEmailLogin struct {
 	NewValue string
 }
@@ -177,6 +216,28 @@ func (ClearGrains) Update(m *Model) Cmd {
 		grain.Controller.Release()
 	}
 	m.Grains = make(map[types.GrainID]Grain)
+	return nil
+}
+
+func (msg UpsertTrashedGrain) Update(m *Model) Cmd {
+	m.TrashedGrains[msg.ID].Controller.Release()
+	m.TrashedGrains[msg.ID] = msg.Grain
+	return nil
+}
+
+func (msg RemoveTrashedGrain) Update(m *Model) Cmd {
+	m.TrashedGrains[msg.ID].Controller.Release()
+	delete(m.TrashedGrains, msg.ID)
+	return nil
+}
+
+func (ClearTrashedGrains) Update(m *Model) Cmd {
+	// As in ClearGrains: release the snapshot being replaced, so a resync
+	// does not leak one controller per trashed grain.
+	for _, grain := range m.TrashedGrains {
+		grain.Controller.Release()
+	}
+	m.TrashedGrains = make(map[types.GrainID]Grain)
 	return nil
 }
 
@@ -565,13 +626,19 @@ func (msg SetViews) Update(m *Model) Cmd {
 	return nil
 }
 
+func (msg SetTrashedViews) Update(m *Model) Cmd {
+	m.TrashedViews.Release()
+	m.TrashedViews = msg.Views
+	return nil
+}
+
 // syncGrains runs one keyring Sync into a pusher that feeds the model. It
 // blocks until the server has pushed the full snapshot.
-func syncGrains(ctx context.Context, views external.UiView_Keyring, sendMsg func(Msg)) {
+func syncGrains(ctx context.Context, views external.UiView_Keyring, hooks pusherHooks[types.GrainID, external.UiView], sendMsg func(Msg)) {
 	syncFut, rel := views.Sync(ctx, func(p collection.Puller_sync_Params) error {
 		p.SetInto(collection.Pusher_ServerToClient(pusher[types.GrainID, external.UiView]{
 			sendMsg: sendMsg,
-			hooks:   grainPusher{},
+			hooks:   hooks,
 		}))
 		return nil
 	})
@@ -583,9 +650,14 @@ func syncGrains(ctx context.Context, views external.UiView_Keyring, sendMsg func
 
 func (msg ResyncGrains) Update(m *Model) Cmd {
 	views := m.Views.AddRef()
+	trashed := m.TrashedViews.AddRef()
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		defer views.Release()
-		syncGrains(ctx, views, sendMsg)
+		defer trashed.Release()
+		syncGrains(ctx, views, grainPusher{}, sendMsg)
+		if capnp.Client(trashed).IsValid() {
+			syncGrains(ctx, trashed, trashedGrainPusher{}, sendMsg)
+		}
 	}
 }
 
@@ -628,6 +700,66 @@ func (msg GrainRenamed) Update(m *Model) Cmd {
 	return ResyncGrains{}.Update(m)
 }
 
+func (msg TrashGrain) Update(m *Model) Cmd {
+	grain, ok := m.Grains[msg.ID]
+	if !ok {
+		return nil
+	}
+	ctrl := grain.Controller.AddRef()
+	id := msg.ID
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.Trash(ctx, nil)
+		defer rel()
+		if _, err := fut.Struct(); err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		sendMsg(GrainTrashed{ID: id})
+	}
+}
+
+func (msg RestoreGrain) Update(m *Model) Cmd {
+	grain, ok := m.TrashedGrains[msg.ID]
+	if !ok {
+		return nil
+	}
+	ctrl := grain.Controller.AddRef()
+	id := msg.ID
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.Restore(ctx, nil)
+		defer rel()
+		if _, err := fut.Struct(); err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		sendMsg(GrainRestored{ID: id})
+	}
+}
+
+// GrainTrashed moves the grain out of the live list immediately, closes its
+// tab (a trashed grain cannot be viewed), and asks for a resync of both
+// lists. Moving the Grain keeps its controller reference alive for the trash
+// list; releasing it here would be a double release when the resync replaces
+// the snapshot.
+func (msg GrainTrashed) Update(m *Model) Cmd {
+	if grain, ok := m.Grains[msg.ID]; ok {
+		delete(m.Grains, msg.ID)
+		m.TrashedGrains[msg.ID] = grain
+	}
+	CloseGrain{ID: msg.ID}.Update(m)
+	return ResyncGrains{}.Update(m)
+}
+
+func (msg GrainRestored) Update(m *Model) Cmd {
+	if grain, ok := m.TrashedGrains[msg.ID]; ok {
+		delete(m.TrashedGrains, msg.ID)
+		m.Grains[msg.ID] = grain
+	}
+	return ResyncGrains{}.Update(m)
+}
+
 func (msg Navigate) Update(m *Model) Cmd {
 	loc := strings.TrimLeft(msg.Fragment, "/#")
 	loc = strings.TrimRight(loc, "/")
@@ -637,6 +769,8 @@ func (msg Navigate) Update(m *Model) Cmd {
 		m.CurrentFocus = FocusApps
 	} else if loc == "grains" {
 		m.CurrentFocus = FocusGrainList
+	} else if loc == "trash" {
+		m.CurrentFocus = FocusTrash
 	} else if eatPrefix(&loc, "grain/") {
 		m.FocusGrain(types.GrainID(strings.Split(loc, "/")[0]))
 	} else if eatPrefix(&loc, "share-grain/") {

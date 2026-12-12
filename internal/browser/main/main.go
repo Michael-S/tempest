@@ -84,8 +84,20 @@ func Main() {
 		// resync the grain list. The app processes messages in order,
 		// so ResyncGrains observes the capability SetViews stored.
 		app.SendMessage(SetViews{Views: viewsRes.Views().AddRef()})
-		app.SendMessage(ResyncGrains{})
 	}
+
+	// The trash list is a separate keyring so that trashing or restoring a
+	// grain refreshes both lists from the server. Both Set messages must be
+	// processed before ResyncGrains reads the two capabilities.
+	trashedFut, trashedRel := sessionsFut.Visitor().TrashedViews(ctx, nil)
+	defer trashedRel()
+	trashedRes, err := trashedFut.Struct()
+	if err != nil {
+		app.SendMessage(NewError{Err: err})
+	} else {
+		app.SendMessage(SetTrashedViews{Views: trashedRes.Views().AddRef()})
+	}
+	app.SendMessage(ResyncGrains{})
 
 	res, err := sessionsFut.Struct()
 	if err != nil {

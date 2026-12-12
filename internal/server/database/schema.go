@@ -79,9 +79,13 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 				title VARCHAR NOT NULL,
 				ownerId VARCHAR NOT NULL REFERENCES accounts(id),
 				-- cached results for .getViewInfo() on the grain's main UiView.
-				cachedViewInfo BLOB
+				cachedViewInfo BLOB,
+				-- Unix seconds at which the grain was moved to the trash;
+				-- NULL means the grain is live.
+				deletedAt INTEGER
 			)`)
 		throw(err)
+		throw(addColumnIfMissing(tx, "grains", "deletedAt", "INTEGER"))
 		_, err = tx.Exec(
 			`-- A SturdyRef is a random token that grants access to a live capability.
 			 --
