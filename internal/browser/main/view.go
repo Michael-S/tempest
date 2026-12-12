@@ -109,7 +109,7 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 	for _, k := range keys {
 		activeGrainNodes = append(
 			activeGrainNodes,
-			viewOpenGrain(m.L10N, ms, k, m.Grains[k], m.FocusedGrain == k),
+			viewOpenGrain(m.L10N, ms, k, m.Grains[k], m.OpenGrains[k], m.FocusedGrain == k),
 		)
 	}
 	var iframes []vdom.VNode
@@ -379,7 +379,7 @@ func viewLoginForm(l10n intl.L10N, lf LoginForm, ms tea.MessageSender[Model]) vd
 	)
 }
 
-func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, grain Grain, isFocused bool) vdom.VNode {
+func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, grain Grain, og OpenGrain, isFocused bool) vdom.VNode {
 	classes := "open-grain-tab"
 	if isFocused {
 		classes += " open-grain-tab--focused"
@@ -405,8 +405,82 @@ func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID
 	if isFocused {
 		kids = append(kids, viewOpenGrainMenu(l10n, ms, id, grain.Title))
 		kids = append(kids, viewRenameForm(l10n, ms, id, grain.RenameInput))
+		if og.DebugLogOpen {
+			kids = append(kids, viewDebugLogPanel(l10n, og))
+		}
 	}
 	return h("li", a{"class": classes}, nil, kids...)
+}
+
+// viewDebugLogPanel renders the tail of the grain's stdout/stderr that the
+// server keeps in memory. It is only rendered while the panel is open; the
+// shell polls the server every couple of seconds and appends what arrives.
+//
+// The copy button reads the model, not the DOM, so it copies whole lines even
+// when the visible box has scrolled.
+func viewDebugLogPanel(l10n intl.L10N, og OpenGrain) vdom.VNode {
+	var rows []vdom.VNode
+	var copy strings.Builder
+	for _, ln := range og.DebugLog {
+		line := ln.Text
+		if !ln.Time.IsZero() {
+			line = ln.Time.Local().Format("15:04:05") + " " + ln.Stream + ": " + line
+		} else {
+			line = ln.Stream + ": " + line
+		}
+		copy.WriteString(line)
+		copy.WriteString("\n")
+		rows = append(rows, h("div",
+			a{"class": "debug-log-line debug-log-line--" + ln.Stream},
+			nil,
+			builder.T(line),
+		))
+	}
+	if len(rows) == 0 {
+		rows = []vdom.VNode{h("div", a{"class": "debug-log-line debug-log-line--empty"},
+			nil, t(l10n, "No output yet."))}
+	}
+	logText := copy.String()
+	onCopy := func(vdom.Event) any {
+		if logText == "" {
+			return nil
+		}
+		// The Clipboard API is only available in a secure context; a
+		// plain-http dev server simply does nothing.
+		nav := js.Global().Get("navigator")
+		if !nav.Truthy() || !nav.Get("clipboard").Truthy() {
+			return nil
+		}
+		nav.Get("clipboard").Call("writeText", logText)
+		return nil
+	}
+	// Every render of an open panel scrolls to the newest line. The call is
+	// deferred to a timeout so it runs after the DOM is patched.
+	scrollDebugLogToBottom()
+	return h("div", a{"class": "debug-log-panel"}, nil,
+		h("div", a{"class": "debug-log-panel__header"}, nil,
+			h("h3", nil, nil, t(l10n, "Debug log")),
+			h("button", a{"type": "button", "class": "debug-log-panel__copy"},
+				e{"click": &onCopy},
+				t(l10n, "Copy"),
+			),
+		),
+		h("div", a{"class": "debug-log-output"}, nil, rows...),
+	)
+}
+
+// scrollDebugLogToBottom scrolls the log box after the pending DOM update.
+func scrollDebugLogToBottom() {
+	var fn js.Func
+	fn = js.FuncOf(func(js.Value, []js.Value) any {
+		defer fn.Release()
+		el := js.Global().Get("document").Call("querySelector", ".debug-log-output")
+		if el.Truthy() {
+			el.Set("scrollTop", el.Get("scrollHeight"))
+		}
+		return nil
+	})
+	js.Global().Call("setTimeout", fn, 0)
 }
 
 // viewRenameForm renders the rename box for the focused grain. The title is
@@ -479,7 +553,18 @@ func viewOpenGrainMenu(l10n intl.L10N, ms tea.MessageSender[Model], id types.Gra
 		),
 		viewDownloadBackupItem(l10n, id),
 		viewRestartGrainMenuItem(l10n, ms, id, title),
+		viewDebugLogMenuItem(l10n, ms, id),
 		viewTrashGrainMenuItem(l10n, ms, id, title),
+	)
+}
+
+// viewDebugLogMenuItem renders the debug log toggle. The panel itself is
+// rendered by viewDebugLogPanel when OpenGrain.DebugLogOpen is set.
+func viewDebugLogMenuItem(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID) vdom.VNode {
+	return h("button",
+		a{"class": "open-grain-menu-item open-grain-menu-debug-log-item"},
+		e{"click": ms.Event(ToggleDebugLog{ID: id})},
+		t(l10n, "Debug log"),
 	)
 }
 

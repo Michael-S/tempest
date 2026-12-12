@@ -208,6 +208,19 @@ struct UiView {
     # subsequent request cannot race it for the sandbox directory. Restarting
     # a trashed grain fails instead of starting one. Requires the caller to
     # own the grain or hold the admin role.
+
+    getDebugLog @8 (sinceSeq :UInt64) -> (lines :List(LogLine), nextSeq :UInt64);
+    # Read the tail of the grain's in-memory debug log: the app's stdout and
+    # stderr plus the sandbox launcher's own startup failures, captured while
+    # the app runs. Only the most recent output is retained; a restart
+    # preserves the log, so the crash that preceded a restart is still
+    # visible afterwards.
+    #
+    # Returns the retained lines whose seq is greater than sinceSeq, oldest
+    # first, and the seq the next line will get. Poll with the previous
+    # nextSeq to receive only new lines. Reading does not consume the log.
+    # Requires the caller to own the grain or hold the admin role; app output
+    # is not filtered, so it may contain anything the app chose to print.
   }
 
   interface Keyring extends (Collection.Puller(Text, UiView)) {
@@ -218,6 +231,27 @@ struct UiView {
     attach @0 (controller :Controller);
     # Add a UiView to the keyring.
   }
+}
+
+struct LogLine {
+  # One line of a grain's debug log, as returned by
+  # UiView.Controller.getDebugLog.
+
+  seq @0 :UInt64;
+  # Assigned by the server and strictly increasing per grain. Pass it back
+  # as sinceSeq to read only newer lines.
+
+  stream @1 :Text;
+  # "stdout" or "stderr".
+
+  time @2 :UInt64;
+  # Unix time in milliseconds at which the line was complete (0 if the
+  # server did not record one). Milliseconds rather than seconds so that
+  # ordering within a second is visible.
+
+  text @3 :Text;
+  # The line, without its trailing newline. A line longer than 8 KiB is
+  # split into consecutive lines of at most 8 KiB.
 }
 
 struct SharingTokenInfo {

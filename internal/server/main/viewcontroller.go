@@ -267,6 +267,46 @@ func (c uiViewControllerImpl) RevokeSharingToken(ctx context.Context, p external
 	})
 }
 
+// GetDebugLog returns the tail of the grain's in-memory output log. It is
+// authorised like every other controller action (owner or admin); the app's
+// output is not filtered, so anything the app prints is visible to whoever may
+// administer the grain.
+//
+// Reading is side-effect free: the ring is not consumed, and a caller that
+// passes the returned nextSeq as the next sinceSeq sees only new lines.
+func (c uiViewControllerImpl) GetDebugLog(ctx context.Context, p external.UiView_Controller_getDebugLog) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		since := p.Args().SinceSeq()
+		tx, err := c.DB.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
+		if c.Server == nil {
+			throw(errNoServer)
+		}
+		lines, next := c.Server.logRing(c.GrainID).Lines(since)
+
+		results, err := p.AllocResults()
+		throw(err)
+		dst, err := results.NewLines(int32(len(lines)))
+		throw(err)
+		for i, line := range lines {
+			item := dst.At(i)
+			item.SetSeq(line.Seq)
+			if err := item.SetStream(line.Stream); err != nil {
+				throw(err)
+			}
+			if !line.Time.IsZero() {
+				item.SetTime(uint64(line.Time.UnixMilli()))
+			}
+			if err := item.SetText(line.Text); err != nil {
+				throw(err)
+			}
+		}
+		results.SetNextSeq(next)
+	})
+}
+
 func (c uiViewControllerImpl) Rename(ctx context.Context, p external.UiView_Controller_rename) error {
 	return exn.Try0(func(throw exn.Thrower) {
 		title, err := p.Args().Title()
@@ -288,10 +328,11 @@ func (c uiViewControllerImpl) Trash(ctx context.Context, p external.UiView_Contr
 		throw(tx.TrashGrain(c.GrainID, time.Now()))
 		throw(tx.Commit())
 		// Stop the container only after the row is committed, so a failed
-		// transaction leaves a running grain intact. dropGrainRuntime takes
-		// the state lock itself and kills outside it.
+		// transaction leaves a running grain intact. dropGrainData takes
+		// the state lock itself and kills outside it; it also drops the
+		// grain's debug log, which a trashed grain must not keep.
 		if c.Server != nil {
-			c.Server.dropGrainRuntime(c.GrainID)
+			c.Server.dropGrainData(c.GrainID)
 		}
 	})
 }

@@ -22,6 +22,7 @@ import (
 	"zenhack.net/go/tempest/internal/server/container"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/embed"
+	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
 	"zenhack.net/go/util/orerr"
@@ -114,6 +115,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 		state: mutex.New[serverState](serverState{
 			containers: ContainerSet{
 				containersByGrainID: make(map[types.GrainID]container.Container),
+				rings:               make(map[types.GrainID]*logging.Ring),
 			},
 			grainSessions: make(map[grainSessionKey]grainSession),
 		}),
@@ -626,6 +628,11 @@ func (s *server) grainTrashed(grainID types.GrainID) (bool, error) {
 // sessions, without touching the grain's row or its data. Trash uses it so a
 // trashed grain stops running; M1-02b reuses it before deleting the directory.
 //
+// The grain's debug log ring is deliberately left in place: a restart or a
+// backup uses this function, and after a restart the user wants to see the
+// crash that preceded it. Paths that end the grain's life use dropGrainData
+// instead.
+//
 // The container is killed after the state lock is released: an in-flight
 // request that still holds a reference may fail with 410 or 500, which is
 // accepted. The container is returned (and whether one was found), so a caller
@@ -650,6 +657,28 @@ func (s *server) dropGrainRuntime(grainID types.GrainID) (container.Container, b
 		killed.Kill()
 	}
 	return killed, found
+}
+
+// dropGrainData is dropGrainRuntime plus the grain's debug log: the paths that
+// trash a grain or delete it for good call this, so a grain the user can no
+// longer see does not keep its app's output in memory. The ring is removed
+// under the state lock; the container is killed outside it.
+func (s *server) dropGrainData(grainID types.GrainID) (container.Container, bool) {
+	killed, found := s.dropGrainRuntime(grainID)
+	s.state.With(func(st *serverState) {
+		st.containers.deleteRing(grainID)
+	})
+	return killed, found
+}
+
+// logRing returns the grain's debug log ring, creating an empty one if the
+// grain has never run since the server started.
+func (s *server) logRing(grainID types.GrainID) *logging.Ring {
+	var ring *logging.Ring
+	s.state.With(func(st *serverState) {
+		ring = st.containers.Ring(grainID)
+	})
+	return ring
 }
 
 // tabIDFromQuery returns the tab id carried by the shell's iframe URL, or a

@@ -88,6 +88,12 @@ type Command struct {
 	Log *slog.Logger
 	DB  database.DB
 
+	// LogSink, if non-nil, receives the sandbox launcher's stdout and
+	// stderr, which carry both the app's output and the launcher's own
+	// startup failures. This is the per-grain debug log; nil means write
+	// to the server's own stdout/stderr, as before.
+	LogSink *logging.Ring
+
 	// GrainID is the ID of the grain to start
 	GrainID types.GrainID
 
@@ -160,9 +166,25 @@ func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
 		args...,
 	)
 
-	// TODO(soon) capture/log stdout/stderr
-	osCmd.Stdout = os.Stdout
-	osCmd.Stderr = os.Stderr
+	// Capture the launcher's output per grain. The launcher forwards the
+	// app's stdout/stderr and prints its own startup failures, which is
+	// exactly what a user needs when an app will not start. TEMPEST_LOG_STDIO
+	// tees to the server's stdout as well; it is off by default because
+	// that duplicates every line in `make dev`.
+	if cmd.LogSink != nil {
+		var stdout, stderr io.Writer
+		stdout = cmd.LogSink.WriterFor("stdout")
+		stderr = cmd.LogSink.WriterFor("stderr")
+		if os.Getenv("TEMPEST_LOG_STDIO") == "1" {
+			stdout = io.MultiWriter(stdout, os.Stdout)
+			stderr = io.MultiWriter(stderr, os.Stderr)
+		}
+		osCmd.Stdout = stdout
+		osCmd.Stderr = stderr
+	} else {
+		osCmd.Stdout = os.Stdout
+		osCmd.Stderr = os.Stderr
+	}
 
 	osCmd.ExtraFiles = []*os.File{grainSock, pidW}
 	err = osCmd.Start()
@@ -236,7 +258,12 @@ func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
 		cmd.Log.Debug("Killed grain",
 			"pid", grainPid,
 		)
-		if _, err := osCmd.Process.Wait(); err != nil {
+		// osCmd.Wait, not Process.Wait: it also waits for the stdout and
+		// stderr copiers, so every line the app printed is in the log ring
+		// by the time the container is considered exited (Restart and
+		// backup wait on this before reusing the sandbox directory), and it
+		// closes the pipes those copiers read from.
+		if err := osCmd.Wait(); err != nil {
 			logging.Panic(cmd.Log, "Failed to wait() on launcher",
 				"error", err,
 				"grainID", cmd.GrainID,

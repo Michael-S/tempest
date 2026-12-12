@@ -159,6 +159,31 @@ type GrainRestarted struct {
 	ID types.GrainID
 }
 
+// ToggleDebugLog opens or closes the grain's debug log panel. Opening fetches
+// the buffered tail and starts polling; closing stops the polling by making
+// later results stale.
+type ToggleDebugLog struct {
+	ID types.GrainID
+}
+
+// PollDebugLog asks for another fetch of the debug log. It is sent by a timer
+// command, so it carries the epoch of the panel opening it belongs to.
+type PollDebugLog struct {
+	ID       types.GrainID
+	Epoch    uint64
+	SinceSeq uint64
+}
+
+// DebugLogLines delivers a batch of debug log lines and schedules the next
+// poll. A batch whose epoch is stale (the panel was closed or reopened) is
+// dropped.
+type DebugLogLines struct {
+	ID      types.GrainID
+	Epoch   uint64
+	Lines   []DebugLogLine
+	NextSeq uint64
+}
+
 // UpsertTrashedGrain adds or replaces a grain in the trash list.
 type UpsertTrashedGrain struct {
 	ID    types.GrainID
@@ -896,6 +921,127 @@ func (msg GrainRestarted) Update(m *Model) Cmd {
 	grain.ReloadCount++
 	m.OpenGrains[msg.ID] = grain
 	return nil
+}
+
+// debugLogPollInterval is how often an open debug log panel asks the server
+// for new lines. The server keeps the log in memory, so a poll is cheap.
+const debugLogPollInterval = 2 * time.Second
+
+// debugLogMaxDomLines caps how many lines the shell keeps. The server's ring
+// evicts old lines on its own; this is a second bound so a long-open panel
+// does not grow the DOM without limit.
+const debugLogMaxDomLines = 2000
+
+func (msg ToggleDebugLog) Update(m *Model) Cmd {
+	og, ok := m.OpenGrains[msg.ID]
+	if !ok {
+		return nil
+	}
+	og.DebugLogEpoch++
+	og.DebugLog = nil
+	og.DebugLogNextSeq = 0
+	og.DebugLogOpen = !og.DebugLogOpen
+	m.OpenGrains[msg.ID] = og
+	if !og.DebugLogOpen {
+		return nil
+	}
+	grain, ok := m.Grains[msg.ID]
+	if !ok {
+		return nil
+	}
+	return fetchDebugLog(grain.Controller, msg.ID, og.DebugLogEpoch, 0)
+}
+
+// fetchDebugLog fetches lines newer than since and reports them as a
+// DebugLogLines message.
+func fetchDebugLog(ctrl external.UiView_Controller, id types.GrainID, epoch, since uint64) Cmd {
+	ctrl = ctrl.AddRef()
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.GetDebugLog(ctx, func(p external.UiView_Controller_getDebugLog_Params) error {
+			p.SetSinceSeq(since)
+			return nil
+		})
+		defer rel()
+		res, err := fut.Struct()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		list, err := res.Lines()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		lines := make([]DebugLogLine, list.Len())
+		for i := range lines {
+			item := list.At(i)
+			text, err := item.Text()
+			if err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			stream, err := item.Stream()
+			if err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			// 0 means the server recorded no timestamp; keep the zero
+			// time so the panel omits a misleading epoch timestamp.
+			var at time.Time
+			if ms := item.Time(); ms != 0 {
+				at = time.UnixMilli(int64(ms))
+			}
+			lines[i] = DebugLogLine{
+				Seq:    item.Seq(),
+				Stream: stream,
+				Time:   at,
+				Text:   text,
+			}
+		}
+		sendMsg(DebugLogLines{
+			ID:      id,
+			Epoch:   epoch,
+			Lines:   lines,
+			NextSeq: res.NextSeq(),
+		})
+	}
+}
+
+func (msg DebugLogLines) Update(m *Model) Cmd {
+	og, ok := m.OpenGrains[msg.ID]
+	if !ok || !og.DebugLogOpen || og.DebugLogEpoch != msg.Epoch {
+		// The panel was closed or reopened while this fetch was in
+		// flight; its lines belong to a panel that no longer exists.
+		return nil
+	}
+	og.DebugLog = append(og.DebugLog, msg.Lines...)
+	if n := len(og.DebugLog); n > debugLogMaxDomLines {
+		og.DebugLog = og.DebugLog[n-debugLogMaxDomLines:]
+	}
+	og.DebugLogNextSeq = msg.NextSeq
+	m.OpenGrains[msg.ID] = og
+	id, epoch, since := msg.ID, og.DebugLogEpoch, msg.NextSeq
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		select {
+		case <-time.After(debugLogPollInterval):
+		case <-ctx.Done():
+			return
+		}
+		sendMsg(PollDebugLog{ID: id, Epoch: epoch, SinceSeq: since})
+	}
+}
+
+func (msg PollDebugLog) Update(m *Model) Cmd {
+	og, ok := m.OpenGrains[msg.ID]
+	if !ok || !og.DebugLogOpen || og.DebugLogEpoch != msg.Epoch {
+		return nil
+	}
+	grain, ok := m.Grains[msg.ID]
+	if !ok {
+		return nil
+	}
+	return fetchDebugLog(grain.Controller, msg.ID, msg.Epoch, msg.SinceSeq)
 }
 
 func (msg Navigate) Update(m *Model) Cmd {

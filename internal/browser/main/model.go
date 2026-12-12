@@ -128,6 +128,31 @@ type OpenGrain struct {
 	// iframe's URL, so changing it navigates the iframe to the freshly
 	// started container instead of leaving a dead page in place.
 	ReloadCount int
+
+	// DebugLog is the grain's stdout/stderr tail, oldest first, fetched
+	// while the panel was open. The server keeps the authoritative,
+	// bounded ring; this copy exists to render it.
+	DebugLog []DebugLogLine
+
+	// DebugLogOpen selects whether the debug log panel is rendered.
+	DebugLogOpen bool
+
+	// DebugLogNextSeq is the server's next sequence number as of the last
+	// fetch; polling passes it back as sinceSeq so only new lines arrive.
+	DebugLogNextSeq uint64
+
+	// DebugLogEpoch identifies this opening of the panel. A poll whose
+	// result arrives after the panel was closed and reopened carries the
+	// old epoch and is discarded, so lines from two openings never mix.
+	DebugLogEpoch uint64
+}
+
+// DebugLogLine is a plain-Go copy of external.LogLine.
+type DebugLogLine struct {
+	Seq    uint64
+	Stream string
+	Time   time.Time
+	Text   string
 }
 
 // SharingToken is a plain-Go copy of external.SharingTokenInfo. Capnp structs

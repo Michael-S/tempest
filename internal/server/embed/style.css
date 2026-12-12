@@ -252,4 +252,42 @@ body {
 	background-color: var(--sidebar-bgcolor-active-tab);
 }
 
+/* Per-grain debug log panel. The server keeps the bounded ring; this is the
+ * scrollable view of it on the focused grain's tab. */
+.debug-log-panel {
+	margin: var(--sz-8) var(--sz-4);
+	border: var(--sz-1) solid var(--grey-6);
+	border-radius: var(--sz-4);
+	background-color: var(--grey-9);
+	color: var(--grey-1);
+}
+.debug-log-panel__header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: var(--sz-4) var(--sz-8);
+	border-bottom: var(--sz-1) solid var(--grey-7);
+}
+.debug-log-panel__header h3 {
+	margin: 0;
+	font-size: 1em;
+}
+.debug-log-output {
+	max-height: var(--sz-150);
+	overflow-y: auto;
+	padding: var(--sz-4) var(--sz-8);
+	font-family: monospace;
+	font-size: 12px;
+	line-height: 1.3;
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+.debug-log-line--stderr {
+	color: var(--red-3);
+}
+.debug-log-line--empty {
+	color: var(--grey-4);
+	font-style: italic;
+}
+
 /* vim: set ts=8 sw=8 noet : */

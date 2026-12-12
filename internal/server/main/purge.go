@@ -75,7 +75,7 @@ func (s *server) grainsTrashedBefore(cutoff time.Time) ([]types.GrainID, error) 
 // held. It is safe to call on a grain whose row is already gone: every step is
 // a no-op then.
 func (s *server) purgeGrain(grainID types.GrainID) error {
-	if killed, found := s.dropGrainRuntime(grainID); found {
+	if killed, found := s.dropGrainData(grainID); found {
 		// Outside the state lock; see dropGrainRuntime.
 		killed.Wait()
 	}

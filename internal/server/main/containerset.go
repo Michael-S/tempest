@@ -11,6 +11,7 @@ import (
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/container"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/util"
 )
 
@@ -35,6 +36,35 @@ type ContainerSet struct {
 	// - We need to think about detecting containers shutting down on
 	//   their own.
 	containersByGrainID map[types.GrainID]container.Container
+
+	// rings holds the bounded in-memory debug log of every grain whose app
+	// has started since the server started. A ring outlives its container:
+	// after a restart the user still wants to see the crash that preceded
+	// it. It is dropped only when the grain is trashed or deleted, by
+	// deleteRing. The two maps are guarded by the server's state mutex.
+	rings map[types.GrainID]*logging.Ring
+}
+
+// Ring returns the grain's debug log ring, creating an empty one if the grain
+// has not produced any output yet. The caller must hold the server's state
+// mutex (or otherwise not race with container startup).
+func (cset *ContainerSet) Ring(grainID types.GrainID) *logging.Ring {
+	if cset.rings == nil {
+		cset.rings = make(map[types.GrainID]*logging.Ring)
+	}
+	r, ok := cset.rings[grainID]
+	if !ok {
+		r = logging.NewRing(logging.DefaultMaxLines)
+		cset.rings[grainID] = r
+	}
+	return r
+}
+
+// deleteRing forgets the grain's debug log. The caller must hold the server's
+// state mutex. Unlike the container, the ring is not merely replaced: a
+// trashed or deleted grain must not keep its app's output in memory.
+func (cset *ContainerSet) deleteRing(grainID types.GrainID) {
+	delete(cset.rings, grainID)
 }
 
 func (cset *ContainerSet) Get(ctx context.Context, lg *slog.Logger, db database.DB, grainID types.GrainID) (container.Container, error) {
@@ -49,9 +79,12 @@ func (cset *ContainerSet) Get(ctx context.Context, lg *slog.Logger, db database.
 // and records it, so later lookups do not spawn a second one.
 func (cset *ContainerSet) Start(ctx context.Context, lg *slog.Logger, db database.DB, grainID types.GrainID, args []string) (container.Container, error) {
 	api := grain.SandstormApi_ServerToClient(sandstormApiImpl{})
+	// The ring is created before the process starts, so output that arrives
+	// immediately (the launcher's startup failures, typically) is kept.
 	c, err := container.Command{
 		Log:     lg,
 		DB:      db,
+		LogSink: cset.Ring(grainID),
 		GrainID: grainID,
 		Api:     api,
 		Args:    args,
