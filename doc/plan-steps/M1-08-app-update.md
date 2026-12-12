@@ -34,7 +34,10 @@ R1. `database` methods:
    - `UpdatableGrains(accountID) ([]GrainUpdate, error)` where
      `GrainUpdate{GrainID, Title, AppID, FromVersion, ToVersion, ToPackageID, Upgradable bool}`
      computed by joining each grain to the newest package of the same `appId`
-     visible to the account.
+     visible to the account. Visibility was made per-user by `M1-07`: use
+     `PackagesByAppId` plus `packageAccessibleTo(role, accountID, pkg)` from
+     `permissions.go`, not the unfiltered `NewestPackageForApp`. An admin sees
+     every package; a user sees their own plus global (`NULL` owner) rows.
    R2. Upgradability: `to.MinUpgradableAppVersion <= from.AppVersion`. When false,
    `Upgradable=false` and the UI shows "cannot upgrade from vX to vY".
 R3. `uiViewControllerImpl` gains
@@ -66,7 +69,8 @@ func (c uiViewControllerImpl) UpdateApp(ctx, p) error {
     tx := ...; defer rollback
     if err := c.authorize(tx); err != nil { return err }
     from, err := tx.GrainAppInfo(c.GrainID)
-    to, err := tx.NewestPackageForApp(from.AppID)   // visible-to-account variant
+    // PackagesByAppId + packageAccessibleTo (M1-07), newest first:
+    to, err := newestVisiblePackage(tx, accountID, role, from.AppID)
     if to.ID == from.PackageID { return ok, "already up to date" }
     if to.MinUpgradableAppVersion > from.AppVersion { return !ok, reason }
     // backup outside the tx

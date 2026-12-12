@@ -29,7 +29,8 @@ R1. `database` methods:
      transaction, do not rely on FK errors).
 R2. `UserSession` gains `uninstallPackage @2 (id :Text) -> (ok :Bool, reason :Text);`
    (after `listPackages @1`). Rules:
-   - package must exist and be visible to the caller (own or global)
+   - package must exist and be visible to the caller (own or global); use
+     `packageAccessibleTo(role, accountID, pkg)` (`M1-07`)
    - own package: allowed
    - global package: admin only
    - if grains reference it: `ok=false` with `reason` naming the count
@@ -60,7 +61,7 @@ func (tx Tx) DeletePackage(pkgID types.ID[Package]) error {
 1. `queries.go`: sentinel, count, delete.
 2. `capnp/external.capnp`: `uninstallPackage @2` on `UserSession`.
 3. `external-api.go`: implementation (role + visibility checks via
-   `CredentialPackages` or a direct owner lookup).
+   `packageAccessibleTo` or a direct owner lookup).
 4. Shell: button + confirmation.
 5. `make build`.
 

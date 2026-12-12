@@ -21,9 +21,9 @@ and offers install/update.
 
 R1. Install by URL: `POST /admin/apps/install-url` (admin) and
    `POST /account/apps/install-url` (user, own install) fetch the `.spk`, run it
-   through the existing `installStream` path (signature verification is already
-   there), and enforce: HTTPS only, max 200 MiB, redirect limit 3, no
-   credentials in the URL.
+   through the existing installer (signature verification is already there),
+   and enforce: HTTPS only, max 200 MiB, redirect limit 3, no credentials in
+   the URL.
 R2. UI: a "Market" tab listing apps with icons, categories, search, and an
    install button; installed apps show "Installed vN" and "Update" (reuses
    `M1-08`).
@@ -37,8 +37,10 @@ R5. Refresh button calls `M6-01a`'s manual refresh; a failed refresh shows the
 ## Design
 
 The install-by-URL handler is a thin wrapper: validate the URL (scheme, size,
-redirects), stream to a temp file, then call the same function `installStream`
-uses. Do not duplicate unpack/signature logic.
+redirects), stream to a temp file, then call `startInstallStream(userSession,
+nil, tempFile, global)` (`M1-07` added the `global` argument). Do not duplicate
+unpack/signature logic. The admin route passes `global=true`; the user route
+passes `false`, or the value of the `global` checkbox for an admin.
 
 ## Steps
 

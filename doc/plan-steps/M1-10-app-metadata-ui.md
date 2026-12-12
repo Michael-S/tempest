@@ -9,7 +9,7 @@ Size: 2-3 days
 ## Context
 
 `external.Package` carries `manifest @0 :Spk.Manifest` and the shell stores the
-raw manifest (`internal/browser/main/message.go:341-344`,
+raw manifest (`internal/browser/main/message.go:305-309` as of `M1-07`,
 `UpsertPackage{ID, Pkg}`). The app list renders only the package id
 (`internal/browser/main/view.go`, the Apps focus).
 
@@ -53,7 +53,8 @@ R3. The shell requests the icon URL for the highest installed version of each
 R4. Creating a grain shows the manifest's actions: a dropdown of
    `Action.title` + `nounPhrase` (`"New spreadsheet"` etc.), defaulting to
    action 0. `pkgController.Create` already takes `actionIndex`
-   (`external-api.go:343-349` as of M0-02; `:339-345` before it); pass the
+   (`external-api.go:386-395` as of `M1-07`; `M1-07` added six lines to
+   `Create`, so older anchors are no longer current); pass the
    selected index.
 R5. Localised text: use `LocalizedText.defaultText` for now; full i18n is
    `M7-03`. Add a helper `localizedText(lt) string` in the shell rather than
@@ -120,5 +121,6 @@ manual check.
 - `appId` strings are attacker-controlled (from a signature, so not arbitrary,
   but treat as opaque): use them only as DB keys, never as filesystem paths.
 - The shell's `Packages` map is keyed by package id and used by
-  `message.go:331-344`; changing its shape ripples. Add `Apps` alongside, then
-  migrate the view, then delete the old map in a follow-up commit if unused.
+  `message.go:336-397` (`SpawnGrain`, as of `M1-07`); changing its shape
+  ripples. Add `Apps` alongside, then migrate the view, then delete the old
+  map in a follow-up commit if unused.

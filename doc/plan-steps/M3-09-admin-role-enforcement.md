@@ -8,14 +8,16 @@ Size: 2 days
 
 ## Context
 
-`GetSessions` (`external-api.go:41-69`) returns `Visitor` and (for role >= user)
-`User`. There is a `// TODO: admin` at line 66. `types.Role.Encompasses`
+`GetSessions` (`external-api.go:38-70`) returns `Visitor` and (for role >= user)
+`User`, and sets the presentation bit `Sessions.isAdmin @2 :Bool` (added by
+`M1-07`) so the shell can show admin controls. There is still no admin
+*capability*: the `// TODO(M3-09)` marker at line 68 waits for one, and
+user-facing APIs therefore carry no admin operations. `types.Role.Encompasses`
 (`internal/common/types/types.go:67-81`) makes `admin` encompass `user`, so
-admins get the user session but no distinct capability, and user-facing APIs
-return data admins do not need (e.g. every package they can see is the same as
-a user's).
+admins get the user session.
 
-`external.capnp` has no `AdminSession` interface.
+`external.capnp` has no `AdminSession` interface. Ordinals 0-2 of `Sessions` are
+already used (`visitor`, `user`, `isAdmin`), so the new field must be `@3`.
 
 ## Goal
 
@@ -28,7 +30,7 @@ compromised user session cannot perform admin actions.
 R1. Append to `capnp/external.capnp`:
 
 ```capnp
-struct Sessions { visitor @0 :VisitorSession; user @1 :UserSession; admin @2 :AdminSession; }
+struct Sessions { visitor @0 :VisitorSession; user @1 :UserSession; isAdmin @2 :Bool; admin @3 :AdminSession; }
 interface AdminSession {
   users @0 (into :Collection.Pusher(Text, AccountInfo));
   setRole @1 (accountId :Text, role :Text);
@@ -77,7 +79,8 @@ func (api externalApiImpl) GetSessions(...) {
 
 ## Steps
 
-1. `capnp/external.capnp`: `AdminSession` + `Sessions.admin`.
+1. `capnp/external.capnp`: `AdminSession` + `Sessions.admin @3` (do not reuse
+   `isAdmin @2` from `M1-07`).
 2. `internal/server/main/admin.go`: factor operations into plain functions taking
    `(tx, actor, args)`; call from both HTTP and capnp.
 3. `external-api.go`: `adminSessionImpl`; `GetSessions` wiring.

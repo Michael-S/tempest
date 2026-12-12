@@ -5,6 +5,7 @@ Plan item: M1.7
 Depends on: M1-06
 Blocks: M1-08, M1-09, M6-01b
 Size: 1 day
+Status: implemented (branch `step/M1-07-per-user-app-ownership`)
 
 ## Context
 
@@ -114,3 +115,71 @@ newly created visitor account.
   view; add a separate admin query rather than special-casing here.
 - The `global` flag must be on the *stream creation* params, not on
   `getPackage`, because the row is written before `getPackage` is called.
+
+## Implementation notes
+
+Implemented 2026-12-12. Tests and `make build` pass; the manual two-user check
+was not run, and is covered by `TestCredentialPackagesFiltersByOwner`,
+`TestCredentialPackagesIncludesGlobal`, `TestAdminGlobalInstall` and
+`TestNonAdminGlobalInstallRejected`.
+
+### Post-step line map (commit `3e4c833`)
+
+`internal/server/database/queries.go`:
+
+- `AddPackage`: 39-84 (the `ON CONFLICT` owner clause is at 64-72)
+- `PackagesByAppId`: 168-192
+- `NewestPackageForApp`: 193-213
+- `CredentialPackages`: 256-299
+
+`internal/server/main/install-app.go`:
+
+- `installStream` struct: 57-76 (`global bool` at 62-67)
+- `newInstallStream`: 84-91; `startInstallStream`: 92-108
+- `install`: 110-201; `GetPackage`: 203-219
+
+`internal/server/main/external-api.go`:
+
+- `GetSessions`: 38-70 (`SetIsAdmin` at 66)
+- `ListPackages`: 334-375
+- `pkgController.Create`: 386-480 (access check at 411-416)
+- `InstallPackage`: 482-508
+
+`internal/server/main/permissions.go`: `packageAccessibleTo`: 29-46.
+`internal/server/main/restore.go`: `restoreAccountID`: 150-173;
+`packageForRestore`: 280-347.
+
+Shell: `internal/browser/main/model.go` `Model.IsAdmin`: 94-103;
+`message.go` `EditInstallGlobal`: 463-466, `NewAppPkgFile.Update`: 468;
+`main.go` copies `Sessions.isAdmin` at 114; `view.go` `viewApps`: 215-340.
+
+### Deviations and additions
+
+1. **`Sessions.isAdmin @2 :Bool` was added to `external.capnp`.** R6 needs the
+   shell to know whether the account is an admin, and `Sessions` carried only
+   capability validity. It is presentation state; every privileged operation
+   re-checks the role. Because ordinal 2 is now `isAdmin`, `M3-09`'s
+   `AdminSession` must be appended as `admin @3`.
+2. **`AddPackage` keeps a global row global on reinstall.** The old
+   `COALESCE(excluded.ownerAccountId, packages.ownerAccountId)` let any user
+   claim a global package by reinstalling it, which would hide it from everyone
+   else and break R5's "exists globally" no-op. The conflict clause now
+   preserves `NULL`.
+3. **The restore path enforces the same package accessibility rule.** R3 names
+   only `pkgController.Create`, but restoring a backup creates a grain from an
+   app named by `metadata.appId`; without the check, a backup could make another
+   user's private app run. `restoreAccountID` now returns the role and
+   `packageForRestore` filters candidates with `packageAccessibleTo`, returning
+   409 when the app is installed only for someone else. Covered by
+   `TestRestoreForeignAppRejected`.
+4. **Install UI ordering.** The existing file input starts the install on
+   selection, so the admin checkbox state must be set before the file is
+   chosen. The checkbox is hidden from non-admins, and `NewAppPkgFile.Update`
+   also masks the flag with `m.IsAdmin()` before sending it.
+5. **Signature change.** `startInstallStream` and `newInstallStream` take a
+   `global bool`. The step's test helper in `install_e2e_test.go` drives the
+   real `installPackage` RPC and writes the archive into the returned
+   `ByteStream`, so the flag and both role checks are exercised end to end.
+6. `TestImportPackagesCarryAppIdentity` gained the parity assertion: an
+   account created after import sees both imported packages (NULL owner).
+
