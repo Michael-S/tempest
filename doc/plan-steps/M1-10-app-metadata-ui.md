@@ -5,6 +5,7 @@ Plan item: M1.10
 Depends on: M1-06, M1-07
 Blocks: M6-01b
 Size: 2-3 days
+Status: implemented (2026-12-12); see Implementation notes.
 
 ## Context
 
@@ -126,3 +127,106 @@ manual check.
   `M1-09`); changing its shape
   ripples. Add `Apps` alongside, then migrate the view, then delete the old
   map in a follow-up commit if unused.
+
+## Implementation notes
+
+Implemented 2026-12-12 on `step/M1-10-app-metadata-ui`; merged to `main`. No
+database schema change, so the legacy-import parity rules do not apply; the
+packages AppID column already existed (`M1-06`).
+
+### Post-step line map
+
+- `capnp/external.capnp`: `Package.appId @2 :Text` at `:88`. Ordinals 0 and 1
+  were the manifest and controller; the next step that adds a `Package` field
+  must use `@3`. `make build` regenerates `capnp/external/external.capnp.go`
+  (gitignored).
+- `internal/common/appinfo/appinfo.go` (new): `Group` at `:84`, `localized`
+  at `:207`, `Icon` at `:224`; the `Icon*` context constants are at the top.
+- `internal/server/main/icons.go` (new): `handleAppIcon` at `:21`,
+  `appIcon` at `:42`. The route is registered in `server.go` at `:445`, before
+  the static-file fallback.
+- `internal/server/main/external-api.go`: `ListPackages` sets `appId` at
+  `:477`.
+- `internal/server/main/install-app.go`: `GetPackage` sets `appId` at `:187`.
+- `internal/browser/main/apps.go` (new): `refreshApps` at `:14`.
+- `internal/browser/main/model.go`: `Model.Apps`, `AppWarnings`, `AppAction`
+  at `:32-44`; `AppAction` initialised at `:369`.
+- `internal/browser/main/message.go`: `EditAppAction` at `:54-60`; the
+  package messages call `refreshApps` in `UpsertPackage` (`:397-402`),
+  `RemovePackage` (`:404-411`), `ClearPackages` (`:413-421`),
+  `EditAppAction` (`:423-426`), and `PackageUninstalled` (`:475-483`).
+- `internal/browser/main/view.go`: `viewApps` at `:638`;
+  `appActionLabel` at `:836`.
+- `internal/server/embed/style.css`: the `.app-card*`/`.app-icon*` block is
+  appended at the end of the file.
+
+### Tests added
+
+- `internal/server/main/icons_test.go`: `TestAppIconServesManifestAsset`,
+  `TestAppIconUsesNewestVersion`, `TestAppIconLegacyPackageID`,
+  `TestAppIconUnknownApp`, `TestAppIconUnknownSize`,
+  `TestAppIconRejectsTraversal`, `TestAppIconRequiresSession`,
+  `TestAppIconPrivatePackageHidden`, `TestAppIconNoIcon`.
+- `internal/common/appinfo/appinfo_test.go`: `TestGroupPackagesByAppID`,
+  `TestGroupLegacyPackagesStaySeparate`, `TestGroupSkipsBrokenManifest`,
+  `TestIconSVG`, `TestIconGrainFallsBackToAppGrid`,
+  `TestIconPNGPrefersHiDPI`, `TestIconUnknownContext`, `TestIconMissing`.
+
+### Deviations
+
+1. **R1 needed one schema append.** The shell cannot group by `appId` because
+   `external.Package` carried only the manifest and controller. `appId @2` was
+   appended and is set by both `ListPackages` and `installPackage`. Empty means
+   legacy (`M1-06`), which groups by package id exactly as R1 asks.
+2. **R2's premise does not match Tempest's schema.** `capnp/package.capnp`
+   defines `Metadata.Icon` as a union of embedded `svg :Text` and `png` bytes,
+   not `Util.StaticAsset` with a `path` (the Apache-licensed schema Tempest
+   copied differs from some Sandstorm versions). `/app-icon/{appId}/{size}`
+   therefore serves manifest bytes; there is no package file to read and no
+   path to validate. "Size" is a context allowlist (`appGrid`, `grain`,
+   `market`, `marketBig`) with Sandstorm's fallbacks (`grain`/`market` ->
+   `appGrid`, `marketBig` -> `market` -> `appGrid`). The traversal test remains
+   in spirit: encoded traversal is cleaned/rejected by the router and unknown
+   contexts 404.
+3. **Icons are per-user.** The endpoint resolves the caller from the session
+   cookie and serves only a package `packageAccessibleTo` admits; an anonymous
+   request gets 404. `CredentialAccountID` (read-only) is used, not
+   `CredentialAccount`, so an icon fetch can never create an account (the
+   `M2-05` concern). A legacy package is looked up by package id when the appId
+   lookup misses.
+4. **Grouping lives in `internal/common/appinfo`, not `internal/browser/main`.**
+   The step expected the pure function in the wasm package, which
+   `./scripts/run-tests.sh` cannot test. `appinfo` is host-buildable, so
+   `TestGroupPackagesByAppID` (and the icon selection tests) run in CI; the
+   shell's `refreshApps` is a thin adapter.
+5. **R4 is a dropdown plus one button, per app.** The old per-action `<a>`
+   links are replaced by a `<select>` of `Action.title` (falling back to
+   `New <nounPhrase>`) and a "Create new grain" button that calls `Create` with
+   the selected index on the newest installed package. `Model.AppAction` keeps
+   the selection per app and clamps it when an update changes the action list.
+6. **R3's placeholder is client-side.** The `<img>` has an inline `onerror`
+   that swaps in the `.app-icon--missing` placeholder, so a 404 (no icon, or a
+   package uninstalled in another tab) does not show a broken-image glyph.
+   The URL keeps the `appId` shape R2 specifies, which means a changed icon is
+   cached for the 24h `Cache-Control`; a size/version query can be added later
+   if that matters.
+7. **The manual DoD was not run.** It needs a privileged `make dev`, a real
+   browser, and `make test-app` installs. The automated tests cover the icon
+   endpoint end-to-end through the router (including 200/404, content type,
+   cache headers, newest-version choice, per-user visibility) and the grouping
+   logic; `make build` type-checks the wasm shell. The one visual claim not
+   machine-verified is the card layout itself.
+
+### Behaviour notes for later steps
+
+- Any future construction of `external.Package` must set `appId`; otherwise the
+  shell groups that package as legacy ("unknown app") even if it has an appId
+  in the database.
+- `appinfo.Group` skips a package whose manifest is missing or whose title
+  cannot be decoded and returns a warning string; the shell renders warnings as
+  `.app-warning` rows rather than failing the page (R6).
+- Uninstall remains per installed version, and `Model.PackageErrors` stays
+  keyed by package id. The card shows one uninstall button per version with a
+  version-specific label.
+- The Apps page reads only `Model.Apps`; do not iterate `Model.Packages` in the
+  view again. `refreshApps` is the single place that derives presentation data.

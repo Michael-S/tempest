@@ -55,6 +55,7 @@ over the Context section, which describes the tree *before* the step.
 | `M1-07` | implemented |
 | `M1-08` | implemented |
 | `M1-09` | implemented |
+| `M1-10` | implemented |
 | `M2-01` | implemented |
 | `M2-02` | implemented |
 | `M2-03` | implemented |
@@ -219,6 +220,16 @@ Notes on ordering that differ from the plan's numbering:
   `UpdatableGrains` filters packages with SQL on `ownerAccountId`.
 - `M5-03` (versioned migrations) formalises the ad-hoc migration helper that
   `M0-04` introduces. Write `M0-04`'s helper so `M5-03` can absorb it.
+- `M1-10` appended `external.Package.appId @2` (ordinals 0-2 of `Package` are
+  taken; the next field is `@3`) and set it in `ListPackages` and
+  `installPackage`, so the shell can group installed versions by app id. The
+  grouping and manifest-to-App conversion live in
+  `internal/common/appinfo`, host-buildable and unit-tested, not in the wasm
+  package. Icons are embedded manifest bytes (`Metadata.Icon` is an svg/png
+  union, not a `StaticAsset` path), so `/app-icon/{appId}/{size}` reads no
+  files: `size` is an icon-context allowlist and the caller's session decides
+  which per-user package may be served. Legacy rows (empty appId) group and ask
+  for the icon by package id. See its Implementation notes.
 
 ## Step file template
 
