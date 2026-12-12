@@ -12,9 +12,10 @@ Size: 2 days
 a `var/` tree. The metadata is unframed raw canonical capnp
 (`capnp.Canonicalize` output): read it with
 `&capnp.Message{Arena: capnp.SingleSegment(data)}`, **not** `capnp.Unmarshal`,
-which expects a stream header. `appVersion` is already populated from the
-installed package manifest; `appId` is empty until `M1-06` adds it to the
-`packages` table. The archive is Tempest-native: Sandstorm's backup tool
+which expects a stream header. Since `M1-06`, `appVersion` and a non-empty
+`appId` are both written from the grain's `packages` row; backups made before
+`M1-06` and backups of packages whose `appId` could not be backfilled carry an
+empty `appId`. The archive is Tempest-native: Sandstorm's backup tool
 writes `data/` and a framed message, so its archives are not directly
 restorable here (see `M1-03a` implementation notes).
 
@@ -107,5 +108,7 @@ must leave no half-restored grain visible in the keyring.
 - `zip.File.Mode()` may claim setuid bits or a symlink; mask the mode and
   reject symlinks whose target escapes.
 - Do not restore into an existing sandbox directory. Always a fresh id.
-- `appId` is empty in metadata produced before `M1-06`; reject such backups with
-  a message that names the version mismatch, not a crash.
+- Backups whose `metadata.appId` is empty (made before `M1-06`, or of a
+  package whose app id could not be recovered) cannot be matched to an
+  installed app: reject them with a message that names the missing app id,
+  not a crash.

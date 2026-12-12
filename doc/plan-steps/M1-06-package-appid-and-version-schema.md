@@ -1,5 +1,7 @@
 # M1-06 - App identity and version in the packages table
 
+Status: implemented (2026-12-12); see Implementation notes.
+
 Milestone: M1 - Grain and app lifecycle
 Plan item: M1.6
 Depends on: M0-05 (install path)
@@ -141,3 +143,110 @@ snapshot fixture asserting both rows carry distinct `appId`s.
 - `SupportedApiVersion` must match what the real apps declare. EtherCalc and
   Wekan both declare `minApiVersion = 0`; a wrong constant will reject
   everything. Verify against `sandstorm_code` before hardcoding.
+
+## Implementation notes
+
+Implemented in commit `M1-06: record app identity and version ...` (2026-12-12).
+
+Post-step locations (line numbers in the current tree):
+
+- `database.Package` with the new fields: `schema.go:13-37`.
+- `packages` CREATE TABLE and the five `addColumnIfMissing` calls:
+  `schema.go:51-96` and `schema.go:99-103`.
+- `AddPackage`: `queries.go:39-79`; `scanPackage`: `queries.go:103-143`;
+  `PackageByID`: `queries.go:144-162`; `PackagesByAppId`:
+  `queries.go:163-187`; `NewestPackageForApp`: `queries.go:188-208`;
+  `PackagesWithoutAppId`: `queries.go:209-231`; `SetPackageVersions`:
+  `queries.go:232-245`; `CredentialPackages`: `queries.go:246-283`.
+- `SupportedApiVersion`/`checkApiVersion`: `install-app.go:31-69`;
+  `installStream.install`: `install-app.go:97-177`.
+- `backfillPackageMetadata`: `package-metadata.go:27-77`, called at
+  `main.go:25`.
+- `encodeGrainBackupMetadata`: `backup.go:174-242`.
+- `importPackages`: `legacy/import.go:267-308`; `appsDir`:
+  `legacy/import.go:261-265`.
+
+Tests added:
+
+- `internal/server/database/package_test.go`: `TestAddPackageStoresAppMetadata`,
+  `TestAddPackageReinstallFillsAppId`, `TestAddPackageZeroInstallTime`,
+  `TestPackagesByAppIdAndNewest`, `TestPackagesWithoutAppId`.
+- `internal/server/main/package_metadata_test.go`:
+  `TestInstallStoresPackageAppMetadata` (real `test-app.spk` install: appId,
+  owner, install time), `TestInstallRejectsIncompatibleApiVersion`,
+  `TestBackfillFillsVersions` (legacy row + manifest on disk + warning).
+- `internal/server/database/legacy/import_test.go`:
+  `TestImportPackagesCarryAppIdentity` (two packages, distinct appIds,
+  versions from the manifest, `createdAt` becomes install time, owner NULL).
+- `backup_test.go`: the appId assertion is now `app123` (the package row's
+  value).
+
+RED was verified by (a) making `checkApiVersion`'s condition `false && ...`
+(`TestInstallRejectsIncompatibleApiVersion` then passed, failing the test) and
+(b) restoring `SetAppId("")` in `encodeGrainBackupMetadata`
+(`TestBackupZipLayout` then failed). Both mutations were reverted before the
+commit; the final `./scripts/run-tests.sh` and `make build` pass on the clean
+tree.
+
+Deviations:
+
+1. **`SupportedApiVersion` is 0, not 1.** R5 said to copy Sandstorm's current
+   API version and named 1. Sandstorm pins `MAX_DEFINED_APIVERSION = 0`
+   (`sandstorm_code/src/sandstorm/spk.c++:71`), and `cmd/test-app`, EtherCalc
+   and Wekan all declare `minApiVersion = 0` / `maxApiVersion = 0`. With 1,
+   `maxApiVersion < 1` rejects every one of them, including the test app used
+   by the e2e tests. The constant is 0 and the check is `min > 0 || max < 0`.
+2. **`appId` is base32, not hex.** The Context called `AppID.String()` a hex
+   app id; `pkg/exp/spk/appId.go:19-21` uses Sandstorm's base32 alphabet
+   (`0123456789acdefghjkmnpqrstuvwxyz`). The exact string is stored and
+   compared with `==`, which also matches the `appId` string a Sandstorm
+   snapshot's package document carries.
+3. **The new columns are nullable in `CREATE TABLE`, not `NOT NULL`.** R1
+   requires `NOT NULL` for `appId`/`appVersion`/`installTime` while also
+   admitting that `ALTER TABLE ADD COLUMN` cannot produce that on an existing
+   database. Keeping one shape (nullable in both fresh and migrated DBs) means
+   one scan path: `scanPackage` reads them through `sql.Null*` and reports
+   empty/0 as "unknown". `M5-03` tightens them after the backfill; its Context
+   already expects this.
+4. **`AddPackage` derives `appVersion`/`minUpgradableAppVersion` from the
+   manifest.** The struct fields are populated by reads, but on write the
+   manifest is the single source of truth, so a caller cannot store a version
+   that disagrees with the blob. `AppID`, `Owner` and `InstallTime` come from
+   the caller because only the install path knows them.
+5. **A zero `InstallTime` is stored as NULL, not "now".** Imported rows have
+   no timestamp and must not be given one; `installStream` passes
+   `time.Now()` explicitly instead. `scanPackage` reports both NULL and 0 as
+   the zero time.
+6. **`AddPackage` now upserts metadata instead of `DO NOTHING`.** R4's
+   remediation is "reinstall", but with `DO NOTHING` a reinstall of the same
+   `.spk` (same content hash, same id) could never fill `appId`. The
+   `ON CONFLICT` branch now updates `appId` (when non-empty), the version
+   columns and a missing owner, and keeps the original install time.
+7. **`appId` in backup metadata is filled here.** This closes `M1-03a`
+   deviation 3: `encodeGrainBackupMetadata` writes `pkg.AppID`/`pkg.AppVersion`
+   from the package row, and `TestBackupZipLayout` asserts the id. Legacy
+   packages whose `appId` could not be recovered write an empty appId, which
+   `M1-03b` is told to reject.
+8. **The importer's apps directory is a variable.** `importPackages` previously
+   hard-coded `config.Localstatedir + "/sandstorm/apps"`, so no test could
+   exercise it. It is now the package-level `appsDir` (same pattern as
+   `tempDir`/`packagesDir`/`grainsDir` in `internal/server/main`), overridden
+   by `TestImportPackagesCarryAppIdentity`.
+9. **Backfill failures are warnings, not startup failures.** An unreadable or
+   unparsable `sandstorm-manifest` skips that package with a warning; a
+   database error is logged by `Main` and the server still serves. The
+   alternative (refuse to start) would take the whole instance down because of
+   one broken package directory.
+
+Legacy import parity: `importPackages` now reads the Mongo document's `appId`,
+takes `appVersion`/`minUpgradableAppVersion` from the manifest it already
+parsed, uses `createdAt`/`updatedAt` as `installTime` when present (NULL
+otherwise), and leaves `ownerAccountId` NULL because Sandstorm packages are
+global. `import_test.go` covers two packages with distinct appIds. The
+`M7-05a` parity-table rows for `appId` and `appVersion` are marked done.
+
+Manual DoD not run (no installed dev server in this environment). The two
+observations it asks for are covered by tests: a freshly installed package has
+non-empty `appId`/`appVersion` (`TestInstallStoresPackageAppMetadata`) and a
+pre-M1-06 row backfills its versions on startup (`TestBackfillFillsVersions`).
+

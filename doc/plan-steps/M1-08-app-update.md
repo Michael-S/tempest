@@ -8,7 +8,9 @@ Size: 3-4 days
 
 ## Context
 
-With `M1-06` every package knows its `appId` and `appVersion`, and
+With `M1-06` every package records its `appId` and `appVersion` (legacy rows
+whose `appId` could not be recovered keep it empty; see its Legacy import
+parity section), and
 `grains.packageId` points at the package the grain was created from. There is no
 code that moves a grain to a newer package, and no UI for it.
 

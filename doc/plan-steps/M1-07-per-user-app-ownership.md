@@ -8,19 +8,21 @@ Size: 1 day
 
 ## Context
 
-`CredentialPackages` (`queries.go:52-97`) has this comment and behaviour:
+`CredentialPackages` (`queries.go:246-283` after `M1-06`) has this comment and
+behaviour:
 
 ```go
 // Note: we don't yet handle app installation, so we behave as if all
 // packages are installed for all users. When that changes, we will
 // have to actually filter by account.
-rows, err := tx.sqlTx.Query("SELECT id, manifest FROM packages")
+rows, err := tx.sqlTx.Query("SELECT " + packageColumns + " FROM packages")
 ```
 
 So any user sees every package anyone installed, and can create grains from
 them. Sandstorm scopes installed apps per user (an admin can install globally).
 
-`M1-06` added `ownerAccountId` (nullable).
+`M1-06` added `ownerAccountId` (nullable) and set it for new installs; legacy
+imports and rows installed before `M1-06` leave it NULL.
 
 ## Goal
 

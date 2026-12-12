@@ -8,9 +8,9 @@ Size: 4-5 days
 
 ## Context
 
-`database.InitDB` (`schema.go:15-174`) only runs `CREATE TABLE IF NOT EXISTS`.
+`database.InitDB` (`schema.go:40-242` after `M1-06`) only runs `CREATE TABLE IF NOT EXISTS`.
 Steps through M3 add columns and tables via the ad-hoc `addColumnIfMissing`
-helper (`schema.go:182`), introduced by `M0-04` for `sturdyRefs.createdAt`; and
+helper (`schema.go:245`), introduced by `M0-04` for `sturdyRefs.createdAt`; and
 `M1-06` adds nullable columns that should eventually be `NOT NULL`.
 
 There is no schema version, no ordered migration, no backup before change, and

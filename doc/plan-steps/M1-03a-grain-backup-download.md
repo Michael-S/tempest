@@ -20,10 +20,10 @@ The schema already defines the backup metadata format:
 `title`, `ownerIdentityId`, `users`. Sandstorm writes a `metadata` file at the
 zip root next to a `var/` tree.
 
-`appId`/`appVersion` do not exist in the `packages` table until `M1-06`.
-If you implement in plan order, write empty strings for now and fill them after
-`M1-06`; the code should read them from the DB, so it needs no rewrite - only
-the data improves.
+`appId`/`appVersion` did not exist in the `packages` table when this step was
+implemented. The code read them from the DB already, so `M1-06` only improved
+the data: `encodeGrainBackupMetadata` now writes the package row's real
+`appId`/`appVersion` (see the Implementation notes, deviation 3).
 
 ## Goal
 
@@ -176,11 +176,12 @@ Deviations:
    `capnp::writeMessage`, i.e. a framed message, so this is also not upgraded
    to a Sandstorm-compatible file. The step's Design and `M1-03b` R2 specify
    the unframed form; keep it.
-3. **`appId` is empty; `appVersion` is already real.** `M1-06` has not run, so
-   there is no `packages.appId` column. `encodeGrainBackupMetadata` reads
-   `appVersion` from the stored package manifest, so only `appId` needs
-   filling when `M1-06` lands (one line, marked in the function). The step
-   allowed empty strings; reading the version now is strictly better.
+3. **`appId` was empty; `appVersion` was already real — closed by `M1-06`.**
+   When this step landed there was no `packages.appId` column, so
+   `encodeGrainBackupMetadata` wrote `""` and read `appVersion` from the
+   stored manifest. `M1-06` added the columns and replaced both with the
+   package row's `AppID`/`AppVersion`; `TestBackupZipLayout` now asserts
+   `app123` instead of `""`.
 4. **`metadata.users` has no role field.** R4 asked for "account id and role
    string", but `grain.GrainInfo.User` only has `identityId`, `credentialIds`
    and `profile`, and adding a field would change a shared schema for a

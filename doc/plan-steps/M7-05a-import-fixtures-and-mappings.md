@@ -32,8 +32,10 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | dev/email credentials | `credentials` | done | baseline |
 | OAuth credentials (google/github) | `credentials` | **todo** | M3-05 |
 | packages (manifest, ready) | `packages` | done | baseline |
-| package `appId` | `packages.appId` | **todo** | M1-06 |
-| package `appVersion` | `packages.appVersion` | **todo** | M1-06 |
+| package `appId` | `packages.appId` (Sandstorm base32 text, copied verbatim) | done | M1-06 |
+| package `appVersion` | `packages.appVersion` (from the manifest) | done | M1-06 |
+| package `minUpgradableAppVersion` | `packages.minUpgradableAppVersion` (from the manifest) | done | M1-06 |
+| package install time | `packages.installTime` (from `createdAt`/`updatedAt`; NULL when absent, which is the common case) | done, gap: NULL means unknown | M1-06 |
 | package owner | `packages.ownerAccountId` = NULL | **todo** | M1-07 |
 | grains (id, package, title, owner) | `grains` | done | baseline |
 | grain trash state | not imported (dropped by export) | accepted | M1-02a |
