@@ -56,6 +56,7 @@ over the Context section, which describes the tree *before* the step.
 | `M1-08` | implemented |
 | `M1-09` | implemented |
 | `M2-01` | implemented |
+| `M2-02` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -188,6 +189,12 @@ Notes on ordering that differ from the plan's numbering:
   `UiView.viewInfoKnown @9` and generates hash-shaped links
   (`https://<root>/#/shared/<token>`), not the `/shared/<token>` path in its
   R5 - see its Implementation notes.
+- `M2-02` added `UserSession.listSharingTokens @3`, so ordinals 0-3 of
+  `UserSession` are taken. It is the cross-grain, owner-only listing behind the
+  single grouped `#/sharing` page (not a second per-grain surface; see its
+  Implementation notes). The later planned `findAccounts @4` (`M3-07b`),
+  `convertAnonymous @5` (`M2-05`) and `activity @6` (`M4-06a`) keep their
+  ordinals.
 - `M1-07` made installed apps per-user: `CredentialPackages` returns the
   caller's packages plus global (NULL owner) rows, `Package.controller`
   re-checks ownership, and restore (`M1-03b`) refuses a backup naming another

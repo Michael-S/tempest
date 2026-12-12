@@ -262,7 +262,8 @@ Status: implemented on 2026-12-11.
   `viewInfo.permissions` (`grainpusher.go:52`). `ShareGrain` asks for that many
   permissions, all true; the server clamps. The list/revoke messages and
   `OpenGrain.SharingTokens` model field are declared at `message.go:63-87` and
-  implemented at `message.go:413-497` for `M2-02` (no UI yet).
+  implemented at `message.go:413-497` for `M2-02` (no UI at the time; `M2-02`
+  added the grouped `#/sharing` page - see its Implementation notes).
 - Tests added:
   - database: `TestAttachGrainUpsertUnion`, `TestAttachGrainReusesSturdyRef`,
     `TestAllUiViewsNoDuplicates`, `TestSharingTokensForGrain`,

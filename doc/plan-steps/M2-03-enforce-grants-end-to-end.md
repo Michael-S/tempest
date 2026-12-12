@@ -2,7 +2,7 @@
 
 Milestone: M2 - Sharing and collaboration
 Plan item: M2.3
-Depends on: M0-02, M0-04, M2-01
+Depends on: M0-02, M0-04, M2-01, M2-02
 Blocks: M2-04, M2-05, M4-01
 Size: 2-3 days
 
@@ -12,8 +12,9 @@ Size: 2-3 days
 the account has no grant. That is correct for grains in your keyring, and it
 **breaks share links** unless redemption attaches a grant:
 
-`ExternalApi.Restore` (`external-api.go:70-131`) takes a sharing token, reads
-the grain id and the token's permissions out of the `SystemObjectId`, and mints
+`ExternalApi.Restore` (`external-api.go:75-137` as of M2-02) takes a sharing
+token, reads the grain id and the token's permissions out of the
+`SystemObjectId`, and mints
 a `GrainSession` - but never touches `keyringEntries`. So the recipient has a
 session token, hits `ui-<id>.<root>/_sandstorm-init`, and `getWebSession` finds
 `ErrNoGrant`.
@@ -55,7 +56,8 @@ R5. Union across grants: two links with different permissions -> the session
    gets the union (`M0-01`/`M0-04` handle the SQL; prove it here).
 R6. The shell must not need a resync to show the grain: after a successful
    restore, `FocusLoadShared` navigates to `grain/<id>` and the grain list
-   refreshes. Verify the existing flow (`message.go:408-430`) still works.
+   refreshes. Verify the existing flow (`message.go:1460` onward in
+   `Navigate.Update`, as of M2-02) still works.
 R7. A recipient must not be able to escalate by editing the token's permission
    bits client-side: the permissions come from the sealed sturdyRef, not from
    the request. Add a test that a tampered token string fails to restore (it

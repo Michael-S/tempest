@@ -240,6 +240,9 @@ Behaviour worth knowing:
 - **R6 is wired, but invisible.** `ConfirmShare` sends `ListSharingTokens`
   after a successful mint, which fills `OpenGrain.SharingTokens`; `M2-02` is
   what renders it. Until then the dialog only shows the link it just created.
+  (`M2-02` rendered it as a grouped `#/sharing` page driven by its own
+  `UserSession.listSharingTokens`, leaving `OpenGrain.SharingTokens` without a
+  renderer; see its Implementation notes.)
 - **Imported and pre-`M2-01` grains** have `cachedViewInfo = NULL`, so their
   dialog says "open the grain once" until the grain is opened (which writes
   the cache) or re-created. No importer change: this step changes no database
