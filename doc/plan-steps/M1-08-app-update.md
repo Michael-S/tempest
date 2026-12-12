@@ -5,6 +5,7 @@ Plan item: M1.8
 Depends on: M1-06, M1-07, M1-03a (backup before update), M1-04
 Blocks: M6-01b
 Size: 3-4 days
+Status: implemented (merged to `main`; branch deleted)
 
 ## Context
 
@@ -141,3 +142,123 @@ legacy packages that have no appId: no spurious updates.
 - Version numbers are `uint32`; `minUpgradableAppVersion` defaults to 0 in
   manifests that omit it, which means "any version can upgrade". Do not treat 0
   as "unknown".
+
+## Implementation notes
+
+Implemented 2026-12-12. `./scripts/run-tests.sh` and `make build` pass. The
+manual two-version check was not run on this machine (it needs an installed,
+privileged sandbox layout and a second `.spk`); the semantics are covered by
+the tests below, which drive a real keyring sync and the real `updateApp` RPC
+through a capnp client with a fake container.
+
+Tests added:
+
+- `internal/server/database/update_test.go`:
+  `TestUpdatableGrainsFindsNewerVersion`, `TestUpdatableGrainsIgnoresSameVersion`,
+  `TestUpdatableGrainsReflectsMinUpgradable`,
+  `TestUpdatableGrainsSkipsEmptyAppID`, `TestUpdatableGrainsSkipsTrashed`,
+  `TestUpdatableGrainsPackageVisibility`, `TestUpdatableGrainsScopedToKeyring`,
+  `TestGrainAppInfo`, `TestSetGrainPackage`.
+- `internal/server/main/update_test.go`: `TestUpdatableGrains`,
+  `TestUpdateRefusesWhenMinUpgradableTooHigh`, `TestUpdateKeepsVarData`,
+  `TestUpdateWritesBackupBeforeSwitch`, `TestUpdateStopsContainerFirst`,
+  `TestUpdateNotOwner`, `TestKeyringSyncCarriesUpdateState`.
+- `internal/server/database/legacy/import_test.go`:
+  `TestImportPackagesWithoutAppIdNeverUpdate` (two legacy packages with no
+  `appId`, one grain: no spurious update).
+
+### Post-step line map (commit `fe51440`)
+
+`internal/server/database/queries.go`:
+
+- `GrainUpdate` struct: 284; `UpdatableGrains`: 309-440 (visibility rule at
+  319-332, keyring-scoped grain query at 375-392, empty-appId guard at 414-417)
+- `GrainAppInfo`: 520-548; `SetGrainPackage`: 550-580
+
+`capnp/external.capnp`:
+
+- `UiView.appVersion @5`: 149; `updateAvailable @6`: 153;
+  `updateAppVersion @7`: 158; `updateUpgradable @8`: 162
+- `UiView.Controller.updateApp @9`: 251-261
+
+`internal/server/main/`:
+
+- `viewcontroller.go`: `grainPackageSwitcher` seam 415-418;
+  `newestVisiblePackage` 424-461; `UpdateApp` 465-571 (refusal paths
+  485-522, backup + switch 533-560)
+- `backup.go`: `writeGrainBackupToFile` 298-330 (temp file + rename)
+- `external-api.go`: `viewsPuller.Sync` fetches `UpdatableGrains` at 273 and
+  sets the four `UiView` fields at 291-296
+- `init-storage.go`: `BackupsDir` creation at 15
+- `install-app.go`: `backupsDir` test seam at 32
+- `internal/config/derived.go`: `BackupsDir` at 13
+
+Shell:
+
+- `internal/browser/main/model.go` `Grain` update fields: 145-158
+- `internal/browser/main/grainpusher.go` `uiViewToGrain` copies them: 72-84
+- `internal/browser/main/message.go` `UpdateGrainApp` 165, `GrainAppUpdated`
+  171, handlers 956-1002
+- `internal/browser/main/view.go` `viewOpenGrainMenu` 572-594,
+  `viewUpdateGrainMenuItem` 596-628, `viewGrain`/`viewGrainUpdateBadge`
+  757-805
+
+### Deviations and additions
+
+1. **The shell needs update state, so `external.UiView` grew four fields.**
+   R6 requires a badge, but the step only specified `updateApp`. Adding
+   `appVersion @5`, `updateAvailable @6`, `updateAppVersion @7` and
+   `updateUpgradable @8` lets the keyring sync carry it without a capability
+   call per grain. `UpdatableGrains` is queried once per sync; the package
+   comparison reads only `id, appId, appVersion, minUpgradableAppVersion` so
+   a sync does not decode every manifest. `updateApp @9` is unchanged.
+2. **Ordering differs from R4: the container is stopped before the backup.**
+   A running app may be writing `var/`, so a backup taken first is not a
+   consistent snapshot. Authorization and metadata reads happen in a short
+   read transaction; then the container is stopped and waited for, the backup
+   is written, and only then is `packageId` changed. A failed backup leaves
+   the grain on the old package (stopped; the next request restarts it), so no
+   durable state has changed before the backup succeeds.
+3. **`UpdatableGrains` is scoped to the caller's keyring.** The step says
+   "each grain"; the shell lists keyring grains, so the query joins
+   `keyringEntries`/`sturdyRefs` exactly as `AllUiViews` does. Shared grains
+   appear; another account's private grain does not. Admins see every
+   *package*, but only grains in their own keyring, matching what the grain
+   list shows them.
+4. **Target selection skips non-ready packages.** `PackagesByAppId` does not
+   return `ready`; `newestVisiblePackage` re-reads the candidate via
+   `PackageByID`, so a package whose install is still unpacking is never an
+   update target. `UpdatableGrains` filters `ready = true` in SQL. A target
+   whose version is not greater than the grain's is not an update (a rebuild
+   at the same version is ignored).
+5. **`SetGrainPackage` validates the target package exists.** Foreign keys are
+   not enforced by `database.Open`, so a typo would otherwise point a grain at
+   a missing package. It returns `ErrNoSuchPackage` or `ErrNoSuchGrain`.
+6. **The backup is written atomically.** `writeGrainBackupToFile` creates a
+   0600 temp file in the destination directory, writes the same zip the
+   download endpoint produces, fsyncs and renames it into place. Names are
+   `<grainID>-<UTC timestamp>.zip`; the directory
+   (`<localstatedir>/sandstorm/backups`) is created at startup with 0700, like
+   the grains directory. `backupsDir` is a variable so tests redirect it.
+7. **`grainPackageSwitcher` is a test seam.** `TestUpdateStopsContainerFirst`
+   swaps the method value for one that asserts the grain's container is
+   already gone when `packageId` changes. Production always uses
+   `database.Tx.SetGrainPackage`.
+8. **Refusals are in-band, not exceptions.** The caller not being owner/admin
+   and a trashed grain throw (same as `restart`); "already up to date", "no
+   recorded app identity (legacy import)" and "cannot upgrade from vX to vY"
+   return `ok = false` with a message. The shell shows that message as an
+   ordinary error notice. A successful update bumps an open grain's iframe
+   reload counter and resyncs the keyring; "Update all" remains out of scope
+   per R6.
+9. **No schema change, so no `M7-05a` mapping change beyond one row.** The
+   Legacy import parity work is the empty-`appId` guard in `UpdatableGrains`
+   plus `TestImportPackagesWithoutAppIdNeverUpdate`; `import.go` itself needed
+   no change, and the parity table gained one row describing the guard.
+10. **The backup inherits `M1-03a`'s known race.** Dropping the container and
+    cached sessions narrows it, but another request can still start the grain
+    between the `Wait` and the directory walk; there is no per-grain backup
+    latch yet (closing that was out of scope for `M1-03a`). The backup is a
+    safety net for a failed upgrade, not a strict point-in-time snapshot.
+    `make install`/`initStorage` creates the backups directory 0700, and
+    nothing prunes it yet: operators own retention for now.

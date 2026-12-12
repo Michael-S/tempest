@@ -37,6 +37,7 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | package `minUpgradableAppVersion` | `packages.minUpgradableAppVersion` (from the manifest) | done | M1-06 |
 | package install time | `packages.installTime` (from `createdAt`/`updatedAt`; NULL when absent, which is the common case) | done, gap: NULL means unknown | M1-06 |
 | package owner | `packages.ownerAccountId` = NULL, so imported apps are global and visible to every account | done | M1-07 |
+| app updates for imported grains | `UpdatableGrains` skips grains whose package `appId` is empty, so two unknown packages never match each other | done | M1-08 |
 | grains (id, package, title, owner) | `grains` | done | baseline |
 | grain trash state | not imported (dropped by export) | accepted | M1-02a |
 | grain sharing (users/roles) | `grants` | **todo** | M2-04 |

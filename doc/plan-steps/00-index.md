@@ -53,6 +53,7 @@ over the Context section, which describes the tree *before* the step.
 | `M1-04` | implemented |
 | `M1-05` | implemented |
 | `M1-07` | implemented |
+| `M1-08` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -183,9 +184,11 @@ Notes on ordering that differ from the plan's numbering:
   re-checks ownership, and restore (`M1-03b`) refuses a backup naming another
   user's private app. `Sessions` gained `isAdmin @2 :Bool`; ordinals 0-2 are
   taken, so `M3-09`'s `AdminSession` is `admin @3`.
-- `M1-08` and `M1-09` must use `packageAccessibleTo` for package visibility;
+- `M1-09` must use `packageAccessibleTo` for package visibility;
   `NewestPackageForApp` itself is not account-filtered. `M1-07`'s
-  Implementation notes carry the post-step line map.
+  Implementation notes carry the post-step line map. `M1-08` follows the same
+  rule in `newestVisiblePackage` (`internal/server/main/viewcontroller.go`), and
+  `UpdatableGrains` filters packages with SQL on `ownerAccountId`.
 - `M5-03` (versioned migrations) formalises the ad-hoc migration helper that
   `M0-04` introduces. Write `M0-04`'s helper so `M5-03` can absorb it.
 

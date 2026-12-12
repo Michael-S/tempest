@@ -142,7 +142,9 @@ Code:
 - `internal/server/main/backup.go` (new, 383 lines): `handleGrainBackup` 32,
   `authorizeGrainBackup` 85, `encodeGrainBackupMetadata` 174,
   `backupCredentialID` 245, `backupFilename` 253, `writeGrainBackup` 279,
-  `addSandboxToZip` 300.
+  `addSandboxToZip` 300. `M1-08` added `writeGrainBackupToFile` (298, after
+  `writeGrainBackup`) for the automatic pre-update backup; the download path
+  is unchanged.
 - `internal/server/main/server.go`: `GET /grain/{id}/backup` route at 431,
   registered before the static file server.
 - `internal/server/database/queries.go`: `CredentialAccountID` 775,
