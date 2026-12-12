@@ -75,6 +75,27 @@ couple extra things underneath that path, namely:
 - an extra directory at `sandstorm/mnt`
 - a sqlite3 database at `sandstorm/sandstorm.sqlite3`
 
+# Testing
+
+Run the test suite with `./scripts/run-tests.sh` (run `make test-app` first; a
+few tests consume `_build/test-app.spk`).
+
+Tests that need to start a real sandbox, such as
+`internal/server/main/sandbox_privileged_test.go`, are skipped unless
+`TEMPEST_PRIVILEGED_TESTS=1` is set. They also need `make install` to have
+installed `tempest-sandbox-launcher` (which carries the
+`cap_sys_admin,cap_net_admin,cap_mknod` file capabilities) and writable package
+and grain directories:
+
+```
+sudo -u sandstorm -g sandstorm env TEMPEST_PRIVILEGED_TESTS=1 ./scripts/run-tests.sh -run Sandbox
+```
+
+Run them as the server's user. The launcher does not setuid, so a sandbox
+started by a root server runs as root; the suite still checks that
+capabilities, `NoNewPrivs`, seccomp, the environment, and the mount layout are
+all dropped.
+
 # Importing data from sandstorm
 
 Tempest comes with a tool to import some data from a sandstorm

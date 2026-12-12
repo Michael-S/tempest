@@ -5,6 +5,7 @@ Plan item: M0.8
 Depends on: nothing (test-only; M0-05's container factory helps)
 Blocks: M6-06
 Size: 2 days
+Status: implemented
 
 ## Context
 
@@ -151,3 +152,74 @@ All three skip without `TEMPEST_PRIVILEGED_TESTS=1`.
 - Do not assert `uid != 0` unconditionally: on a dev box the server may be run
   as root (the README's `sudo` examples do exactly that). The meaningful
   assertions are capabilities, `NoNewPrivs`, seccomp, env, and mount layout.
+
+## Implementation notes
+
+As implemented (commit `M0-08`), post-step line numbers.
+
+What exists now:
+
+- `cmd/test-app/main.go`: `/sandbox-probe` returns
+  `{uid,gid,pid,cwd,env,procSelfStatus}`; `/sandbox-fs` returns
+  `{rootWritable,rootError,tmpWritable,tmpError,varWritable,varError,
+  cpuinfoReadable,cpuinfoError,procEntries}`. `/` is unchanged.
+- `internal/server/main/sandbox_privileged_test.go` (`//go:build linux`):
+  `requireSandboxEnvironment` (env var + installed launcher + file capability +
+  state dirs + `config.ChrootMnt`), `hasCapSysAdmin` (parses the
+  `security.capability` xattr), `agentPidOf` (the launcher's reaper has exactly
+  one child, the agent), `startSandbox` (real install into `config.PackagesDir`,
+  real grain, real container, real `WebSession`), and the three tests
+  `TestSandboxDropsPrivileges` (:343), `TestSandboxFilesystemLayout` (:415),
+  `TestSandboxPidNamespace` (:436). Each test starts its own sandbox (the
+  launcher's `CHROOT_MNT` is global) and cleans up package, grain, container and
+  session.
+- `internal/server/container/container.go:37`: `Container.Pid()` returns the
+  host-visible pid the launcher printed (set at :223).
+- `internal/config/derived.go:13`: `config.ChrootMnt`.
+- `README.md`: new "Testing" section.
+
+Deviations from the step text, and why:
+
+1. **Kernel facts are read from the host, not from inside the app.** The
+   sandbox mounts no procfs (the launcher only bind-mounts the host's
+   `/proc/cpuinfo`, `c/sandbox-launcher.c:249`), so `/proc/self/status` does not
+   exist inside; the probe reports `procSelfStatus: false`. The test reads
+   `CapEff`/`CapPrm`/`CapAmb`/`NoNewPrivs`/`Seccomp`/`NSpid` from
+   `/proc/<grain-pid>/status` (the reaper) and `/proc/<agent-pid>/status` (the
+   reaper's only child, i.e. the process the launcher execs into).
+2. **`env` is not empty.** The grain agent execs the manifest command with
+   exactly the manifest's `environ` (`PATH`, `SANDSTORM=1`), and
+   `sandstorm-http-bridge` adds `http_proxy`, `HTTP_PROXY`, `no_proxy` for the
+   app. The test asserts the manifest entries are present and that **no**
+   variable from the server's own environment is inherited, instead of asserting
+   an empty list.
+3. **The test cannot redirect data directories.** The launcher's paths are
+   compiled in, so it installs into the real `config.PackagesDir`/`GrainsDir` and
+   needs `config.ChrootMnt`. Environments without them skip with the exact
+   reason (missing launcher, no `cap_sys_admin` and not root, missing dirs).
+4. **Running as root is supported.** With the launcher fix below, grains no
+   longer inherit root's capability sets, so `CapEff`/`CapPrm` == 0 is asserted
+   in both cases; `uid`/`gid` are asserted against `os.Geteuid()`/`os.Getegid()`
+   (the launcher does not setuid).
+
+Real bugs this step found and fixed (called out because they are not test-only):
+
+- `c/sandbox-launcher.c:229`: the IPv6 loopback socket used
+  `socket(AF_INET6, SOCK_DGRAM, IPPROTO_IPV6)`, which always fails with
+  `EPROTONOSUPPORT` (41 is not a socket protocol), so **no grain could start**
+  on any kernel. Now `0`.
+- `c/sandbox-launcher.c:241`: the `::1/128` ioctl failed with `EEXIST` because a
+  fresh netns already has `::1` on `lo`; `EEXIST` is now accepted.
+- `c/sandbox-launcher.c:328-341`: the reaper (the sandbox's pid 1) never execs,
+  so it kept the launcher's `CAP_SYS_ADMIN`/`CAP_NET_ADMIN`/`CAP_MKNOD` for the
+  sandbox's lifetime. It now drops its capability sets with `capset()` before
+  the seccomp filter goes in (the filter answers `capset` with `ENOSYS`).
+
+Verification performed: `TEMPEST_PRIVILEGED_TESTS=1` runs were executed in a
+privileged `ubuntu:24.04` container with `make install`'s layout reproduced
+(launcher copied to `Libexecdir`, `cap_sys_admin,cap_net_admin,cap_mknod+ep` set
+with `setcap`), both as `uid 1000` (file capabilities) and as root; all three
+tests pass in both modes. Unprivileged `./scripts/run-tests.sh` passes with the
+three tests skipped. Not yet exercised by CI: `M7-02` should run this suite as
+the `sandstorm` user; until then this host's unprivileged run only proves the
+skip path.

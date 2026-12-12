@@ -82,6 +82,9 @@
 /* struct sock_fprog/sock_filter */
 #include <linux/filter.h>
 
+/* struct __user_cap_header_struct/capset */
+#include <linux/capability.h>
+
 #include <linux/ipv6.h>
 
 #include <linux/seccomp.h>
@@ -221,7 +224,9 @@ int main(int argc, char **argv) {
 	/* Assign ::1/128 to lo as well.  This needs a separate AF_INET6 socket
 	   and struct in6_ifreq; the ioctl interface is not shared with IPv4. */
 	{
-		int sockfd = socket(AF_INET6, SOCK_DGRAM, IPPROTO_IPV6);
+		/* Protocol 0, not IPPROTO_IPV6: the latter is not a socket
+		   protocol, and socket() rejects it with EPROTONOSUPPORT. */
+		int sockfd = socket(AF_INET6, SOCK_DGRAM, 0);
 		REQUIRE(sockfd >= 0);
 
 		unsigned int ifindex = if_nametoindex("lo");
@@ -232,7 +237,10 @@ int main(int argc, char **argv) {
 		REQUIRE(inet_pton(AF_INET6, "::1", &ifr6.ifr6_addr) == 1);
 		ifr6.ifr6_prefixlen = 128;
 		ifr6.ifr6_ifindex = (int)ifindex;
-		REQUIRE(ioctl(sockfd, SIOCSIFADDR, &ifr6) >= 0);
+		/* A fresh netns may already have ::1 on lo once the interface is
+		   up; the goal is only that ::1 is assigned, so EEXIST is fine. */
+		int ret = ioctl(sockfd, SIOCSIFADDR, &ifr6);
+		REQUIRE(ret >= 0 || errno == EEXIST);
 
 		close(sockfd);
 	}
@@ -315,6 +323,22 @@ int main(int argc, char **argv) {
 	/* Now actually move into the new root and drop the reference: */
 	REQUIRE(chdir("/") == 0);
 	REQUIRE(close(old_root) == 0);
+
+	/* Drop the capabilities we were started with. The agent this process
+	   execs gets an empty set from execve anyway, but the forked child below
+	   that stays behind as init only reaps and parks in wait(), so it must
+	   not keep CAP_SYS_ADMIN/CAP_NET_ADMIN/CAP_MKNOD around for the sandbox to
+	   signal. Nothing after this point needs any capability. This must happen
+	   before the seccomp filter goes in: the filter answers capset() with
+	   ENOSYS. */
+	{
+		struct __user_cap_header_struct cap_hdr = {
+			.version = _LINUX_CAPABILITY_VERSION_3,
+			.pid = 0,
+		};
+		struct __user_cap_data_struct cap_data[2] = {{0}};
+		REQUIRE(capset(&cap_hdr, cap_data) == 0);
+	}
 
 	/* Install the seccomp filter: */
 	REQUIRE(syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &seccomp_fprog) == 0);

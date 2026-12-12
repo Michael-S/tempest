@@ -26,9 +26,15 @@ import (
 // A Container is a reference to a running container/sandboxed grain.
 type Container struct {
 	Bootstrap capnp.Client       // Bootstrap interface for the Container.
+	pid       int                // Host-visible pid of the grain's init process.
 	cancel    context.CancelFunc // cancel causes the container to shut down.
 	exited    <-chan struct{}    // closed when the container has exited.
 }
+
+// Pid returns the host-visible pid of the grain's init process (pid 1 inside
+// the grain's pid namespace). It is 0 for containers not started by us, such
+// as the test doubles that stand in for a sandbox.
+func (c Container) Pid() int { return c.pid }
 
 // Kill forcably shuts down the container. (Note: we do not provide a way
 // to ask nicely via SIGTERM or such; apps are expected to be crash-only
@@ -214,6 +220,7 @@ func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
 	}()
 	return Container{
 		Bootstrap: grainBootstrap,
+		pid:       grainPid,
 		cancel:    cancel,
 		exited:    exited,
 	}, nil

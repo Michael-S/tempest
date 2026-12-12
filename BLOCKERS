@@ -6,8 +6,13 @@ Absolute blockers:
 - [ ] Address all FIXME comments in the source code.
 - [x] Load a seccomp-bpf filter in the sandbox launcher.
 - [x] Set max file limits in sandbox setup (setrlimit(RLIMIT_NOFILE, ...)).
-- [ ] Do some verification that sandbox-launcher actually
+- [x] Do some verification that sandbox-launcher actually
       properly drops privileges; right now this isn't well tested.
+      (`M0-08`: `TestSandboxDropsPrivileges`, `TestSandboxFilesystemLayout` and
+      `TestSandboxPidNamespace` start a real sandbox and assert no capabilities,
+      `NoNewPrivs`, seccomp mode 2, no inherited environment, a read-only `/`
+      with writable `/var`, and a private pid namespace. Privileged run: see
+      `M7-02`.)
 - [x] Do actual filtering of http traffic, rather than just passing everything through.
 - [ ] Memory limits on capnp connections
   - [ ] from the outside
