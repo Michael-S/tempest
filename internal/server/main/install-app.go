@@ -184,6 +184,7 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 		pkg, err := external.NewPackage(dbPkg.Manifest.Segment())
 		throw(err)
 		throw(pkg.SetManifest(dbPkg.Manifest))
+		throw(pkg.SetAppId(dbPkg.AppID))
 
 		pkg.SetController(external.Package_Controller_ServerToClient(pkgController{
 			visitorSessionImpl: s.userSession.visitor,

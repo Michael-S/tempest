@@ -474,6 +474,7 @@ func (s userSessionImpl) ListPackages(ctx context.Context, p external.UserSessio
 				pkg, err := external.NewPackage(p.Segment())
 				throw(err)
 				throw(pkg.SetManifest(dbPkg.Manifest))
+				throw(pkg.SetAppId(dbPkg.AppID))
 				pkg.SetController(external.Package_Controller_ServerToClient(pkgController{
 					visitorSessionImpl: s.visitor,
 					pkg:                dbPkg,

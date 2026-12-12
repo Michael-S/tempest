@@ -8,6 +8,7 @@ import (
 	"capnproto.org/go/capnp/v3"
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/internal/browser/intl"
+	"zenhack.net/go/tempest/internal/common/appinfo"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/util/maybe"
 	"zenhack.net/go/util/orerr"
@@ -28,6 +29,19 @@ type Model struct {
 	Grains     map[types.GrainID]Grain
 	OpenGrains map[types.GrainID]OpenGrain
 	Packages   map[types.ID[external.Package]]external.Package
+
+	// Apps is the Apps page's view of Packages: installed versions grouped
+	// by appId (legacy packages with no appId group by package id). It is
+	// rebuilt by refreshApps whenever Packages changes.
+	Apps []appinfo.App
+
+	// AppWarnings holds per-package problems (an unreadable manifest) that
+	// must be shown instead of silently dropping the app.
+	AppWarnings []string
+
+	// AppAction is the action selected in the create control, per app key.
+	// The server still validates the index; this only decides what is sent.
+	AppAction map[string]int
 
 	// PackageErrors holds a refused uninstall's reason per package, shown
 	// inline in the app list. It is cleared by a successful uninstall.
@@ -352,6 +366,7 @@ func initModel(api external.ExternalApi) Model {
 		Grains:     make(map[types.GrainID]Grain),
 		OpenGrains: make(map[types.GrainID]OpenGrain),
 		Packages:   make(map[types.ID[external.Package]]external.Package),
+		AppAction:  make(map[string]int),
 
 		PackageErrors: make(map[types.ID[external.Package]]string),
 

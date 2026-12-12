@@ -387,3 +387,58 @@ body {
 }
 
 /* vim: set ts=8 sw=8 noet : */
+
+/* Apps page: one card per app, grouped by app id (M1-10). */
+.app-list {
+	list-style: none;
+	padding-left: 0;
+}
+.app-card {
+	background-color: var(--modal-content-bgcolor);
+	border-radius: var(--sz-8);
+	padding: var(--sz-16);
+	margin-bottom: var(--sz-16);
+	display: flex;
+	flex-direction: column;
+	gap: var(--sz-8);
+}
+.app-card__heading {
+	display: flex;
+	align-items: center;
+	gap: var(--sz-12);
+}
+.app-card__title {
+	margin: 0;
+}
+.app-card__marketing-version {
+	color: var(--grey-4);
+}
+.app-card__description {
+	margin: 0;
+	white-space: pre-line;
+}
+.app-card__versions {
+	color: var(--grey-4);
+}
+.app-card__create {
+	display: flex;
+	gap: var(--sz-8);
+	align-items: center;
+}
+.app-icon {
+	width: var(--sz-64);
+	height: var(--sz-64);
+	object-fit: contain;
+	flex: none;
+}
+.app-icon--missing {
+	display: inline-block;
+	width: var(--sz-64);
+	height: var(--sz-64);
+	border-radius: var(--sz-8);
+	background-color: var(--grey-7);
+}
+.app-warning {
+	padding: var(--sz-8);
+	margin-bottom: var(--sz-8);
+}

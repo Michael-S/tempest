@@ -11,7 +11,9 @@ import (
 	"zenhack.net/go/tea/events"
 	"zenhack.net/go/tea/vdom"
 	"zenhack.net/go/tea/vdom/builder"
+	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/internal/browser/intl"
+	"zenhack.net/go/tempest/internal/common/appinfo"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/util/maps"
 	"zenhack.net/go/util/slices"
@@ -641,94 +643,138 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 			t(m.L10N, "Your account is a visitor; ask an admin to grant the user role before installing or creating apps."),
 		)
 	}
-	var appItems []vdom.VNode
-	for id, pkg := range m.Packages {
-		manifest, err := pkg.Manifest()
-		if err != nil {
-			println("manifest: " + err.Error())
-			continue
-		}
-		l10nTitle, err := manifest.AppTitle()
-		if err != nil {
-			println("appTitle: " + err.Error())
-			continue
-		}
-		title, err := l10nTitle.DefaultText()
-		if err != nil {
-			println("defaultText: " + err.Error())
-			continue
-		}
-		actions, err := manifest.Actions()
-		if err != nil {
-			println("actions: " + err.Error())
-			continue
-		}
-		var links []vdom.VNode
-		for i := 0; i < actions.Len(); i++ {
-			action := actions.At(i)
-			nounPhrasel10n, err := action.NounPhrase()
-			if err != nil {
-				println("nounPhrase: " + err.Error())
-				continue
-			}
-			nounPhrase, err := nounPhrasel10n.DefaultText()
-			if err != nil {
-				println("nounPhrase.defaultText: " + err.Error())
-				continue
-			}
 
-			links = append(
-				links,
-				h("li", nil, nil, h("a",
-					a{"href": "#/grain/new"},
-					e{
-						"click": ms.Event(SpawnGrain{
-							Index: i,
-							PkgID: id,
-						}),
-					},
-					// TODO: figure out how translation
-					// should work for app-provided strings.
-					builder.T(nounPhrase),
-				)),
-			)
+	var appItems []vdom.VNode
+	for _, warning := range m.AppWarnings {
+		appItems = append(appItems, h("li",
+			a{"class": "error-notice app-warning"},
+			nil,
+			builder.T(warning),
+		))
+	}
+	for _, app := range m.Apps {
+		// App text is the app author's, not ours: do not pass it
+		// through the shell's translation catalog (see M7-03).
+		title := app.Title
+		if app.Unknown || title == "" {
+			title = m.L10N.Fmt("unknown app")
 		}
-		onUninstall := func(e vdom.Event) any {
-			// Naming the app makes the confirmation unambiguous; the count
-			// of blocking grains is known only to the server, which reports
-			// it inline if the uninstall is refused.
-			msg := m.L10N.Fmt(
-				"Uninstall %0? Its grains are not deleted; trash and permanently delete them first.",
-				title,
-			)
-			if js.Global().Call("confirm", msg).Bool() {
-				ms.Send(UninstallPackage{ID: id})
+
+		// The icon is served from the manifest by the server. A legacy
+		// package with no appId still has a package id to ask with.
+		icon := h("span", a{"class": "app-icon app-icon--missing"}, nil)
+		if app.Key != "" {
+			icon = h("img", a{
+				"class": "app-icon",
+				"src":   "/app-icon/" + app.Key + "/" + appinfo.IconAppGrid,
+				"alt":   "",
+				// No icon (or a package uninstalled in another tab)
+				// is normal; show the placeholder rather than the
+				// browser's broken-image glyph.
+				"onerror": "this.classList.add('app-icon--missing');this.removeAttribute('src')",
+			}, nil)
+		}
+
+		heading := []vdom.VNode{
+			icon,
+			h("h3", a{"class": "app-card__title"}, nil, builder.T(title)),
+		}
+		if app.MarketingVersion != "" {
+			heading = append(heading,
+				h("span", a{"class": "app-card__marketing-version"}, nil,
+					builder.T(app.MarketingVersion)))
+		}
+		card := []vdom.VNode{
+			h("div", a{"class": "app-card__heading"}, nil, heading...),
+		}
+		if app.Description != "" {
+			card = append(card, h("p", a{"class": "app-card__description"}, nil,
+				builder.T(app.Description)))
+		}
+
+		versions := make([]string, len(app.Packages))
+		for i, installed := range app.Packages {
+			versions[i] = strconv.FormatUint(uint64(installed.Version), 10)
+		}
+		card = append(card, h("div", a{"class": "app-card__versions"}, nil,
+			t(m.L10N, "Installed versions: %0", strings.Join(versions, ", "))))
+
+		// One control creates a grain from the newest installed version,
+		// using the manifest action selected in the dropdown.
+		if len(app.Actions) > 0 {
+			selected := m.AppAction[app.Key]
+			if selected < 0 || selected >= len(app.Actions) {
+				selected = 0
 			}
-			return nil
-		}
-		entry := []vdom.VNode{
-			// TODO: figure out how translation
-			// should work for app-provided strings.
-			builder.T(title),
-			h("ul", nil, nil, links...),
-			h("button",
-				a{"type": "button", "class": "app-uninstall"},
-				e{"click": &onUninstall},
-				t(m.L10N, "Uninstall"),
-			),
-		}
-		if reason, ok := m.PackageErrors[id]; ok {
-			entry = append(entry, h("div",
-				a{"class": "error-notice app-uninstall-error"},
-				nil,
-				builder.T(reason),
+			var options []vdom.VNode
+			for _, action := range app.Actions {
+				attrs := a{"value": strconv.Itoa(action.Index)}
+				if action.Index == selected {
+					attrs["selected"] = "selected"
+				}
+				options = append(options, h("option", attrs, nil,
+					builder.T(appActionLabel(action))))
+			}
+			appKey := app.Key
+			newestPkgID := types.ID[external.Package](app.Packages[0].ID)
+			onActionChange := func(e vdom.Event) any {
+				idx, err := strconv.Atoi(e.Value.Get("target").Get("value").String())
+				if err != nil {
+					return nil
+				}
+				ms.Send(EditAppAction{Key: appKey, Index: idx})
+				return nil
+			}
+			onCreate := func(e vdom.Event) any {
+				ms.Send(SpawnGrain{Index: selected, PkgID: newestPkgID})
+				return nil
+			}
+			card = append(card, h("div", a{"class": "app-card__create"}, nil,
+				h("select", a{"class": "app-card__action"},
+					e{"change": &onActionChange}, options...),
+				h("button", a{"type": "button"},
+					e{"click": &onCreate},
+					t(m.L10N, "Create new grain")),
 			))
 		}
-		appItems = append(
-			appItems,
-			h("li", nil, nil, entry...),
-		)
+
+		// Uninstall stays per installed version: the server refuses while
+		// any grain still uses that package, and the reason names the
+		// version that is actually in the way.
+		for _, installed := range app.Packages {
+			pkgID := types.ID[external.Package](installed.ID)
+			version := strconv.FormatUint(uint64(installed.Version), 10)
+			onUninstall := func(e vdom.Event) any {
+				// Naming the app makes the confirmation unambiguous;
+				// the count of blocking grains is known only to the
+				// server, which reports it inline if refused.
+				msg := m.L10N.Fmt(
+					"Uninstall %0? Its grains are not deleted; trash and permanently delete them first.",
+					title,
+				)
+				if js.Global().Call("confirm", msg).Bool() {
+					ms.Send(UninstallPackage{ID: pkgID})
+				}
+				return nil
+			}
+			uninstallLabel := m.L10N.Fmt("Uninstall version %0", version)
+			card = append(card,
+				h("button", a{"type": "button", "class": "app-uninstall"},
+					e{"click": &onUninstall},
+					builder.T(uninstallLabel)))
+			if reason, ok := m.PackageErrors[pkgID]; ok {
+				card = append(card, h("div",
+					a{"class": "error-notice app-uninstall-error"},
+					nil,
+					builder.T(reason),
+				))
+			}
+		}
+
+		appItems = append(appItems,
+			h("li", a{"class": "app-card"}, nil, card...))
 	}
+
 	onPkgChange := func(e vdom.Event) any {
 		// TODO: give the input an id or class or something, to
 		// make this robust if we ever add another file input somewhere:
@@ -780,8 +826,21 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 		)
 	}
 	return h("div", nil, nil,
-		append(uploadControls, h("ul", nil, nil, appItems...))...,
+		append(uploadControls, h("ul", a{"class": "app-list"}, nil, appItems...))...,
 	)
+}
+
+// appActionLabel names one manifest action in the create dropdown. The
+// manifest's title is preferred; nounPhrase ("spreadsheet") reads naturally
+// with a "New" prefix when an app only provides that.
+func appActionLabel(action appinfo.Action) string {
+	if action.Title != "" {
+		return action.Title
+	}
+	if action.NounPhrase != "" {
+		return "New " + action.NounPhrase
+	}
+	return "New grain"
 }
 
 func (lf LoginForm) View(l10n intl.L10N, ms tea.MessageSender[Model]) vdom.VNode {

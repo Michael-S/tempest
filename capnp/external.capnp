@@ -85,6 +85,11 @@ interface VisitorSession {
 struct Package {
   manifest @0 :Spk.Manifest;
   controller @1 :Controller;
+  appId @2 :Text;
+  # The package's app id (the signing key, in Sandstorm's base32 form).
+  # Empty for legacy packages installed before M1-06, whose app id is
+  # unknown. The shell groups installed versions by this value; it must not
+  # be used as a filesystem path.
 
   interface Controller {
     create @0 (title :Text, actionIndex :UInt32) -> (id :Text, view :UiView);

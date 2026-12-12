@@ -52,6 +52,13 @@ type RemovePackage struct {
 
 type ClearPackages struct{}
 
+// EditAppAction selects the manifest action used by the app's create button.
+// Key is an appinfo.App.Key (an appId, or a package id for a legacy app).
+type EditAppAction struct {
+	Key   string
+	Index int
+}
+
 // UninstallPackage asks the server to remove an installed app. The server
 // refuses while any grain still uses it (and for a global package unless the
 // caller is an admin); PackageUninstallFailed carries that reason back so the
@@ -390,6 +397,7 @@ func (ClearTrashedGrains) Update(m *Model) Cmd {
 func (msg UpsertPackage) Update(m *Model) Cmd {
 	m.Packages[msg.ID].Controller().Release()
 	m.Packages[msg.ID] = msg.Pkg
+	refreshApps(m)
 	return nil
 }
 
@@ -398,6 +406,7 @@ func (msg RemovePackage) Update(m *Model) Cmd {
 	m.Packages[msg.ID].Controller().Release()
 	delete(m.Packages, msg.ID)
 	delete(m.PackageErrors, msg.ID)
+	refreshApps(m)
 	return nil
 }
 
@@ -406,6 +415,13 @@ func (ClearPackages) Update(m *Model) Cmd {
 	// A full list refresh means the refusal texts no longer describe the
 	// list the user is looking at.
 	m.PackageErrors = make(map[types.ID[external.Package]]string)
+	refreshApps(m)
+	return nil
+}
+
+// EditAppAction only changes local UI state; no RPC is involved.
+func (msg EditAppAction) Update(m *Model) Cmd {
+	m.AppAction[msg.Key] = msg.Index
 	return nil
 }
 
@@ -462,6 +478,7 @@ func (msg PackageUninstalled) Update(m *Model) Cmd {
 		delete(m.Packages, msg.ID)
 	}
 	delete(m.PackageErrors, msg.ID)
+	refreshApps(m)
 	return nil
 }
 

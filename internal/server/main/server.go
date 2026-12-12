@@ -439,6 +439,12 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/restore").Methods("POST").
 		HandlerFunc(s.handleGrainRestore)
 
+	// App icons are embedded in the installed package's manifest. The
+	// shell asks for one per app; the caller's session decides which
+	// package is visible (icons are per-user, like packages).
+	r.Host(s.cfg.HTTP.RootDomain).Path("/app-icon/{appId}/{size}").Methods("GET").
+		HandlerFunc(s.handleAppIcon)
+
 	r.Host(s.cfg.HTTP.RootDomain).Handler(http.FileServer(http.FS(embed.Content)))
 
 	return s.checkExternalHost(r)
