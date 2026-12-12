@@ -166,39 +166,315 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 	)
 }
 
-// viewShareGrainDialog renders the dialog for generating a sharing link.
-// Right now this is a simple button, which is just a placeholder.
+// viewShareGrainDialog renders the share dialog: the app's roles and
+// permissions, a note, an expiry, and then the finished link. The dialog reads
+// the app's ViewInfo from the keyring sync (the server caches it when the
+// grain is created, and refreshes it on every web-session boot), so it can
+// only offer a picker once the app's permissions are known (M2-01 R1/R2).
 func (m Model) viewShareGrainDialog(ms tea.MessageSender[Model]) vdom.VNode {
 	id := m.FocusedGrain
-	grain := m.OpenGrains[id]
-	onClose := func(e vdom.Event) any {
-		// TODO: clear grain.SharingToken
+	grain := m.Grains[id]
+	dialog := m.Share
+	onClose := func(vdom.Event) any {
+		// Leaving the dialog drops the one-time link from the model; the
+		// token is only ever shown here.
 		navigate("#/grain/" + string(id))
 		return nil
 	}
 	closeBtn := h("button",
 		a{"class": "close-button"},
 		e{"click": &onClose},
-		t(m.L10N, "cancel sharing"),
+		t(m.L10N, "close sharing"),
 	)
 	var content vdom.VNode
-	if grain.SharingToken == "" {
-		content = h("button", nil,
-			e{"click": ms.Event(ShareGrain{ID: id})},
-			t(m.L10N, "Generate sharing link"))
-	} else {
-		rootUrl := m.ServerAddr.Root()
-		link := rootUrl.String() + "/#/shared/" + grain.SharingToken
-		content = h("div", nil, nil,
+	switch {
+	case dialog.Link != "":
+		content = viewShareLink(m.L10N, grain, dialog)
+	case !grain.ViewInfoKnown:
+		// An empty permission list means "unknown" here, not "the app
+		// declares none": the grain has never run.
+		content = h("div", a{"class": "share-dialog"}, nil,
+			h("h2", nil, nil, t(m.L10N, "Share %0", grain.Title)),
 			h("p", nil, nil,
-				t(m.L10N, "Copy the below link and share it to grant access to this grain.")),
-			h("a",
-				a{"href": link},
-				nil,
-				builder.T(link)),
+				t(m.L10N, "Open the grain once to see its sharing options.")),
+			h("p", nil, nil,
+				t(m.L10N, "The app's permission list is fetched the first time the grain runs.")),
 		)
+	default:
+		content = viewShareForm(m.L10N, ms, id, grain, dialog)
 	}
 	return viewModal(content, closeBtn)
+}
+
+// viewShareForm renders the permission picker. Obsolete permissions are hidden
+// but stay in the requested set: permission ids are indexes, so dropping a bit
+// would shift every later permission.
+func viewShareForm(
+	l10n intl.L10N,
+	ms tea.MessageSender[Model],
+	id types.GrainID,
+	grain Grain,
+	dialog ShareDialog,
+) vdom.VNode {
+	kids := []vdom.VNode{
+		h("h2", nil, nil, t(l10n, "Share %0", grain.Title)),
+	}
+
+	if n := len(grain.ViewInfo.Permissions); n == 0 {
+		// R7: the app declares no permissions, so there is nothing to pick.
+		kids = append(kids, h("p", a{"class": "share-dialog__no-permissions"}, nil,
+			t(l10n, "This app does not define permissions; recipients get full access.")))
+	} else {
+		kids = append(kids, viewShareRoleSelect(l10n, ms, grain, dialog))
+
+		var rows []vdom.VNode
+		for i, perm := range grain.ViewInfo.Permissions {
+			if perm.Obsolete {
+				continue
+			}
+			rows = append(rows, viewSharePermissionRow(l10n, ms, i, perm, dialog))
+		}
+		kids = append(kids,
+			h("ul", a{"class": "share-permissions"}, nil, rows...),
+		)
+	}
+
+	// Note: the label says why it exists; the server stores it for the
+	// shared-links list (M2-02).
+	kids = append(kids,
+		h("div", a{"class": "share-note"},
+			nil,
+			h("label", a{"for": "share-note"}, nil, t(l10n, "Note")),
+			h("input", a{
+				"id":          "share-note",
+				"name":        "share-note",
+				"maxlength":   strconv.Itoa(maxShareNoteLen),
+				"placeholder": l10n.Fmt("e.g. for the design team"),
+				"value":       dialog.Note,
+			}, e{
+				"input": events.OnInput(func(v string) {
+					ms.Send(EditShareNote{Note: v})
+				}),
+			}),
+		),
+	)
+
+	kids = append(kids, viewShareExpirySelect(l10n, ms, dialog))
+
+	buttonAttrs := a{"type": "button", "class": "share-create"}
+	if len(grain.ViewInfo.Permissions) > 0 && !anyChecked(dialog.Checked) {
+		// The server refuses an empty request when the caller holds any
+		// permission; disable instead of letting the click error.
+		buttonAttrs["disabled"] = "disabled"
+	}
+	kids = append(kids,
+		h("button", buttonAttrs,
+			e{"click": ms.Event(ConfirmShare{ID: id})},
+			t(l10n, "Create link"),
+		),
+	)
+	return h("div", a{"class": "share-dialog"}, nil, kids...)
+}
+
+// viewShareRoleSelect renders the optional role dropdown. "Full access" is
+// always offered; a custom set (the user edited a checkbox) shows as its own
+// entry so the dropdown never claims the checkboxes match a role they no longer
+// match.
+func viewShareRoleSelect(
+	l10n intl.L10N,
+	ms tea.MessageSender[Model],
+	grain Grain,
+	dialog ShareDialog,
+) vdom.VNode {
+	var options []vdom.VNode
+	options = append(options, shareRoleOption(
+		l10n, "Full access (same as me)", ShareRoleFullAccess, dialog.Role,
+	))
+	if dialog.Role == ShareRoleCustom {
+		options = append(options, shareRoleOption(
+			l10n, "Custom selection", ShareRoleCustom, dialog.Role,
+		))
+	}
+	for i, role := range grain.ViewInfo.Roles {
+		if role.Obsolete {
+			continue
+		}
+		label := role.VerbPhrase
+		if label == "" {
+			label = role.Title
+		}
+		if label == "" {
+			label = l10n.Fmt("Role %0", strconv.Itoa(i+1))
+		}
+		options = append(options, shareRoleOption(l10n, label, i, dialog.Role))
+	}
+	onChange := func(e vdom.Event) any {
+		role, err := strconv.Atoi(e.Value.Get("target").Get("value").String())
+		if err != nil {
+			return nil
+		}
+		ms.Send(EditShareRole{Role: role})
+		return nil
+	}
+	return h("div", a{"class": "share-role"},
+		nil,
+		h("label", a{"for": "share-role"}, nil, t(l10n, "Role")),
+		h("select", a{"id": "share-role", "name": "share-role"},
+			e{"change": &onChange},
+			options...,
+		),
+	)
+}
+
+// shareRoleOption renders one <option>. Labels come from the app and are not
+// translated here.
+func shareRoleOption(l10n intl.L10N, label string, value, selected int) vdom.VNode {
+	attrs := a{"value": strconv.Itoa(value)}
+	if value == selected {
+		attrs["selected"] = ""
+	}
+	return h("option", attrs, nil, builder.T(label))
+}
+
+// viewSharePermissionRow renders one permission checkbox. The label is the
+// app's title, with the description as the tooltip.
+func viewSharePermissionRow(
+	l10n intl.L10N,
+	ms tea.MessageSender[Model],
+	index int,
+	perm GrainPermission,
+	dialog ShareDialog,
+) vdom.VNode {
+	label := perm.Title
+	if label == "" {
+		label = perm.Name
+	}
+	if label == "" {
+		label = l10n.Fmt("Permission %0", strconv.Itoa(index+1))
+	}
+	attrs := a{
+		"type":  "checkbox",
+		"name":  "share-permission-" + strconv.Itoa(index),
+		"value": "on",
+	}
+	if index < len(dialog.Checked) && dialog.Checked[index] {
+		attrs["checked"] = ""
+	}
+	onChange := func(e vdom.Event) any {
+		checked := e.Value.Get("target").Get("checked").Bool()
+		ms.Send(EditSharePermission{Index: index, Checked: checked})
+		return nil
+	}
+	labelAttrs := a{"class": "share-permission"}
+	if perm.Description != "" {
+		labelAttrs["title"] = perm.Description
+	}
+	return h("li", nil, nil,
+		h("label", labelAttrs, nil,
+			h("input", attrs, e{"change": &onChange}),
+			builder.T(label),
+		),
+	)
+}
+
+// shareExpiryOptions is the fixed lifetime menu from M2-01 R4.
+var shareExpiryOptions = []struct {
+	Label   intl.L10NString
+	Seconds uint32
+}{
+	{"never", 0},
+	{"1 day", 24 * 60 * 60},
+	{"7 days", 7 * 24 * 60 * 60},
+	{"30 days", 30 * 24 * 60 * 60},
+}
+
+func viewShareExpirySelect(l10n intl.L10N, ms tea.MessageSender[Model], dialog ShareDialog) vdom.VNode {
+	var options []vdom.VNode
+	for _, opt := range shareExpiryOptions {
+		attrs := a{"value": strconv.FormatUint(uint64(opt.Seconds), 10)}
+		if opt.Seconds == dialog.Expiry {
+			attrs["selected"] = ""
+		}
+		options = append(options, h("option", attrs, nil, t(l10n, opt.Label)))
+	}
+	onChange := func(e vdom.Event) any {
+		seconds, err := strconv.ParseUint(e.Value.Get("target").Get("value").String(), 10, 32)
+		if err != nil {
+			return nil
+		}
+		ms.Send(EditShareExpiry{Seconds: uint32(seconds)})
+		return nil
+	}
+	return h("div", a{"class": "share-expiry"},
+		nil,
+		h("label", a{"for": "share-expiry"}, nil, t(l10n, "Link expires")),
+		h("select", a{"id": "share-expiry", "name": "share-expiry"},
+			e{"change": &onChange},
+			options...,
+		),
+	)
+}
+
+// viewShareLink renders the finished link with a copy button. For security the
+// token is only ever displayed here; the shared-links list identifies entries
+// by their hash (M2-02).
+func viewShareLink(l10n intl.L10N, grain Grain, dialog ShareDialog) vdom.VNode {
+	link := dialog.Link
+	onCopy := func(vdom.Event) any {
+		copyTextToClipboard(link)
+		return nil
+	}
+	kids := []vdom.VNode{
+		h("h2", nil, nil, t(l10n, "Link created")),
+		h("p", nil, nil,
+			t(l10n, "Copy the link below and send it to the people you want to share %0 with.", grain.Title)),
+		h("div", a{"class": "share-link"},
+			nil,
+			h("input", a{
+				"type":     "text",
+				"readonly": "",
+				"class":    "share-link__url",
+				"value":    link,
+			}, nil),
+			h("button", a{"type": "button", "class": "share-link__copy"},
+				e{"click": &onCopy},
+				t(l10n, "Copy link"),
+			),
+		),
+		h("p", a{"class": "share-link__warning"}, nil,
+			t(l10n, "For security, this link is only shown once. You can revoke it later from the shared links list.")),
+	}
+	if dialog.Note != "" {
+		kids = append(kids, h("p", nil, nil, t(l10n, "Note: %0", dialog.Note)))
+	}
+	return h("div", a{"class": "share-dialog"}, nil, kids...)
+}
+
+// anyChecked reports whether at least one permission is requested.
+func anyChecked(perms []bool) bool {
+	for _, ok := range perms {
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+// copyTextToClipboard copies text, falling back to the legacy execCommand path
+// when the async Clipboard API is unavailable (e.g. a plain-http dev server).
+func copyTextToClipboard(text string) {
+	nav := js.Global().Get("navigator")
+	if js.Global().Get("isSecureContext").Bool() && nav.Get("clipboard").Truthy() {
+		nav.Get("clipboard").Call("writeText", text)
+		return
+	}
+	doc := js.Global().Get("document")
+	el := doc.Call("createElement", "textarea")
+	el.Set("value", text)
+	doc.Get("body").Call("appendChild", el)
+	el.Call("select")
+	doc.Call("execCommand", "copy")
+	doc.Get("body").Call("removeChild", el)
 }
 
 // viewModal renders a modal dialog; the argument is centered over a semi-transparent

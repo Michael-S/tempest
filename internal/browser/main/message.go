@@ -82,8 +82,43 @@ type CloseGrain struct {
 	ID types.GrainID
 }
 
-type ShareGrain struct {
+// EditSharePermission toggles one permission in the share dialog. Index is a
+// position in the grain's ViewInfo.permissions; permission ids are indexes, so
+// this is also the bit that the token will carry.
+type EditSharePermission struct {
+	Index   int
+	Checked bool
+}
+
+// EditShareRole selects a role in the share dialog, replacing the permission
+// checkboxes with that role's set. Role is ShareRoleFullAccess or an index
+// into Grain.ViewInfo.Roles.
+type EditShareRole struct {
+	Role int
+}
+
+// EditShareNote updates the note that will be stored with the link.
+type EditShareNote struct {
+	Note string
+}
+
+// EditShareExpiry sets the link lifetime in seconds; 0 means never.
+type EditShareExpiry struct {
+	Seconds uint32
+}
+
+// ConfirmShare asks the grain controller to mint a link for the dialog's
+// current permission set, note and expiry. The server clamps the set to what
+// the caller holds.
+type ConfirmShare struct {
 	ID types.GrainID
+}
+
+// ShareLinkCreated stores the finished URL in the dialog. The token string is
+// shown once; the link list only ever has its hash (M2-02).
+type ShareLinkCreated struct {
+	ID    types.GrainID
+	Token string
 }
 
 // ListSharingTokens asks the grain controller for the outstanding sharing
@@ -289,6 +324,11 @@ func (msg NewError) Update(m *Model) Cmd {
 func (msg UpsertGrain) Update(m *Model) Cmd {
 	m.Grains[msg.ID].Controller.Release()
 	m.Grains[msg.ID] = msg.Grain
+	// A deep link to #/share-grain/<id> can arrive before the keyring sync
+	// does; initialise the dialog as soon as the app's permissions are known.
+	if m.CurrentFocus == FocusShareGrain && m.Share.GrainID == msg.ID && !m.Share.Inited {
+		m.Share = newShareDialog(msg.ID, msg.Grain)
+	}
 	if m.CurrentFocus == FocusLoadShared {
 		return func(context.Context, func(Msg)) {
 			navigate("#/grain/" + string(msg.ID))
@@ -469,19 +509,13 @@ func (msg SpawnGrain) Update(m *Model) Cmd {
 			id, err := res.Id()
 			throw(err)
 			view, err := res.View()
-
-			title, err := view.Title()
 			throw(err)
-			sessionToken, err := view.SessionToken()
+			grain, err := uiViewToGrain(view)
 			throw(err)
 
 			sendMsg(UpsertGrain{
-				ID: types.GrainID(id),
-				Grain: Grain{
-					Title:        title,
-					SessionToken: sessionToken,
-					Controller:   view.Controller().AddRef(),
-				},
+				ID:    types.GrainID(id),
+				Grain: grain,
 			})
 			navigate("#/grain/" + id)
 		})
@@ -648,25 +682,81 @@ func (msg NewAppPkgFile) Update(m *Model) Cmd {
 	}
 }
 
-func (msg ShareGrain) Update(m *Model) Cmd {
-	// TODO(M2-01): present the permission/role/note/expiry picker. Until
-	// then, ask for every permission the app declares, all granted; the
-	// server intersects that with what the caller actually holds.
-	grain := m.Grains[msg.ID]
+func (msg EditSharePermission) Update(m *Model) Cmd {
+	if msg.Index < 0 || msg.Index >= len(m.Share.Checked) {
+		return nil
+	}
+	m.Share.Checked[msg.Index] = msg.Checked
+	// The checkboxes no longer match any role the app offers.
+	m.Share.Role = ShareRoleCustom
+	return nil
+}
+
+func (msg EditShareRole) Update(m *Model) Cmd {
+	grain, ok := m.Grains[m.Share.GrainID]
+	if !ok || !grain.ViewInfoKnown {
+		return nil
+	}
+	n := len(grain.ViewInfo.Permissions)
+	switch {
+	case msg.Role == ShareRoleFullAccess:
+		m.Share.Role = ShareRoleFullAccess
+		m.Share.Checked = allPermissions(n)
+	case msg.Role >= 0 && msg.Role < len(grain.ViewInfo.Roles):
+		m.Share.Role = msg.Role
+		m.Share.Checked = rolePermissions(grain.ViewInfo.Roles[msg.Role], n)
+	}
+	return nil
+}
+
+func (msg EditShareNote) Update(m *Model) Cmd {
+	m.Share.Note = msg.Note
+	return nil
+}
+
+func (msg EditShareExpiry) Update(m *Model) Cmd {
+	m.Share.Expiry = msg.Seconds
+	return nil
+}
+
+// maxShareNoteLen bounds the note stored with a share link. The input has a
+// matching maxlength; this clamp covers a value that slipped past it.
+const maxShareNoteLen = 255
+
+func (msg ConfirmShare) Update(m *Model) Cmd {
+	grain, ok := m.Grains[msg.ID]
+	if !ok {
+		return func(_ context.Context, sendMsg func(Msg)) {
+			sendMsg(NewError{Err: errors.New("the grain has not loaded yet; cannot share it")})
+		}
+	}
+	if msg.ID != m.Share.GrainID || m.Share.Link != "" {
+		// The dialog moved on (or the link was already created); a second
+		// click must not mint another token.
+		return nil
+	}
 	ctrl := grain.Controller.AddRef()
-	permissionCount := grain.PermissionCount
+	// Snapshot the dialog: the user may keep editing (or the dialog may be
+	// reset) while the RPC is in flight.
+	checked := append([]bool(nil), m.Share.Checked...)
+	note := truncateRunes(m.Share.Note, maxShareNoteLen)
+	expiry := m.Share.Expiry
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		defer ctrl.Release()
 		fut, rel := ctrl.MakeSharingToken(
 			ctx,
 			func(p external.UiView_Controller_makeSharingToken_Params) error {
-				perms, err := p.NewPermissions(int32(permissionCount))
+				perms, err := p.NewPermissions(int32(len(checked)))
 				if err != nil {
 					return err
 				}
-				for i := 0; i < permissionCount; i++ {
-					perms.Set(i, true)
+				for i, granted := range checked {
+					perms.Set(i, granted)
 				}
+				if err := p.SetNote(note); err != nil {
+					return err
+				}
+				p.SetExpiresInSeconds(expiry)
 				return nil
 			},
 		)
@@ -681,11 +771,21 @@ func (msg ShareGrain) Update(m *Model) Cmd {
 			sendMsg(NewError{Err: err})
 			return
 		}
-		sendMsg(HaveSharingToken{
-			GrainID: msg.ID,
-			Token:   token,
-		})
+		sendMsg(ShareLinkCreated{ID: msg.ID, Token: token})
+		// R6: refresh the grain's link list so the new entry appears.
+		// M2-02 is what renders it; the model field exists already.
+		sendMsg(ListSharingTokens{ID: msg.ID})
 	}
+}
+
+// truncateRunes cuts s to at most n runes, so a multi-byte character is never
+// split in half.
+func truncateRunes(s string, n int) string {
+	runes := []rune(s)
+	if len(runes) <= n {
+		return s
+	}
+	return string(runes[:n])
 }
 
 func (msg ListSharingTokens) Update(m *Model) Cmd {
@@ -781,15 +881,15 @@ func (msg SharingTokenRevoked) Update(m *Model) Cmd {
 	return nil
 }
 
-type HaveSharingToken struct {
-	GrainID types.GrainID
-	Token   string
-}
-
-func (msg HaveSharingToken) Update(m *Model) Cmd {
-	grain := m.OpenGrains[msg.GrainID]
-	grain.SharingToken = msg.Token
-	m.OpenGrains[msg.GrainID] = grain
+func (msg ShareLinkCreated) Update(m *Model) Cmd {
+	if msg.ID != m.Share.GrainID {
+		// The dialog was closed or reset while the RPC was in flight.
+		return nil
+	}
+	// The share URL is rooted at the server the shell itself was loaded
+	// from, not the request host; that keeps it correct behind a proxy.
+	root := m.ServerAddr.Root()
+	m.Share.Link = root.String() + "/#/shared/" + msg.Token
 	return nil
 }
 
@@ -1228,6 +1328,7 @@ func (msg Navigate) Update(m *Model) Cmd {
 		grainID := types.GrainID(strings.Split(loc, "/")[0])
 		m.FocusGrain(grainID)
 		m.CurrentFocus = FocusShareGrain
+		m.OpenShareDialog(grainID)
 	} else if eatPrefix(&loc, "shared/") {
 		m.CurrentFocus = FocusLoadShared
 		api := m.API.AddRef()

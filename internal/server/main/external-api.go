@@ -16,6 +16,7 @@ import (
 	cpserver "capnproto.org/go/capnp/v3/server"
 	"zenhack.net/go/tempest/capnp/collection"
 	"zenhack.net/go/tempest/capnp/external"
+	"zenhack.net/go/tempest/capnp/grain"
 	utilcp "zenhack.net/go/tempest/capnp/util"
 	grainagent "zenhack.net/go/tempest/internal/capnp/grain-agent"
 	"zenhack.net/go/tempest/internal/capnp/system"
@@ -201,14 +202,60 @@ func (a authenticatorImpl) SendEmailAuthToken(ctx context.Context, p external.Au
 
 // setUiViewViewInfo copies the grain's cached ViewInfo into view, if the
 // grain has been opened at least once (the cache is written when a UI session
-// boots, see getWebSession). It never starts a container, and leaves the
-// field empty if there is no cached value.
+// boots, see getWebSession, and when a grain is created, see pkgController.Create).
+// It never starts a container, and leaves the field empty if there is no
+// cached value.
 func setUiViewViewInfo(tx database.Tx, grainID types.GrainID, view external.UiView) error {
 	viewInfo, ok, err := tx.GrainViewInfo(grainID)
-	if err != nil || !ok {
+	if err != nil {
 		return err
 	}
+	if !ok {
+		// An empty permission list must be distinguishable from "the app
+		// declares none": the sharing UI says something different in each
+		// case.
+		view.SetViewInfoKnown(false)
+		return nil
+	}
+	view.SetViewInfoKnown(true)
 	return view.SetViewInfo(viewInfo)
+}
+
+// cacheGrainViewInfo asks an already-running main view for its ViewInfo and
+// stores it in the grain row, so the sharing UI can show the app's permissions
+// before the grain has been opened. It never starts a container.
+//
+// If into is valid, the ViewInfo is copied into it as well (SetViewInfo copies,
+// so nothing keeps pointing into the response message). A failure to reach the
+// app is reported to the caller, which decides whether it is fatal: at grain
+// creation it is not, because the grain exists and getWebSession retries the
+// write on the first web request.
+func cacheGrainViewInfo(
+	ctx context.Context,
+	db database.DB,
+	grainID types.GrainID,
+	mainView grain.MainView,
+	into external.UiView,
+) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		viewInfoFut, rel := mainView.GetViewInfo(ctx, nil)
+		defer rel()
+		viewInfo, err := viewInfoFut.Struct()
+		throw(err)
+
+		tx, err := db.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(tx.SetGrainViewInfo(string(grainID), viewInfo))
+		throw(tx.Commit())
+
+		// The future's message is released when this function returns, so
+		// the copy must happen before that; SetViewInfo copies the data.
+		if capnp.Struct(into).IsValid() {
+			into.SetViewInfoKnown(true)
+			throw(into.SetViewInfo(viewInfo))
+		}
+	})
 }
 
 type visitorSessionImpl struct {
@@ -571,8 +618,24 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 				start = state.containers.Start
 			}
 		})
-		_, err = start(context.TODO(), pc.server.log, pc.server.db, grainID, []string{startArg})
+		c, err := start(context.TODO(), pc.server.log, pc.server.db, grainID, []string{startArg})
 		exn.WrapThrow(th, "starting container", err)
+
+		// Cache the app's ViewInfo now, so the share dialog can show the
+		// app's permissions before the grain has been opened once. This is
+		// deliberately not fatal: the grain exists and its container is
+		// running, and getWebSession retries the write on the first web
+		// request. Failing here would report an error for a grain that was
+		// in fact created.
+		mainView := grain.MainView(c.Bootstrap.AddRef())
+		defer mainView.Release()
+		if err := cacheGrainViewInfo(ctx, pc.server.db, grainID, mainView, v); err != nil {
+			pc.server.log.Warn(
+				"grain created but its ViewInfo could not be cached",
+				"grain", grainID,
+				"error", err,
+			)
+		}
 	})
 
 }

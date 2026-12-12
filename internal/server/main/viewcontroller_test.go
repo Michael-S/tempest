@@ -129,6 +129,34 @@ func TestMakeSharingTokenExpiry(t *testing.T) {
 	assert.Greater(t, ref.Expires.Unix(), time.Now().Add(100*365*24*time.Hour).Unix())
 }
 
+// TestMakeSharingTokenClampsRoleSelection is M2-01's "role-expansion" case:
+// the shell turns a role into its permission bits, and the token must carry
+// exactly those bits - no more (the caller cannot widen them) and no fewer.
+func TestMakeSharingTokenClampsRoleSelection(t *testing.T) {
+	db := openTestDB(t)
+	tx := beginTestTx(t, db)
+	owner := ownerTestGrain(t, tx)
+
+	// The app declares three permissions with a "viewer" role granting only
+	// the middle one. The role's own list is what the shell sends.
+	_, seg := capnp.NewSingleSegmentMessage(nil)
+	viewInfo, err := grain.NewRootUiView_ViewInfo(seg)
+	require.NoError(t, err)
+	_, err = viewInfo.NewPermissions(3)
+	require.NoError(t, err)
+	roles, err := viewInfo.NewRoles(1)
+	require.NoError(t, err)
+	roleBits, err := roles.At(0).NewPermissions(3)
+	require.NoError(t, err)
+	roleBits.Set(1, true)
+	require.NoError(t, tx.SetGrainViewInfo("grain123", viewInfo))
+
+	viewer := []bool{false, true, false}
+	_, err = makeSharingToken(tx, owner, "grain123", viewer, "viewer role", 0)
+	require.NoError(t, err)
+	assert.Equal(t, viewer, sharingTokenWithNote(t, tx, "grain123", "viewer role"))
+}
+
 func TestRequireGrainOwner(t *testing.T) {
 	db := openTestDB(t)
 	tx := beginTestTx(t, db)

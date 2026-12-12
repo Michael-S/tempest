@@ -309,4 +309,52 @@ body {
 	font-style: italic;
 }
 
+/* Share dialog: permission picker and the one-time link (M2-01). The
+ * permission list is the app's; obsolete entries are not rendered at all. */
+.share-dialog {
+	display: flex;
+	flex-direction: column;
+	min-width: 24em;
+	max-width: 40em;
+}
+.share-dialog h2 {
+	margin-top: 0;
+}
+.share-permissions {
+	list-style: none;
+	padding-left: 0;
+	max-height: 40vh;
+	overflow-y: auto;
+}
+.share-permission {
+	display: block;
+	padding: var(--sz-4) 0;
+}
+.share-permission input {
+	margin-right: var(--sz-8);
+}
+.share-role,
+.share-note,
+.share-expiry {
+	display: flex;
+	flex-direction: column;
+	margin-top: var(--sz-8);
+}
+.share-link {
+	display: flex;
+	align-items: center;
+	margin-top: var(--sz-8);
+}
+.share-link__url {
+	flex: 1;
+	min-width: 0;
+}
+.share-link__copy {
+	margin-left: var(--sz-8);
+}
+.share-link__warning,
+.share-dialog__no-permissions {
+	color: var(--grey-4);
+}
+
 /* vim: set ts=8 sw=8 noet : */

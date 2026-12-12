@@ -26,6 +26,10 @@ import (
 // records the permissions it is asked to open sessions with.
 type fakeMainView struct {
 	permissionCount int
+	// permissionNames, when set, names the first len(permissionNames)
+	// permissions; the rest are unnamed. It is how a test gives the share
+	// dialog something to render.
+	permissionNames []string
 	gotPermissions  []bool
 	// gotTabID is the tab id passed to the most recent newSession call.
 	gotTabID string
@@ -47,8 +51,20 @@ func (v *fakeMainView) GetViewInfo(ctx context.Context, p grain.UiView_getViewIn
 	if err != nil {
 		return err
 	}
-	_, err = viewInfo.NewPermissions(int32(v.permissionCount))
-	return err
+	n := v.permissionCount
+	if len(v.permissionNames) > n {
+		n = len(v.permissionNames)
+	}
+	perms, err := viewInfo.NewPermissions(int32(n))
+	if err != nil {
+		return err
+	}
+	for i, name := range v.permissionNames {
+		if err := perms.At(i).SetName(name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (v *fakeMainView) NewSession(ctx context.Context, p grain.UiView_newSession) error {

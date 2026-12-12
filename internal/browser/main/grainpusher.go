@@ -1,7 +1,10 @@
 package browsermain
 
 import (
+	"capnproto.org/go/capnp/v3"
 	"zenhack.net/go/tempest/capnp/external"
+	"zenhack.net/go/tempest/capnp/grain"
+	utilcp "zenhack.net/go/tempest/capnp/util"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/util/exn"
 )
@@ -66,7 +69,7 @@ func uiViewToGrain(view external.UiView) (Grain, error) {
 		throw(err)
 		viewInfo, err := view.ViewInfo()
 		throw(err)
-		permissionDefs, err := viewInfo.Permissions()
+		modelViewInfo, err := viewInfoToModel(viewInfo)
 		throw(err)
 
 		return Grain{
@@ -74,11 +77,81 @@ func uiViewToGrain(view external.UiView) (Grain, error) {
 			SessionToken:     sessionToken,
 			Subdomain:        subdomain,
 			Controller:       view.Controller().AddRef(),
-			PermissionCount:  int(permissionDefs.Len()),
+			ViewInfo:         modelViewInfo,
+			ViewInfoKnown:    view.ViewInfoKnown(),
 			AppVersion:       view.AppVersion(),
 			UpdateAvailable:  view.UpdateAvailable(),
 			UpdateAppVersion: view.UpdateAppVersion(),
 			UpdateUpgradable: view.UpdateUpgradable(),
 		}
 	})
+}
+
+// viewInfoToModel copies a capnp ViewInfo into plain Go values. The capnp
+// struct points into the message that delivered the UiView, which the keyring
+// sync releases as soon as the pusher returns; the share dialog renders the
+// copy long after that.
+func viewInfoToModel(viewInfo grain.UiView_ViewInfo) (GrainViewInfo, error) {
+	return exn.Try(func(throw exn.Thrower) GrainViewInfo {
+		ret := GrainViewInfo{}
+
+		perms, err := viewInfo.Permissions()
+		throw(err)
+		ret.Permissions = make([]GrainPermission, perms.Len())
+		for i := 0; i < perms.Len(); i++ {
+			def := perms.At(i)
+			perm := GrainPermission{Obsolete: def.Obsolete()}
+			perm.Name, err = def.Name()
+			throw(err)
+			perm.Title, err = localizedText(def.Title())
+			throw(err)
+			perm.Description, err = localizedText(def.Description())
+			throw(err)
+			ret.Permissions[i] = perm
+		}
+
+		roles, err := viewInfo.Roles()
+		throw(err)
+		ret.Roles = make([]GrainRole, roles.Len())
+		for i := 0; i < roles.Len(); i++ {
+			def := roles.At(i)
+			role := GrainRole{
+				Obsolete: def.Obsolete(),
+				Default:  def.Default(),
+			}
+			role.Title, err = localizedText(def.Title())
+			throw(err)
+			role.VerbPhrase, err = localizedText(def.VerbPhrase())
+			throw(err)
+			role.Description, err = localizedText(def.Description())
+			throw(err)
+			permList, err := def.Permissions()
+			throw(err)
+			role.Permissions = make([]bool, permList.Len())
+			for j := range role.Permissions {
+				role.Permissions[j] = permList.At(j)
+			}
+			ret.Roles[i] = role
+		}
+
+		return ret
+	})
+}
+
+// localizedText unwraps a generated accessor that returns (LocalizedText,
+// error) and resolves it to the app's default text.
+func localizedText(text utilcp.LocalizedText, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	return defaultText(text)
+}
+
+// defaultText returns the app-provided default text of a localized string.
+// A null LocalizedText is an empty string, not an error.
+func defaultText(text utilcp.LocalizedText) (string, error) {
+	if !capnp.Struct(text).IsValid() {
+		return "", nil
+	}
+	return text.DefaultText()
 }

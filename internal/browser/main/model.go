@@ -59,6 +59,10 @@ type Model struct {
 
 	LoginForm LoginForm
 
+	// Share is the state of the open "share access" dialog. Only one is open
+	// at a time; CurrentFocus == FocusShareGrain selects whether it renders.
+	Share ShareDialog
+
 	// InstallGlobal is the admin-only "Install for everyone" checkbox state.
 	// The server still checks the admin role; this only decides the flag sent
 	// with installPackage.
@@ -136,13 +140,15 @@ type Grain struct {
 	// keyring sync.
 	RenameInput string
 
-	// PermissionCount is the number of permissions the app declares for its
-	// main view (len(ViewInfo.permissions)). It is 0 if the server has not
-	// cached a ViewInfo for the grain yet (it has never been opened). Until
-	// M2-01's picker exists, the share dialog asks for this many
-	// permissions, all granted, and the server clamps to what the caller
-	// holds.
-	PermissionCount int
+	// ViewInfo is the app's permission and role metadata, copied out of the
+	// grain's UiView. M2-01's share dialog renders it; it replaced the
+	// PermissionCount stopgap from M0-04.
+	ViewInfo GrainViewInfo
+
+	// ViewInfoKnown is false when the server has no cached ViewInfo for the
+	// grain (it has never been opened). Then an empty permission list means
+	// "unknown", not "the app declares none".
+	ViewInfoKnown bool
 
 	// AppVersion is the app version the grain currently runs. 0 means the
 	// server has no version information (a legacy package).
@@ -164,7 +170,6 @@ type Grain struct {
 
 type OpenGrain struct {
 	DomIndex      int
-	SharingToken  string
 	SharingTokens []SharingToken
 
 	// ReloadCount is bumped after a successful restart. It is part of the
@@ -206,6 +211,114 @@ type SharingToken struct {
 	Note        string
 	Permissions []bool
 	Created     time.Time
+}
+
+// GrainPermission is a plain-Go copy of Grain.UiView.PermissionDef. Its index
+// in GrainViewInfo.Permissions is the permission id that a sharing token's
+// PermissionSet refers to.
+type GrainPermission struct {
+	Name        string
+	Title       string
+	Description string
+	Obsolete    bool
+}
+
+// GrainRole is a plain-Go copy of Grain.UiView.RoleDef.
+type GrainRole struct {
+	Title       string
+	VerbPhrase  string
+	Description string
+	Permissions []bool
+	Default     bool
+	Obsolete    bool
+}
+
+// GrainViewInfo is a plain-Go copy of Grain.UiView.ViewInfo. The struct
+// returned by grain.UiView.ViewInfo() points into the message that delivered
+// the UiView, which the keyring sync releases; the share dialog outlives it.
+type GrainViewInfo struct {
+	Permissions []GrainPermission
+	Roles       []GrainRole
+}
+
+// ShareDialog is the state of the "share access" dialog. One dialog is open at
+// a time, so it lives on the Model rather than on OpenGrain.
+type ShareDialog struct {
+	GrainID types.GrainID
+
+	// Inited is false until the grain's ViewInfo is known. A deep link to
+	// #/share-grain/<id> can arrive before the keyring sync does; the dialog
+	// then initialises itself from the first UpsertGrain.
+	Inited bool
+
+	// Checked is the permission set that will be requested, always sized to
+	// len(Grain.ViewInfo.Permissions). Obsolete permissions are not rendered,
+	// but their bits are kept: ids are indexes, so dropping them would shift
+	// every later permission.
+	Checked []bool
+
+	// Role is ShareRoleFullAccess, ShareRoleCustom (the user edited the
+	// checkboxes after picking a role), or an index into
+	// Grain.ViewInfo.Roles.
+	Role int
+
+	// Note is the human-readable note stored with the link (255 chars max).
+	Note string
+
+	// Expiry is the token lifetime in seconds; 0 means never.
+	Expiry uint32
+
+	// Link is the complete share URL, set once the server has minted a
+	// token. The token itself is not recoverable afterwards.
+	Link string
+}
+
+// Role selections that are not an index into GrainViewInfo.Roles. "Full
+// access" is not a role in the app's list; the scheme always offers it.
+const (
+	ShareRoleFullAccess = -1
+	ShareRoleCustom     = -2
+)
+
+// allPermissions returns an all-true permission set of length n.
+func allPermissions(n int) []bool {
+	perms := make([]bool, n)
+	for i := range perms {
+		perms[i] = true
+	}
+	return perms
+}
+
+// rolePermissions expands role into a permission set of length n, the app's
+// current permission count. A role's list may be shorter (the app gained
+// permissions since the role was defined) or longer (it lost some); indexes
+// past the end are dropped, missing ones are false.
+func rolePermissions(role GrainRole, n int) []bool {
+	perms := make([]bool, n)
+	copy(perms, role.Permissions)
+	return perms
+}
+
+// newShareDialog initialises the dialog for a grain: "full access" with every
+// permission checked. The server clamps the set to what the sharer holds.
+// Inited stays false while the grain's ViewInfo is unknown.
+func newShareDialog(grainID types.GrainID, grain Grain) ShareDialog {
+	dialog := ShareDialog{
+		GrainID: grainID,
+		Role:    ShareRoleFullAccess,
+	}
+	if grain.ViewInfoKnown {
+		dialog.Inited = true
+		dialog.Checked = allPermissions(len(grain.ViewInfo.Permissions))
+	}
+	return dialog
+}
+
+// OpenShareDialog resets the share dialog for grainID. It is called when the
+// shell navigates to #/share-grain/<id>; a grain whose ViewInfo has not been
+// synced yet leaves the dialog uninited.
+func (m *Model) OpenShareDialog(grainID types.GrainID) {
+	m.Share = newShareDialog(grainID, m.Grains[grainID])
 }
 
 func initModel(api external.ExternalApi) Model {

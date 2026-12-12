@@ -172,6 +172,13 @@ struct UiView {
   # grain cannot be updated from appVersion to updateAppVersion instead of
   # offering the button.
 
+  viewInfoKnown @9 :Bool;
+  # True when viewInfo was copied from the grain's cached ViewInfo. An empty
+  # viewInfo.permissions with this false means the grain has never been opened,
+  # so the app's permissions are unknown (the shell says "open the grain once");
+  # with this true it means the app genuinely declares no permissions, and a
+  # link's recipients get full access.
+
   controller @0 :Controller;
   # Controller for manipulating the grain. When controller is dropped, sessionToken
   # is invalidated.
