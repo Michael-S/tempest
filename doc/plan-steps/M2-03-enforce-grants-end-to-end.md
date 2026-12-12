@@ -101,7 +101,9 @@ early for the email-token path; keep the transaction boundaries explicit).
 - `./scripts/run-tests.sh` passes; `make build` passes.
 - Manual: create a link with one permission, open in a private window as a
   different user, grain opens, appears in the list, and the app sees one
-  permission.
+  permission. This is also the redemption check `M2-01` deferred here (its
+  share dialog can now produce the link, with a note and expiry, but nothing
+  attaches a grant until R1).
 
 ## Pitfalls
 

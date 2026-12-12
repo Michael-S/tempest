@@ -12,8 +12,14 @@ Size: 1-2 days
 backed by `SharingTokensForGrain` / `RevokeSharingToken` on `database.Tx`.
 Nothing in the shell calls them yet, but `M0-04` already added the
 `ListSharingTokens` / `RevokeSharingToken` messages and the
-`OpenGrain.SharingTokens` model field (`message.go:413-497`, `model.go:91`), so
-this step is mostly `view.go` plus wiring.
+`OpenGrain.SharingTokens` model field (`M0-04` wrote `message.go:413-497`;
+after `M2-01` they are at `ListSharingTokens` `message.go:127`/`:791`,
+`SharingTokensResult` `:842`, `RevokeSharingToken` `:849`, and
+`OpenGrain.SharingTokens` `model.go:173`), so this step is mostly `view.go`
+plus wiring. `M2-01` now dispatches `ListSharingTokens` after a successful
+link creation, so the model field is already being filled when a share is
+made; the singular `OpenGrain.SharingToken` (the one-time link) no longer
+exists - the just-created URL lives on `Model.Share` (`model.go:246`).
 
 Because `sturdyRefs` stores only `sha256(token)` (`schema.go:86-92`), a listed
 token cannot be re-displayed as a URL. The list identifies entries by the hash

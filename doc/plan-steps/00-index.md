@@ -55,6 +55,7 @@ over the Context section, which describes the tree *before* the step.
 | `M1-07` | implemented |
 | `M1-08` | implemented |
 | `M1-09` | implemented |
+| `M2-01` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -180,6 +181,13 @@ Notes on ordering that differ from the plan's numbering:
   app that is not installed with 409.
 - `M2-04` (named grants) needs an account lookup API, which arrives with
   `M3-07b` (admin users). Do not start it earlier.
+- `M2-01`'s header lists `M2-03` as a dependency "for the redemption path";
+  that is backwards. `M2-03` depends on `M2-01`, and `M2-01` was implemented
+  with the critical-path ordering. Only its manual DoD check (redeem a link as
+  another account) needs `M2-03`; it was deferred there. `M2-01` also appended
+  `UiView.viewInfoKnown @9` and generates hash-shaped links
+  (`https://<root>/#/shared/<token>`), not the `/shared/<token>` path in its
+  R5 - see its Implementation notes.
 - `M1-07` made installed apps per-user: `CredentialPackages` returns the
   caller's packages plus global (NULL owner) rows, `Package.controller`
   re-checks ownership, and restore (`M1-03b`) refuses a backup naming another

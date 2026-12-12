@@ -5,6 +5,7 @@ Plan item: M2.1
 Depends on: M0-04, M0-09, M2-03 (for the redemption path)
 Blocks: M2-02
 Size: 2-3 days
+Status: implemented (2026-12-12); see Implementation notes.
 
 ## Context
 
@@ -154,3 +155,96 @@ Shell logic is wasm-only; verify by `make build` and manually.
 - `ShareGrain` still builds an all-true permission set sized by
   `Grain.PermissionCount` (the `M0-04` stopgap). Replace that with the picker's
   set; do not layer the picker on top of "all true".
+
+## Implementation notes
+
+Status: implemented on 2026-12-12; branch merged to `main` (`a0b7974`).
+
+Post-step line map:
+
+- `capnp/external.capnp:175` - `viewInfoKnown @9 :Bool` (an addition; see
+  Deviations). Ordinals 0-9 are now taken on `UiView`; append from `@10`.
+- `internal/server/main/external-api.go`
+  - `:208` `setUiViewViewInfo` sets `viewInfoKnown` together with the cached
+    `viewInfo`, in `Sync` and `Restore`.
+  - `:233` `cacheGrainViewInfo` fetches `GetViewInfo` from an already-running
+    main view, writes `grains.cachedViewInfo`, and copies the info into the
+    `Create` result view. It never starts a container.
+  - `:632` `pkgController.Create` calls it right after `start(...)`, so a new
+    grain is shareable before its first open (R2). A failure is logged as a
+    warning and the grain is still returned; `getWebSession` retries the write
+    on the first web request.
+- Shell model: `model.go:239` `GrainViewInfo`, `:246` `ShareDialog`, `:64`
+  `Model.Share` (one dialog at a time), `:305` `newShareDialog`, `:320`
+  `OpenShareDialog`. `Grain.ViewInfo`/`Grain.ViewInfoKnown` (`:145`, `:151`)
+  replace the `PermissionCount` stopgap; `OpenGrain.SharingToken` (the singular
+  one-time link) is gone.
+- Shell conversion: `grainpusher.go:62` `uiViewToGrain`, `:94`
+  `viewInfoToModel` deep-copies permissions (name, title, description,
+  obsolete) and roles (title, verb phrase, description, permission bits,
+  default, obsolete) out of the sync message.
+- Shell messages: `message.go:685` `EditSharePermission`, `:695`
+  `EditShareRole`, `:726` `ConfirmShare` (sends the checked set, note and
+  `expiresInSeconds`), `:884` `ShareLinkCreated`. `ShareGrain` and
+  `HaveSharingToken` are removed; `Navigate` on `share-grain/<id>` opens the
+  dialog directly.
+- Shell view: `view.go:174` `viewShareGrainDialog`, `:212` `viewShareForm`,
+  `:283` `viewShareRoleSelect`, `:341` `viewSharePermissionRow`, `:391`
+  `viewShareExpirySelect`, `:421` `viewShareLink`, `:465`
+  `copyTextToClipboard`. Styles for these classes are at the end of
+  `internal/server/embed/style.css`.
+- Tests added: `share_test.go` `TestSyncIncludesViewInfo` (`:126`),
+  `TestSyncWithoutCachedViewInfoIsEmpty` (`:162`), `TestCreatePopulatesViewInfo`
+  (`:175`); `viewcontroller_test.go` `TestMakeSharingTokenClampsRoleSelection`
+  (`:135`). `fakeMainView` (`server_test.go:27`) gained `permissionNames`, so a
+  fake app can report named permissions.
+
+Behaviour worth knowing:
+
+- Checkbox state starts all-true ("full access"), even for a non-owner sharer;
+  the server clamps to what the caller holds (`makeSharingToken`, `M0-04`).
+  The shell cannot show the caller's own grant: the keyring `UiView` carries
+  the app's `ViewInfo`, not the recipient-side `deniedPermissions`.
+- Picking a role sets the checkboxes to that role's bits; editing a checkbox
+  afterwards switches the dropdown to a "Custom selection" entry
+  (`ShareRoleCustom`, `model.go`), so the dropdown never misreports the set.
+- Obsolete permissions are not rendered but keep their bit in the requested
+  set (ids are indexes). Obsolete roles are not offered.
+- An app that declares no permissions shows "this app does not define
+  permissions; recipients get full access" (R7); the token is then empty, and
+  the server's sizing rules turn that into "no bits", which is all such an app
+  can honour.
+- The note is capped at 255 runes in the shell (`maxShareNoteLen`); the server
+  does not validate its length.
+
+### Deviations and follow-ups
+
+- **URL shape (R5).** Links are `https://<root>/#/shared/<token>`, not
+  `https://<root>/shared/<token>`. The shell only routes the hash fragment
+  (`Navigate` parses `msg.Fragment`; `navigateMessage` ignores the path), and
+  the root host is a static `http.FileServer`, so a `/shared/...` path would
+  404. Decided with the user on 2026-12-12. If path routing is wanted later it
+  is a server route plus `Navigate` learning to read `msg.Path` - do it in one
+  change, not by changing only the generator.
+- **The header's `Depends on: ... M2-03` is wrong.** `M2-03` depends on this
+  step, not the other way round, and the critical path in `00-index.md` puts
+  `M2-01` first. This step was implemented with the plan's ordering; the only
+  thing that needs `M2-03` is the DoD's private-window redemption check
+  (`ExternalApi.Restore` still attaches no keyring entry, so a recipient gets
+  403). Deferred to `M2-03` with the user's agreement on 2026-12-12.
+- **`viewInfoKnown @9` is an addition.** R1 wants "open the grain once" when the
+  cache is NULL, and R7 wants "this app does not define permissions" when the
+  app declares none; both states have an empty permission list, so the shell
+  cannot tell them apart from `viewInfo` alone. The flag is set by
+  `setUiViewViewInfo` and by `cacheGrainViewInfo`.
+- **R6 is wired, but invisible.** `ConfirmShare` sends `ListSharingTokens`
+  after a successful mint, which fills `OpenGrain.SharingTokens`; `M2-02` is
+  what renders it. Until then the dialog only shows the link it just created.
+- **Imported and pre-`M2-01` grains** have `cachedViewInfo = NULL`, so their
+  dialog says "open the grain once" until the grain is opened (which writes
+  the cache) or re-created. No importer change: this step changes no database
+  column or meaning, only when an existing column is written.
+- **Manual DoD not run.** It needs a privileged `make dev` with containers and a
+  second account redeeming the link, which is `M2-03`. Covered automatically by
+  `TestCreatePopulatesViewInfo` (permissions present at creation) and
+  `TestMakeSharingTokenClampsRoleSelection` (picker bits reach the token).

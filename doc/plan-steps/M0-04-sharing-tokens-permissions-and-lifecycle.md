@@ -289,8 +289,10 @@ Status: implemented on 2026-12-11.
 - `makeSharingToken` can only distinguish "the app declares no permissions"
   from "the grain was never opened" when `cachedViewInfo` exists. For an owner
   who has never opened the grain, an empty request is allowed and mints an
-  empty token. `M2-01` R2 (write `cachedViewInfo` at grain creation) closes
-  that window.
+  empty token. `M2-01` R2 closed that for grains created from then on
+  (`cacheGrainViewInfo` in `Create`, `external-api.go:233`) and added
+  `UiView.viewInfoKnown` so the shell can tell the two states apart; imported
+  and older grains still report "unknown" until their first open.
 - Manual DoD (create a link twice, redeem twice as the same user) was not run
   in this environment: it needs a privileged `make dev` with containers. The
   same path is covered by `TestAttachGrainUpsertUnion` and
