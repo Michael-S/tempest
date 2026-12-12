@@ -1,5 +1,7 @@
 # M1-03a - Grain backup download
 
+Status: implemented (2026-12-12); see Implementation notes.
+
 Milestone: M1 - Grain and app lifecycle
 Plan item: M1.3 (part a of two; part b is `M1-03b`)
 Depends on: M1-06 (needs `appId`/`appVersion` for metadata), M1-02a
@@ -26,8 +28,10 @@ the data improves.
 ## Goal
 
 `GET /grain/<id>/backup` streams a zip containing `metadata` and the grain's
-`var/` tree, owner-only. The format is exactly what `M1-03b` (and Sandstorm)
-reads back; the restore endpoint is not part of this step.
+`var/` tree, owner-only. The format is what `M1-03b` reads back; it is
+Tempest-native (`var/` and unframed canonical metadata), not the layout
+Sandstorm's own backup tool emits — see Implementation notes, deviation 1.
+The restore endpoint is not part of this step.
 
 ## Requirements
 
@@ -100,8 +104,10 @@ the code.
 ## Legacy import parity
 
 No schema change in this step. The importer does not need to produce backups.
-Record in `M7-05` that Sandstorm grain backups restore into Tempest (same
-`metadata` format) and add a fixture test there once `appId` is populated.
+Do **not** record Sandstorm backup compatibility in `M7-05`: Sandstorm's
+backup tool writes `data/` entries and a framed metadata message, while this
+step (and `M1-03b`) define Tempest's own `var/` + unframed format. Metadata
+restores are a future feature, not an import-parity item.
 
 ## Definition of done
 
@@ -113,7 +119,9 @@ Record in `M7-05` that Sandstorm grain backups restore into Tempest (same
 
 - `c/sandbox-launcher.c` bind-mounts `<grain>/sandbox` at `/var`. The zip must
   contain the *contents* of `sandbox`, under `var/`, not the directory
-  `sandbox` itself, or Sandstorm-compatible restores break.
+  `sandbox` itself, or `M1-03b`'s restores break. (`var/` is Tempest's
+  convention; Sandstorm's own backups use `data/` — see Implementation notes,
+  deviation 1.)
 - File modes: the sandbox runs as the server's uid, so 0644/0755 is enough. Do
   not preserve group/other write bits.
 - `zip.Writer` writes to `w` directly; if the client disconnects mid-stream you
@@ -121,3 +129,92 @@ Record in `M7-05` that Sandstorm grain backups restore into Tempest (same
 - Do not include `metadata` in the walk (it is not on disk).
 - Stopping the grain is a visible side effect; say so in the UI/response
   comment and log at debug.
+
+## Implementation notes
+
+Implemented 2026-12-12 (commit `e220344`). Context line numbers above describe
+the tree before the step.
+
+Code:
+
+- `internal/server/main/backup.go` (new, 383 lines): `handleGrainBackup` 32,
+  `authorizeGrainBackup` 85, `encodeGrainBackupMetadata` 174,
+  `backupCredentialID` 245, `backupFilename` 253, `writeGrainBackup` 279,
+  `addSandboxToZip` 300.
+- `internal/server/main/server.go`: `GET /grain/{id}/backup` route at 431,
+  registered before the static file server.
+- `internal/server/database/queries.go`: `CredentialAccountID` 775,
+  `GrainKeyringAccountIDs` 794, `LoginCredentials` 829.
+- `internal/browser/main/view.go`: `viewDownloadBackupItem` 454, added to
+  `viewOpenGrainMenu`; the link's `title` says the grain stops while it is
+  copied.
+- Tests: `internal/server/main/backup_test.go` (351 lines).
+
+Tests added: `TestBackupZipLayout`, `TestBackupListsSharedAccounts`,
+`TestBackupStopsContainer`, `TestBackupRequiresOwner`, `TestBackupAllowsAdmin`,
+`TestBackupTrashedIsGone`, `TestBackupUnknownGrainIsNotFound`,
+`TestBackupRequiresSession`, `TestBackupSanitisesTitle`, `TestBackupFilename`.
+All four named tests from the step exist; the rest are extras (admin access,
+401/404/410, shared-account metadata, filename unit). RED was verified by
+keeping the container cached (`TestBackupStopsContainer` failed) and by
+weakening the role check (`TestBackupRequiresOwner` got 200).
+
+Deviations:
+
+1. **`var/` is Tempest's layout, not Sandstorm's.** The step called the
+   archive "exactly what Sandstorm reads back", but Sandstorm's
+   `src/sandstorm/backup.c++` binds `<grain>/sandbox` at `.../data` and zips
+   `data/*`; it never produces `var/`. This step keeps `var/` because R3, the
+   Pitfalls, and `M1-03b` are written against it. Consequence: a Sandstorm
+   grain backup is **not** directly restorable in Tempest, and vice versa. If
+   cross-restore is wanted, the restore side can accept both prefixes without
+   changing this archive.
+2. **Metadata is unframed raw canonical capnp.** `capnp.Canonicalize` returns
+   `seg.Data()`, so `metadata` is one segment with no stream header and is read
+   with `&capnp.Message{Arena: capnp.SingleSegment(data)}` (what `M1-03b` must
+   do), not with `capnp.Unmarshal`. Sandstorm's own backup writes
+   `capnp::writeMessage`, i.e. a framed message, so this is also not upgraded
+   to a Sandstorm-compatible file. The step's Design and `M1-03b` R2 specify
+   the unframed form; keep it.
+3. **`appId` is empty; `appVersion` is already real.** `M1-06` has not run, so
+   there is no `packages.appId` column. `encodeGrainBackupMetadata` reads
+   `appVersion` from the stored package manifest, so only `appId` needs
+   filling when `M1-06` lands (one line, marked in the function). The step
+   allowed empty strings; reading the version now is strictly better.
+4. **`metadata.users` has no role field.** R4 asked for "account id and role
+   string", but `grain.GrainInfo.User` only has `identityId`, `credentialIds`
+   and `profile`, and adding a field would change a shared schema for a
+   Tempest-only concept. Each user records `identityId` = account id,
+   `credentialIds` = `"<type>:<scopedId>"` for login credentials only (the
+   type is needed to look the credential up again on restore), and the
+   account profile. Roles are not restored through metadata; `M1-03b` handles
+   ownership/sharing separately.
+5. **Authorization uses a new read-only query.** `CredentialAccount` creates
+   an account for an unknown credential, which is wrong for a `GET`; added
+   `database.Tx.CredentialAccountID` (returns `""` when absent). A valid
+   cookie whose credential has no account gets 403 instead of minting a
+   visitor. Admins pass via `CredentialRole`; a grant on a shared grain is
+   intentionally not enough to export the owner's data.
+6. **Database reads happen before the container is stopped.** One read
+   transaction (always rolled back) resolves account, owner, metadata and the
+   user list; only then is `dropGrainRuntime` called and waited on. This keeps
+   the SQLite read lock off the stop/wait and the archive walk.
+7. **Symlinks are stored, not followed** (`zip -y` semantics); sockets,
+   FIFOs and device nodes are skipped. Group/other write bits are masked off
+   (`perm &^ 0022`); the remaining permission bits are kept.
+8. **Known race:** another request can start the grain again between the
+   `Wait` and the walk, because the grain UI is served on another host and
+   does not consult the backup path. The archive is consistent only if nobody
+   opens the grain during the walk. Closing this needs a per-grain backup
+   latch checked in `getWebSession`, which is out of scope for this step.
+
+Legacy import parity: no schema change, so `import.go`, its tests, and the
+`M7-05a` parity table are untouched. The note above about Sandstorm backups
+restoring into Tempest is corrected by deviation 1: metadata matches the
+schema, but the archive layout and metadata framing differ.
+
+Manual DoD not run (no installed dev server in this environment). The zip
+layout and metadata are asserted end-to-end by `TestBackupZipLayout` and
+`TestBackupListsSharedAccounts` (open the archive with `archive/zip`, parse
+`metadata`, compare `var/` bytes), and `make build` type-checks the wasm shell
+including the new download link.

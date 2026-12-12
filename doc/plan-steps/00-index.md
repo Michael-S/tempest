@@ -47,6 +47,7 @@ over the Context section, which describes the tree *before* the step.
 | `M1-01` | implemented |
 | `M1-02a` | implemented |
 | `M1-02b` | implemented |
+| `M1-03a` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -163,8 +164,10 @@ M0-02 -> M4-01 -> M4-02a -> M4-02b -> M4-03a -> M4-04a -> M4-04c -> M4-05
 Notes on ordering that differ from the plan's numbering:
 
 - `M1-03a` (grain backup download) writes `appId`/`appVersion` into the backup
-  metadata, which only exist after `M1-06`. If you implement in plan order,
-  write empty strings and backfill after `M1-06`; the step file says which.
+  metadata. `appVersion` is read from the package manifest, which already
+  exists; `appId` only exists after `M1-06`. `M1-03a` was implemented in plan
+  order with an empty `appId`; fill it after `M1-06` (one line in
+  `encodeGrainBackupMetadata`).
 - `M2-04` (named grants) needs an account lookup API, which arrives with
   `M3-07b` (admin users). Do not start it earlier.
 - `M5-03` (versioned migrations) formalises the ad-hoc migration helper that

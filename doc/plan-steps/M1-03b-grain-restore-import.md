@@ -9,8 +9,14 @@ Size: 2 days
 ## Context
 
 `M1-03a` produces a zip with a canonical `grain.GrainInfo` `metadata` file and
-a `var/` tree. Nothing reads that format back yet. The metadata carries
-`appId`/`appVersion` (empty until `M1-06` is implemented).
+a `var/` tree. The metadata is unframed raw canonical capnp
+(`capnp.Canonicalize` output): read it with
+`&capnp.Message{Arena: capnp.SingleSegment(data)}`, **not** `capnp.Unmarshal`,
+which expects a stream header. `appVersion` is already populated from the
+installed package manifest; `appId` is empty until `M1-06` adds it to the
+`packages` table. The archive is Tempest-native: Sandstorm's backup tool
+writes `data/` and a framed message, so its archives are not directly
+restorable here (see `M1-03a` implementation notes).
 
 Restore creates a **new** grain; it does not reuse a trashed row (that is
 `M1-02a`'s `RestoreGrain`, a different concept).
