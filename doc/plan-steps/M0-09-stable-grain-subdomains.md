@@ -9,14 +9,14 @@ Size: 1 day
 ## Context
 
 The shell builds the iframe URL as
-`m.ServerAddr.Subdomain("ui-" + grain.Subdomain)` (`internal/browser/main/view.go:436`).
+`m.ServerAddr.Subdomain("ui-" + grain.Subdomain)` (`internal/browser/main/view.go:443`).
 The server supplies `UiView.subdomain` in two places, both with a **fresh
 random** value on every call:
 
 ```go
-// external-api.go:113 (ExternalApi.Restore, share link; `:110` before M0-02)
+// external-api.go:114 (ExternalApi.Restore, share link)
 throw(view.SetSubdomain(hex.EncodeToString(tokenutil.GenToken()[:16])))
-// external-api.go:248 (viewsPuller.Sync, grain list refresh; `:244` before M0-02)
+// external-api.go:262 (viewsPuller.Sync, grain list refresh)
 g.SetSubdomain(hex.EncodeToString(tokenutil.GenToken()[:16]))
 ```
 
@@ -24,19 +24,17 @@ Consequences:
 
 1. Every keyring sync (which happens on login and on refresh) gives the same
    grain a new host. The grain session cookie is scoped to that host
-   (`sandstorm-grain-session`, `internal/server/session/grain.go:27-29` as of
-   M0-02), so a
+   (`sandstorm-grain-session`, `internal/server/session/grain.go:29`), so a
    refresh forces a new `/_sandstorm-init` round trip through a new
    `sandstorm-sid` token. In-flight state and any per-host browser storage are
    lost.
-2. The router matches `ui-{subdomain:[a-zA-Z0-9]+}` (`server.go:122` as of
-   M0-02; `:117` on `54663de`). Grain IDs
-   are base64url: `newGrainID` (`external-api.go:334-341` as of M0-02) base64url-encodes 64
+2. The router matches `ui-{subdomain:[a-zA-Z0-9]+}` (`server.go:157`). Grain IDs
+   are base64url: `newGrainID` (`external-api.go:348-355`) base64url-encodes 64
    random bytes and truncates the text to 22 characters, so a grain id can
    contain `-` and `_`. The Sandstorm convention `ui-<grainID>` therefore cannot
    be routed with the current pattern.
 
-`c/sandbox-launcher.c:121-133` already validates grain IDs as base64url
+`c/sandbox-launcher.c:124-136` already validates grain IDs as base64url
 (alnum plus `-` and `_`), so the ID alphabet is fixed.
 
 ## Goal

@@ -39,8 +39,12 @@ R3. `doc/develop/debugging.md`:
    - common app failures: missing `sandstorm-http-bridge`, hardcoded
      `127.0.0.1`, expecting MongoDB, writing outside `/var`
 R4. `doc/develop/sandbox.md`: what the sandbox provides (from
-   `c/sandbox-launcher.c`), what it does not (no user namespace, no cgroup
-   limits until `M6-05`), and how to reproduce a sandbox failure locally.
+   `c/sandbox-launcher.c`), what it does not (no user namespace, no procfs -
+   only the host's `/proc/cpuinfo` is bind-mounted, no cgroup limits until
+   `M6-05`), which authority it drops (`PR_CAP_AMBIENT_CLEAR_ALL`,
+   `PR_SET_NO_NEW_PRIVS`, `capset()` before the seccomp filter, the empty
+   environment the agent is exec'd with), and how to reproduce a sandbox failure
+   locally (including `TEMPEST_PRIVILEGED_TESTS=1` from `M0-08`).
 R5. Every code block must be tested by `scripts/doc-check.sh` where feasible
    (commands exist, files referenced exist).
 R6. `CONTRIBUTING.md`: build, test, the step-file workflow (this directory), and

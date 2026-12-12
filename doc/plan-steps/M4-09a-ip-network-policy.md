@@ -8,7 +8,7 @@ Size: 2-3 days
 
 ## Context
 
-`c/sandbox-launcher.c:195-238` gives each sandbox a private netns with loopback
+`c/sandbox-launcher.c:197-245` gives each sandbox a private netns with loopback
 only, so any outbound connection must be proxied by the platform. The IPv6 work
 (`tempest_ipv6.md`) requires IPv6-first sockets, IPv4-mapped address handling,
 and DNS resolution that prefers AAAA but falls back to A.

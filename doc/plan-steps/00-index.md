@@ -81,7 +81,13 @@ lettered parts: `M3-07a`, `M3-07b`, `M3-07c`. Rules:
   (tinygo/wasm), not by the test script.
 - Tests that need root (namespaces, mounts, cgroups) must be skipped unless
   `TEMPEST_PRIVILEGED_TESTS=1` is set. Never make `./scripts/run-tests.sh`
-  fail for an unprivileged developer.
+  fail for an unprivileged developer. The sandbox suite
+  (`internal/server/main/sandbox_privileged_test.go`, `M0-08`) also needs the
+  installed layout: `make install` puts the launcher in place with its
+  `cap_sys_admin,cap_net_admin,cap_mknod` file capabilities and creates
+  `sandstorm/mnt`, and the tests install into the real
+  `config.PackagesDir`/`config.GrainsDir`. It skips, with the reason, on a tree
+  that was never installed.
 - Cap'n Proto schemas: edit the `.capnp` file, then `make build` regenerates the
   `*.capnp.go` files (see `internal/make/make.go`). Those generated files are
   gitignored (`.gitignore` line 15, `*.capnp.go`), so do **not** try to commit
@@ -180,6 +186,11 @@ Milestone / Plan item / Depends on / Blocks / Size
 
 - Go toolchain and `capnp`/`capnpc-go`/`tinygo`/`bpf_asm` are expected on
   `PATH`; `Makefile` prepends `~/.local/bin` and `~/.local/go/bin` when present.
+- `make test-app` shells out to Sandstorm's `spk`, which must also be on `PATH`.
+  `spk` resolves `import "/sandstorm/package.capnp"` under its install home and
+  `/usr/include`; on a machine without a Sandstorm install, the schema has to be
+  reachable there (a Sandstorm source tree ships it at
+  `bundle/usr/include/sandstorm/package.capnp`).
 - `make test-app` produces `_build/test-app.spk` from `cmd/test-app`. Several
   tests use it; CI must run `make test-app` before `./scripts/run-tests.sh`.
 - Dev server: `sudo --preserve-env make dev`. Config is environment-only; see

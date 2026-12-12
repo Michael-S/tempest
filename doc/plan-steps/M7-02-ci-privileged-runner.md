@@ -12,6 +12,14 @@ Sandbox tests need namespaces, mounts, and cgroups: they cannot run in a normal
 container without `--privileged` and a matching kernel. There is no CI
 configuration in the repo (`.github/` exists in `sandstorm_code`, not here).
 
+The sandbox suite itself now exists (`internal/server/main/sandbox_privileged_test.go`,
+`M0-08`). Beyond namespaces it needs the installed layout: the launcher must be
+in `Libexecdir` with its `cap_sys_admin,cap_net_admin,cap_mknod` file
+capabilities (what `make install` sets), `sandstorm/mnt` must exist, and the
+tests install packages and create grains in the real `config.PackagesDir` /
+`config.GrainsDir`. When any of that is missing they skip with a message rather
+than fail, so CI must assert that they actually ran.
+
 ## Goal
 
 CI runs the unit suite on every push and the privileged + e2e suites on a
@@ -23,8 +31,11 @@ R1. `.github/workflows/ci.yml`:
    - job `unit`: ubuntu-latest, install Go/capnp/tinygo/bpf_asm, `make build`,
      `make test-app`, `./scripts/run-tests.sh -race`
    - job `privileged`: self-hosted runner label `tempest-privileged` (a VM, not
-     a container), `TEMPEST_PRIVILEGED_TESTS=1 ./scripts/run-tests.sh` and
-     `./scripts/run-e2e.sh`
+     a container); `make install` (puts the launcher in place with its file
+     capabilities and creates `sandstorm/mnt`), then run the suite as the
+     server user: `sudo -u sandstorm env TEMPEST_PRIVILEGED_TESTS=1
+     ./scripts/run-tests.sh`, and `./scripts/run-e2e.sh`. The job fails if a
+     `TestSandbox*` test skips.
    - job `lint`: `gofmt -l`, `go vet ./...`, `shellcheck scripts/*.sh`,
      `grep` gate for bare FIXMEs (`M6-06`)
 R2. Cache: Go modules and the built toolchain (`~/.local/go`, `~/.local/bin`).
@@ -48,7 +59,8 @@ privileged:
   steps:
     - uses: actions/checkout@v4
     - run: make build && make test-app
-    - run: TEMPEST_PRIVILEGED_TESTS=1 ./scripts/run-tests.sh -race
+    - run: sudo make install   # launcher + file capabilities, sandstorm/mnt
+    - run: sudo -u sandstorm env TEMPEST_PRIVILEGED_TESTS=1 ./scripts/run-tests.sh -race -v
     - run: ./scripts/run-e2e.sh
 ```
 
@@ -64,7 +76,7 @@ privileged:
 - A PR runs `unit` + `lint` in under 10 minutes.
 - The privileged job passes on the VM runner and fails when
   `TEMPEST_PRIVILEGED_TESTS` is unset (i.e. it is actually running the tests,
-  not skipping).
+  not skipping), and it fails if any `TestSandbox*` test reports SKIP.
 - A deliberately broken sandbox (e.g. remove `PR_SET_NO_NEW_PRIVS`) turns the
   job red.
 
@@ -78,4 +90,11 @@ privileged:
 - Self-hosted runners accumulate state (leftover grains, cgroups). The job must
   start with a cleanup step (`rm -rf /var/lib/sandstorm`, `systemd-run --scope`
   cleanup) or tests will flake.
+- The sandbox suite (`M0-08`) is skipped, not failed, when the launcher is not
+  installed with its file capabilities or `sandstorm/mnt` is missing, and it
+  writes into the real package and grain directories. Run `make install` before
+  it and fail the job on skips, or the sandbox coverage quietly disappears.
+- A grain killed mid-run can leave a mount behind; a cleanup step that
+  `umount`s `sandstorm/mnt` (or reboots the VM snapshot) avoids the next run
+  failing at `mount(...)`.
 - Do not upload the session key with artifacts.

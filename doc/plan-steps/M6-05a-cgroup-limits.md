@@ -8,7 +8,7 @@ Size: 2 weeks
 
 ## Context
 
-`c/sandbox-launcher.c:180-189` unshares `CLONE_NEWCGROUP`, so the grain sees a
+`c/sandbox-launcher.c:183-192` unshares `CLONE_NEWCGROUP`, so the grain sees a
 private cgroup namespace, but **no limits are set anywhere**. `BLOCKERS` lists
 "Performance isolation with cgroups" as an open item. A single grain can consume
 all memory, CPU, and PIDs and take down the server.
@@ -89,6 +89,9 @@ relying on it.
 - `unshare(CLONE_NEWCGROUP)` + writing to `/sys/fs/cgroup` requires the cgroup
   filesystem to be mounted rw in the namespace; some distros mount it ro for
   services. Test on the target distro and document the mount requirement.
+- Do the cgroup setup **before** the `capset()` that `M0-08` added near the end
+  of `main()`: after it the launcher has no capabilities left, so it can no
+  longer create or populate the cgroup.
 - `memory.max` must be set before the process allocates, i.e. before `exec`.
 - Killing on OOM is not enough: the app's supervisor (the launcher) must exit
   too, or you leak a pid 1. `memory.oom.group=1` handles it.
