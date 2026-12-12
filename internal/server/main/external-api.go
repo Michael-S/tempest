@@ -32,6 +32,13 @@ import (
 
 var ErrNotLoggedIn = errors.New("you are not logged in")
 
+// ErrSharingLinkInvalid is returned when a share link cannot be redeemed
+// because its sturdyRef is unknown, expired, or revoked. All three look the
+// same to the recipient on purpose: the token is the only key we have, so
+// revealing which case it was would tell a guesser whether they had found a
+// real link.
+var ErrSharingLinkInvalid = errors.New("this link has expired or been revoked")
+
 type externalApiImpl struct {
 	server       *server
 	userSession  session.UserSession
@@ -75,6 +82,14 @@ func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalA
 func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_restore) error {
 	p.Go()
 	return exn.Try0(func(throw exn.Thrower) {
+		// Restoring a system object other than a share link is harmless,
+		// but redeeming a link attaches a grant to the caller's account,
+		// and CredentialAccount would invent a fresh visitor account for
+		// an empty credential. Anonymous redemption is M2-05's job; do
+		// not create accounts here.
+		if api.userSession.Credential.Type == "" {
+			throw(ErrNotLoggedIn)
+		}
 		token, err := p.Args().SturdyRef()
 		throw(err)
 		results, err := p.AllocResults()
@@ -86,6 +101,11 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 			Token:     token,
 			OwnerType: "external-api",
 		})
+		if errors.Is(err, sql.ErrNoRows) {
+			// Unknown, expired and revoked all land here: RestoreSturdyRef
+			// filters on `expires > now`, and a revoke deletes the row.
+			throw(ErrSharingLinkInvalid)
+		}
 		throw(err)
 		if v.GrainID == "" {
 			oid := system.SystemObjectId(v.ObjectID)
@@ -94,6 +114,31 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 				s := oid.SharingToken()
 				id, err := s.GrainId()
 				throw(err)
+				permList, err := s.Permissions()
+				throw(err)
+				// Pass the token's slice exactly, even when every bit is
+				// false: AttachGrain(nil) stores an empty permission
+				// string, which AccountGrainPermissions reports as "no
+				// grant at all" (M0-04).
+				perms := make([]bool, permList.Len())
+				for i := range perms {
+					perms[i] = permList.At(i)
+				}
+				accountID, err := tx.CredentialAccount(api.userSession.Credential)
+				throw(err)
+
+				// TODO(M3-08): when organizations land, refuse redemption
+				// here if the deployment disables outside collaboration and
+				// the grain belongs to a different account. Sandstorm's
+				// default allows it, so visitors may redeem today.
+
+				// Attach-on-redeem: the recipient's grant is the token's
+				// permission set. The upsert unions with any grant they
+				// already hold (a second link, or an invite), and reuses
+				// their existing sturdyRef rather than minting one per
+				// redemption.
+				throw(tx.AccountKeyring(accountID).AttachGrain(types.GrainID(id), perms))
+
 				_, seg := capnp.NewMultiSegmentMessage(nil)
 				kv, err := utilcp.NewKeyValue(seg)
 				throw(err)
@@ -106,8 +151,6 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 				throw(err)
 				throw(view.SetTitle(info.Title))
 				throw(setUiViewViewInfo(tx, info.ID, view))
-				accountID, err := tx.CredentialAccount(api.userSession.Credential)
-				throw(err)
 				sessionToken, err := session.GrainSession{
 					GrainID:   info.ID,
 					SessionID: api.userSession.SessionID,
@@ -126,6 +169,15 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 					Server:  api.server,
 				})))
 				throw(kv.SetValue(view.ToPtr()))
+				// Commit before returning the capability: the grant is the
+				// point of the redemption, and the view was built by reads
+				// through this transaction.
+				throw(tx.Commit())
+				api.server.log.Info("share link redeemed",
+					"grain", string(info.ID),
+					"account", string(accountID),
+					"permissions", len(perms),
+				)
 				throw(results.SetCap(capnp.Client(assign.FixedGetter(kv.ToPtr()))))
 			default:
 				throw(fmt.Errorf("Restore not supported on system objects of type %v", oid.Which()))
@@ -391,7 +443,12 @@ func (vp viewsPuller) Attach(ctx context.Context, p external.UiView_Keyring_atta
 		accountID, err := tx.CredentialAccount(ctrl.Session.Credential)
 		throw(err)
 		keyring := tx.AccountKeyring(accountID)
-		throw(keyring.AttachGrain(ctrl.GrainID, nil)) // FIXME: fill in permissions.
+		// The grant's permissions are attached by ExternalApi.restore (the
+		// share link's token bits, M2-03) before the shell calls attach(),
+		// so this is an idempotent re-attach for the common redemption
+		// path. The RPC does not carry permissions, so it can only union
+		// the empty set; it must never overwrite an existing grant.
+		throw(keyring.AttachGrain(ctrl.GrainID, nil))
 		throw(tx.Commit())
 	})
 }
