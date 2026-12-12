@@ -44,6 +44,8 @@ func (m Model) pageTitle() string {
 		return "Tempest - Apps"
 	case FocusLoadShared:
 		return "Tempest - Loading Shared Grain"
+	case FocusSharedLinks:
+		return "Tempest - Shared links"
 	default:
 		return "Tempest"
 	}
@@ -98,6 +100,8 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 			content = m.viewTrash(ms)
 		case FocusLoadShared:
 			content = t(m.L10N, "Loading...")
+		case FocusSharedLinks:
+			content = m.viewSharedLinks(ms)
 		default:
 			panic("Unknown focus value")
 		}
@@ -142,6 +146,9 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 					),
 					h("a", a{"href": "#/trash"}, nil,
 						t(m.L10N, "Trash (%0)", strconv.Itoa(len(m.TrashedGrains))),
+					),
+					h("a", a{"href": "#/sharing"}, nil,
+						t(m.L10N, "Shared links"),
 					),
 				),
 				h("h2", nil, nil, t(m.L10N, "Grains")),
@@ -448,6 +455,143 @@ func viewShareLink(l10n intl.L10N, grain Grain, dialog ShareDialog) vdom.VNode {
 		kids = append(kids, h("p", nil, nil, t(l10n, "Note: %0", dialog.Note)))
 	}
 	return h("div", a{"class": "share-dialog"}, nil, kids...)
+}
+
+// viewSharedLinks renders the cross-grain "Shared links" page: one section per
+// grain with live links, each row identifying a link by its note, permissions
+// and creation date. The token string is not stored, so there is deliberately
+// no "copy link" control here (R2/Pitfalls).
+func (m Model) viewSharedLinks(ms tea.MessageSender[Model]) vdom.VNode {
+	header := h("h2", nil, nil, t(m.L10N, "Shared links"))
+	if !m.HasUser() {
+		return h("div", a{"class": "shared-links"}, nil,
+			header,
+			t(m.L10N, "Your account is a visitor; ask an admin to grant the user role before sharing."),
+		)
+	}
+	help := []vdom.VNode{
+		h("p", a{"class": "shared-links__help"}, nil,
+			t(m.L10N, "For security, the full link is only shown when it is created.")),
+		h("p", a{"class": "shared-links__help"}, nil,
+			t(m.L10N, "Revoking a link stops new people from using it. It does not remove access that someone already redeemed.")),
+	}
+	if !m.SharingLinksLoaded {
+		return h("div", a{"class": "shared-links"}, nil,
+			append([]vdom.VNode{header, t(m.L10N, "Loading...")}, help...)...)
+	}
+	if len(m.SharingLinks) == 0 {
+		return h("div", a{"class": "shared-links"}, nil,
+			append([]vdom.VNode{header,
+				t(m.L10N, "No links have been created for this grain."),
+			}, help...)...)
+	}
+	var sections []vdom.VNode
+	for _, group := range m.SharingLinks {
+		sections = append(sections, m.viewSharingLinkGroup(ms, group))
+	}
+	return h("div", a{"class": "shared-links"}, nil,
+		header, help[0], help[1],
+		h("ul", a{"class": "shared-links__list"}, nil, sections...),
+	)
+}
+
+// viewSharingLinkGroup renders one grain's header and its links. The title
+// comes from the server so the page is readable before a keyring sync.
+func (m Model) viewSharingLinkGroup(ms tea.MessageSender[Model], group GrainSharingLinks) vdom.VNode {
+	grain := m.Grains[group.GrainID]
+	title := group.GrainTitle
+	if title == "" {
+		title = grain.Title
+	}
+	var rows []vdom.VNode
+	for _, token := range group.Tokens {
+		rows = append(rows, viewSharingLinkRow(m.L10N, ms, group.GrainID, grain, title, token))
+	}
+	return h("li", a{"class": "shared-links__grain"}, nil,
+		h("h3", nil, nil, builder.T(title)),
+		h("ul", a{"class": "shared-links__tokens"}, nil, rows...),
+	)
+}
+
+// viewSharingLinkRow renders one listed link. It shows the note, the
+// permissions it grants, and when it was created; the hash is not rendered.
+func viewSharingLinkRow(
+	l10n intl.L10N,
+	ms tea.MessageSender[Model],
+	grainID types.GrainID,
+	grain Grain,
+	grainTitle string,
+	token SharingToken,
+) vdom.VNode {
+	note := token.Note
+	if note == "" {
+		note = l10n.Fmt("(no note)")
+	}
+	created := l10n.Fmt("unknown")
+	if !token.Created.IsZero() {
+		created = token.Created.Local().Format("2006-01-02")
+	}
+	onRevoke := func(vdom.Event) any {
+		msg := l10n.Fmt(
+			"Revoke the link \"%0\" for %1? People who already opened it keep access.",
+			note,
+			grainTitle,
+		)
+		if js.Global().Call("confirm", msg).Bool() {
+			ms.Send(RevokeSharingToken{ID: grainID, TokenID: token.ID})
+		}
+		return nil
+	}
+	return h("li", a{"class": "shared-link"}, nil,
+		h("span", a{"class": "shared-link__note"}, nil, builder.T(note)),
+		h("span", a{"class": "shared-link__permissions"}, nil,
+			builder.T(sharePermissionSummary(l10n, grain, token.Permissions))),
+		h("span", a{"class": "shared-link__created"}, nil,
+			t(l10n, "created %0", created)),
+		h("button", a{"type": "button", "class": "shared-link__revoke"},
+			e{"click": &onRevoke},
+			t(l10n, "Revoke"),
+		),
+	)
+}
+
+// sharePermissionSummary names the permissions a listed link grants. The
+// token's set was sized when it was created, so an index past the app's
+// current list is reported as unknown rather than misnamed; when no ViewInfo
+// is cached the page can only say how many permissions there are.
+func sharePermissionSummary(l10n intl.L10N, grain Grain, perms []bool) string {
+	n := 0
+	for _, granted := range perms {
+		if granted {
+			n++
+		}
+	}
+	if n == 0 {
+		return l10n.Fmt("No permissions")
+	}
+	if !grain.ViewInfoKnown {
+		return l10n.Fmt("%0 permissions", strconv.Itoa(n))
+	}
+	var names []string
+	for i, granted := range perms {
+		if !granted {
+			continue
+		}
+		if i >= len(grain.ViewInfo.Permissions) {
+			names = append(names, l10n.Fmt("unknown permission"))
+			continue
+		}
+		perm := grain.ViewInfo.Permissions[i]
+		label := perm.Title
+		if label == "" {
+			label = perm.Name
+		}
+		if label == "" {
+			label = l10n.Fmt("Permission %0", strconv.Itoa(i+1))
+		}
+		names = append(names, label)
+	}
+	return strings.Join(names, ", ")
 }
 
 // anyChecked reports whether at least one permission is requested.

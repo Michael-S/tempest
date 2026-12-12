@@ -143,6 +143,17 @@ type SharingTokenRevoked struct {
 	TokenID []byte
 }
 
+// LoadSharingLinks asks the user session for every owned grain's live links
+// (the cross-grain "Shared links" page). It is sent when the page opens and
+// after a revoke.
+type LoadSharingLinks struct{}
+
+// SharingLinksResult fills the shared-links page. Grains with no live links
+// are absent; within a group the server returns newest first.
+type SharingLinksResult struct {
+	Grains []GrainSharingLinks
+}
+
 // SetViews stores the visitor's grain keyring, so that actions which change
 // grain metadata can resync it.
 type SetViews struct {
@@ -808,30 +819,10 @@ func (msg ListSharingTokens) Update(m *Model) Cmd {
 		}
 		tokens := make([]SharingToken, 0, infos.Len())
 		for i := 0; i < infos.Len(); i++ {
-			info := infos.At(i)
-			var token SharingToken
-			token.ID, err = info.Id()
+			token, err := sharingTokenFromInfo(infos.At(i))
 			if err != nil {
 				sendMsg(NewError{Err: err})
 				return
-			}
-			token.ID = append([]byte(nil), token.ID...)
-			token.Note, err = info.Note()
-			if err != nil {
-				sendMsg(NewError{Err: err})
-				return
-			}
-			permList, err := info.Permissions()
-			if err != nil {
-				sendMsg(NewError{Err: err})
-				return
-			}
-			token.Permissions = make([]bool, permList.Len())
-			for j := range token.Permissions {
-				token.Permissions[j] = permList.At(j)
-			}
-			if created := info.Created(); created != 0 {
-				token.Created = time.Unix(int64(created), 0)
 			}
 			tokens = append(tokens, token)
 		}
@@ -839,10 +830,121 @@ func (msg ListSharingTokens) Update(m *Model) Cmd {
 	}
 }
 
+// sharingTokenFromInfo copies one listed token out of its message. The result
+// must not keep pointing into the RPC response, which is released with the
+// call.
+func sharingTokenFromInfo(info external.SharingTokenInfo) (SharingToken, error) {
+	var token SharingToken
+	id, err := info.Id()
+	if err != nil {
+		return token, err
+	}
+	token.ID = append([]byte(nil), id...)
+	token.Note, err = info.Note()
+	if err != nil {
+		return token, err
+	}
+	permList, err := info.Permissions()
+	if err != nil {
+		return token, err
+	}
+	token.Permissions = make([]bool, permList.Len())
+	for j := range token.Permissions {
+		token.Permissions[j] = permList.At(j)
+	}
+	// 0 means the row predates the createdAt column (or was imported); the
+	// page renders "unknown" rather than the Unix epoch.
+	if created := info.Created(); created != 0 {
+		token.Created = time.Unix(int64(created), 0)
+	}
+	return token, nil
+}
+
 func (msg SharingTokensResult) Update(m *Model) Cmd {
 	grain := m.OpenGrains[msg.ID]
 	grain.SharingTokens = msg.Tokens
 	m.OpenGrains[msg.ID] = grain
+	return nil
+}
+
+// LoadSharingLinks calls UserSession.listSharingTokens. A visitor has no user
+// session capability, so the shell never reaches this page for one; guard
+// anyway rather than calling a null client.
+func (msg LoadSharingLinks) Update(m *Model) Cmd {
+	res, ok := m.LoginSessions.Get()
+	if !ok {
+		return func(_ context.Context, sendMsg func(Msg)) {
+			sendMsg(NewError{Err: errors.New("No login session yet; can't list shared links")})
+		}
+	}
+	sessions, err := res.Get()
+	if err != nil {
+		return func(_ context.Context, sendMsg func(Msg)) {
+			sendMsg(NewError{Err: err})
+		}
+	}
+	if !sessions.HasUser() {
+		return func(_ context.Context, sendMsg func(Msg)) {
+			sendMsg(NewError{Err: errors.New(
+				"your account is a visitor; ask an admin to grant the user role",
+			)})
+		}
+	}
+	user := sessions.User.AddRef()
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer user.Release()
+		fut, rel := user.ListSharingTokens(ctx, nil)
+		defer rel()
+		res, err := fut.Struct()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		groups, err := res.Grains()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		out := make([]GrainSharingLinks, groups.Len())
+		for i := range out {
+			group := groups.At(i)
+			grainID, err := group.GrainId()
+			if err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			title, err := group.GrainTitle()
+			if err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			infos, err := group.Tokens()
+			if err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			tokens := make([]SharingToken, infos.Len())
+			for j := range tokens {
+				token, err := sharingTokenFromInfo(infos.At(j))
+				if err != nil {
+					sendMsg(NewError{Err: err})
+					return
+				}
+				tokens[j] = token
+			}
+			out[i] = GrainSharingLinks{
+				GrainID:    types.GrainID(grainID),
+				GrainTitle: title,
+				Tokens:     tokens,
+			}
+		}
+		sendMsg(SharingLinksResult{Grains: out})
+	}
+}
+
+func (msg SharingLinksResult) Update(m *Model) Cmd {
+	m.SharingLinks = msg.Grains
+	m.SharingLinksLoaded = true
 	return nil
 }
 
@@ -878,6 +980,29 @@ func (msg SharingTokenRevoked) Update(m *Model) Cmd {
 	}
 	grain.SharingTokens = remaining
 	m.OpenGrains[msg.ID] = grain
+
+	// The shared-links page is fetched as one grouped snapshot, so drop the
+	// row there too. A grain whose last link was revoked disappears from
+	// the page, matching the server's "only grains with live links" rule.
+	groups := m.SharingLinks[:0]
+	for _, group := range m.SharingLinks {
+		if group.GrainID != msg.ID {
+			groups = append(groups, group)
+			continue
+		}
+		tokens := group.Tokens[:0]
+		for _, token := range group.Tokens {
+			if !bytes.Equal(token.ID, msg.TokenID) {
+				tokens = append(tokens, token)
+			}
+		}
+		if len(tokens) == 0 {
+			continue
+		}
+		group.Tokens = tokens
+		groups = append(groups, group)
+	}
+	m.SharingLinks = groups
 	return nil
 }
 
@@ -1322,6 +1447,9 @@ func (msg Navigate) Update(m *Model) Cmd {
 		m.CurrentFocus = FocusGrainList
 	} else if loc == "trash" {
 		m.CurrentFocus = FocusTrash
+	} else if loc == "sharing" {
+		m.CurrentFocus = FocusSharedLinks
+		return LoadSharingLinks{}.Update(m)
 	} else if eatPrefix(&loc, "grain/") {
 		m.FocusGrain(types.GrainID(strings.Split(loc, "/")[0]))
 	} else if eatPrefix(&loc, "share-grain/") {

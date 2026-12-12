@@ -63,6 +63,17 @@ type Model struct {
 	// at a time; CurrentFocus == FocusShareGrain selects whether it renders.
 	Share ShareDialog
 
+	// SharingLinks is the cross-grain "Shared links" page: the caller's
+	// owned grains that have at least one live link, as returned by
+	// UserSession.listSharingTokens (grouped by grain, newest link first
+	// within each group).
+	SharingLinks []GrainSharingLinks
+
+	// SharingLinksLoaded is false until the first listSharingTokens result
+	// arrives, so the page can say "Loading..." rather than claim there are
+	// no links.
+	SharingLinksLoaded bool
+
 	// InstallGlobal is the admin-only "Install for everyone" checkbox state.
 	// The server still checks the admin role; this only decides the flag sent
 	// with installPackage.
@@ -125,6 +136,7 @@ const (
 	FocusShareGrain
 	FocusTrash
 	FocusLoadShared
+	FocusSharedLinks
 
 	InitialFocus = FocusGrainList
 )
@@ -201,6 +213,14 @@ type DebugLogLine struct {
 	Stream string
 	Time   time.Time
 	Text   string
+}
+
+// GrainSharingLinks is a plain-Go copy of external.GrainSharingLinks: one
+// grain's live sharing links, newest first. The page groups rows by grain.
+type GrainSharingLinks struct {
+	GrainID    types.GrainID
+	GrainTitle string
+	Tokens     []SharingToken
 }
 
 // SharingToken is a plain-Go copy of external.SharingTokenInfo. Capnp structs

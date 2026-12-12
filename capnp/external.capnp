@@ -124,6 +124,32 @@ interface UserSession {
   # The uninstall is refused while any grain still uses the package; reason
   # then names how many grains are in the way. Grains are never deleted as a
   # side effect: trash and permanently delete them first.
+
+  listSharingTokens @3 () -> (grains :List(GrainSharingLinks));
+  # List the caller's outstanding sharing links, grouped by grain. Only
+  # grains the caller owns are included (sharing links are an owner-only
+  # surface), and only groups with at least one live link: expired tokens and
+  # grains without links are omitted. Within a group the links are newest
+  # first.
+  #
+  # The token strings themselves are not stored (only their hashes), so this
+  # listing identifies each link by its hash and cannot reproduce the URL.
+}
+
+struct GrainSharingLinks {
+  # One grain's outstanding sharing links, as returned by
+  # UserSession.listSharingTokens. A group appears only when it has at least
+  # one live link.
+
+  grainId @0 :Text;
+  # The grain the links point at.
+
+  grainTitle @1 :Text;
+  # The grain's title, so the shell can label the group without a keyring
+  # sync.
+
+  tokens @2 :List(SharingTokenInfo);
+  # The grain's live links, newest first.
 }
 
 struct UiView {

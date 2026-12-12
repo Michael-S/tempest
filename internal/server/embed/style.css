@@ -357,4 +357,33 @@ body {
 	color: var(--grey-4);
 }
 
+/* Shared-links page (M2-02): one section per grain with live links. The rows
+ * are a summary only - the token hash is not rendered and there is no copy
+ * control, because the URL exists only at creation time. */
+.shared-links__list,
+.shared-links__tokens {
+	list-style: none;
+	padding-left: 0;
+}
+.shared-links__grain h3 {
+	margin-bottom: var(--sz-4);
+}
+.shared-link {
+	display: flex;
+	align-items: baseline;
+	gap: var(--sz-8);
+	padding: var(--sz-4) 0;
+}
+.shared-link__note {
+	font-weight: bold;
+}
+.shared-link__permissions,
+.shared-link__created,
+.shared-links__help {
+	color: var(--grey-4);
+}
+.shared-link__revoke {
+	margin-left: auto;
+}
+
 /* vim: set ts=8 sw=8 noet : */

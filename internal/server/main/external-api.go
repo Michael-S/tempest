@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -516,6 +517,88 @@ func (s userSessionImpl) UninstallPackage(ctx context.Context, p external.UserSe
 		results.SetOk(true)
 		throw(results.SetReason(""))
 	})
+}
+
+func (s userSessionImpl) ListSharingTokens(ctx context.Context, p external.UserSession_listSharingTokens) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		results, err := p.AllocResults()
+		throw(err)
+		tx, err := s.visitor.server.db.Begin()
+		throw(err)
+		defer tx.Rollback()
+		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
+		exn.WrapThrow(throw, "getting account id", err)
+		views, err := tx.AccountKeyring(accountID).AllUiViews()
+		throw(err)
+
+		type group struct {
+			grain  database.GrainInfo
+			tokens []database.SharingTokenInfo
+		}
+		var groups []group
+		for _, view := range views {
+			// Only the owner may manage a grain's links (requireGrainOwner
+			// on the per-grain controller). A grain the caller merely has a
+			// grant on is skipped rather than surfacing a per-row error.
+			if view.Grain.Owner != string(accountID) {
+				continue
+			}
+			tokens, err := tx.SharingTokensForGrain(view.Grain.ID)
+			throw(err)
+			if len(tokens) == 0 {
+				continue
+			}
+			groups = append(groups, group{grain: view.Grain, tokens: tokens})
+		}
+		// AllUiViews has no ORDER BY, so sort for a stable page between
+		// loads. Within a group SharingTokensForGrain already sorts newest
+		// first.
+		sort.SliceStable(groups, func(i, j int) bool {
+			if groups[i].grain.Title != groups[j].grain.Title {
+				return groups[i].grain.Title < groups[j].grain.Title
+			}
+			return groups[i].grain.ID < groups[j].grain.ID
+		})
+
+		dst, err := results.NewGrains(int32(len(groups)))
+		throw(err)
+		for i, group := range groups {
+			item := dst.At(i)
+			throw(item.SetGrainId(string(group.grain.ID)))
+			throw(item.SetGrainTitle(group.grain.Title))
+			tokens, err := item.NewTokens(int32(len(group.tokens)))
+			throw(err)
+			for j, token := range group.tokens {
+				if err := setSharingTokenInfo(tokens.At(j), token); err != nil {
+					throw(err)
+				}
+			}
+		}
+		throw(tx.Commit())
+	})
+}
+
+// setSharingTokenInfo copies one listed token into a capnp result struct. It
+// is shared by the per-grain and cross-grain listings so both report the same
+// fields. A zero creation time stays 0 (the shell renders "unknown").
+func setSharingTokenInfo(dst external.SharingTokenInfo, token database.SharingTokenInfo) error {
+	if err := dst.SetId(token.ID); err != nil {
+		return err
+	}
+	if err := dst.SetNote(token.Note); err != nil {
+		return err
+	}
+	perms, err := dst.NewPermissions(int32(len(token.Permissions)))
+	if err != nil {
+		return err
+	}
+	for i, granted := range token.Permissions {
+		perms.Set(i, granted)
+	}
+	if !token.CreatedAt.IsZero() {
+		dst.SetCreated(uint64(token.CreatedAt.Unix()))
+	}
+	return nil
 }
 
 type pkgController struct {

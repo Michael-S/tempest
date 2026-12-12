@@ -234,20 +234,8 @@ func (c uiViewControllerImpl) ListSharingTokens(ctx context.Context, p external.
 		dst, err := results.NewTokens(int32(len(tokens)))
 		throw(err)
 		for i, token := range tokens {
-			item := dst.At(i)
-			if err := item.SetId(token.ID); err != nil {
+			if err := setSharingTokenInfo(dst.At(i), token); err != nil {
 				throw(err)
-			}
-			if err := item.SetNote(token.Note); err != nil {
-				throw(err)
-			}
-			perms, err := item.NewPermissions(int32(len(token.Permissions)))
-			throw(err)
-			for j, granted := range token.Permissions {
-				perms.Set(j, granted)
-			}
-			if !token.CreatedAt.IsZero() {
-				item.SetCreated(uint64(token.CreatedAt.Unix()))
 			}
 		}
 		throw(tx.Commit())
