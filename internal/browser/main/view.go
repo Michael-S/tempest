@@ -78,7 +78,13 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 					viewGrain(ms, kv.Key, kv.Value),
 				)
 			}
-			content = viewNavLinks(grainNodes...)
+			kids := []vdom.VNode{viewNavLinks(grainNodes...)}
+			if m.HasUser() {
+				// Restore creates a grain, so visitors (who cannot create
+				// grains) do not get the control.
+				kids = append(kids, viewRestoreBackupForm(m.L10N, ms))
+			}
+			content = h("div", nil, nil, kids...)
 		case FocusApps:
 			content = m.viewApps(ms)
 		case FocusOpenGrain:
@@ -424,6 +430,35 @@ func viewRenameForm(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainI
 			e{"click": ms.Event(RenameGrain{ID: id, Title: value})},
 			t(l10n, "Rename"),
 		),
+	)
+}
+
+// viewRestoreBackupForm renders the "restore from backup" control on the
+// grains page. The endpoint takes a raw application/zip body, which a form
+// post cannot produce, so the change handler hands the File to a message whose
+// command posts it with fetch(); on success the grain list is resynced.
+func viewRestoreBackupForm(l10n intl.L10N, ms tea.MessageSender[Model]) vdom.VNode {
+	onRestoreChange := func(vdom.Event) any {
+		// TODO: give the input an id or class instead of relying on the name,
+		// as the app upload form does with input[type=file].
+		input := js.Global().Get("document").Call("querySelector", "input[name=grain-backup]")
+		files := input.Get("files")
+		if files.Length() == 0 {
+			return nil
+		}
+		ms.Send(RestoreBackupFile{File: files.Index(0)})
+		// Clear the input so selecting the same file again re-fires change.
+		input.Set("value", "")
+		return nil
+	}
+	return h("div", a{"class": "restore-backup-form"}, nil,
+		h("label", a{"for": "grain-backup"}, nil,
+			t(l10n, "Restore a grain from a backup file")),
+		h("input", a{
+			"type":   "file",
+			"name":   "grain-backup",
+			"accept": ".zip,application/zip",
+		}, e{"change": &onRestoreChange}),
 	)
 }
 

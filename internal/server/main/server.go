@@ -431,6 +431,12 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/backup").Methods("GET").
 		HandlerFunc(s.handleGrainBackup)
 
+	// Restore uploads a backup zip and creates a new grain owned by the
+	// caller. The body is a raw application/zip, so a form post cannot reach
+	// it; the shell sends it with fetch(). M5-08 documents both endpoints.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/restore").Methods("POST").
+		HandlerFunc(s.handleGrainRestore)
+
 	r.Host(s.cfg.HTTP.RootDomain).Handler(http.FileServer(http.FS(embed.Content)))
 
 	return s.checkExternalHost(r)

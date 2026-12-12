@@ -345,6 +345,31 @@ func (tx Tx) GrainInfo(grainID types.GrainID) (GrainInfo, error) {
 	return result, exc.WrapError("GrainInfo", err)
 }
 
+// AccountGrainTitleExists reports whether the account's keyring holds a grain
+// with the given title. Restore uses it to avoid creating a second grain with
+// the same name as one the caller already has.
+//
+// The check is scoped to the account's keyring, not the whole table: titles
+// are only unique-looking within the list the shell shows a user, and two
+// accounts may legitimately have grains with the same name.
+func (tx Tx) AccountGrainTitleExists(accountID types.AccountID, title string) (bool, error) {
+	var exists int
+	err := tx.sqlTx.QueryRow(
+		`SELECT 1 FROM grains
+		JOIN keyringEntries ON keyringEntries.id = grains.id
+		WHERE keyringEntries.accountId = ? AND grains.title = ?
+		LIMIT 1`,
+		accountID, title,
+	).Scan(&exists)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, exc.WrapError("AccountGrainTitleExists", err)
+	}
+	return true, nil
+}
+
 // RenameGrain sets the title of the grain. The caller is responsible for
 // validating the title; this method only stores it. ErrNoSuchGrain is
 // returned if no grain has the given id.

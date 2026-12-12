@@ -190,6 +190,11 @@ type NewAppPkgFile struct {
 	Reader streams.ReadableStreamDefaultReader
 }
 
+// The user has selected a backup zip to restore as a new grain.
+type RestoreBackupFile struct {
+	File js.Value
+}
+
 // The URL has changed. We never send this one explicitly from UI code; instead
 // we set up an event listener for the "hashchange" event in our main function.
 // All of our URLs start with #, so this covers everything.
@@ -657,6 +662,55 @@ func syncGrains(ctx context.Context, views external.UiView_Keyring, hooks pusher
 	defer rel()
 	if _, err := syncFut.Struct(); err != nil {
 		sendMsg(NewError{Err: err})
+	}
+}
+
+func (msg RestoreBackupFile) Update(m *Model) Cmd {
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		init := js.Global().Get("Object").New()
+		init.Set("method", "POST")
+		headers := js.Global().Get("Object").New()
+		// The restore endpoint takes a raw application/zip body, which a form
+		// post cannot produce; sending the File object as the body keeps the
+		// upload streaming.
+		headers.Set("Content-Type", "application/zip")
+		init.Set("headers", headers)
+		init.Set("body", msg.File)
+
+		var onOK, onFail js.Func
+		onFail = js.FuncOf(func(this js.Value, args []js.Value) any {
+			defer onFail.Release()
+			reason := "restore request failed"
+			if len(args) > 0 {
+				reason = args[0].Get("message").String()
+			}
+			sendMsg(NewError{Err: errors.New(reason)})
+			return nil
+		})
+		onOK = js.FuncOf(func(this js.Value, args []js.Value) any {
+			defer onOK.Release()
+			resp := args[0]
+			if resp.Get("ok").Bool() {
+				// Refresh the grain list; the new grain is in the keyring.
+				sendMsg(ResyncGrains{})
+				return nil
+			}
+			var onText js.Func
+			onText = js.FuncOf(func(this js.Value, args []js.Value) any {
+				defer onText.Release()
+				reason := "restore failed"
+				if len(args) > 0 {
+					if text := strings.TrimSpace(args[0].String()); text != "" {
+						reason = text
+					}
+				}
+				sendMsg(NewError{Err: errors.New(reason)})
+				return nil
+			})
+			resp.Call("text").Call("then", onText)
+			return nil
+		})
+		js.Global().Call("fetch", "/grain/restore", init).Call("then", onOK, onFail)
 	}
 }
 
