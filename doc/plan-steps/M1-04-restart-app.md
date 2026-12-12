@@ -5,6 +5,7 @@ Plan item: M1.4
 Depends on: M1-01 (Controller pattern), M1-02a (`dropGrainRuntime`)
 Blocks: M1-08, M1-09
 Size: half a day
+Status: implemented
 
 ## Context
 
@@ -100,3 +101,55 @@ needed by `M1-05` and `M1-02`'s runtime drop.
   part; call `Release` after removing it from the map, and consider doing it
   asynchronously if it blocks in practice.
 - Do not delete the grain directory on restart. That is `M1-02`/`M1-09`.
+
+## Implementation notes
+
+R1-R6 are implemented as written, with these clarifications:
+
+1. **`Server` was already on the impl.** `M1-02b` added `Server *server` to
+   `uiViewControllerImpl` and set it at all three construction sites in
+   `external-api.go`, so this step only adds `Restart`; no struct or
+   construction changes were needed.
+2. **`restart @7`** is appended to `UiView.Controller` after
+   `deletePermanently @6` (`capnp/external.capnp:203`). `make build`
+   regenerates the gitignored `external.capnp.go`.
+3. **Trashed grains return `ErrGrainTrashed`, not `ErrNoAccess`.** It is the
+   exact error the HTTP layer maps to 410 (`server.go:253`), so a restart of a
+   trashed grain answers like every other request for it. The authorization
+   check runs first, so a caller without a grant still gets 403/`ErrNoAccess`.
+4. **The test double cannot record `Kill`/`Wait` itself.** `container.Container`
+   is a concrete struct, not an interface. `TestRestartKillsContainer` uses
+   `container.NewTestContainer`, keeps a copy of the container, and asserts
+   after `Restart` that the map entry is gone and the bootstrap client was
+   released (proving `Kill` ran); `Restart` returning at all proves `Wait`
+   returned, because `NewTestContainer` only closes `exited` after `Kill`'s
+   cancel. The drop was temporarily made a no-op and all three behaviour tests
+   failed, then passed again after restoring it.
+5. **Iframe reload is URL-driven.** `OpenGrain.ReloadCount` is bumped by
+   `GrainRestarted`; `viewGrainIframe` adds `sandstorm-reload=<n>` to the
+   `/_sandstorm-init` URL only when it is non-zero. The init handler drops that
+   parameter in its redirect to `path`, so the app never sees it. Changing the
+   `src` makes the browser navigate the existing iframe (order and DOM
+   attachment are unchanged), which is required because the grain lives on a
+   different origin and cannot be reloaded from the shell by script.
+6. **Manual DoD not run** (no installed, privileged dev server here). The
+   shell-side behaviour has no automated test because `internal/browser` is
+   `GOOS=js` only and is outside `scripts/run-tests.sh`; `make build`
+   type-checks it. The server side is covered by the four tests below.
+
+Tests added (`internal/server/main/restart_test.go`):
+`TestRestartKillsContainer`, `TestRestartDropsSessions` (other grains'
+sessions survive), `TestRestartSpawnsOnNextRequest` (factory call count 2),
+`TestRestartTrashedGrainFails` (no spawn, `ErrGrainTrashed`).
+
+Legacy import parity: no schema change.
+
+Post-step line-number map for later steps: `viewcontroller.go` `Restart`
+345-370 (`Server` field at 27); `capnp/external.capnp` `restart` at 203;
+`model.go` `OpenGrain` 122-133; `message.go` `RestartGrain` 152-156,
+`GrainRestarted` 158-163, `RestartGrain.Update` 870-890,
+`GrainRestarted.Update` 891-899 (types below 146 shift +16); `view.go`
+`viewOpenGrainMenu` 472-488, `viewRestartGrainMenuItem` 489-510,
+`viewGrainIframe` 619-642. `RestoreBackupFile`'s type moves from 193 to 206
+and its `Update` from 680 to 696. Steps that cite those files "as of" an older
+commit stay anchored to that commit.

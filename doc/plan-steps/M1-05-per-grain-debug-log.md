@@ -43,9 +43,12 @@ R2. `container.Command` gains `LogSink *logging.Ring` (nil = current behaviour).
    stream tag parameter. Keep `os.Stdout`/`os.Stderr` as a tee when
    `TEMPEST_LOG_STDIO=1` (default off to avoid double logging).
 R3. `ContainerSet` owns the rings: `map[types.GrainID]*logging.Ring`, created on
-   first `Get`, destroyed by `dropGrainRuntime`. Add `Ring(grainID)` accessor.
-   Rings survive a restart (the user wants to see the crash that preceded it);
-   they are dropped on trash/permanent delete.
+   first `Get`. Rings survive a restart (the user wants to see the crash that
+   preceded it); they are dropped on trash/permanent delete. Note that
+   `dropGrainRuntime` is called by trash, purge **and `M1-04`'s Restart**: do not
+   delete the ring unconditionally in it. Delete it only on the trash/purge
+   paths (a flag or a separate helper), or `TestDebugLogSurvivesRestart` below
+   cannot pass. Add `Ring(grainID)` accessor.
 R4. `uiViewControllerImpl` gains
    `getDebugLog @8 (sinceSeq :UInt64) -> (lines :List(LogLine), nextSeq :UInt64)`
    with
@@ -95,7 +98,8 @@ if cmd.LogSink != nil {
 1. `internal/server/logging/ring.go` + `ring_test.go`.
 2. `container.go`: `LogSink` field and wiring.
 3. `containerset.go`: rings map, accessor, creation on `Get`.
-4. `server.go`/`M1-02`'s `dropGrainRuntime`: delete the ring on trash/delete.
+4. `server.go`/`M1-02`'s `dropGrainRuntime`: delete the ring only on the
+   trash/purge paths, not on `M1-04`'s restart (see R3).
 5. `capnp/external.capnp`: `getDebugLog` + `LogLine`.
 6. `viewcontroller.go`: implementation.
 7. `internal/browser/main/{model,message,view}.go`: panel + polling.
