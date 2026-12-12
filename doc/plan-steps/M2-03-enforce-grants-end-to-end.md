@@ -12,7 +12,7 @@ Size: 2-3 days
 the account has no grant. That is correct for grains in your keyring, and it
 **breaks share links** unless redemption attaches a grant:
 
-`ExternalApi.Restore` (`external-api.go:71-125`) takes a sharing token, reads
+`ExternalApi.Restore` (`external-api.go:70-131`) takes a sharing token, reads
 the grain id and the token's permissions out of the `SystemObjectId`, and mints
 a `GrainSession` - but never touches `keyringEntries`. So the recipient has a
 session token, hits `ui-<id>.<root>/_sandstorm-init`, and `getWebSession` finds

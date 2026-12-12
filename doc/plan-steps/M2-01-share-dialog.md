@@ -28,7 +28,7 @@ The data the picker needs comes from the app:
 and `roles :List(RoleDef)` (`title`, `verbPhrase`, `permissions`, `default`,
 `obsolete`). `external.UiView` has a `viewInfo @4 :Grain.UiView.ViewInfo` field
 that `M0-04` now populates in `Sync` and `Restore` from
-`grains.cachedViewInfo` (`setUiViewViewInfo`, `external-api.go:200`). The shell
+`grains.cachedViewInfo` (`setUiViewViewInfo`, `external-api.go:202`). The shell
 currently keeps only the permission **count** in `Grain.PermissionCount`
 (`model.go:79`), which is enough for the M0-04 share button but not for names,
 tooltips or roles.

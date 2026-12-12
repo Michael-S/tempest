@@ -101,7 +101,7 @@ func (permsGetter) Shutdown() {}
 `pkg/exp/util/assign/getter.go` is a working implementation of this exact
 interface (`fixedGetter` with `Get`/`Subscribe`/`Shutdown`) - copy its shape. If
 you only need a static value and already have it encoded in a message,
-`assign.FixedGetter(ptr)` (used at `external-api.go:117`) is an alternative; it
+`assign.FixedGetter(ptr)` (used at `external-api.go:123`) is an alternative; it
 takes ownership of the pointer's message, so it does not fit a per-session slice
 without building a message first.
 

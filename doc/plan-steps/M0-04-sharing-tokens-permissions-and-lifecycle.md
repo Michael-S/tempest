@@ -256,7 +256,7 @@ Status: implemented on 2026-12-11.
   "share" permission bit yet, so anyone else managing links would be
   surprising. Revisit with `M2-04`.
 - Server now populates `external.UiView.viewInfo` in both `Sync` and `Restore`
-  from `cachedViewInfo` (`setUiViewViewInfo`, `external-api.go:200`). `M2-01`
+  from `cachedViewInfo` (`setUiViewViewInfo`, `external-api.go:202`). `M2-01`
   R1 had planned this; the shell needs the permission count, so it moved here.
 - Shell: `Grain.PermissionCount` (`model.go:79`) comes from
   `viewInfo.permissions` (`grainpusher.go:52`). `ShareGrain` asks for that many

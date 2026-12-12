@@ -8,14 +8,18 @@ import (
 	"strings"
 )
 
-// uiSubdomainLabelRE matches the label of a grain view host, including the
-// "ui-" prefix the shell adds. Grain IDs are base64url (alphanumerics, '-' and
-// '_'), so the label alphabet must include those or grains whose ids contain
-// them cannot be routed. The bound of 64 keeps it inside one DNS label.
-//
-// M0-09 widens the router's own pattern to this alphabet; validating it here
-// means a crafted label is rejected with 403 before any route is reached.
-var uiSubdomainLabelRE = regexp.MustCompile(`^ui-[A-Za-z0-9_-]{1,64}$`)
+// uiSubdomainLabelPattern is the alphabet and length bound of one DNS label
+// below the root domain. Grain view hosts are named "ui-<grainID>", and grain
+// IDs are base64url (alphanumerics, '-' and '_'), so the label alphabet must
+// include those or grains whose ids contain them cannot be routed. The bound of
+// 64 keeps it inside one DNS label. Both the router's Host matcher and the
+// label check below use this one string, so they cannot drift apart.
+const uiSubdomainLabelPattern = `[A-Za-z0-9_-]{1,64}`
+
+// uiSubdomainLabelRE matches the whole label of a grain view host, including
+// the "ui-" prefix the shell adds. The router captures only the part after the
+// prefix; this rejects a crafted label with 403 before any route is reached.
+var uiSubdomainLabelRE = regexp.MustCompile(`^ui-` + uiSubdomainLabelPattern + `$`)
 
 // checkExternalHost rejects requests whose effective Host is not one we serve,
 // before any route (and so before any capability) is reached.

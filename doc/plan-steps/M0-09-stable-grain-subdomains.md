@@ -5,6 +5,7 @@ Plan item: not in the plan (defect found during review; see decision 6)
 Depends on: M0-07 (host validation shares the label regex)
 Blocks: M2-01, M4-01
 Size: 1 day
+Status: implemented
 
 ## Context
 
@@ -123,3 +124,40 @@ Shell: unchanged (`"ui-" + grain.Subdomain` now yields `ui-<grainID>`).
 - If you keep the random subdomain for any other view type later (M4 `openView`
   creates non-root views), derive those from the *view* identity, not a random
   value, and document the rule here.
+
+## Implementation notes
+
+Implemented on branch `step/M0-09-stable-grain-subdomains`, merged to `main`.
+
+Post-step line numbers:
+
+- `external-api.go`: `Restore` 70-131, subdomain set at `:116`; `Sync`
+  232-282, subdomain set at `:263`; `newGrainID` 352-359; `pkgController.Create`
+  361-448, subdomain set at `:416`.
+- `host.go`: `uiSubdomainLabelPattern` (const) is the single source of the label
+  alphabet/length; `uiSubdomainLabelRE = "^ui-" + pattern + "$"`.
+- `server.go:157`: router Host matcher is now
+  `"ui-{subdomain:" + uiSubdomainLabelPattern + "}." + RootDomain`. gorilla/mux
+  handles the nested `{1,64}` quantifier braces (it counts brace depth), so the
+  pattern is shared rather than duplicated.
+
+Tests added in `internal/server/main/subdomain_test.go`: `TestSubdomainIsGrainID`
+(Sync and Restore, using a 22-char id with `-` and `_`),
+`TestSubdomainStableAcrossSyncs`, `TestRouterAcceptsBase64URLGrainID`,
+`TestRouterRejectsMultiLabelSubdomain`, `TestGrainCookieSurvivesResync`. They
+drive `viewsPuller.Sync` and `ExternalApi.Restore` through real capnp clients
+and a fake `collection.Pusher`, so the same assertions cover the server-side
+seam without a live server.
+
+Deviation (bug found and fixed within this step, per user decision):
+`viewsPuller.Sync` used to call `tx.Commit()` *before* the loop that calls
+`setUiViewViewInfo(tx, ...)`, which reads `GrainViewInfo` through the same
+transaction. Any non-empty keyring therefore failed with
+`sql: transaction has already been committed or rolled back`; keyring sync was
+broken end-to-end and had no integration test. The commit now happens after the
+loop (a read-only transaction held slightly longer). This was required to run
+M0-09's own `Sync` tests.
+
+Manual DoD (open a grain, refresh three times, watch the iframe host) was not
+run; it is covered by `TestSubdomainStableAcrossSyncs` and
+`TestGrainCookieSurvivesResync`.

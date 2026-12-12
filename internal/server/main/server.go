@@ -154,7 +154,7 @@ func (s *server) Handler() http.Handler {
 		})
 	}
 
-	r.Host("ui-{subdomain:[a-zA-Z0-9]+}." + s.cfg.HTTP.RootDomain).
+	r.Host("ui-{subdomain:" + uiSubdomainLabelPattern + "}." + s.cfg.HTTP.RootDomain).
 		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			// The generic Host check accepts any single label so that
 			// M0-09 can widen the router without touching it; grain views

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -111,7 +110,10 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 				}.Seal(api.sessionStore)
 				throw(err)
 				throw(view.SetSessionToken(sessionToken))
-				throw(view.SetSubdomain(hex.EncodeToString(tokenutil.GenToken()[:16])))
+				// The view host is a pure function of the grain ID; the
+				// shell adds the "ui-" prefix. A stable host keeps the
+				// grain session cookie valid across keyring syncs.
+				throw(view.SetSubdomain(string(info.ID)))
 				throw(view.SetController(external.UiView_Controller_ServerToClient(uiViewControllerImpl{
 					GrainID: info.ID,
 					Session: api.userSession,
@@ -240,7 +242,6 @@ func (vp viewsPuller) Sync(ctx context.Context, p collection.Puller_sync) error 
 		throw(err)
 		info, err := tx.AccountKeyring(accountID).AllUiViews()
 		throw(err)
-		throw(tx.Commit())
 
 		throw(into.Clear(ctx, nil))
 		for _, uiViewInfo := range info {
@@ -259,7 +260,7 @@ func (vp viewsPuller) Sync(ctx context.Context, p collection.Puller_sync) error 
 				}.Seal(vp.sessionStore)
 				throw(err)
 				g.SetSessionToken(sessionToken)
-				g.SetSubdomain(hex.EncodeToString(tokenutil.GenToken()[:16]))
+				g.SetSubdomain(string(uiViewInfo.Grain.ID))
 				g.SetController(external.UiView_Controller_ServerToClient(uiViewControllerImpl{
 					GrainID: uiViewInfo.Grain.ID,
 					Session: vp.userSession,
@@ -269,6 +270,9 @@ func (vp viewsPuller) Sync(ctx context.Context, p collection.Puller_sync) error 
 				return nil
 			}))
 		}
+		// Commit only after the views are built: building each view reads
+		// the grain's cached ViewInfo through the same transaction.
+		throw(tx.Commit())
 		fut, rel := into.Ready(ctx, nil)
 		defer rel()
 		throw(into.WaitStreaming())
@@ -409,6 +413,7 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 		v, err := results.NewView()
 		th(err)
 		th(v.SetTitle(title))
+		th(v.SetSubdomain(string(grainID)))
 		sessionToken, err := session.GrainSession{
 			GrainID:   grainID,
 			SessionID: pc.userSession.SessionID,
