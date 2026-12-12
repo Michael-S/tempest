@@ -428,6 +428,9 @@ func (s *server) Handler() http.Handler {
 			<-rpcConn.Done()
 		})
 
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/backup").Methods("GET").
+		HandlerFunc(s.handleGrainBackup)
+
 	r.Host(s.cfg.HTTP.RootDomain).Handler(http.FileServer(http.FS(embed.Content)))
 
 	return s.checkExternalHost(r)

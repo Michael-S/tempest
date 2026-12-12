@@ -768,6 +768,90 @@ func (tx Tx) GrainOwner(grainID types.GrainID) (accountID types.AccountID, err e
 	return
 }
 
+// CredentialAccountID returns the account linked to cred, or "" if no account
+// has that credential. Unlike CredentialAccount it never creates an account;
+// it is for read-only authorization checks such as downloading a grain
+// backup.
+func (tx Tx) CredentialAccountID(cred types.Credential) (types.AccountID, error) {
+	var accountID types.AccountID
+	err := tx.sqlTx.QueryRow(
+		`SELECT accountId FROM credentials WHERE type = ? AND scopedId = ?`,
+		cred.Type,
+		cred.ScopedID,
+	).Scan(&accountID)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return accountID, exc.WrapError("CredentialAccountID", err)
+}
+
+// GrainKeyringAccountIDs returns the accounts that hold a live keyring entry
+// for the grain's root view, ordered by account id. The owner's entry is
+// created together with the grain (AddGrain), so the owner is always included.
+//
+// This is the account list a backup records: accounts that were shared the
+// grain, not just its owner.
+func (tx Tx) GrainKeyringAccountIDs(grainID types.GrainID) ([]types.AccountID, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT DISTINCT keyringEntries.accountId
+		FROM keyringEntries
+		JOIN sturdyRefs ON sturdyRefs.sha256 = keyringEntries.sha256
+		WHERE sturdyRefs.grainId = ?
+			AND sturdyRefs.objectId IS NULL
+			AND sturdyRefs.ownerType = 'userkeyring'
+			AND sturdyRefs.expires > ?
+		ORDER BY keyringEntries.accountId`,
+		grainID,
+		time.Now().Unix(),
+	)
+	if err != nil {
+		return nil, exc.WrapError("GrainKeyringAccountIDs", err)
+	}
+	defer rows.Close()
+	var ret []types.AccountID
+	for rows.Next() {
+		var id types.AccountID
+		if err := rows.Scan(&id); err != nil {
+			return nil, exc.WrapError("GrainKeyringAccountIDs", err)
+		}
+		ret = append(ret, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, exc.WrapError("GrainKeyringAccountIDs", err)
+	}
+	return ret, nil
+}
+
+// LoginCredentials returns the account's login credentials, ordered by type
+// and scoped id. Non-login credentials are excluded: a backup records the
+// credentials that identify a person, not capabilities shared by several
+// users.
+func (tx Tx) LoginCredentials(accountID types.AccountID) ([]types.Credential, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT type, scopedId
+		FROM credentials
+		WHERE accountId = ? AND login
+		ORDER BY type, scopedId`,
+		accountID,
+	)
+	if err != nil {
+		return nil, exc.WrapError("LoginCredentials", err)
+	}
+	defer rows.Close()
+	var ret []types.Credential
+	for rows.Next() {
+		var cred types.Credential
+		if err := rows.Scan(&cred.Type, &cred.ScopedID); err != nil {
+			return nil, exc.WrapError("LoginCredentials", err)
+		}
+		ret = append(ret, cred)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, exc.WrapError("LoginCredentials", err)
+	}
+	return ret, nil
+}
+
 // parsePermissions parses a string like "ttfftf" from the database into a
 // slice of booleans. Returns an error if any characters other than 't'
 // and 'f' are in the string.

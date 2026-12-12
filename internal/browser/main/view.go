@@ -442,8 +442,21 @@ func viewOpenGrainMenu(l10n intl.L10N, ms tea.MessageSender[Model], id types.Gra
 			"share",
 			"#/share-grain/"+string(id),
 		),
+		viewDownloadBackupItem(l10n, id),
 		viewTrashGrainMenuItem(l10n, ms, id, title),
 	)
+}
+
+// viewDownloadBackupItem renders a plain link to the backup endpoint. The
+// browser handles the download; the URL is on the root origin (this page),
+// not the grain's ui- subdomain. The title spells out the side effect: the
+// server stops the grain so it can copy a consistent snapshot.
+func viewDownloadBackupItem(l10n intl.L10N, id types.GrainID) vdom.VNode {
+	return h("a", a{
+		"href":  "/grain/" + string(id) + "/backup",
+		"class": "open-grain-menu-item open-grain-menu-download-item",
+		"title": l10n.Fmt("Stops the grain while its data is copied; it restarts when you open it again."),
+	}, nil, t(l10n, "Download backup"))
 }
 
 // viewTrashGrainMenuItem renders the destructive "Trash" control. It asks for
