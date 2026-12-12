@@ -69,14 +69,17 @@ func (c uiViewControllerImpl) UpdateApp(ctx, p) error {
     if to.MinUpgradableAppVersion > from.AppVersion { return !ok, reason }
     // backup outside the tx
     if err := writeGrainBackupToFile(c.Server, c.GrainID, backupPath); err != nil { return err }
-    c.Server.dropGrainRuntime(c.GrainID)
+    killed, had := c.Server.dropGrainRuntime(c.GrainID)
+    if had { killed.Wait() }   // outside the state lock, before switching packages
     if err := tx.SetGrainPackage(c.GrainID, to.ID); err != nil { return err }
     return tx.Commit()
 }
 ```
 
 Note: `dropGrainRuntime` inside a DB transaction is fine (it does not touch the
-DB), but do the backup before opening the transaction to keep it short.
+DB), but the `Wait()` must happen outside the state lock (the call already
+returns the container for that) and the backup should be done before opening
+the transaction to keep it short.
 
 ## Steps
 

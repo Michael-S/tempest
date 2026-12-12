@@ -45,7 +45,8 @@ env                          # copy of the env file if readable
 R2. DB snapshot: `VACUUM INTO '<tmp>/sandstorm.sqlite3'`. This is safe on a live
    DB and produces a consistent file. Do **not** copy the file.
 R3. Grain data: the only reliable consistency mechanism is stopping the grain.
-   Implement: for each grain, `dropGrainRuntime` (stop + drop sessions), copy
+   Implement: for each grain, `dropGrainRuntime` (stop + drop sessions; since
+   `M1-02b` it returns the container, so `Wait()` for it before copying), copy
    its `sandbox/` dir, leave it stopped (it respawns on demand). Batch this with
    a configurable pause so the server is not fully down: default
    `--stop-grains=true`; `--stop-grains=false` copies live with a warning that

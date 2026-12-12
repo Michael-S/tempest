@@ -52,7 +52,7 @@ if mode == transfer:
     UPDATE grains SET ownerId = actor WHERE ownerId = target
     reassign keyring/sturdyRef owner rows as needed
 else:
-    for each grain: dropGrainRuntime(id); purgeGrain(id)   // M1-02b
+    for each grain: purgeGrain(id)   // M1-02b: stops+waits, removes dir, deletes rows
 DELETE credentials, sessions, invites.createdBy, keyringEntries.accountId]
 DELETE accounts row
 INSERT auditLog(actor, "user.delete", target, mode)

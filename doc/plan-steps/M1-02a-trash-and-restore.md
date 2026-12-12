@@ -145,6 +145,8 @@ anchored to commit `54663de`):
 - `internal/server/main/server.go`: `ErrGrainTrashed` 39-44; the 410 branch
   in `Handler` 242-251; the trashed check in `getWebSession` 441-451;
   `grainTrashed` 589-612; `dropGrainRuntime` 613-636.
+  (`M1-02b` later moved it to 624-648 and made it return the removed
+  container plus whether one was found, so the caller Waits outside the lock.)
 - `internal/server/main/viewcontroller.go`: `uiViewControllerImpl.Server`
   24-28; `Trash` 282-297; `Restore` 299-309. The three controller
   construction sites in `external-api.go` (Restore, keyring Sync, Create)

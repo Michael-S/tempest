@@ -47,7 +47,9 @@ R4. `metadata.users` lists the grain's keyring entries (account ids + login
    credentials' scoped ids) so a restore can rebuild sharing where possible.
    Keep it simple: account id and role string; do not include secrets.
 R5. Backup must be consistent with a running grain: stop the container first
-   (use `dropGrainRuntime` from `M1-02a`), then snapshot. Choose "stop,
+   (use `dropGrainRuntime` from `M1-02a`; since `M1-02b` it returns the removed
+   container and a found flag, so `Wait()` for it before snapshotting), then
+   snapshot. Choose "stop,
    snapshot, leave stopped" and document it - the next request respawns the
    grain. Do **not** snapshot while the app writes.
 R6. Never include the grain id in `metadata`; Sandstorm's format does not have

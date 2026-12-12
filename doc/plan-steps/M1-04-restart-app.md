@@ -28,8 +28,9 @@ session. In-flight requests fail cleanly.
 R1. `uiViewControllerImpl` gains `restart @7` (after `deletePermanently @6`),
    authorised by `authorize`.
 R2. Implementation calls `s.dropGrainRuntime(grainID)` (from `M1-02`) which
-   kills + waits + deletes the container entry and drops all `grainSessions`
-   for the grain.
+   kills the container, deletes the container entry and drops all
+   `grainSessions` for the grain. Since `M1-02b` it returns the removed
+   container and a found flag; the caller waits on that container (see R3).
 R3. Return only after the process is actually dead (`Container.Wait()`), so a
    subsequent request cannot race the old process for the sandbox directory.
    Do the `Wait` outside the state mutex.
