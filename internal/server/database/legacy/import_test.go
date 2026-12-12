@@ -249,3 +249,63 @@ func TestImportGrainsAreLive(t *testing.T) {
 	).Scan(&deletedAt))
 	assert.False(t, deletedAt.Valid, "imported grains must be live")
 }
+
+// TestImportPackageDeletionBlockedWhileGrainExists covers M1-09's legacy
+// parity case: an imported app is global (owner NULL), so the server-side
+// uninstall rule makes it admin-only, and the imported grain still counts as
+// a use. The new DeletePackage check must see imported grains exactly like
+// natively created ones, or an admin could uninstall an app whose imported
+// grains would then be orphaned.
+func TestImportPackageDeletionBlockedWhileGrainExists(t *testing.T) {
+	apps := t.TempDir()
+	oldApps := appsDir
+	appsDir = apps
+	t.Cleanup(func() { appsDir = oldApps })
+
+	writeManifest(t, apps, "pkgImported", 2, 0)
+
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id":       "id_alice",
+		"type":      "account",
+		"signupKey": true,
+		"profile":   bson.M{"name": "Alice", "handle": "alice"},
+	})
+	writeCollection(t, snapshotDir, "packages", bson.M{
+		"_id":   "pkgImported",
+		"appId": "appImported",
+	})
+	writeCollection(t, snapshotDir, "grains", bson.M{
+		"_id":       "grain123",
+		"packageId": "pkgImported",
+		"title":     "Imported Grain",
+		"userId":    "id_alice",
+	})
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	db, err := database.InitDB(sqlDB)
+	require.NoError(t, err)
+	defer db.Close()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+
+	pkg, _, err := tx.PackageByID("pkgImported")
+	require.NoError(t, err)
+	assert.Equal(t, types.AccountID(""), pkg.Owner,
+		"an imported package is global, so uninstalling it is admin-only")
+
+	n, err := tx.CountGrainsForPackage("pkgImported")
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "the imported grain still uses its package")
+
+	err = tx.DeletePackage("pkgImported")
+	assert.ErrorIs(t, err, database.ErrPackageInUse,
+		"an imported grain must block deleting its package")
+}

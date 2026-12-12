@@ -1,6 +1,7 @@
 package database
 
 import (
+	"database/sql"
 	"testing"
 	"time"
 
@@ -135,5 +136,54 @@ func TestPackagesWithoutAppId(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, pkgs, 1)
 		assert.Equal(t, types.ID[Package]("pkg-legacy"), pkgs[0].ID)
+	})
+}
+
+func TestCountGrainsForPackageCountsTrashed(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		require.NoError(t, tx.AddPackage(Package{ID: "pkg1", Manifest: testManifest(t, 1, 0)}))
+		require.NoError(t, tx.AddGrain(NewGrain{
+			GrainID: "grain-live", PkgID: "pkg1", OwnerID: "id_a", Title: "live",
+		}))
+		require.NoError(t, tx.AddGrain(NewGrain{
+			GrainID: "grain-trash", PkgID: "pkg1", OwnerID: "id_a", Title: "trash",
+		}))
+		require.NoError(t, tx.TrashGrain("grain-trash", time.Now()))
+
+		n, err := tx.CountGrainsForPackage("pkg1")
+		require.NoError(t, err)
+		assert.Equal(t, 2, n, "trashed grains still reference the package")
+	})
+}
+
+func TestDeletePackageRefusesInUse(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		require.NoError(t, tx.AddPackage(Package{ID: "pkg1", Manifest: testManifest(t, 1, 0)}))
+		require.NoError(t, tx.AddGrain(NewGrain{
+			GrainID: "grain1", PkgID: "pkg1", OwnerID: "id_a", Title: "g",
+		}))
+
+		err := tx.DeletePackage("pkg1")
+		assert.ErrorIs(t, err, ErrPackageInUse)
+		assert.Contains(t, err.Error(), "1 grain")
+
+		_, _, err = tx.PackageByID("pkg1")
+		assert.NoError(t, err, "the refused delete must leave the row intact")
+	})
+}
+
+func TestDeletePackageRemovesRow(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		require.NoError(t, tx.AddPackage(Package{ID: "pkg1", Manifest: testManifest(t, 1, 0)}))
+		require.NoError(t, tx.DeletePackage("pkg1"))
+
+		_, _, err := tx.PackageByID("pkg1")
+		assert.ErrorIs(t, err, sql.ErrNoRows)
+	})
+}
+
+func TestDeletePackageMissing(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		assert.ErrorIs(t, tx.DeletePackage("pkg-nope"), ErrNoSuchPackage)
 	})
 }

@@ -117,6 +117,13 @@ interface UserSession {
 
   listPackages @1 (into :Collection.Pusher(Text, Package));
   # List the packages that the caller has installed.
+
+  uninstallPackage @2 (id :Text) -> (ok :Bool, reason :Text);
+  # Uninstall an app. The package must be visible to the caller: a package
+  # they installed, or a global package (which only an admin may uninstall).
+  # The uninstall is refused while any grain still uses the package; reason
+  # then names how many grains are in the way. Grains are never deleted as a
+  # side effect: trash and permanently delete them first.
 }
 
 struct UiView {

@@ -3,6 +3,7 @@ package servermain
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -382,6 +383,91 @@ func (s userSessionImpl) ListPackages(ctx context.Context, p external.UserSessio
 		throw(into.WaitStreaming())
 		_, err = fut.Struct()
 		throw(err)
+	})
+}
+
+func (s userSessionImpl) UninstallPackage(ctx context.Context, p external.UserSession_uninstallPackage) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		id, err := p.Args().Id()
+		throw(err)
+		results, err := p.AllocResults()
+		throw(err)
+		refuse := func(reason string) {
+			results.SetOk(false)
+			throw(results.SetReason(reason))
+		}
+
+		tx, err := s.visitor.server.db.Begin()
+		exn.WrapThrow(throw, "starting transaction", err)
+		defer tx.Rollback()
+		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
+		exn.WrapThrow(throw, "getting account id", err)
+		role, err := tx.CredentialRole(s.visitor.userSession.Credential)
+		exn.WrapThrow(throw, "getting role", err)
+
+		if !role.Encompasses(types.RoleUser) {
+			refuse(ErrInsufficientRole.Error())
+			return
+		}
+
+		pkgID := types.ID[database.Package](id)
+		pkg, _, err := tx.PackageByID(pkgID)
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, database.ErrNoSuchPackage) {
+			// Nothing to do. Report it as a refusal with a reason rather
+			// than an RPC error: another tab may have uninstalled it
+			// already, and that is a normal outcome.
+			refuse("no such app is installed")
+			return
+		}
+		exn.WrapThrow(throw, "looking up package", err)
+
+		// The capability that named the package may outlive the list that
+		// produced it, so list filtering is not an access check. A global
+		// package (NULL owner, including every legacy-imported app) is
+		// admin-only; a private package belongs to its owner.
+		if !packageAccessibleTo(role, accountID, pkg) {
+			refuse(ErrInsufficientRole.Error())
+			return
+		}
+		if pkg.Owner == "" && !role.Encompasses(types.RoleAdmin) {
+			refuse("only an admin can uninstall an app installed for everyone")
+			return
+		}
+
+		n, err := tx.CountGrainsForPackage(pkg.ID)
+		exn.WrapThrow(throw, "counting grains", err)
+		if n > 0 {
+			refuse(fmt.Sprintf(
+				"%d grain(s) still use this app; move them to the trash and delete them first",
+				n,
+			))
+			return
+		}
+
+		if err := tx.DeletePackage(pkg.ID); err != nil {
+			if errors.Is(err, database.ErrPackageInUse) {
+				refuse(err.Error())
+				return
+			}
+			exn.WrapThrow(throw, "deleting package", err)
+		}
+		exn.WrapThrow(throw, "committing transaction", tx.Commit())
+
+		// The row is gone, so the package is no longer visible even if the
+		// directory removal fails. The directory is inert without a row;
+		// log and leave it rather than resurrect the row.
+		dir := filepath.Join(packagesDir, string(pkg.ID))
+		if err := os.RemoveAll(dir); err != nil {
+			s.visitor.server.log.Error(
+				"uninstall: removing package directory failed",
+				"pkg", string(pkg.ID),
+				"path", dir,
+				"error", err,
+			)
+		}
+
+		results.SetOk(true)
+		throw(results.SetReason(""))
 	})
 }
 

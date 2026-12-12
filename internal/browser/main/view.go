@@ -273,14 +273,40 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 				)),
 			)
 		}
+		onUninstall := func(e vdom.Event) any {
+			// Naming the app makes the confirmation unambiguous; the count
+			// of blocking grains is known only to the server, which reports
+			// it inline if the uninstall is refused.
+			msg := m.L10N.Fmt(
+				"Uninstall %0? Its grains are not deleted; trash and permanently delete them first.",
+				title,
+			)
+			if js.Global().Call("confirm", msg).Bool() {
+				ms.Send(UninstallPackage{ID: id})
+			}
+			return nil
+		}
+		entry := []vdom.VNode{
+			// TODO: figure out how translation
+			// should work for app-provided strings.
+			builder.T(title),
+			h("ul", nil, nil, links...),
+			h("button",
+				a{"type": "button", "class": "app-uninstall"},
+				e{"click": &onUninstall},
+				t(m.L10N, "Uninstall"),
+			),
+		}
+		if reason, ok := m.PackageErrors[id]; ok {
+			entry = append(entry, h("div",
+				a{"class": "error-notice app-uninstall-error"},
+				nil,
+				builder.T(reason),
+			))
+		}
 		appItems = append(
 			appItems,
-			h("li", nil, nil,
-				// TODO: figure out how translation
-				// should work for app-provided strings.
-				builder.T(title),
-				h("ul", nil, nil, links...),
-			),
+			h("li", nil, nil, entry...),
 		)
 	}
 	onPkgChange := func(e vdom.Event) any {

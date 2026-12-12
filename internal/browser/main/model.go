@@ -29,6 +29,10 @@ type Model struct {
 	OpenGrains map[types.GrainID]OpenGrain
 	Packages   map[types.ID[external.Package]]external.Package
 
+	// PackageErrors holds a refused uninstall's reason per package, shown
+	// inline in the app list. It is cleared by a successful uninstall.
+	PackageErrors map[types.ID[external.Package]]string
+
 	// TrashedGrains is the keyring's trashed grains, fetched through
 	// TrashedViews. A grain is in exactly one of Grains and TrashedGrains.
 	TrashedGrains map[types.GrainID]Grain
@@ -215,6 +219,8 @@ func initModel(api external.ExternalApi) Model {
 		Grains:     make(map[types.GrainID]Grain),
 		OpenGrains: make(map[types.GrainID]OpenGrain),
 		Packages:   make(map[types.ID[external.Package]]external.Package),
+
+		PackageErrors: make(map[types.ID[external.Package]]string),
 
 		TrashedGrains: make(map[types.GrainID]Grain),
 		API:           api,

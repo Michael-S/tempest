@@ -163,6 +163,11 @@ func (tx Tx) PackageByID(id types.ID[Package]) (pkg Package, ready bool, err err
 // failure.
 var ErrNoSuchPackage = errors.New("no such package")
 
+// ErrPackageInUse is returned when a package cannot be deleted because at
+// least one grain still references it. Both live and trashed grains count:
+// a trashed grain can be restored, so its package must stay installed.
+var ErrPackageInUse = errors.New("package is still in use by grains")
+
 // PackagesByAppId returns every installed package whose appId matches, newest
 // appVersion first. An unknown appId yields an empty list and no error.
 func (tx Tx) PackagesByAppId(appID string) ([]Package, error) {
@@ -277,6 +282,50 @@ func (tx Tx) CredentialPackages(cred types.Credential) ([]Package, error) {
 		ret = append(ret, pkg)
 	}
 	return ret, exc.WrapError("CredentialPackages", rows.Err())
+}
+
+// CountGrainsForPackage returns how many grains reference pkgID. It counts
+// both live and trashed grains: a trashed grain can still be restored, so it
+// keeps the package installed just as a live one does. It is the check that
+// makes Package deletion safe; see DeletePackage.
+func (tx Tx) CountGrainsForPackage(pkgID types.ID[Package]) (int, error) {
+	var n int
+	err := tx.sqlTx.QueryRow(
+		`SELECT count(*) FROM grains WHERE packageId = ?`, pkgID,
+	).Scan(&n)
+	return n, exc.WrapError("CountGrainsForPackage", err)
+}
+
+// DeletePackage removes the package row. It returns ErrPackageInUse if any
+// grain (live or trashed) still references it; the check runs inside the same
+// transaction as the delete, so a grain cannot be created in between.
+//
+// The check is explicit rather than left to the foreign key: database.Open
+// does not enable PRAGMA foreign_keys, so a plain DELETE would succeed and
+// orphan the grains. It never cascades to grains; the caller must trash and
+// permanently delete them first.
+//
+// It returns ErrNoSuchPackage if no row has the given id.
+func (tx Tx) DeletePackage(pkgID types.ID[Package]) error {
+	n, err := tx.CountGrainsForPackage(pkgID)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("%w: %d grain(s)", ErrPackageInUse, n)
+	}
+	result, err := tx.sqlTx.Exec(`DELETE FROM packages WHERE id = ?`, pkgID)
+	if err != nil {
+		return exc.WrapError("DeletePackage", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return exc.WrapError("DeletePackage", err)
+	}
+	if affected == 0 {
+		return ErrNoSuchPackage
+	}
+	return nil
 }
 
 // GrainUpdate describes an available app update for one grain. It is what the

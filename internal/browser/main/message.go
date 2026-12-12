@@ -52,6 +52,27 @@ type RemovePackage struct {
 
 type ClearPackages struct{}
 
+// UninstallPackage asks the server to remove an installed app. The server
+// refuses while any grain still uses it (and for a global package unless the
+// caller is an admin); PackageUninstallFailed carries that reason back so the
+// app list can show it inline.
+type UninstallPackage struct {
+	ID types.ID[external.Package]
+}
+
+// PackageUninstalled records a successful uninstall: the package is dropped
+// from the app list and its controller reference released.
+type PackageUninstalled struct {
+	ID types.ID[external.Package]
+}
+
+// PackageUninstallFailed records a refused uninstall. Reason is user-facing
+// text (the grain count, a permission explanation), not an RPC failure.
+type PackageUninstallFailed struct {
+	ID     types.ID[external.Package]
+	Reason string
+}
+
 type SpawnGrain struct {
 	Index int
 	PkgID types.ID[external.Package]
@@ -325,11 +346,79 @@ func (msg RemovePackage) Update(m *Model) Cmd {
 	// TODO(perf): release the whole message?
 	m.Packages[msg.ID].Controller().Release()
 	delete(m.Packages, msg.ID)
+	delete(m.PackageErrors, msg.ID)
 	return nil
 }
 
 func (ClearPackages) Update(m *Model) Cmd {
 	m.Packages = make(map[types.ID[external.Package]]external.Package)
+	// A full list refresh means the refusal texts no longer describe the
+	// list the user is looking at.
+	m.PackageErrors = make(map[types.ID[external.Package]]string)
+	return nil
+}
+
+func (msg UninstallPackage) Update(m *Model) Cmd {
+	res, ok := m.LoginSessions.Get()
+	if !ok {
+		return func(ctx context.Context, sendMsg func(Msg)) {
+			sendMsg(NewError{Err: errors.New("No login session yet; can't uninstall an app")})
+		}
+	}
+	login, err := res.Get()
+	if err != nil {
+		return func(ctx context.Context, sendMsg func(Msg)) {
+			sendMsg(NewError{Err: err})
+		}
+	}
+	if !login.HasUser() {
+		return func(ctx context.Context, sendMsg func(Msg)) {
+			sendMsg(NewError{Err: ErrVisitorCannotInstall})
+		}
+	}
+	user := login.User.AddRef()
+	id := msg.ID
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer user.Release()
+		fut, rel := user.UninstallPackage(ctx,
+			func(p external.UserSession_uninstallPackage_Params) error {
+				return p.SetId(string(id))
+			})
+		defer rel()
+		res, err := fut.Struct()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		if !res.Ok() {
+			reason, err := res.Reason()
+			if err != nil {
+				reason = err.Error()
+			}
+			sendMsg(PackageUninstallFailed{ID: id, Reason: reason})
+			return
+		}
+		sendMsg(PackageUninstalled{ID: id})
+	}
+}
+
+// PackageUninstalled drops the app from the list and clears any refusal text
+// left over from an earlier attempt. Releasing the controller only drops this
+// client's reference; the server has already deleted the package.
+func (msg PackageUninstalled) Update(m *Model) Cmd {
+	if pkg, ok := m.Packages[msg.ID]; ok {
+		pkg.Controller().Release()
+		delete(m.Packages, msg.ID)
+	}
+	delete(m.PackageErrors, msg.ID)
+	return nil
+}
+
+func (msg PackageUninstallFailed) Update(m *Model) Cmd {
+	if m.PackageErrors == nil {
+		m.PackageErrors = make(map[types.ID[external.Package]]string)
+	}
+	m.PackageErrors[msg.ID] = msg.Reason
 	return nil
 }
 
