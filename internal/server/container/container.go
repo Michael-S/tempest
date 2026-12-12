@@ -55,8 +55,32 @@ func (c Container) Kill() {
 }
 
 // Wait blocks until the container has shut down and then returns.
+//
+// Wait is safe on the zero value and on test doubles, which have no process to
+// wait for: a nil exited channel means there is nothing to wait on.
 func (c Container) Wait() {
+	if c.exited == nil {
+		return
+	}
 	<-c.exited
+}
+
+// NewTestContainer returns a Container that behaves like one started by us but
+// without spawning a sandbox: Kill releases the bootstrap client and closes the
+// exited channel Wait blocks on. Tests in other packages use it to exercise
+// code that stops a container and waits for it to exit.
+func NewTestContainer(bootstrap capnp.Client) Container {
+	ctx, cancel := context.WithCancel(context.Background())
+	exited := make(chan struct{})
+	go func() {
+		<-ctx.Done()
+		close(exited)
+	}()
+	return Container{
+		Bootstrap: bootstrap,
+		cancel:    cancel,
+		exited:    exited,
+	}
 }
 
 // A Command specifies a task to start in a container.

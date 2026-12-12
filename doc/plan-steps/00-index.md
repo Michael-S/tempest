@@ -46,6 +46,7 @@ over the Context section, which describes the tree *before* the step.
 | `M0-09` | implemented |
 | `M1-01` | implemented |
 | `M1-02a` | implemented |
+| `M1-02b` | implemented |
 
 Update this table in the same commit as the step.
 

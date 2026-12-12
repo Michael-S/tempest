@@ -307,3 +307,30 @@ func (c uiViewControllerImpl) Restore(ctx context.Context, p external.UiView_Con
 		// The next request starts the container; do not spawn it eagerly.
 	})
 }
+
+// DeletePermanently deletes the grain and all of its data. Authorization is
+// checked in a short read transaction that is rolled back before any data is
+// touched; the deletion itself (container, directory, rows) is purgeGrain, the
+// same path the 30-day purge uses.
+func (c uiViewControllerImpl) DeletePermanently(ctx context.Context, p external.UiView_Controller_deletePermanently) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		tx, err := c.DB.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
+		// Nothing is written here; end the read transaction before the
+		// deletion begins.
+		throw(tx.Rollback())
+		if c.Server == nil {
+			// A controller built without the server cannot remove the
+			// container or the directory. Only tests do this, and they
+			// drive purgeGrain directly.
+			throw(errNoServer)
+		}
+		throw(c.Server.purgeGrain(c.GrainID))
+	})
+}
+
+// errNoServer is returned by lifecycle actions that need the running server
+// but were built without one.
+var errNoServer = errors.New("controller has no server")

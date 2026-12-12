@@ -287,6 +287,74 @@ func (tx Tx) GrainTrashed(grainID types.GrainID) (bool, error) {
 	return deletedAt.Valid, nil
 }
 
+// PermanentlyDeleteGrain removes the grain and every row that exists only
+// because of it: the keyringEntries that point at its sturdyRefs, then the
+// sturdyRefs themselves, then the grains row.
+//
+// The deletes are explicit and ordered rather than left to the schema's
+// ON DELETE CASCADE, because database.Open does not enable
+// PRAGMA foreign_keys (so no cascade ever fires), and because even with it on,
+// keyringEntries.sha256 has no ON DELETE clause and would block deleting a
+// sturdyRef that an entry still references.
+//
+// It is idempotent: deleting a grain that is already gone is a no-op. The
+// caller is responsible for the grain's directory and container; this method
+// only touches the database.
+func (tx Tx) PermanentlyDeleteGrain(grainID types.GrainID) error {
+	// A sturdyRef belongs to the grain if it was created inside it (grainId),
+	// or if it is a capability the grain itself owns (ownerType 'grain' with
+	// the grain as owner) and is therefore restorable only from it. Both
+	// shapes must go, or a stale row keeps a deleted grain's id alive.
+	const grainRefs = `
+		SELECT sha256 FROM sturdyRefs
+		WHERE grainId = ? OR (ownerType = 'grain' AND owner = ?)`
+
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM keyringEntries WHERE sha256 IN (`+grainRefs+`)`,
+		grainID, grainID,
+	); err != nil {
+		return exc.WrapError("PermanentlyDeleteGrain: keyringEntries", err)
+	}
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM sturdyRefs WHERE grainId = ? OR (ownerType = 'grain' AND owner = ?)`,
+		grainID, grainID,
+	); err != nil {
+		return exc.WrapError("PermanentlyDeleteGrain: sturdyRefs", err)
+	}
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM grains WHERE id = ?`, grainID,
+	); err != nil {
+		return exc.WrapError("PermanentlyDeleteGrain: grains", err)
+	}
+	return nil
+}
+
+// GrainsTrashedBefore returns the ids of grains trashed strictly before t, in
+// no particular order. The 30-day purge uses it to find candidates; the caller
+// deletes each one.
+func (tx Tx) GrainsTrashedBefore(t time.Time) ([]types.GrainID, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT id FROM grains WHERE deletedAt IS NOT NULL AND deletedAt < ?`,
+		t.Unix(),
+	)
+	if err != nil {
+		return nil, exc.WrapError("GrainsTrashedBefore", err)
+	}
+	defer rows.Close()
+	var ret []types.GrainID
+	for rows.Next() {
+		var id types.GrainID
+		if err := rows.Scan(&id); err != nil {
+			return nil, exc.WrapError("GrainsTrashedBefore", err)
+		}
+		ret = append(ret, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, exc.WrapError("GrainsTrashedBefore", err)
+	}
+	return ret, nil
+}
+
 func (tx Tx) AccountProfile(accountID types.AccountID) (identity.Profile, error) {
 	var (
 		buf []byte

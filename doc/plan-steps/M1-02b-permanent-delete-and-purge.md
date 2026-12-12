@@ -1,5 +1,7 @@
 # M1-02b - Permanent delete and the 30-day purge
 
+Status: implemented
+
 Milestone: M1 - Grain and app lifecycle
 Plan item: M1.2 (part b of two; part a is `M1-02a`)
 Depends on: M1-02a, M0-04 (migration helper)
@@ -121,3 +123,83 @@ func (s *server) purgeTrashedBefore(cutoff time.Time) {
 - The purge goroutine must not hold `state` while doing filesystem I/O.
 - Do not reuse `RestoreGrain` for "restore from backup" (`M1-03b`); different
   concept, different name.
+
+## Implementation notes
+
+Post-step line numbers (tree after this step; the Context and Requirements
+above stay as written):
+
+- `internal/server/database/queries.go`: `PermanentlyDeleteGrain` 303-334,
+  `GrainsTrashedBefore` 335-356. Everything after `GrainTrashed` shifted by
+  +68 lines relative to the tree after `M1-02a`.
+- `internal/server/main/purge.go` (new): `purgeLoop` 25-41,
+  `purgeTrashedBefore` 42-58, `grainsTrashedBefore` 59-76, `purgeGrain` 77-97;
+  constants `grainPurgeRetention` (30 days) and `grainPurgeInterval` (1 hour)
+  at 12-21.
+- `internal/server/main/server.go`: `server.purgeCancel`/`purgeDone` 71-77;
+  `newServer` 108-148 starts the goroutine; `dropGrainRuntime` 624-648 now
+  returns `(container.Container, bool)`; `Release` 666-681 stops and waits for
+  the purge before closing the database.
+- `internal/server/main/viewcontroller.go`: `DeletePermanently` 315-336;
+  `errNoServer` 338-340.
+- `internal/server/container/container.go`: `Wait` 61-71 (nil-safe),
+  `NewTestContainer` 72-102.
+- `capnp/external.capnp`: `UiView.Controller.deletePermanently @6` line 195.
+- Shell: `message.go` types `DeletePermanently` line 130, `GrainPurged` 146;
+  `DeletePermanently.Update` 775-795, `GrainPurged.Update` 796-802;
+  `view.go`: `viewTrashedGrain` 493-521 (Delete forever + confirm).
+
+Deviations:
+
+1. **`dropGrainRuntime` returns the container.** R3 needs `Container.Wait()`
+   before `os.RemoveAll`, and R7 forbids waiting under the state lock, so the
+   container that was removed is handed back to the caller. Trash ignores the
+   result; `purgeGrain` Waits on it. `container.Wait` is now nil-safe (a nil
+   `exited` channel means a test double with no process), matching `Kill`'s
+   nil-safety from `M1-02a`.
+2. **`container.NewTestContainer` exists for tests in other packages.**
+   `Container` is a struct with unexported fields, so a test in
+   `servermain` cannot build one whose `Wait` returns after `Kill`.
+   `TestPermanentDeleteStopsContainer` uses it and asserts the bootstrap client
+   was released (Kill ran) and that the directory and row are gone. The test
+   cannot observe the *order* of Wait vs. `RemoveAll` directly; the ordering is
+   guaranteed by `purgeGrain`'s structure, which is the only deletion path.
+3. **The purge loop calls `purgeGrain` only.** The Design sketch had the loop
+   call `dropGrainRuntime` and then `purgeGrain`; `purgeGrain` drops the
+   runtime itself so the two callers (loop and shell) share exactly one path.
+   Calling it after a manual delete is a no-op.
+4. **`PermanentlyDeleteGrain` also deletes sturdyRefs owned by the grain.**
+   R3 says "the grain's sturdyRefs"; the selector is
+   `grainId = ? OR (ownerType = 'grain' AND owner = ?)`, because a ref
+   restorable only from the deleted grain must not outlive it. The
+   keyringEntries delete uses the same selector.
+5. **Authorization is a read transaction that is rolled back before any
+   deletion.** `DeletePermanently` authorizes with the same
+   `authorizeGrainWrite` as trash/restore, rolls the read transaction back, and
+   then runs `purgeGrain`. It refuses a grain whose row is already gone with
+   `ErrNoSuchGrain`; the underlying deletion path itself is idempotent, which
+   is what lets a retried purge succeed.
+6. **`Release` waits for the purge goroutine** (via `purgeDone`), not just
+   cancels it, so the database is not closed under a purge that is in flight.
+7. **Confirmation is the browser's `confirm()` again**, naming the grain and
+   stating the data cannot be recovered. `M1-02a` set that precedent; there is
+   still no in-app modal.
+8. **Tests are split by package.** Named tests: `TestPurgeRemovesData`,
+   `TestPurgeKeepsRecentTrash`, `TestPermanentDeleteRemovesKeyringEntries`,
+   `TestPermanentDeleteStopsContainer`, `TestPurgeStopsOnRelease` exist as
+   specified. Extras: `TestPurgeIgnoresLiveGrains`,
+   `TestDeletePermanentlyController` (owner deletes, non-owner gets an error and
+   the data survives), `TestPermanentDeleteKeepsOtherGrains`,
+   `TestPermanentDeleteIsIdempotent`, `TestGrainsTrashedBefore` (database
+   package). RED was verified by disabling the keyringEntries delete
+   (`TestPermanentDeleteRemovesKeyringEntries` and
+   `TestPermanentDeleteKeepsOtherGrains` failed) and by making the purge loop
+   skip its candidates (`TestPurgeRemovesData` failed on both the row and the
+   directory).
+9. **Legacy import parity:** no schema change, so no importer change and no new
+   parity row.
+
+Manual DoD not run (no installed dev server in this environment). The
+equivalent assertions are covered by the tests above, `make build` (which
+type-checks the wasm shell including the new control), and the full test
+script.

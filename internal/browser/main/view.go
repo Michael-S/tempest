@@ -495,11 +495,27 @@ func viewTrashedGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.Grai
 		ms.Send(RestoreGrain{ID: id})
 		return nil
 	}
+	// Permanent deletion is irreversible, so it always asks for confirmation,
+	// naming the grain and saying the data cannot be recovered.
+	onDelete := func(vdom.Event) any {
+		msg := l10n.Fmt(
+			"Delete %0 forever? Its data cannot be recovered.",
+			grain.Title,
+		)
+		if js.Global().Call("confirm", msg).Bool() {
+			ms.Send(DeletePermanently{ID: id})
+		}
+		return nil
+	}
 	return h("li", a{"class": "trashed-grain"}, nil,
 		h("span", a{"class": "trashed-grain__title"}, nil, builder.T(grain.Title)),
 		h("button", a{"type": "button"},
 			e{"click": &onRestore},
 			t(l10n, "Restore"),
+		),
+		h("button", a{"type": "button", "class": "trashed-grain__delete"},
+			e{"click": &onDelete},
+			t(l10n, "Delete forever"),
 		),
 	)
 }

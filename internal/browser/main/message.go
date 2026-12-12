@@ -125,6 +125,12 @@ type RestoreGrain struct {
 	ID types.GrainID
 }
 
+// DeletePermanently asks the grain controller to delete a trashed grain and
+// all of its data forever. It is only offered from the trash list.
+type DeletePermanently struct {
+	ID types.GrainID
+}
+
 // GrainTrashed records a successful trash and refreshes the grain lists.
 type GrainTrashed struct {
 	ID types.GrainID
@@ -132,6 +138,12 @@ type GrainTrashed struct {
 
 // GrainRestored records a successful restore and refreshes the grain lists.
 type GrainRestored struct {
+	ID types.GrainID
+}
+
+// GrainPurged records a successful permanent delete and drops the grain from
+// the trash list.
+type GrainPurged struct {
 	ID types.GrainID
 }
 
@@ -756,6 +768,35 @@ func (msg GrainRestored) Update(m *Model) Cmd {
 	if grain, ok := m.TrashedGrains[msg.ID]; ok {
 		delete(m.TrashedGrains, msg.ID)
 		m.Grains[msg.ID] = grain
+	}
+	return ResyncGrains{}.Update(m)
+}
+
+func (msg DeletePermanently) Update(m *Model) Cmd {
+	grain, ok := m.TrashedGrains[msg.ID]
+	if !ok {
+		return nil
+	}
+	ctrl := grain.Controller.AddRef()
+	id := msg.ID
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.DeletePermanently(ctx, nil)
+		defer rel()
+		if _, err := fut.Struct(); err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		sendMsg(GrainPurged{ID: id})
+	}
+}
+
+// GrainPurged removes the grain from the trash list and resyncs it. The data
+// is gone; releasing the controller only drops this client's reference.
+func (msg GrainPurged) Update(m *Model) Cmd {
+	if grain, ok := m.TrashedGrains[msg.ID]; ok {
+		grain.Controller.Release()
+		delete(m.TrashedGrains, msg.ID)
 	}
 	return ResyncGrains{}.Update(m)
 }

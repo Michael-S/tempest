@@ -63,6 +63,12 @@ type server struct {
 	db           database.DB
 	sessionStore session.Store
 	state        mutex.Mutex[serverState]
+
+	// purgeCancel stops the trash-purge goroutine (purge.go). purgeDone is
+	// closed when the goroutine has exited, so Release can wait for a purge
+	// that is in flight before closing the database.
+	purgeCancel context.CancelFunc
+	purgeDone   chan struct{}
 }
 
 // Server state that requires synchronization when accessed by multiple goroutines;
@@ -100,7 +106,7 @@ type containerStarter func(
 ) (container.Container, error)
 
 func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session.Store) *server {
-	return &server{
+	s := &server{
 		cfg:          cfg,
 		log:          lg,
 		db:           db,
@@ -111,7 +117,12 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 			},
 			grainSessions: make(map[grainSessionKey]grainSession),
 		}),
+		purgeDone: make(chan struct{}),
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.purgeCancel = cancel
+	go s.purgeLoop(ctx)
+	return s
 }
 
 type grainSessionKey struct {
@@ -608,9 +619,9 @@ func (s *server) grainTrashed(grainID types.GrainID) (bool, error) {
 //
 // The container is killed after the state lock is released: an in-flight
 // request that still holds a reference may fail with 410 or 500, which is
-// accepted. The caller that removes the directory must call Wait itself,
-// outside the lock.
-func (s *server) dropGrainRuntime(grainID types.GrainID) {
+// accepted. The container is returned (and whether one was found), so a caller
+// that removes the directory can Wait for it outside the lock.
+func (s *server) dropGrainRuntime(grainID types.GrainID) (container.Container, bool) {
 	var killed container.Container
 	found := false
 	s.state.With(func(st *serverState) {
@@ -629,6 +640,7 @@ func (s *server) dropGrainRuntime(grainID types.GrainID) {
 	if found {
 		killed.Kill()
 	}
+	return killed, found
 }
 
 // tabIDFromQuery returns the tab id carried by the shell's iframe URL, or a
@@ -652,6 +664,13 @@ func validTabID(tab string) bool {
 }
 
 func (s *server) Release() {
+	// Stop the purge first and wait for it: a purge in flight uses the
+	// database, which is closed below.
+	if s.purgeCancel != nil {
+		s.purgeCancel()
+		<-s.purgeDone
+		s.purgeCancel = nil
+	}
 	s.db.Close()
 	s.state.With(func(state *serverState) {
 		state.containers.Release()

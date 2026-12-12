@@ -191,6 +191,14 @@ struct UiView {
     # Restore the grain from the trash, returning it to the keyring. The next
     # request starts the container again. Idempotent. Requires the caller to
     # own the grain or hold the admin role.
+
+    deletePermanently @6 ();
+    # Delete the grain and all of its data forever: the container is stopped,
+    # the grain's directory is removed, and its keyring entries, sturdyRefs and
+    # row are deleted. Intended for a grain that is already in the trash; the
+    # shell only offers it there. Not reversible. Requires the caller to own
+    # the grain or hold the admin role. Trashed grains older than 30 days are
+    # deleted by a background job regardless.
   }
 
   interface Keyring extends (Collection.Puller(Text, UiView)) {
