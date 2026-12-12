@@ -76,8 +76,8 @@ lettered parts: `M3-07a`, `M3-07b`, `M3-07c`. Rules:
   `internal/browser`, which is `GOOS=js` only, see `M0-01` Pitfalls); under
   `GOOS=js GOARCH=wasm` it fails on `pkg/exp/spk` (uses `unix.Mmap`).
 - `scripts/run-tests.sh` runs `go test` over `./internal/server/...`,
-  `./internal/common/...`, `./pkg/...`. It deliberately skips
-  `internal/browser/...` because that package only builds for `GOOS=js`.
+  `./internal/common/...`, `./internal/make/...`, `./pkg/...`. It deliberately
+  skips `internal/browser/...` because that package only builds for `GOOS=js`.
   Changes under `internal/browser/` are type-checked by `make build`
   (tinygo/wasm), not by the test script.
 - Tests that need root (namespaces, mounts, cgroups) must be skipped unless
@@ -186,12 +186,16 @@ Milestone / Plan item / Depends on / Blocks / Size
 ## Environment
 
 - Go toolchain and `capnp`/`capnpc-go`/`tinygo`/`bpf_asm` are expected on
-  `PATH`; `Makefile` prepends `~/.local/bin` and `~/.local/go/bin` when present.
+  `PATH`. A login shell picks up `~/.local/bin` (where they are installed on
+  this machine); a bare `bash -c`/IDE runner may not, so add
+  `export PATH="$HOME/.local/bin:$HOME/.local/go/bin:$HOME/go/bin:$PATH"`.
 - `make test-app` shells out to Sandstorm's `spk`, which must also be on `PATH`.
-  `spk` resolves `import "/sandstorm/package.capnp"` under its install home and
-  `/usr/include`; on a machine without a Sandstorm install, the schema has to be
-  reachable there (a Sandstorm source tree ships it at
-  `bundle/usr/include/sandstorm/package.capnp`).
+  `spk` resolves `import "/sandstorm/package.capnp"` against its default include
+  dirs (its own install layout and `/usr/include`). On a machine without a
+  Sandstorm install, point `SANDSTORM_INCLUDE` at a Sandstorm source tree's
+  schema dir, e.g.
+  `SANDSTORM_INCLUDE=$SANDBOX/src/sandstorm_code/bundle/usr/include make test-app`;
+  the target then adds `-I <dir>` to `spk pack`.
 - `make test-app` produces `_build/test-app.spk` from `cmd/test-app`. Several
   tests use it; CI must run `make test-app` before `./scripts/run-tests.sh`.
 - Dev server: `sudo --preserve-env make dev`. Config is environment-only; see

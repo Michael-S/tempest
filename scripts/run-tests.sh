@@ -8,4 +8,5 @@ cd "$(dirname $0)/.."
 go test $@ \
 	./internal/server/... \
 	./internal/common/... \
+	./internal/make/... \
 	./pkg/...

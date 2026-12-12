@@ -409,13 +409,34 @@ func compileGoExe(name string, static bool) error {
 	return withMyOuts(cmd).Run()
 }
 
-func buildTestSpk() error {
-	return runInDir("cmd/test-app",
-		"spk", "pack",
-		"--keyring", "./sandstorm-keyring",
+// spkPackArgs returns the arguments to `spk pack` used to build the test app.
+//
+// includeDir, when non-empty, is passed as -I. The test app's package
+// definition imports the absolute path /sandstorm/package.capnp, which spk only
+// resolves against its default include dirs (its own install layout and
+// /usr/include). On a machine without a Sandstorm install, a source checkout
+// supplies that schema at bundle/usr/include, so the caller sets
+// SANDSTORM_INCLUDE to point spk there.
+func spkPackArgs(includeDir, keyringPath, outPath string) []string {
+	args := []string{"pack"}
+	if includeDir != "" {
+		args = append(args, "-I", includeDir)
+	}
+	return append(args, "--keyring", keyringPath, outPath)
+}
+
+// testAppSpkArgs is the argument list buildTestSpk runs, reading the optional
+// schema include dir from the environment.
+func testAppSpkArgs() []string {
+	return spkPackArgs(
+		os.Getenv("SANDSTORM_INCLUDE"),
+		"./sandstorm-keyring",
 		"../../_build/test-app.spk",
 	)
+}
 
+func buildTestSpk() error {
+	return runInDir("cmd/test-app", "spk", testAppSpkArgs()...)
 }
 
 // Run configure if its outputs aren't already present.
