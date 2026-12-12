@@ -52,9 +52,10 @@ R3. The shell requests the icon URL for the highest installed version of each
    app; if the fetch 404s, render a placeholder.
 R4. Creating a grain shows the manifest's actions: a dropdown of
    `Action.title` + `nounPhrase` (`"New spreadsheet"` etc.), defaulting to
-   action 0. `pkgController.Create` already takes `actionIndex`
-   (`external-api.go:386-395` as of `M1-07`; `M1-07` added six lines to
-   `Create`, so older anchors are no longer current); pass the
+   action 0. `pkgController.Create` already takes `actionIndex` (as of `M1-07`
+   `external-api.go:386-395`; `M1-07` added six lines to `Create`, so older
+   anchors are no longer current, and after `M1-09` the method is at
+   `external-api.go:488-582`); pass the
    selected index.
 R5. Localised text: use `LocalizedText.defaultText` for now; full i18n is
    `M7-03`. Add a helper `localizedText(lt) string` in the shell rather than
@@ -121,6 +122,7 @@ manual check.
 - `appId` strings are attacker-controlled (from a signature, so not arbitrary,
   but treat as opaque): use them only as DB keys, never as filesystem paths.
 - The shell's `Packages` map is keyed by package id and used by
-  `message.go:336-397` (`SpawnGrain`, as of `M1-07`); changing its shape
+  `message.go:336-397` (`SpawnGrain`, as of `M1-07`; `:438-499` after
+  `M1-09`); changing its shape
   ripples. Add `Apps` alongside, then migrate the view, then delete the old
   map in a follow-up commit if unused.

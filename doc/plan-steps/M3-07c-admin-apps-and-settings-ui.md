@@ -85,7 +85,13 @@ one transaction, with one audit row per changed name.
 - Do not cache settings in the admin handler; read from `s.settings` per
   request or the SMTP test will use stale values.
 - Uninstalling a package with grains must be refused (that is `M1-09`'s rule);
-  the admin page only exposes the action.
+  the admin page only exposes the action. `M1-09` implements the rule inside
+  the `UserSession.uninstallPackage` capnp method
+  (`external-api.go:389-477`), which server-rendered HTML cannot call; factor
+  the role/visibility/usage decision out of that method (or compose
+  `packageAccessibleTo` + `CountGrainsForPackage` + `DeletePackage` the same
+  way) rather than duplicating it. `DeletePackage` still returns
+  `ErrPackageInUse` if the check is skipped.
 - `settings` POST must be transactional across multiple fields and must audit
   names, not values (they may be secrets).
 - The admin UI must be server-rendered HTML with CSRF tokens on every form.
