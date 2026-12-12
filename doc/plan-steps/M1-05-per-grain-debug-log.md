@@ -1,5 +1,7 @@
 # M1-05 - Per-grain debug log
 
+Status: implemented (2026-12-12); see Implementation notes.
+
 Milestone: M1 - Grain and app lifecycle
 Plan item: M1.5
 Depends on: M1-01, M1-04 (Controller holds `*server`)
@@ -140,3 +142,102 @@ if cmd.LogSink != nil {
 - If you tee to `os.Stdout` by default, every line is logged twice in `make dev`
   (once by the server's structured logger, once by the tee). Default the tee
   off.
+
+## Implementation notes
+
+R1-R7 are implemented as written, with these clarifications:
+
+1. **Ring API.** `internal/server/logging/ring.go` has `NewRing(maxLines)`,
+   `WriteStream(stream, p)`, `WriterFor(stream)`, `Write` (defaults to
+   `"stdout"`) and `Lines(since) ([]Line, uint64)`. `Line` is
+   `{Seq, Stream, Text, Time}`, sequence numbers start at 1, and `nextSeq` is
+   the number the next line will get. Line splitting is per stream, so
+   interleaved partial lines cannot corrupt each other; `\r\n` is normalised
+   to `\n`. A line longer than 8 KiB is truncated, and an *unterminated* line
+   that grows past 8 KiB is filed in 8 KiB chunks (the tail stays buffered),
+   so a binary blob with no newlines cannot grow the buffer without bound.
+2. **Memory bound (R7).** `DefaultMaxBytes = 256 KiB` per ring, with
+   `maxLines` (default 1000) as a secondary bound; evicted prefixes are
+   compacted when they reach half the slice, so eviction is amortised O(1).
+   Worst case is therefore 256 KiB per grain for text, not 16 MiB.
+3. **Rings are created lazily by access, not strictly by `Get`.**
+   `ContainerSet.Ring(grainID)` creates an empty ring on demand, and
+   `ContainerSet.Start` asks for it before the process starts, so the
+   launcher's first output is kept. `server.logRing` (the accessor used by
+   `getDebugLog`) also creates on demand, so reading the log of a grain that
+   has never run returns an empty list rather than an error. Rings are
+   in-memory only: a server restart loses them (the step's R3 only asks them
+   to survive a *grain* restart).
+4. **Ring lifetime vs. container lifetime.** `dropGrainRuntime` deliberately
+   keeps the ring: `Restart` and the backup download stop the container
+   through it, and the user wants the crash that preceded a restart. New
+   `dropGrainData` is `dropGrainRuntime` plus `ContainerSet.deleteRing`, and
+   is used by `Trash` and `purgeGrain`. `TestDebugLogSurvivesRestart` and
+   `TestTrashDropsDebugLog` pin both sides.
+5. **`getDebugLog @8` and `struct LogLine` are top-level** in
+   `capnp/external.capnp` (`getDebugLog` at 212, `LogLine` at 236), so the
+   generated Go type is `external.LogLine`. `time` is Unix milliseconds, not
+   seconds (documented in the schema), so ordering within a second is visible;
+   0 means "not recorded" and the shell omits the timestamp then. Authorisation
+   is `authorizeGrainWrite`, i.e. owner or admin, and reading is side-effect
+   free.
+6. **The launcher's output is captured too.** `container.Command.LogSink` is
+   wired in `pkgCommand.Start` (170-185); with a sink, `osCmd.Stdout/Stderr`
+   are the ring's stream writers, otherwise they remain `os.Stdout/Stderr`.
+   `TEMPEST_LOG_STDIO=1` wraps them in `io.MultiWriter` with the server's
+   stdout/stderr; the default is off so `make dev` does not log every line
+   twice.
+7. **`osCmd.Wait` replaces `osCmd.Process.Wait`** in the launcher-exit
+   goroutine (`container.go:266`). Before, stdout/stderr were `*os.File`, so
+   there were no copier goroutines; now that they are writers, exec copies
+   output through pipes and only `Cmd.Wait` drains them and closes the parent
+   ends. It also guarantees every line is in the ring before `Wait` returns,
+   which `Restart` and the backup path rely on. A non-zero launcher exit still
+   panics, exactly as before this step.
+8. **Shell.** A `Debug log` button in the grain menu
+   (`OpenGrain.DebugLogOpen`) renders `viewDebugLogPanel`: a scrollable box,
+   newest at the bottom. Messages `ToggleDebugLog` / `PollDebugLog` /
+   `DebugLogLines` chain a fetch every 2 s (2 s timer command -> fetch ->
+   `DebugLogLines`, which schedules the next), so polling needs no new
+   subscription machinery in go-tea. A per-opening `DebugLogEpoch` makes
+   in-flight results from a closed panel stale. The model keeps at most 2000
+   lines; "Copy" formats the model (not the DOM) and calls
+   `navigator.clipboard.writeText`, and the panel scrolls to the bottom after
+   each render via a released `js.Func` timeout. CSS lives in
+   `internal/server/embed/style.css` (`debug-log-*`).
+
+Tests added:
+
+- `internal/server/logging/ring_test.go`: `TestRingSplitsLines`,
+  `TestRingSeparatesStreamsMidLine`, `TestRingStripsCarriageReturn`,
+  `TestRingEvictsByLines`, `TestRingEvictsByBytes`, `TestRingSinceSeq`,
+  `TestRingTruncatesLongLines`, `TestRingSplitsUnterminatedLongLine`,
+  `TestRingConcurrentWriters` (run under `-race`).
+- `internal/server/main/debug_log_test.go`:
+  `TestDebugLogCapturesAppOutput` (content, streams, seq, nextSeq, poll with
+  sinceSeq returns only new lines), `TestDebugLogRequiresOwner` (a shared
+  viewer gets `ErrNoAccess`), `TestDebugLogSurvivesRestart`,
+  `TestTrashDropsDebugLog`.
+
+DoD status: `./scripts/run-tests.sh -race ./internal/server/logging/
+./internal/server/main/` and `make build` pass. The manual browser check was
+not run (no display and no installed, privileged dev server here);
+`internal/browser` is `GOOS=js` only and outside `scripts/run-tests.sh`, so
+`make build` (tinygo/wasm) is what type-checks the shell side.
+
+Legacy import parity: no database schema change, so no `import.go` mapping or
+parity-table row is required. The capnp addition is an API surface, not
+persisted data.
+
+Post-step line-number map: `logging/ring.go` `NewRing` 71, `WriterFor` 84,
+`WriteStream` 98, `addLocked` 134, `Lines` 167; `container.go` `LogSink` 95,
+wiring 170-185, `osCmd.Wait` 266; `containerset.go` `Ring` 51,
+`deleteRing` 66, `LogSink` wiring 87; `server.go` `rings` init 118,
+`dropGrainData` 666, `logRing` 676; `viewcontroller.go` `GetDebugLog` 277
+(`Trash` now calls `dropGrainData`); `capnp/external.capnp` `getDebugLog`
+212, `LogLine` 236; `model.go` `DebugLog*` fields 135-147 and
+`DebugLogLine` 151; `message.go` message types 165-188, `ToggleDebugLog`
+935, `fetchDebugLog` 957, `DebugLogLines` 1011, `PollDebugLog` 1035;
+`view.go` `viewOpenGrain` 382, `viewDebugLogPanel` 421,
+`scrollDebugLogToBottom` 473, `viewDebugLogMenuItem` 563; `style.css`
+`debug-log-panel` 257.
