@@ -159,6 +159,19 @@ type GrainRestarted struct {
 	ID types.GrainID
 }
 
+// UpdateGrainApp asks the grain controller to switch the grain to the newest
+// installed version of its app that the caller can see. The server writes a
+// backup and stops the app first.
+type UpdateGrainApp struct {
+	ID types.GrainID
+}
+
+// GrainAppUpdated records a successful update and reloads the grain's iframe,
+// which now points at the new package.
+type GrainAppUpdated struct {
+	ID types.GrainID
+}
+
 // ToggleDebugLog opens or closes the grain's debug log panel. Opening fetches
 // the buffered tail and starts polling; closing stops the polling by making
 // later results stale.
@@ -938,6 +951,54 @@ func (msg GrainRestarted) Update(m *Model) Cmd {
 	grain.ReloadCount++
 	m.OpenGrains[msg.ID] = grain
 	return nil
+}
+
+func (msg UpdateGrainApp) Update(m *Model) Cmd {
+	grain, ok := m.Grains[msg.ID]
+	if !ok {
+		return nil
+	}
+	ctrl := grain.Controller.AddRef()
+	id := msg.ID
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.UpdateApp(ctx, nil)
+		defer rel()
+		res, err := fut.Struct()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		message, err := res.Message_()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		if !res.Ok() {
+			// A refusal (not upgradable, legacy app) is a normal UI outcome
+			// with an explanation, not an RPC failure.
+			sendMsg(NewError{Err: errors.New(message)})
+			return
+		}
+		sendMsg(GrainAppUpdated{ID: id})
+	}
+}
+
+// GrainAppUpdated clears the badge optimistically, reloads an open iframe (the
+// old page belongs to the stopped old container) and resyncs the grain list so
+// the update state comes from the server.
+func (msg GrainAppUpdated) Update(m *Model) Cmd {
+	if grain, ok := m.Grains[msg.ID]; ok {
+		grain.AppVersion = grain.UpdateAppVersion
+		grain.UpdateAvailable = false
+		grain.UpdateUpgradable = false
+		m.Grains[msg.ID] = grain
+	}
+	if og, ok := m.OpenGrains[msg.ID]; ok {
+		og.ReloadCount++
+		m.OpenGrains[msg.ID] = og
+	}
+	return ResyncGrains{}.Update(m)
 }
 
 // debugLogPollInterval is how often an open debug log panel asks the server

@@ -290,4 +290,23 @@ body {
 	font-style: italic;
 }
 
+/* App update badge in the grain list and the "cannot update" note on the
+ * grain page (M1-08). */
+.grain-list-item {
+	display: inline-flex;
+	align-items: center;
+}
+.grain-update-badge {
+	margin-left: var(--sz-8);
+	padding: 0 var(--sz-8);
+	border: var(--sz-1) solid var(--grey-6);
+	border-radius: var(--sz-4);
+	font-size: 0.85em;
+}
+.grain-update-badge--unavailable,
+.update-unavailable {
+	color: var(--grey-4);
+	font-style: italic;
+}
+
 /* vim: set ts=8 sw=8 noet : */

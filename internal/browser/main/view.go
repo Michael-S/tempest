@@ -1,6 +1,7 @@
 package browsermain
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"syscall/js"
@@ -428,7 +429,7 @@ func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID
 	)
 	kids := []vdom.VNode{titleRow}
 	if isFocused {
-		kids = append(kids, viewOpenGrainMenu(l10n, ms, id, grain.Title))
+		kids = append(kids, viewOpenGrainMenu(l10n, ms, id, grain))
 		kids = append(kids, viewRenameForm(l10n, ms, id, grain.RenameInput))
 		if og.DebugLogOpen {
 			kids = append(kids, viewDebugLogPanel(l10n, og))
@@ -568,8 +569,8 @@ func viewNavLinks(links ...vdom.VNode) vdom.VNode {
 	return h("nav", nil, nil, h("ul", a{"class": "nav-links"}, nil, links...))
 }
 
-func viewOpenGrainMenu(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, title string) vdom.VNode {
-	return viewNavLinks(
+func viewOpenGrainMenu(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, grain Grain) vdom.VNode {
+	items := []vdom.VNode{
 		viewOpenGrainMenuItem(
 			l10n,
 			"Share access",
@@ -577,9 +578,48 @@ func viewOpenGrainMenu(l10n intl.L10N, ms tea.MessageSender[Model], id types.Gra
 			"#/share-grain/"+string(id),
 		),
 		viewDownloadBackupItem(l10n, id),
-		viewRestartGrainMenuItem(l10n, ms, id, title),
+		viewRestartGrainMenuItem(l10n, ms, id, grain.Title),
 		viewDebugLogMenuItem(l10n, ms, id),
-		viewTrashGrainMenuItem(l10n, ms, id, title),
+		viewTrashGrainMenuItem(l10n, ms, id, grain.Title),
+	}
+	if grain.UpdateAvailable {
+		// The update control sits first: it is the one action that changes
+		// which app version runs.
+		items = append([]vdom.VNode{viewUpdateGrainMenuItem(l10n, ms, id, grain)}, items...)
+	}
+	return viewNavLinks(items...)
+}
+
+// viewUpdateGrainMenuItem renders the "Update app" control on the grain page.
+// When the newer version cannot upgrade from the current one, it explains why
+// instead of offering a button that would fail.
+func viewUpdateGrainMenuItem(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, grain Grain) vdom.VNode {
+	if !grain.UpdateUpgradable {
+		return h("span",
+			a{"class": "open-grain-menu-item update-unavailable"},
+			nil,
+			t(l10n, "Cannot update from v%0 to v%1",
+				strconv.FormatUint(uint64(grain.AppVersion), 10),
+				strconv.FormatUint(uint64(grain.UpdateAppVersion), 10)),
+		)
+	}
+	onUpdate := func(vdom.Event) any {
+		msg := l10n.Fmt(
+			"Update %0 from v%1 to v%2? The app will restart and its data is kept.",
+			grain.Title,
+			strconv.FormatUint(uint64(grain.AppVersion), 10),
+			strconv.FormatUint(uint64(grain.UpdateAppVersion), 10),
+		)
+		if js.Global().Call("confirm", msg).Bool() {
+			ms.Send(UpdateGrainApp{ID: id})
+		}
+		return nil
+	}
+	return h("button",
+		a{"class": "open-grain-menu-item open-grain-menu-update-item"},
+		e{"click": &onUpdate},
+		t(l10n, "Update app to v%0",
+			strconv.FormatUint(uint64(grain.UpdateAppVersion), 10)),
 	)
 }
 
@@ -710,9 +750,50 @@ func viewOpenGrainMenuItem(l10n intl.L10N, title intl.L10NString, name, href str
 	)
 }
 
+// viewGrain renders one entry in the grain list. An available app update gets
+// a badge: either a button (when the new version can upgrade) or a short
+// explanation (when it cannot). The confirmation mirrors the grain page's
+// control, because updating restarts the app.
 func viewGrain(ms tea.MessageSender[Model], id types.GrainID, grain Grain) vdom.VNode {
-	return h("a", a{"href": "#/grain/" + string(id)}, nil,
-		builder.T(grain.Title),
+	kids := []vdom.VNode{
+		h("a", a{"href": "#/grain/" + string(id)}, nil,
+			builder.T(grain.Title),
+		),
+	}
+	if grain.UpdateAvailable {
+		kids = append(kids, viewGrainUpdateBadge(ms, id, grain))
+	}
+	return h("span", a{"class": "grain-list-item"}, nil, kids...)
+}
+
+func viewGrainUpdateBadge(ms tea.MessageSender[Model], id types.GrainID, grain Grain) vdom.VNode {
+	if !grain.UpdateUpgradable {
+		return h("span",
+			a{"class": "grain-update-badge grain-update-badge--unavailable"},
+			nil,
+			builder.T(fmt.Sprintf(
+				"Cannot update from v%d to v%d",
+				grain.AppVersion,
+				grain.UpdateAppVersion,
+			)),
+		)
+	}
+	onUpdate := func(vdom.Event) any {
+		msg := fmt.Sprintf(
+			"Update %s from v%d to v%d? The app will restart and its data is kept.",
+			grain.Title,
+			grain.AppVersion,
+			grain.UpdateAppVersion,
+		)
+		if js.Global().Call("confirm", msg).Bool() {
+			ms.Send(UpdateGrainApp{ID: id})
+		}
+		return nil
+	}
+	return h("button",
+		a{"class": "grain-update-badge grain-update-badge--available"},
+		e{"click": &onUpdate},
+		builder.T(fmt.Sprintf("Update to v%d", grain.UpdateAppVersion)),
 	)
 }
 

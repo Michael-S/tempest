@@ -146,6 +146,25 @@ struct UiView {
   viewInfo @4 :Grain.UiView.ViewInfo;
   # View info for the UiView.
 
+  appVersion @5 :UInt32;
+  # The app version this grain currently runs, copied from its package. 0 for
+  # grains whose package predates version tracking.
+
+  updateAvailable @6 :Bool;
+  # True when a newer version of the same app (same appId) is installed and
+  # visible to the caller. The shell shows the update control only when this
+  # is set.
+
+  updateAppVersion @7 :UInt32;
+  # The version of that newer package. Meaningful only when updateAvailable is
+  # true.
+
+  updateUpgradable @8 :Bool;
+  # Whether the newer package can upgrade from appVersion (its
+  # minUpgradableAppVersion is <= appVersion). When false, the shell says the
+  # grain cannot be updated from appVersion to updateAppVersion instead of
+  # offering the button.
+
   controller @0 :Controller;
   # Controller for manipulating the grain. When controller is dropped, sessionToken
   # is invalidated.
@@ -228,6 +247,21 @@ struct UiView {
     # nextSeq to receive only new lines. Reading does not consume the log.
     # Requires the caller to own the grain or hold the admin role; app output
     # is not filtered, so it may contain anything the app chose to print.
+
+    updateApp @9 () -> (ok :Bool, message :Text);
+    # Update the grain to the newest installed version of its app that the
+    # caller can see, keeping the grain's data. The server stops the app,
+    # writes a backup of the grain under the server's backups directory, and
+    # then switches the grain's package; the next request starts the new
+    # version.
+    #
+    # ok is false when the update was refused, with message explaining why:
+    # the caller is not the owner or an admin (also thrown), the grain is
+    # trashed (also thrown), the app has no recorded identity (legacy
+    # import), or the new version's minUpgradableAppVersion is above the
+    # grain's current version. When the grain already runs the newest visible
+    # version, ok is true with a message saying so and nothing changes.
+    # Requires the caller to own the grain or hold the admin role.
   }
 
   interface Keyring extends (Collection.Puller(Text, UiView)) {

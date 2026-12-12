@@ -267,6 +267,16 @@ func (vp viewsPuller) Sync(ctx context.Context, p collection.Puller_sync) error 
 		}
 		throw(err)
 
+		// One bulk query for the whole keyring: the shell gets each
+		// grain's update state with the sync, instead of a round trip
+		// per grain.
+		updates, err := tx.UpdatableGrains(accountID)
+		throw(err)
+		updatesByGrain := make(map[types.GrainID]database.GrainUpdate, len(updates))
+		for _, update := range updates {
+			updatesByGrain[update.GrainID] = update
+		}
+
 		throw(into.Clear(ctx, nil))
 		for _, uiViewInfo := range info {
 			throw(into.Upsert(ctx, func(p utilcp.KeyValue) error {
@@ -277,6 +287,12 @@ func (vp viewsPuller) Sync(ctx context.Context, p collection.Puller_sync) error 
 				throw(err)
 				g.SetTitle(uiViewInfo.Grain.Title)
 				throw(setUiViewViewInfo(tx, uiViewInfo.Grain.ID, g))
+				if update, ok := updatesByGrain[uiViewInfo.Grain.ID]; ok {
+					g.SetAppVersion(update.FromVersion)
+					g.SetUpdateAvailable(true)
+					g.SetUpdateAppVersion(update.ToVersion)
+					g.SetUpdateUpgradable(update.Upgradable)
+				}
 				sessionToken, err := session.GrainSession{
 					GrainID:   uiViewInfo.Grain.ID,
 					SessionID: vp.userSession.SessionID,

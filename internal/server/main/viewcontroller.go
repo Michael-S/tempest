@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"math"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -407,5 +409,163 @@ func (c uiViewControllerImpl) Restart(ctx context.Context, p external.UiView_Con
 		if had {
 			killed.Wait()
 		}
+	})
+}
+
+// grainPackageSwitcher is a seam for TestUpdateStopsContainerFirst: the test
+// swaps it out to observe that the container is already gone when the package
+// switch runs. Production always uses database.Tx.SetGrainPackage.
+var grainPackageSwitcher = database.Tx.SetGrainPackage
+
+// newestVisiblePackage returns the newest ready package for appID that the
+// account may use. PackagesByAppId is ordered newest first; the first
+// accessible one is the update target. Visibility follows M1-07: an admin may
+// use every package, everyone else their own plus global rows.
+func newestVisiblePackage(
+	tx database.Tx,
+	role types.Role,
+	accountID types.AccountID,
+	appID string,
+) (database.Package, error) {
+	pkgs, err := tx.PackagesByAppId(appID)
+	if err != nil {
+		return database.Package{}, err
+	}
+	for _, pkg := range pkgs {
+		if !packageAccessibleTo(role, accountID, pkg) {
+			continue
+		}
+		// The list query does not carry `ready`; an install that is still
+		// unpacking must not become an update target.
+		fresh, ready, err := tx.PackageByID(pkg.ID)
+		if err != nil {
+			return database.Package{}, err
+		}
+		if ready {
+			return fresh, nil
+		}
+	}
+	return database.Package{}, database.ErrNoSuchPackage
+}
+
+// UpdateApp switches the grain to the newest installed version of the same app
+// that the caller can see, keeping the grain's var/ directory.
+//
+// Ordering: authorization and all database reads happen in a short
+// transaction that is rolled back; the running container is then stopped and
+// waited for, a backup is written, and only then is packageId changed. A
+// failed backup leaves the grain on the old package (stopped; the next request
+// restarts it), and no request can reach the new package while the database
+// still says old, because the container and its sessions are gone first.
+//
+// This deviates from the step's R4 ("backup -> stop -> DB update") by stopping
+// before the backup: a running app may be writing to var/, so a backup of a
+// live sandbox is not a consistent snapshot. The backup remains the safety net
+// and is written before any durable state change.
+func (c uiViewControllerImpl) UpdateApp(ctx context.Context, p external.UiView_Controller_updateApp) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		results, err := p.AllocResults()
+		throw(err)
+
+		tx, err := c.DB.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
+		trashed, err := tx.GrainTrashed(c.GrainID)
+		throw(err)
+		if trashed {
+			throw(ErrGrainTrashed)
+		}
+		accountID, err := tx.CredentialAccount(c.Session.Credential)
+		throw(err)
+		role, err := tx.CredentialRole(c.Session.Credential)
+		throw(err)
+		appID, fromVersion, fromPackageID, err := tx.GrainAppInfo(c.GrainID)
+		throw(err)
+		if appID == "" {
+			// Legacy imports and pre-M1-06 packages: no identity means no
+			// way to tell which other package is "the same app".
+			results.SetOk(false)
+			throw(results.SetMessage_(
+				"this app has no recorded identity (a legacy import); it cannot be updated in place",
+			))
+			return
+		}
+
+		target, err := newestVisiblePackage(tx, role, accountID, appID)
+		switch {
+		case errors.Is(err, database.ErrNoSuchPackage):
+			results.SetOk(true)
+			throw(results.SetMessage_("already up to date"))
+			return
+		case err != nil:
+			throw(err)
+		}
+		if target.ID == fromPackageID || target.AppVersion <= fromVersion {
+			results.SetOk(true)
+			throw(results.SetMessage_("already up to date"))
+			return
+		}
+		if target.MinUpgradableAppVersion > fromVersion {
+			results.SetOk(false)
+			throw(results.SetMessage_(fmt.Sprintf(
+				"cannot upgrade from v%d to v%d: version %d requires at least v%d",
+				fromVersion, target.AppVersion, target.AppVersion,
+				target.MinUpgradableAppVersion,
+			)))
+			return
+		}
+
+		info, err := tx.GrainInfo(c.GrainID)
+		throw(err)
+		metaBytes, err := encodeGrainBackupMetadata(tx, info)
+		throw(err)
+		// Nothing is written; release the read transaction before stopping
+		// the process and copying the sandbox.
+		throw(tx.Rollback())
+
+		if c.Server == nil {
+			throw(errNoServer)
+		}
+
+		// Stop first, so the backup is a consistent snapshot and so no
+		// request can start the old package after we have switched.
+		killed, had := c.Server.dropGrainRuntime(c.GrainID)
+		if had {
+			killed.Wait()
+		}
+
+		sandboxDir := filepath.Join(grainsDir, string(c.GrainID), "sandbox")
+		stamp := time.Now().UTC().Format("20060102T150405.000000000Z")
+		backupPath := filepath.Join(backupsDir, string(c.GrainID)+"-"+stamp+".zip")
+		if err := writeGrainBackupToFile(backupPath, metaBytes, sandboxDir); err != nil {
+			c.Server.log.Error(
+				"grain update: writing backup failed; leaving the grain on the old version",
+				"grain", c.GrainID,
+				"fromPackage", fromPackageID,
+				"toPackage", target.ID,
+				"error", err,
+			)
+			throw(exc.WrapError("writing grain backup", err))
+		}
+
+		writeTx, err := c.DB.Begin()
+		throw(err)
+		defer writeTx.Rollback()
+		throw(grainPackageSwitcher(writeTx, c.GrainID, target.ID))
+		throw(writeTx.Commit())
+
+		c.Server.log.Info("updated grain app",
+			"grain", c.GrainID,
+			"fromVersion", fromVersion,
+			"toVersion", target.AppVersion,
+			"fromPackage", fromPackageID,
+			"toPackage", target.ID,
+			"backup", backupPath,
+		)
+		results.SetOk(true)
+		throw(results.SetMessage_(fmt.Sprintf(
+			"updated from v%d to v%d", fromVersion, target.AppVersion,
+		)))
 	})
 }

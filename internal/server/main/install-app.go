@@ -29,6 +29,7 @@ var (
 	tempDir     = config.TempDir
 	packagesDir = config.PackagesDir
 	grainsDir   = config.GrainsDir
+	backupsDir  = config.BackupsDir
 )
 
 // SupportedApiVersion is the version of the Sandstorm app API that Tempest

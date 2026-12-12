@@ -7,6 +7,11 @@ const (
 	PackagesDir = Localstatedir + "/sandstorm/apps"
 	GrainsDir   = Localstatedir + "/sandstorm/grains"
 
+	// BackupsDir holds the backup written automatically before a grain is
+	// updated to a new package version (M1-08). It has the same ownership
+	// and permissions as GrainsDir.
+	BackupsDir = Localstatedir + "/sandstorm/backups"
+
 	// ChrootMnt is where tempest-sandbox-launcher bind-mounts a grain's image
 	// before pivot_root (CHROOT_MNT in c/sandbox-launcher.c). It must exist;
 	// `make install` creates it.

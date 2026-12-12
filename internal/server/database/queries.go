@@ -279,6 +279,166 @@ func (tx Tx) CredentialPackages(cred types.Credential) ([]Package, error) {
 	return ret, exc.WrapError("CredentialPackages", rows.Err())
 }
 
+// GrainUpdate describes an available app update for one grain. It is what the
+// shell turns into an "Update available" badge.
+type GrainUpdate struct {
+	GrainID     types.GrainID
+	Title       string
+	AppID       string
+	FromVersion uint32
+	ToVersion   uint32
+	ToPackageID types.ID[Package]
+	// Upgradable is false when the target package requires a newer starting
+	// version than the grain currently runs (minUpgradableAppVersion >
+	// FromVersion). The grain is then listed only so the UI can explain why
+	// the update is impossible.
+	Upgradable bool
+}
+
+// UpdatableGrains returns one GrainUpdate for each live grain in the account's
+// keyring that has a newer installed version of its app, newest target first.
+//
+// "Visible" follows M1-07: an admin sees every package, everyone else sees
+// their own packages plus global (NULL owner) packages. Grains whose package
+// has no appId are skipped: an empty appId means "unknown" (legacy import),
+// and matching all unknown ids to each other would invent updates between
+// unrelated apps.
+//
+// The query is scoped to the account's keyring, so shared grains appear too,
+// and trashed grains are skipped (an update would leave them unrunnable).
+func (tx Tx) UpdatableGrains(accountID types.AccountID) ([]GrainUpdate, error) {
+	// Determine visibility. An unknown account sees only global packages,
+	// like a newly created visitor account; it owns nothing yet.
+	role := types.RoleVisitor
+	err := tx.sqlTx.QueryRow(
+		`SELECT role FROM accounts WHERE id = ?`, accountID,
+	).Scan(&role)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, exc.WrapError("UpdatableGrains: role", err)
+	}
+
+	// newestVisible maps appId to the newest ready package the account may
+	// use. Only the columns the comparison needs are read: this runs on
+	// every keyring sync, and decoding every package's manifest here would
+	// be wasted work.
+	type target struct {
+		id            types.ID[Package]
+		appVersion    uint32
+		minUpgradable uint32
+	}
+	newestVisible := make(map[string]target)
+	query := `SELECT id, appId, appVersion, minUpgradableAppVersion
+		FROM packages WHERE ready = true`
+	args := []any{}
+	if !role.Encompasses(types.RoleAdmin) {
+		query += ` AND (ownerAccountId IS NULL OR ownerAccountId = ?)`
+		args = append(args, accountID)
+	}
+	query += ` ORDER BY appVersion DESC, id`
+	rows, err := tx.sqlTx.Query(query, args...)
+	if err != nil {
+		return nil, exc.WrapError("UpdatableGrains: packages", err)
+	}
+	for rows.Next() {
+		var (
+			id            types.ID[Package]
+			appID         sql.NullString
+			appVersion    sql.NullInt64
+			minUpgradable sql.NullInt64
+		)
+		if err := rows.Scan(&id, &appID, &appVersion, &minUpgradable); err != nil {
+			rows.Close()
+			return nil, exc.WrapError("UpdatableGrains: packages", err)
+		}
+		if appID.String == "" {
+			continue
+		}
+		// Ordered newest first, so the first row per appId wins.
+		if _, ok := newestVisible[appID.String]; !ok {
+			newestVisible[appID.String] = target{
+				id:            id,
+				appVersion:    uint32(appVersion.Int64),
+				minUpgradable: uint32(minUpgradable.Int64),
+			}
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, exc.WrapError("UpdatableGrains: packages", err)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, exc.WrapError("UpdatableGrains: packages", err)
+	}
+
+	// Grains in the account's keyring, with the app identity of the package
+	// they currently run. One keyring entry per (grain, account), so no
+	// duplicates; shared grains are included.
+	rows, err = tx.sqlTx.Query(
+		`SELECT grains.id, grains.title, grains.packageId,
+			packages.appId, packages.appVersion
+		FROM grains
+		JOIN packages ON packages.id = grains.packageId
+		JOIN keyringEntries ON keyringEntries.id = grains.id
+		JOIN sturdyRefs ON sturdyRefs.sha256 = keyringEntries.sha256
+		WHERE keyringEntries.accountId = ?
+			AND sturdyRefs.objectId IS NULL
+			AND sturdyRefs.ownerType = 'userkeyring'
+			AND (sturdyRefs.expires IS NULL OR sturdyRefs.expires > ?)
+			AND grains.deletedAt IS NULL
+		ORDER BY grains.title`,
+		accountID,
+		time.Now().Unix(),
+	)
+	if err != nil {
+		return nil, exc.WrapError("UpdatableGrains: grains", err)
+	}
+	defer rows.Close()
+	var ret []GrainUpdate
+	for rows.Next() {
+		var (
+			update  GrainUpdate
+			pkgID   types.ID[Package]
+			appID   sql.NullString
+			fromVer sql.NullInt64
+		)
+		if err := rows.Scan(
+			&update.GrainID,
+			&update.Title,
+			&pkgID,
+			&appID,
+			&fromVer,
+		); err != nil {
+			return nil, exc.WrapError("UpdatableGrains: grains", err)
+		}
+		update.AppID = appID.String
+		update.FromVersion = uint32(fromVer.Int64)
+		if update.AppID == "" {
+			// Unknown app identity: never match it to another package.
+			continue
+		}
+		target, ok := newestVisible[update.AppID]
+		if !ok || target.id == pkgID || target.appVersion <= update.FromVersion {
+			continue
+		}
+		update.ToVersion = target.appVersion
+		update.ToPackageID = target.id
+		update.Upgradable = target.minUpgradable <= update.FromVersion
+		ret = append(ret, update)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, exc.WrapError("UpdatableGrains: grains", err)
+	}
+
+	// Newest target first, then title, so the shell shows the most
+	// interesting updates at the top regardless of map iteration.
+	sort.SliceStable(ret, func(i, j int) bool {
+		if ret[i].ToVersion != ret[j].ToVersion {
+			return ret[i].ToVersion > ret[j].ToVersion
+		}
+		return ret[i].Title < ret[j].Title
+	})
+	return ret, nil
+}
+
 type NewGrain struct {
 	GrainID types.GrainID
 	PkgID   types.ID[Package]
@@ -351,6 +511,72 @@ func (tx Tx) GrainPackageID(grainID types.GrainID) (string, error) {
 	var result string
 	err := row.Scan(&result)
 	return result, exc.WrapError("GrainPackageID", err)
+}
+
+// GrainAppInfo returns the app identity and version of the package the grain
+// currently runs, plus the package id. It joins grains to packages; a grain
+// whose package row is missing (only possible after manual database surgery,
+// since grains.packageId references packages) is reported as ErrNoSuchGrain.
+func (tx Tx) GrainAppInfo(grainID types.GrainID) (appID string, appVersion uint32, packageID types.ID[Package], err error) {
+	var (
+		appIDCol      sql.NullString
+		appVersionCol sql.NullInt64
+	)
+	err = tx.sqlTx.QueryRow(
+		`SELECT packages.appId, packages.appVersion, grains.packageId
+		FROM grains
+		JOIN packages ON packages.id = grains.packageId
+		WHERE grains.id = ?`,
+		grainID,
+	).Scan(&appIDCol, &appVersionCol, &packageID)
+	if err == sql.ErrNoRows {
+		return "", 0, "", ErrNoSuchGrain
+	}
+	if err != nil {
+		return "", 0, "", exc.WrapError("GrainAppInfo", err)
+	}
+	return appIDCol.String, uint32(appVersionCol.Int64), packageID, nil
+}
+
+// SetGrainPackage points the grain at a different package: the update path.
+// The grain's directory, keyring grants and sessions are untouched; callers
+// are responsible for stopping the running container first and for having
+// written a backup.
+//
+// ErrNoSuchGrain is returned when no grain has the given id. ErrNoSuchPackage
+// is returned when the target package has no row: the schema's foreign keys
+// are not enforced (database.Open does not enable PRAGMA foreign_keys), so a
+// typo would otherwise silently make the grain unusable.
+func (tx Tx) SetGrainPackage(grainID types.GrainID, packageID types.ID[Package]) error {
+	var exists int
+	err := tx.sqlTx.QueryRow(
+		`SELECT 1 FROM packages WHERE id = ?`, packageID,
+	).Scan(&exists)
+	if err == sql.ErrNoRows {
+		return ErrNoSuchPackage
+	}
+	if err != nil {
+		return exc.WrapError("SetGrainPackage: target package", err)
+	}
+
+	result, err := tx.sqlTx.Exec(
+		`UPDATE grains SET packageId = ? WHERE id = ?`,
+		packageID,
+		grainID,
+	)
+	if err != nil {
+		return exc.WrapError("SetGrainPackage", err)
+	}
+	// SQLite reports matched rows, so a grain already on packageID still
+	// reports 1. Zero means the grain id does not exist.
+	n, err := result.RowsAffected()
+	if err != nil {
+		return exc.WrapError("SetGrainPackage", err)
+	}
+	if n == 0 {
+		return ErrNoSuchGrain
+	}
+	return nil
 }
 
 func (tx Tx) GrainInfo(grainID types.GrainID) (GrainInfo, error) {

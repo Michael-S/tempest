@@ -139,6 +139,23 @@ type Grain struct {
 	// permissions, all granted, and the server clamps to what the caller
 	// holds.
 	PermissionCount int
+
+	// AppVersion is the app version the grain currently runs. 0 means the
+	// server has no version information (a legacy package).
+	AppVersion uint32
+
+	// UpdateAvailable reports that a newer version of the same app is
+	// installed and visible to the caller. The shell shows the update
+	// control only then.
+	UpdateAvailable bool
+
+	// UpdateAppVersion is the version of that newer package.
+	UpdateAppVersion uint32
+
+	// UpdateUpgradable is false when the newer package cannot upgrade from
+	// AppVersion (its minUpgradableAppVersion is too high); the shell then
+	// explains why instead of offering the button.
+	UpdateUpgradable bool
 }
 
 type OpenGrain struct {

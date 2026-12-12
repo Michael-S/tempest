@@ -123,6 +123,63 @@ func TestImportPackagesCarryAppIdentity(t *testing.T) {
 	assert.Contains(t, freshIDs, "pkgB")
 }
 
+// TestImportPackagesWithoutAppIdNeverUpdate covers the M1-08 legacy-parity
+// requirement: packages whose Mongo document had no appId are "unknown", and
+// two unknown packages must not be treated as versions of one app. Otherwise
+// every imported grain would show a spurious update to an unrelated app.
+func TestImportPackagesWithoutAppIdNeverUpdate(t *testing.T) {
+	apps := t.TempDir()
+	oldApps := appsDir
+	appsDir = apps
+	t.Cleanup(func() { appsDir = oldApps })
+
+	writeManifest(t, apps, "pkgOld", 1, 0)
+	writeManifest(t, apps, "pkgOther", 9, 0)
+
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id":       "id_alice",
+		"type":      "account",
+		"signupKey": true,
+		"profile":   bson.M{"name": "Alice", "handle": "alice"},
+	})
+	writeCollection(t, snapshotDir, "packages",
+		bson.M{"_id": "pkgOld"},
+		bson.M{"_id": "pkgOther"},
+	)
+	writeCollection(t, snapshotDir, "grains", bson.M{
+		"_id":       "grain123",
+		"packageId": "pkgOld",
+		"title":     "Imported Grain",
+		"userId":    "id_alice",
+	})
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	db, err := database.InitDB(sqlDB)
+	require.NoError(t, err)
+	defer db.Close()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+
+	for _, id := range []types.ID[database.Package]{"pkgOld", "pkgOther"} {
+		pkg, _, err := tx.PackageByID(id)
+		require.NoError(t, err)
+		assert.Equal(t, "", pkg.AppID, "the snapshot had no appId")
+	}
+
+	updates, err := tx.UpdatableGrains("id_alice")
+	require.NoError(t, err)
+	assert.Empty(t, updates,
+		"unknown app ids must never be matched to each other")
+}
+
 // TestImportGrainAttachIsIdempotent imports a grain and then re-attaches it
 // to its owner (what happens when a share link is redeemed by the owner, or
 // when attach() follows a sync()). The keyring entry must be updated in
