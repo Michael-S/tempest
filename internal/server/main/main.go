@@ -22,6 +22,12 @@ func Main() {
 	httpAddr := listenAddress(cfg.HTTP.BindAddress, cfg.HTTP.Port)
 	httpsAddr := listenAddress(cfg.HTTP.BindAddress, cfg.HTTP.TLSPort)
 	db := util.Must(database.Open())
+	if err := backfillPackageMetadata(db, lg); err != nil {
+		// One broken package directory must not keep the server from
+		// serving: the backfill already warns per-package, so this is a
+		// database-level failure worth reporting but not worth exiting.
+		lg.Error("backfilling package metadata", "error", err)
+	}
 	sessionStore := session.NewStore(util.Must(session.GetKeys()))
 	srv := newServer(cfg, lg, db, sessionStore)
 	defer srv.Release()

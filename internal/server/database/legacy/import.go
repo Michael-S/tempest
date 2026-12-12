@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"capnproto.org/go/capnp/v3"
 	_ "github.com/mattn/go-sqlite3"
@@ -258,33 +259,50 @@ func importUsers(snapshotDir string, tx database.Tx) error {
 	})
 }
 
+// appsDir is where Sandstorm keeps installed packages, each in a directory
+// named after its package id. It is a variable so Import's tests can point it
+// at a temporary tree instead of the configured local state directory.
+var appsDir = config.Localstatedir + "/sandstorm/apps"
+
 func importPackages(snapshotDir string, tx database.Tx) error {
 	return exn.Try0(func(throw exn.Thrower) {
 		throw(eachEntry(snapshotDir, "packages", tx, func(raw bson.Raw) {
 			elts, err := raw.Elements()
 			throw(err)
 
+			var pkg database.Package
+			var installTime time.Time
 			for _, e := range elts {
-				if e.Key() == "_id" {
-					id := types.ID[database.Package](e.Value().StringValue())
-					path := config.Localstatedir +
-						"/sandstorm/apps/" +
-						string(id) +
-						"/sandstorm-manifest"
-					buf, err := os.ReadFile(path)
-					throw(err)
-					msg, err := capnp.Unmarshal(buf)
-					throw(err)
-					manifest, err := spk.ReadRootManifest(msg)
-					throw(err)
-					throw(tx.AddPackage(database.Package{
-						ID:       id,
-						Manifest: manifest,
-					}))
-					throw(tx.ReadyPackage(id))
-					break
+				switch e.Key() {
+				case "_id":
+					pkg.ID = types.ID[database.Package](e.Value().StringValue())
+				case "appId":
+					// Sandstorm stores the app id (the package signing
+					// key) in the same base32 text form spk.AppID.String()
+					// produces, so it can be compared with a freshly
+					// installed package's appId directly.
+					pkg.AppID = e.Value().StringValue()
+				case "createdAt", "updatedAt":
+					// Not present in all snapshots; the first one wins so
+					// createdAt is preferred over updatedAt.
+					if installTime.IsZero() && e.Value().Type == bson.TypeDateTime {
+						installTime = time.UnixMilli(e.Value().DateTime())
+					}
 				}
 			}
+
+			path := filepath.Join(appsDir, string(pkg.ID), "sandstorm-manifest")
+			buf, err := os.ReadFile(path)
+			throw(err)
+			msg, err := capnp.Unmarshal(buf)
+			throw(err)
+			manifest, err := spk.ReadRootManifest(msg)
+			throw(err)
+			pkg.Manifest = manifest
+			pkg.InstallTime = installTime
+			// Sandstorm packages are global, so there is no owner.
+			throw(tx.AddPackage(pkg))
+			throw(tx.ReadyPackage(pkg.ID))
 		}))
 	})
 }

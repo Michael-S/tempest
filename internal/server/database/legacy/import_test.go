@@ -1,16 +1,21 @@
 package legacy
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"capnproto.org/go/capnp/v3"
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	spk "zenhack.net/go/tempest/capnp/package"
+	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
 )
 
@@ -29,6 +34,79 @@ func writeCollection(t *testing.T, dir, name string, docs ...bson.M) {
 		buf = append(buf, raw...)
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name), buf, 0o644))
+}
+
+// writeManifest writes a framed capnp manifest for a fake installed package
+// into the apps directory, so importPackages can read it.
+func writeManifest(t *testing.T, apps, id string, appVersion, minUpgradable uint32) {
+	t.Helper()
+	_, seg := capnp.NewSingleSegmentMessage(nil)
+	manifest, err := spk.NewRootManifest(seg)
+	require.NoError(t, err)
+	manifest.SetAppVersion(appVersion)
+	manifest.SetMinUpgradableAppVersion(minUpgradable)
+	var buf bytes.Buffer
+	require.NoError(t, capnp.NewEncoder(&buf).Encode(manifest.Segment().Message()))
+	dir := filepath.Join(apps, id)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sandstorm-manifest"), buf.Bytes(), 0o600))
+}
+
+// TestImportPackagesCarryAppIdentity covers the M1-06 legacy-parity mapping:
+// the Mongo package document supplies appId and (when present) a timestamp,
+// and the manifest on disk supplies the version columns. Two packages with
+// different appIds must stay distinct, or updates and backups would confuse
+// them.
+func TestImportPackagesCarryAppIdentity(t *testing.T) {
+	apps := t.TempDir()
+	oldApps := appsDir
+	appsDir = apps
+	t.Cleanup(func() { appsDir = oldApps })
+
+	writeManifest(t, apps, "pkgA", 3, 1)
+	writeManifest(t, apps, "pkgB", 7, 0)
+
+	createdAt := time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC)
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users")
+	writeCollection(t, snapshotDir, "packages",
+		bson.M{"_id": "pkgA", "appId": "appA", "createdAt": createdAt},
+		bson.M{"_id": "pkgB", "appId": "appB"},
+	)
+	writeCollection(t, snapshotDir, "grains")
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	db, err := database.InitDB(sqlDB)
+	require.NoError(t, err)
+	defer db.Close()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+
+	a, ready, err := tx.PackageByID("pkgA")
+	require.NoError(t, err)
+	assert.True(t, ready)
+	assert.Equal(t, "appA", a.AppID)
+	assert.Equal(t, uint32(3), a.AppVersion)
+	assert.Equal(t, uint32(1), a.MinUpgradableAppVersion)
+	assert.Equal(t, createdAt.Unix(), a.InstallTime.Unix(),
+		"the Mongo document's createdAt is the install time")
+	assert.Equal(t, types.AccountID(""), a.Owner,
+		"Sandstorm packages are global")
+
+	b, _, err := tx.PackageByID("pkgB")
+	require.NoError(t, err)
+	assert.Equal(t, "appB", b.AppID)
+	assert.NotEqual(t, a.AppID, b.AppID)
+	assert.Equal(t, uint32(7), b.AppVersion)
+	assert.True(t, b.InstallTime.IsZero(),
+		"a document with no timestamp leaves the install time unknown")
 }
 
 // TestImportGrainAttachIsIdempotent imports a grain and then re-attaches it

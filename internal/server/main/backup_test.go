@@ -33,6 +33,7 @@ func seedBackupGrain(t *testing.T, db database.DB, title string) types.Credentia
 	manifest.SetAppVersion(7)
 	require.NoError(t, tx.AddPackage(database.Package{
 		ID:       "pkg123",
+		AppID:    "app123",
 		Manifest: manifest,
 	}))
 	require.NoError(t, tx.ReadyPackage("pkg123"))
@@ -133,7 +134,8 @@ func TestBackupZipLayout(t *testing.T) {
 
 	appID, err := info.AppId()
 	require.NoError(t, err)
-	assert.Equal(t, "", appID, "appId stays empty until M1-06")
+	assert.Equal(t, "app123", appID,
+		"appId must come from the stored package row")
 
 	assert.Equal(t, uint32(7), info.AppVersion(),
 		"appVersion must come from the stored package manifest")

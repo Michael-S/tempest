@@ -27,21 +27,51 @@ import (
 // The caller must then move the extracted package to the right location,
 // and then call ReadyPackage to complete installation.
 //
-// It is idempotent: installing a package that is already present is a no-op,
-// so reinstalling the same .spk succeeds (and a retry after a failed install
-// does not trip over the primary key).
+// It is idempotent: installing a package that is already present updates its
+// metadata in place (so reinstalling a pre-M1-06 package fills in its appId)
+// and keeps the original install time, rather than failing on the primary
+// key.
+//
+// AppID and Owner come from the caller (only the install path knows them);
+// the version columns are always derived from the manifest, which is the
+// single source of truth for them. A zero InstallTime is stored as NULL,
+// meaning unknown (legacy imports with no timestamp).
 func (tx Tx) AddPackage(pkg Package) error {
 	manifestBlob, err := encodeCapnp(pkg.Manifest)
 	if err != nil {
 		return err
 	}
+	var (
+		owner       any
+		installTime any
+	)
+	if pkg.Owner != "" {
+		owner = string(pkg.Owner)
+	}
+	if !pkg.InstallTime.IsZero() {
+		installTime = pkg.InstallTime.Unix()
+	}
 	_, err = tx.sqlTx.Exec(
 		`INSERT INTO
-			packages(id, manifest, ready)
-			VALUES (?, ?, ?)
-			ON CONFLICT(id) DO NOTHING
+			packages(id, appId, appVersion, minUpgradableAppVersion,
+				ownerAccountId, installTime, manifest, ready)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET
+				appId = CASE WHEN excluded.appId != '' THEN excluded.appId
+					ELSE packages.appId END,
+				appVersion = excluded.appVersion,
+				minUpgradableAppVersion = excluded.minUpgradableAppVersion,
+				ownerAccountId = COALESCE(excluded.ownerAccountId,
+					packages.ownerAccountId),
+				installTime = COALESCE(packages.installTime,
+					excluded.installTime)
 		`,
 		pkg.ID,
+		pkg.AppID,
+		int64(pkg.Manifest.AppVersion()),
+		int64(pkg.Manifest.MinUpgradableAppVersion()),
+		owner,
+		installTime,
 		manifestBlob,
 		false,
 	)
@@ -53,22 +83,162 @@ func (tx Tx) ReadyPackage(id types.ID[Package]) error {
 	return exc.WrapError("ReadyPackage", err)
 }
 
+// packageColumns is the column list every package query selects, in the order
+// scanPackage expects. Keeping it explicit (no SELECT *) means a future
+// column does not silently shift a scan.
+const packageColumns = `id, appId, appVersion, minUpgradableAppVersion,
+	ownerAccountId, installTime, manifest`
+
+// rowScanner is the subset of sql.Row/sql.Rows that scanPackage needs.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+// scanPackage reads one row of packageColumns into a Package, appending any
+// extra destinations the caller needs (e.g. ready).
+//
+// The new columns are nullable in databases created before M1-06, so they are
+// scanned through sql.Null*; an absent value becomes the zero value documented
+// on Package.
+func scanPackage(row rowScanner, extra ...any) (Package, error) {
+	var (
+		pkg           Package
+		appID         sql.NullString
+		appVersion    sql.NullInt64
+		minUpgradable sql.NullInt64
+		owner         sql.NullString
+		installTime   sql.NullInt64
+		manifestBlob  []byte
+	)
+	dest := []any{
+		&pkg.ID,
+		&appID,
+		&appVersion,
+		&minUpgradable,
+		&owner,
+		&installTime,
+		&manifestBlob,
+	}
+	dest = append(dest, extra...)
+	if err := row.Scan(dest...); err != nil {
+		return Package{}, err
+	}
+	pkg.AppID = appID.String
+	pkg.AppVersion = uint32(appVersion.Int64)
+	pkg.MinUpgradableAppVersion = uint32(minUpgradable.Int64)
+	pkg.Owner = types.AccountID(owner.String)
+	// 0 and NULL both mean "unknown"; an epoch timestamp would be a lie.
+	if installTime.Valid && installTime.Int64 != 0 {
+		pkg.InstallTime = time.Unix(installTime.Int64, 0)
+	}
+	var err error
+	pkg.Manifest, err = decodeCapnp[spk.Manifest](manifestBlob)
+	if err != nil {
+		return Package{}, err
+	}
+	return pkg, nil
+}
+
 // PackageByID returns the stored manifest for id, and whether the package is
 // ready for use. It returns sql.ErrNoRows if there is no such package.
 func (tx Tx) PackageByID(id types.ID[Package]) (pkg Package, ready bool, err error) {
-	var manifestBlob []byte
-	err = tx.sqlTx.QueryRow(
-		`SELECT id, manifest, ready FROM packages WHERE id = ?`,
+	row := tx.sqlTx.QueryRow(
+		`SELECT `+packageColumns+`, ready FROM packages WHERE id = ?`,
 		id,
-	).Scan(&pkg.ID, &manifestBlob, &ready)
+	)
+	pkg, err = scanPackage(row, &ready)
 	if err != nil {
 		return Package{}, false, exc.WrapError("PackageByID", err)
 	}
-	pkg.Manifest, err = decodeCapnp[spk.Manifest](manifestBlob)
-	if err != nil {
-		return Package{}, false, err
-	}
 	return pkg, ready, nil
+}
+
+// ErrNoSuchPackage is returned when a query names an app id that no installed
+// package has. Callers should treat it as a not-found outcome, not a database
+// failure.
+var ErrNoSuchPackage = errors.New("no such package")
+
+// PackagesByAppId returns every installed package whose appId matches, newest
+// appVersion first. An unknown appId yields an empty list and no error.
+func (tx Tx) PackagesByAppId(appID string) ([]Package, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT `+packageColumns+` FROM packages
+		WHERE appId = ?
+		ORDER BY appVersion DESC, id`,
+		appID,
+	)
+	if err != nil {
+		return nil, exc.WrapError("PackagesByAppId", err)
+	}
+	defer rows.Close()
+	var ret []Package
+	for rows.Next() {
+		pkg, err := scanPackage(rows)
+		if err != nil {
+			return nil, exc.WrapError("PackagesByAppId", err)
+		}
+		ret = append(ret, pkg)
+	}
+	return ret, exc.WrapError("PackagesByAppId", rows.Err())
+}
+
+// NewestPackageForApp returns the installed package with the highest
+// appVersion for the app. It returns ErrNoSuchPackage if the app has no
+// installed package.
+func (tx Tx) NewestPackageForApp(appID string) (Package, error) {
+	row := tx.sqlTx.QueryRow(
+		`SELECT `+packageColumns+` FROM packages
+		WHERE appId = ?
+		ORDER BY appVersion DESC, id
+		LIMIT 1`,
+		appID,
+	)
+	pkg, err := scanPackage(row)
+	if err == sql.ErrNoRows {
+		return Package{}, ErrNoSuchPackage
+	}
+	if err != nil {
+		return Package{}, exc.WrapError("NewestPackageForApp", err)
+	}
+	return pkg, nil
+}
+
+// PackagesWithoutAppId returns the packages whose appId is unknown: rows that
+// predate M1-06, or imported rows whose snapshot had no appId. The startup
+// backfill uses it to fill versions from the manifest on disk.
+func (tx Tx) PackagesWithoutAppId() ([]Package, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT ` + packageColumns + ` FROM packages
+		WHERE appId IS NULL OR appId = ''`,
+	)
+	if err != nil {
+		return nil, exc.WrapError("PackagesWithoutAppId", err)
+	}
+	defer rows.Close()
+	var ret []Package
+	for rows.Next() {
+		pkg, err := scanPackage(rows)
+		if err != nil {
+			return nil, exc.WrapError("PackagesWithoutAppId", err)
+		}
+		ret = append(ret, pkg)
+	}
+	return ret, exc.WrapError("PackagesWithoutAppId", rows.Err())
+}
+
+// SetPackageVersions updates the version columns denormalised from the
+// package manifest. The startup backfill uses it for rows whose appId cannot
+// be recovered (cf. PackagesWithoutAppId).
+func (tx Tx) SetPackageVersions(id types.ID[Package], appVersion, minUpgradableAppVersion uint32) error {
+	_, err := tx.sqlTx.Exec(
+		`UPDATE packages
+		SET appVersion = ?, minUpgradableAppVersion = ?
+		WHERE id = ?`,
+		int64(appVersion),
+		int64(minUpgradableAppVersion),
+		id,
+	)
+	return exc.WrapError("SetPackageVersions", err)
 }
 
 // CredentialPackages returns a list of all packages installed for the user
@@ -77,22 +247,14 @@ func (tx Tx) CredentialPackages(cred types.Credential) ([]Package, error) {
 	// Note: we don't yet handle app installation, so we behave as if all
 	// packages are installed for all users. When that changes, we will
 	// have to actually filter by account.
-	rows, err := tx.sqlTx.Query("SELECT id, manifest FROM packages")
+	rows, err := tx.sqlTx.Query("SELECT " + packageColumns + " FROM packages")
 	if err != nil {
 		return nil, exc.WrapError("CredentialPackages", err)
 	}
 	defer rows.Close()
 	var ret []Package
 	for rows.Next() {
-		var (
-			pkg           Package
-			manifestBytes []byte
-		)
-		err = rows.Scan(&pkg.ID, &manifestBytes)
-		if err != nil {
-			return nil, err
-		}
-		pkg.Manifest, err = decodeCapnp[spk.Manifest](manifestBytes)
+		pkg, err := scanPackage(rows)
 		if err != nil {
 			return nil, err
 		}

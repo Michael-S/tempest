@@ -168,11 +168,10 @@ func (s *server) authorizeGrainBackup(w http.ResponseWriter, grainID types.Grain
 // is the one M1-03b reads back and keeping it canonical makes a backup's
 // metadata byte-for-byte reproducible from the same grain state.
 //
-// appId is empty until M1-06 adds it to the packages table. appVersion is read
-// from the package manifest, which is already stored, so only appId improves
-// when M1-06 lands.
+// appId and appVersion come from the package row (M1-06); a legacy package
+// whose appId could not be backfilled writes an empty appId, which M1-03b
+// rejects on restore with a clear message.
 func encodeGrainBackupMetadata(tx database.Tx, info database.GrainInfo) ([]byte, error) {
-	appVersion := uint32(0)
 	pkgID, err := tx.GrainPackageID(info.ID)
 	if err != nil {
 		return nil, fmt.Errorf("reading grain's package id: %w", err)
@@ -181,7 +180,6 @@ func encodeGrainBackupMetadata(tx database.Tx, info database.GrainInfo) ([]byte,
 	if err != nil {
 		return nil, fmt.Errorf("reading grain's package: %w", err)
 	}
-	appVersion = pkg.Manifest.AppVersion()
 
 	_, seg := capnp.NewSingleSegmentMessage(nil)
 	g, err := grain.NewRootGrainInfo(seg)
@@ -194,10 +192,10 @@ func encodeGrainBackupMetadata(tx database.Tx, info database.GrainInfo) ([]byte,
 	if err := g.SetOwnerIdentityId(info.Owner); err != nil {
 		return nil, err
 	}
-	if err := g.SetAppId(""); err != nil { // M1-06 fills this in.
+	if err := g.SetAppId(pkg.AppID); err != nil {
 		return nil, err
 	}
-	g.SetAppVersion(appVersion)
+	g.SetAppVersion(pkg.AppVersion)
 	// R6: the grain id is not part of the format; restore assigns a new one.
 
 	accountIDs, err := tx.GrainKeyringAccountIDs(info.ID)

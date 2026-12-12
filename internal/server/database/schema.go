@@ -2,6 +2,7 @@ package database
 
 import (
 	"database/sql"
+	"time"
 
 	spk "zenhack.net/go/tempest/capnp/package"
 	"zenhack.net/go/tempest/internal/common/types"
@@ -12,6 +13,27 @@ import (
 type Package struct {
 	ID       types.ID[Package] // The package id.
 	Manifest spk.Manifest      // The manifest as encoded in the spk.
+
+	// AppID is the app's identity -- the package signing key, in
+	// Sandstorm's base32 text format (spk.AppID.String()). Packages with
+	// the same AppID are versions of the same app. Empty means unknown:
+	// rows imported or installed before M1-06 (or whose import document had
+	// no appId) cannot be updated in place, only reinstalled.
+	AppID string
+
+	// AppVersion and MinUpgradableAppVersion are denormalised from the
+	// manifest so queries can compare versions without decoding manifests.
+	// They are always written from Manifest, never from these fields.
+	AppVersion              uint32
+	MinUpgradableAppVersion uint32
+
+	// Owner is the account that installed the package. Empty means the
+	// package is global: legacy imports, and installs before M1-07.
+	Owner types.AccountID
+
+	// InstallTime is when the package was installed. Zero for imported
+	// rows whose snapshot carried no timestamp.
+	InstallTime time.Time
 }
 
 // Initializes the database schema if needed, and returns a DB object.
@@ -30,6 +52,35 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 				-- 128-bit prefix of the sha256 hash of the spk file, hex encoded:
 				id VARCHAR(32) PRIMARY KEY NOT NULL,
 
+				-- The app id: the package's signing key, in Sandstorm's
+				-- base32 text format (spk.AppID.String()). Packages are
+				-- versions of the same app iff their appId matches. Empty
+				-- means unknown: rows imported before M1-06 (or whose
+				-- Mongo document had no appId) cannot be updated, only
+				-- reinstalled.
+				--
+				-- These five columns are declared nullable to match what
+				-- addColumnIfMissing can add to pre-existing databases
+				-- (SQLite cannot add a NOT NULL column without a default,
+				-- and a default would have to be a lie). M5-03 tightens
+				-- the schema once every row has been backfilled.
+				appId VARCHAR,
+
+				-- appVersion and minUpgradableAppVersion are copied from
+				-- the manifest on install so queries can find the newest
+				-- version of an app without decoding every manifest.
+				appVersion INTEGER,
+				minUpgradableAppVersion INTEGER,
+
+				-- The account that installed the package; NULL means the
+				-- package is global (legacy import, or installed before
+				-- M1-07).
+				ownerAccountId VARCHAR REFERENCES accounts(id),
+
+				-- Unix seconds at which the package was installed. NULL for
+				-- imported rows whose snapshot had no timestamp.
+				installTime INTEGER,
+
 				-- capnp-encoded package manifest
 				manifest BLOB NOT NULL,
 
@@ -42,6 +93,14 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 				ready BOOLEAN NOT NULL
 			)`)
 		throw(err)
+		// Databases created before app identity/version tracking need the
+		// package columns added in place. M5-03 replaces addColumnIfMissing
+		// with a versioned migration list.
+		throw(addColumnIfMissing(tx, "packages", "appId", "VARCHAR"))
+		throw(addColumnIfMissing(tx, "packages", "appVersion", "INTEGER"))
+		throw(addColumnIfMissing(tx, "packages", "minUpgradableAppVersion", "INTEGER"))
+		throw(addColumnIfMissing(tx, "packages", "ownerAccountId", "VARCHAR REFERENCES accounts(id)"))
+		throw(addColumnIfMissing(tx, "packages", "installTime", "INTEGER"))
 		_, err = tx.Exec(
 			`CREATE TABLE IF NOT EXISTS accounts (
 				id VARCHAR PRIMARY KEY,

@@ -2,12 +2,15 @@ package servermain
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	capnpServer "capnproto.org/go/capnp/v3/server"
 	"zenhack.net/go/tempest/capnp/external"
+	packagecapnp "zenhack.net/go/tempest/capnp/package"
 	"zenhack.net/go/tempest/capnp/util"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/config"
@@ -27,6 +30,29 @@ var (
 	packagesDir = config.PackagesDir
 	grainsDir   = config.GrainsDir
 )
+
+// SupportedApiVersion is the version of the Sandstorm app API that Tempest
+// implements. Apps declare the range they work with in their manifest's
+// minApiVersion/maxApiVersion; a package that does not include this version
+// cannot run here. Sandstorm's spk tool pins the current API version to 0
+// (MAX_DEFINED_APIVERSION in src/sandstorm/spk.c++), and the apps in our
+// compatibility matrix (test-app, EtherCalc, Wekan, Davros, ttrss) declare a
+// range that includes 0.
+const SupportedApiVersion = 0
+
+// checkApiVersion reports whether the package's declared API version range
+// includes SupportedApiVersion. The error names both ranges so an admin can
+// tell whether the app or the server is out of date.
+func checkApiVersion(m packagecapnp.Manifest) error {
+	min, max := m.MinApiVersion(), m.MaxApiVersion()
+	if min > SupportedApiVersion || max < SupportedApiVersion {
+		return fmt.Errorf(
+			"package supports app API version %d-%d, but this server implements API version %d",
+			min, max, SupportedApiVersion,
+		)
+	}
+	return nil
+}
 
 type installStream struct {
 	util.ByteStream_Server
@@ -86,16 +112,26 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 		meta, err := spk.Unpack(tempDir, r)
 		throw(err)
 		unpackedDir = meta.Dir
+		throw(checkApiVersion(meta.Manifest))
 
 		id := types.ID[external.Package](meta.Hash.ID())
 
 		// AddPackage is idempotent: reinstalling an already-present package
-		// does not fail, it just leaves the existing row in place.
+		// updates its metadata (notably appId and the version columns) and
+		// keeps the original install time.
 		tx, err := db.Begin()
 		throw(err)
+		// Sandstorm packages are signed by an app key; the AppID is only
+		// available here, from the verified signature, and is stored in
+		// Sandstorm's base32 text format so it matches imported packages.
+		accountID, err := tx.CredentialAccountID(s.userSession.visitor.userSession.Credential)
+		throw(err)
 		throw(tx.AddPackage(database.Package{
-			ID:       types.ID[database.Package](id),
-			Manifest: meta.Manifest,
+			ID:          types.ID[database.Package](id),
+			AppID:       meta.AppID.String(),
+			Owner:       accountID,
+			InstallTime: time.Now(),
+			Manifest:    meta.Manifest,
 		}))
 		throw(tx.Commit())
 
