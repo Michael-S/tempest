@@ -36,12 +36,9 @@ type webSessionParams struct {
 	AcceptableLanguages []string
 }
 
-func (p *webSessionParams) FromRequest(req *http.Request) {
-	p.BasePath = "http"
-	if req.TLS != nil {
-		p.BasePath += "s"
-	}
-	p.BasePath += "://" + req.Host
+func (p *webSessionParams) FromRequest(cfg HTTPConfig, req *http.Request) {
+	scheme, host := cfg.externalRequest(req)
+	p.BasePath = scheme + "://" + host
 	p.UserAgent = req.Header.Get("User-Agent")
 	p.AcceptableLanguages = strings.Split(
 		req.Header.Get("Accept-Language"),
@@ -144,16 +141,30 @@ func (s *server) Handler() http.Handler {
 	r := mux.NewRouter()
 
 	if s.cfg.HTTP.DefaultTLS {
-		r.Schemes("http").
-			HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				http.Redirect(w, req,
-					"https://"+req.Host+req.URL.RequestURI(),
-					http.StatusMovedPermanently)
-			})
+		// Not r.Schemes("http"): that matcher consults req.URL.Scheme /
+		// req.TLS and cannot see a proxy's X-Forwarded-Proto.
+		r.MatcherFunc(func(req *http.Request, _ *mux.RouteMatch) bool {
+			scheme, _ := s.cfg.HTTP.externalRequest(req)
+			return scheme == "http"
+		}).HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			_, host := s.cfg.HTTP.externalRequest(req)
+			http.Redirect(w, req,
+				"https://"+host+req.URL.RequestURI(),
+				http.StatusMovedPermanently)
+		})
 	}
 
 	r.Host("ui-{subdomain:[a-zA-Z0-9]+}." + s.cfg.HTTP.RootDomain).
 		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			// The generic Host check accepts any single label so that
+			// M0-09 can widen the router without touching it; grain views
+			// are the only thing served from a subdomain, and their label
+			// has a fixed shape.
+			if !uiSubdomainLabelRE.MatchString("ui-" + mux.Vars(req)["subdomain"]) {
+				http.Error(w, "unexpected grain host", http.StatusForbidden)
+				return
+			}
+
 			var sess session.GrainSession
 
 			query := req.URL.Query()
@@ -162,6 +173,13 @@ func (s *server) Handler() http.Handler {
 
 			switch {
 			case querySid && req.URL.Path == "/_sandstorm-init":
+				// The shell tells us where to send the browser after
+				// the cookie is set. Only a local path is acceptable;
+				// anything else turns this into an open redirect.
+				if !isLocalRedirectPath(query.Get("path")) {
+					http.Error(w, "invalid redirect path", http.StatusBadRequest)
+					return
+				}
 				// Transfer the token from query params to cookie:
 				err := sess.Unseal(s.sessionStore, session.Payload{
 					CookieName: sess.CookieName(),
@@ -178,7 +196,7 @@ func (s *server) Handler() http.Handler {
 				// missing or malformed value gets a fresh id rather than
 				// a rejection, so old bookmarks and share links work.
 				sess.TabID = tabIDFromQuery(query.Get("sandstorm-tab"))
-				session.WriteCookie(s.sessionStore, req, w, sess)
+				session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req))
 				http.Redirect(w, req, query.Get("path"), http.StatusSeeOther)
 				// TODO(perf): when doing the redirect,
 				// Use http/2 push to avoid a round trip.
@@ -207,13 +225,13 @@ func (s *server) Handler() http.Handler {
 					// one and persist it, so reloads keep this tab's
 					// session instead of minting a new one per request.
 					sess.TabID = tokenutil.Gen128Base64()
-					if err := session.WriteCookie(s.sessionStore, req, w, sess); err != nil {
+					if err := session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req)); err != nil {
 						s.log.Error("failed to rewrite grain session cookie",
 							"error", err)
 					}
 				}
 				var wsp webSessionParams
-				wsp.FromRequest(req)
+				wsp.FromRequest(s.cfg.HTTP, req)
 				session, err := s.getWebSession(req.Context(), wsp, sess)
 				if errors.Is(err, ErrNoAccess) {
 					w.WriteHeader(http.StatusForbidden)
@@ -264,7 +282,7 @@ func (s *server) Handler() http.Handler {
 			sess.Credential.Type = "dev"
 			sess.Credential.ScopedID = req.FormValue("name")
 			sess.SessionID = session.GenSessionID()
-			session.WriteCookie(s.sessionStore, req, w, sess)
+			session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req))
 			http.Redirect(w, req, "/", http.StatusSeeOther)
 			// TODO:
 			// - Check if the credential is already linked to
@@ -331,12 +349,24 @@ func (s *server) Handler() http.Handler {
 					ScopedID: addr,
 				},
 			}
-			session.WriteCookie(s.sessionStore, req, w, sess)
+			session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req))
 			http.Redirect(w, req, "/", http.StatusSeeOther)
 		})
 
 	r.Host(s.cfg.HTTP.RootDomain).Path("/_capnp-api").
 		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			// A browser page from any other origin must not be able to
+			// open this websocket and speak the ExternalApi with the
+			// user's cookies attached. SameSite is a browser-side
+			// mitigation; this is the server-side check.
+			if !s.cfg.HTTP.allowedCapnpOrigin(req) {
+				s.log.Debug("Rejecting capnp api connection with unexpected Origin",
+					"origin", req.Header.Get("Origin"),
+					"host", req.Host,
+				)
+				http.Error(w, "unexpected Origin", http.StatusForbidden)
+				return
+			}
 			var sess session.UserSession
 			err := session.ReadCookie(s.sessionStore, req, &sess)
 			if err != nil {
@@ -373,7 +403,7 @@ func (s *server) Handler() http.Handler {
 
 	r.Host(s.cfg.HTTP.RootDomain).Handler(http.FileServer(http.FS(embed.Content)))
 
-	return r
+	return s.checkExternalHost(r)
 }
 
 func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess session.GrainSession) (websession.WebSession, error) {

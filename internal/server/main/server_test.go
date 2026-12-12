@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"capnproto.org/go/capnp/v3"
@@ -175,9 +177,14 @@ func grantGrain(t *testing.T, db database.DB, account types.AccountID, permissio
 
 func newTestServer(t *testing.T, db database.DB) (*server, session.Store) {
 	t.Helper()
+	return newTestServerWithHTTP(t, db, HTTPConfig{RootDomain: "example.com"})
+}
+
+func newTestServerWithHTTP(t *testing.T, db database.DB, httpCfg HTTPConfig) (*server, session.Store) {
+	t.Helper()
 	store := session.NewStore([][32]byte{{}})
 	srv := newServer(
-		Config{HTTP: HTTPConfig{RootDomain: "example.com"}},
+		Config{HTTP: httpCfg},
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 		db,
 		store,
@@ -310,4 +317,169 @@ func TestGetWebSessionRejectsCookieWithoutAccount(t *testing.T) {
 		SessionID: []byte("sid"),
 	})
 	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+// serveHTTP runs one request through the full handler chain.
+func serveHTTP(t *testing.T, srv *server, req *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+func TestHostValidationAcceptsRootAndGrain(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+
+	// The root domain serves the shell; a grain host with no cookie must
+	// reach the grain handler (which answers 401), not the host check.
+	for _, tc := range []struct {
+		host string
+		want int
+	}{
+		{"example.com", http.StatusOK},
+		{"ui-abc123.example.com", http.StatusUnauthorized},
+	} {
+		req := httptest.NewRequest("GET", "http://"+tc.host+"/", nil)
+		assert.Equal(t, tc.want, serveHTTP(t, srv, req).Code, "host %q", tc.host)
+	}
+}
+
+func TestHostValidationRejectsForeignHost(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+
+	req := httptest.NewRequest("GET", "http://evil.example/", nil)
+	req.Host = "evil.example"
+	assert.Equal(t, http.StatusForbidden, serveHTTP(t, srv, req).Code)
+}
+
+func TestHostValidationRejectsNestedSubdomain(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+
+	req := httptest.NewRequest("GET", "http://a.b.example.com/", nil)
+	req.Host = "a.b.example.com"
+	assert.Equal(t, http.StatusForbidden, serveHTTP(t, srv, req).Code)
+}
+
+// capnpAPIRequest builds a websocket handshake for /_capnp-api. A
+// httptest.ResponseRecorder cannot be hijacked, so an accepted request ends in
+// a 500 from the upgrader; the tests only care that it was not forbidden.
+func capnpAPIRequest(t *testing.T, host, origin string) *http.Request {
+	t.Helper()
+	req := httptest.NewRequest("GET", "http://"+host+"/_capnp-api", nil)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Sec-WebSocket-Version", "13")
+	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	return req
+}
+
+func TestCapnpApiRejectsForeignOrigin(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+
+	rec := serveHTTP(t, srv, capnpAPIRequest(t, "example.com", "https://evil.example"))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Empty(t, rec.Result().Header.Get("Sec-WebSocket-Accept"),
+		"a rejected request must not complete the handshake")
+}
+
+func TestCapnpApiAllowsMissingOrigin(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+
+	rec := serveHTTP(t, srv, capnpAPIRequest(t, "example.com", ""))
+	assert.NotEqual(t, http.StatusForbidden, rec.Code,
+		"non-browser clients send no Origin and must be allowed")
+}
+
+func TestCapnpApiAllowsRootOrigin(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+
+	rec := serveHTTP(t, srv, capnpAPIRequest(t, "example.com", "https://example.com"))
+	assert.NotEqual(t, http.StatusForbidden, rec.Code)
+}
+
+func TestInitRejectsExternalRedirect(t *testing.T) {
+	db := openTestDB(t)
+	srv, store := newTestServer(t, db)
+
+	token, err := session.GrainSession{
+		GrainID:   "grain123",
+		SessionID: []byte("sid"),
+		AccountID: "id_alice",
+	}.Seal(store)
+	require.NoError(t, err)
+
+	for _, target := range []string{
+		"https://evil.example/",
+		"//evil.example/",
+		"/\\evil.example/",
+	} {
+		req := httptest.NewRequest(
+			"GET",
+			"http://ui-abc.example.com/_sandstorm-init?sandstorm-sid="+
+				url.QueryEscape(token)+"&path="+url.QueryEscape(target),
+			nil,
+		)
+		assert.Equal(t, http.StatusBadRequest, serveHTTP(t, srv, req).Code,
+			"redirect target %q", target)
+	}
+}
+
+func TestTrustProxyUsesForwardedHost(t *testing.T) {
+	db := openTestDB(t)
+
+	forwarded := func() *http.Request {
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Host = "127.0.0.1:8080"
+		req.Header.Set("X-Forwarded-Host", "example.com")
+		req.Header.Set("X-Forwarded-Proto", "https")
+		return req
+	}
+
+	trusted, _ := newTestServerWithHTTP(t, db, HTTPConfig{
+		RootDomain: "example.com",
+		TrustProxy: true,
+	})
+	assert.Equal(t, http.StatusOK, serveHTTP(t, trusted, forwarded()).Code)
+
+	untrusted, _ := newTestServer(t, db)
+	assert.Equal(t, http.StatusForbidden, serveHTTP(t, untrusted, forwarded()).Code)
+}
+
+func TestCookieSecureFlagFollowsForwardedProto(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServerWithHTTP(t, db, HTTPConfig{
+		RootDomain: "example.com",
+		TrustProxy: true,
+	})
+
+	login := func(proto string) *http.Cookie {
+		req := httptest.NewRequest("POST", "/login/dev",
+			strings.NewReader("name=alice"))
+		req.Host = "127.0.0.1:8080"
+		req.Header.Set("X-Forwarded-Host", "example.com")
+		req.Header.Set("X-Forwarded-Proto", proto)
+		rec := serveHTTP(t, srv, req)
+		require.Equal(t, http.StatusSeeOther, rec.Code)
+
+		var userSession session.UserSession
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == userSession.CookieName() {
+				return c
+			}
+		}
+		t.Fatalf("no session cookie in response for proto %q", proto)
+		return nil
+	}
+
+	assert.True(t, login("https").Secure, "https requests must set Secure cookies")
+	assert.False(t, login("http").Secure, "http requests must not set Secure cookies")
 }

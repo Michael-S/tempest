@@ -5,6 +5,8 @@ Plan item: M0.7
 Depends on: M0-02
 Blocks: M2-03, M6-03a
 Size: 1-2 days
+Status: implemented (2026-12-12); see Implementation notes. Context line
+numbers below describe the tree before this step.
 
 ## Context
 
@@ -166,3 +168,71 @@ comparison is consistent.
   `RootDomain` parses as an IP, skip subdomain validation entirely (the config
   already warns that per-grain subdomains cannot work).
 - Do not reject missing `Origin` on the websocket: the CLI and tests rely on it.
+
+## Implementation notes
+
+Post-step (2026-12-12):
+
+- R1: `TRUST_PROXY` (`type = (bool = void)`, `default = (bool = false)`) is
+  appended to `capnp/settings.capnp`. `settings.Source` now has
+  `GetBool` (`internal/server/settings/settings.go:36-41`, impl at `:72-84`)
+  and `getSettingInfo` accepts `schema.Type_Which_bool` via the shared
+  `expectedType` argument; `Config.HTTP.TrustProxy`
+  (`internal/server/main/config.go:28-32`) is filled from the setting at
+  `config.go:157`.
+- R2: `HTTPConfig.externalRequest` / `isHTTPS` (`config.go:57-89`) return
+  `req.TLS`/`req.Host`, and with `TrustProxy` the first value of
+  `X-Forwarded-Proto`/`X-Forwarded-Host` (only `http`/`https` accepted for the
+  proto). `webSessionParams.FromRequest` (`server.go:39-50`) uses it, and all
+  four cookie writers pass `isHTTPS` (`server.go:199`, `:228`, `:285`, `:352`).
+- R3: `allowedCapnpOrigin` (`host.go:75-88`) rejects `/_capnp-api` with 403
+  when `Origin` is present and its host differs from `RootDomain`
+  (case-insensitive; port included on both sides). Missing `Origin` is
+  allowed.
+- R4: `checkExternalHost` (`host.go:20-49`) accepts `RootDomain` or a single
+  label below it, rejecting everything else with 403. It is applied by
+  wrapping the mux in `Handler` (`server.go:406`), **not** via `Router.Use`:
+  gorilla/mux v1.8.1 only builds the middleware chain after a route matches
+  (`mux.go` `Router.Match`), so a foreign `Host` would otherwise get the
+  router's 404 instead of the 403 this step requires. With `TrustProxy` the
+  middleware rewrites `req.Host` from `X-Forwarded-Host`, which the `Host(...)`
+  matchers and redirect need. It does *not* set `req.URL.Scheme`: mux treats
+  an absolute URL as authoritative and would then match `Host` against
+  `req.URL.Host` instead.
+- R5: the `ui-` handler checks its label against
+  `uiSubdomainLabelRE` = `^ui-[A-Za-z0-9_-]{1,64}$` (`host.go:18`,
+  `server.go:163`). The regexp already uses the widened alphabet so M0-09
+  can reuse it when it widens the router pattern; with today's
+  `[a-zA-Z0-9]+` router pattern the check is a no-op in practice.
+- R6: `isLocalRedirectPath` (`host.go:90-104`) requires an absolute path that
+  starts with a single `/`, has no scheme/host, and contains no backslash or
+  line break. `/_sandstorm-init` answers 400 otherwise (`server.go:179-183`).
+- R7: legitimate requests are unchanged, except that HTTPS deployments now
+  actually set `Secure` on cookies (it was effectively always false because
+  `req.URL.Scheme` is empty on server requests - see the step's Pitfalls).
+  This invalidates pre-existing non-`Secure` cookies; users log in again.
+- Extra (implied by the Context's "cookies and redirects use the wrong
+  scheme/host"): the HTTP->HTTPS redirect no longer uses `r.Schemes("http")`
+  (which cannot see `X-Forwarded-Proto`); it is a `MatcherFunc` route over
+  `externalRequest` and redirects to the external host (`server.go:144-157`).
+- Tests: `internal/server/main/server_test.go` adds
+  `TestHostValidationAcceptsRootAndGrain`, `TestHostValidationRejectsForeignHost`,
+  `TestHostValidationRejectsNestedSubdomain`,
+  `TestCapnpApiRejectsForeignOrigin`, `TestCapnpApiAllowsMissingOrigin`,
+  `TestCapnpApiAllowsRootOrigin`, `TestInitRejectsExternalRedirect`,
+  `TestTrustProxyUsesForwardedHost`,
+  `TestCookieSecureFlagFollowsForwardedProto`; plus a helper
+  `newTestServerWithHTTP` so a test can vary the HTTP config. A
+  `Recorder` cannot be hijacked, so the two "allows" capnp tests assert "not
+  403" rather than a completed handshake.
+  `internal/server/settings/settings_test.go` adds `TestGetBool` (default
+  false, `1/true/TRUE/0/false`). `fakeSource` in `config_test.go` gained
+  `GetBool`.
+- Manual DoD: `sudo make dev` was not run (needs root). The same check was
+  performed over a real TCP socket against `httptest.NewServer(srv.Handler())`
+  with raw `Host` headers: `evil.example` and `127.0.0.1:9999` -> 403,
+  `example.com` -> 200.
+- `BLOCKERS`: the "Origin headers" sub-item is ticked, with a note on what is
+  covered. The cookie-attributes sub-item is left for its own step.
+- Legacy import parity: no database schema or column changed (the capnp
+  settings schema is not imported), so the parity rule does not apply.

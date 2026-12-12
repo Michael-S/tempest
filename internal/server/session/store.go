@@ -105,7 +105,10 @@ func ReadCookie[T CookieReader](store Store, req *http.Request, val T) error {
 	})
 }
 
-func WriteCookie[T CookieWriter](store Store, req *http.Request, w http.ResponseWriter, val T) error {
+// WriteCookie seals val and sets it as a cookie. isHTTPS must reflect the
+// scheme the client used (see HTTPConfig.isHTTPS); req.URL.Scheme is empty on
+// server requests, which is why the caller decides rather than this function.
+func WriteCookie[T CookieWriter](store Store, w http.ResponseWriter, val T, isHTTPS bool) error {
 	data, err := val.Seal(store)
 	if err != nil {
 		return err
@@ -113,6 +116,6 @@ func WriteCookie[T CookieWriter](store Store, req *http.Request, w http.Response
 	http.SetCookie(w, Payload{
 		CookieName: val.CookieName(),
 		Data:       data,
-	}.ToCookie(req.URL.Scheme == "https"))
+	}.ToCookie(isHTTPS))
 	return nil
 }

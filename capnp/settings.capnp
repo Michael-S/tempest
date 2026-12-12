@@ -97,4 +97,13 @@ const adminSettings: List(Setting) = [
     name = "SMTP_PASSWORD",
     type = (text = void),
   ),
+
+  ( # Trust X-Forwarded-Proto and X-Forwarded-Host from a reverse proxy that
+    # terminates TLS in front of Tempest.  When false (the default) those
+    # headers are ignored; trusting them from an exposed port lets any client
+    # spoof its scheme and host.
+    name = "TRUST_PROXY",
+    type = (bool = void),
+    default = (bool = false),
+  ),
 ];

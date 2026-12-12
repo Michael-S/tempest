@@ -14,7 +14,11 @@ Absolute blockers:
   - [ ] from apps
 - [ ] Audit session implementation
   - [ ] Sanity check cookies have proper attributes/aren't visible from js etc.
-  - [ ] Make sure we're checking Origin headers and such everywhere we can to mitigate CSRF.
+  - [x] Make sure we're checking Origin headers and such everywhere we can to mitigate CSRF.
+        (M0-07: `/_capnp-api` rejects a foreign `Origin` with 403 - that is where
+        the ExternalApi and its subscribe-style callbacks are reached; every
+        route, including the `ui-*` app hosts, now validates `Host`; and
+        `/_sandstorm-init` only redirects to local paths.)
 
 Things that really *should* be dealt with, but aren't regressions from
 sandstorm:

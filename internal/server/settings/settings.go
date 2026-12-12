@@ -33,6 +33,9 @@ type Source interface {
 
 	// Get the value of a setting by name, which must have type uint16 (panics otherwise).
 	GetUint16(name string) uint16
+
+	// Get the value of a setting by name, which must have type bool (panics otherwise).
+	GetBool(name string) bool
 }
 
 // Environ is a Source that pulls settings from environment variables
@@ -64,6 +67,19 @@ func (envSource) GetUint16(name string) uint16 {
 	u64, err := strconv.ParseUint(str, 10, 16)
 	util.Chkfatal(err)
 	return uint16(u64)
+}
+
+func (envSource) GetBool(name string) bool {
+	s := getSettingInfo(name, schema.Type_Which_bool)
+	str := getFromEnv(s)
+	if str == "" && s.HasDefault() {
+		def, err := s.Default()
+		util.Chkfatal(err)
+		return def.Bool()
+	}
+	val, err := strconv.ParseBool(str)
+	util.Chkfatal(err)
+	return val
 }
 
 // Read the environment variable specified in s.name

@@ -2,6 +2,7 @@ package servermain
 
 import (
 	"net"
+	"net/http"
 	"net/smtp"
 	"net/url"
 	"strings"
@@ -24,6 +25,10 @@ type HTTPConfig struct {
 	TLSPort           string
 	CertFile, KeyFile string
 	DefaultTLS        bool
+	// TrustProxy makes X-Forwarded-Proto and X-Forwarded-Host authoritative.
+	// Only enable it when a reverse proxy is the sole way to reach the
+	// server; otherwise any client can spoof its scheme and host.
+	TrustProxy bool
 }
 
 // BaseURL returns the configured external base URL (scheme + host/port).
@@ -47,6 +52,45 @@ func listenAddress(bind, port string) string {
 		bind = bind[1 : len(bind)-1]
 	}
 	return net.JoinHostPort(bind, port)
+}
+
+// externalRequest returns the scheme and host the client used to reach the
+// server.  For a direct connection that is the TLS state and the Host header;
+// with TrustProxy set the first X-Forwarded-Proto / X-Forwarded-Host values
+// take precedence.  RootDomain includes the port, so host values returned
+// here include it too and can be compared with RootDomain directly.
+func (c HTTPConfig) externalRequest(req *http.Request) (scheme, host string) {
+	scheme, host = "http", req.Host
+	if req.TLS != nil || req.URL.Scheme == "https" {
+		scheme = "https"
+	}
+	if !c.TrustProxy {
+		return
+	}
+	if proto := firstForwardedValue(req.Header.Get("X-Forwarded-Proto")); proto == "http" || proto == "https" {
+		scheme = proto
+	}
+	if forwardedHost := firstForwardedValue(req.Header.Get("X-Forwarded-Host")); forwardedHost != "" {
+		host = forwardedHost
+	}
+	return
+}
+
+// isHTTPS reports whether the client-facing request scheme is https, which
+// decides whether cookies are marked Secure.
+func (c HTTPConfig) isHTTPS(req *http.Request) bool {
+	scheme, _ := c.externalRequest(req)
+	return scheme == "https"
+}
+
+// firstForwardedValue returns the first element of a comma-separated
+// X-Forwarded-* header (proxies may append to a chain), trimmed and
+// lowercased.
+func firstForwardedValue(v string) string {
+	if i := strings.IndexByte(v, ','); i >= 0 {
+		v = v[:i]
+	}
+	return strings.ToLower(strings.TrimSpace(v))
 }
 
 type SMTPConfig struct {
@@ -110,6 +154,7 @@ func HTTPConfigFromSettings(lg *slog.Logger, src settings.Source) HTTPConfig {
 		TLSPort:     src.GetString("HTTPS_PORT"),
 		CertFile:    src.GetString("HTTPS_CERT_FILE"),
 		KeyFile:     src.GetString("HTTPS_KEY_FILE"),
+		TrustProxy:  src.GetBool("TRUST_PROXY"),
 	}
 	return cfg
 }
