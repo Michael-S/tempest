@@ -8,15 +8,17 @@ Size: 3 days
 
 ## Context
 
-`sessionCtxImpl` is extended in `M4-02a` with the account/grain/session fields
-and implements `tieToUser`. Still `Unimplemented`:
+`sessionCtxImpl` (`internal/server/main/session-context.go:14-36`) already
+carries the account/grain/server fields from `M4-02a` and implements
+`tieToUser`. Reuse its `server` and injected `now`; do not add a second source
+of truth for either. Still `Unimplemented`:
 
 - `openView @?` - create a new `UiView` in the user's keyring ("open this
   document in a new tab")
 - `close @?` - tear down a keyring view/session
 - `getSharedPermissions().subscribe` - `M0-03` returns Unimplemented; the
-  getter is `permsGetter` in `session-context.go` (~line 66), a per-session
-  snapshot of `sessionCtxImpl.perms`
+  getter is `permsGetter` in `session-context.go` (`:141-171` after `M4-02a`),
+  a per-session snapshot of `sessionCtxImpl.perms`
 
 Read the ordinals from `capnp/grain.capnp:454-560` before implementing.
 

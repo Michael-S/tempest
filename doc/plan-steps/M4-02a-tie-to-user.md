@@ -5,6 +5,7 @@ Plan item: M4.2 (part a of two; part b is `M4-02b`)
 Depends on: M0-03, M4-01
 Blocks: M4-02b
 Size: 1-2 days
+Status: implemented
 
 ## Context
 
@@ -92,3 +93,55 @@ delegating.
   semantics are right, or you will get use-after-free panics under `-race`.
 - Do not cache the permission result on the client; cache only the boolean with
   a timestamp, or a revocation will never be seen on a long-lived hook.
+
+## Implementation notes
+
+Implemented in `361d977`. Post-step line map:
+
+- `internal/server/main/session-context.go`: `sessionCtxImpl` at `:14-36`
+  (gained `accountID`, `grainID`, `server`, `now`), `TieToUser` at `:47-107`,
+  `permsGetter` at `:141-171` (unchanged; moved down by the insertions).
+- `internal/server/main/tied.go` (new): `tiedPermissionTTL` at `:21`,
+  `tiedHook`/`Send` `:34-53`, `Recv` `:54-64`, `tiedPermissions` `:92-113`,
+  `Allow` `:115-140`, `resolve` `:141-161`.
+- `internal/server/main/server.go`: the session context is constructed at
+  `:729-735` with `accountID`, `grainID: sess.GrainID`, `server: s` (the step's
+  Context said `server.go:411`; that line moved in earlier steps).
+
+Tests added in `internal/server/main/tied_test.go`:
+`TestTieToUserForwardsWhenAllowed`, `TestTieToUserBlocksAfterRevoke`,
+`TestTieToUserReleasesInner`, `TestTiedHookRecvRejectsAfterRevoke`. All four
+fail against the pre-step `TieToUser` (RED verified by restoring the old
+`Unimplemented` body and disabling the `Recv` guard).
+
+Deviations:
+
+1. **`Recv` is enforced too, not only `Send`.** R2 names `Send`, which is the
+   path for calls made by local code. The tied capability is handed to the
+   grain's app, so calls arrive through the RPC system's `Recv` path
+   (`Client.RecvCall` -> `ClientHook.Recv`); enforcing only `Send` would leave
+   every app call unchecked. Both refuse with the same exception.
+2. **The `ClientHook` interface in go-capnp v3.1.0-alpha.2 is
+   `{Send, Recv, Brand, Shutdown, String}`.** `AddRef`, `Resolve` and
+   `Snapshot` live on `Client`, not the hook: the wrapper stores a
+   `*capnp.ClientSnapshot` as its inner hook, so client-level reference
+   counting handles them and `Shutdown` reaches the inner capability. There is
+   no `AddRef`/`Resolve`/`Snapshot` hook method to delegate.
+3. **An empty `requiredPermissions` list does not bypass the grant check.** The
+   account must still hold *some* grant on the grain, matching
+   `getWebSession`, which refuses to open a session without one. A grant that
+   is revoked entirely therefore kills a tied capability even if the app asked
+   to tie to "no permissions".
+4. **A database error is cached as "denied"** for the same 5-second TTL, so a
+   broken database fails closed without turning the RPC hot path into a query
+   storm; the error is logged once per TTL at warn.
+5. **`displayInfo` is accepted and ignored.** It feeds the sharing
+   visualization, which has no surface yet; nothing is stored or logged (R4
+   forbids logging capability contents).
+6. **`Shutdown` on a local `capnp.Server` is asynchronous** (it closes a call
+   queue that a goroutine drains), so `TestTieToUserReleasesInner` polls the
+   spy flag with `require.Eventually` rather than asserting immediately.
+
+Manual DoD not run: it needs a privileged `make dev` with Davros installed;
+the capnp-level tests cover the same seam (forward, refuse after revoke, work
+again after the TTL).

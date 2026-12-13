@@ -72,6 +72,7 @@ over the Context section, which describes the tree *before* the step.
 | `M3-08` | implemented |
 | `M3-09` | implemented |
 | `M4-01` | implemented |
+| `M4-02a` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -459,8 +460,23 @@ Notes on ordering that differ from the plan's numbering:
   passes), `TestIdentityIdStable`, and the privileged
   `TestWhoAmIShowsBridgeHeaders`, which was **not run** here (needs an
   installed launcher; the manual `/whoami` check was skipped for the same
-  reason). No schema change, so no importer mapping.
-  **`M4-02a` is next in plan order.** See `M4-01`'s Implementation notes.
+  reason). No schema change, so no importer mapping. See `M4-01`'s
+  Implementation notes.
+- `M4-02a` (tieToUser) is implemented. `SessionContext.tieToUser` returns a
+  `tiedHook` (`internal/server/main/tied.go`) wrapping the inner capability in
+  a `capnp.ClientSnapshot`; every call re-checks the session account's **live**
+  grant with `resolvePermissions`, cached boolean-only for 5 seconds with an
+  injected clock, and refuses with
+  `exc.Failed "tieToUser: permission revoked"`. Enforcement is on both
+  `Send` (local calls) and `Recv` (calls arriving from the grain's app, the
+  common path - R2 named only `Send`). `sessionCtxImpl` gained
+  `accountID`/`grainID`/`server`/`now`, wired at `server.go:729`. A database
+  error fails closed and is cached for the same TTL; an empty
+  `requiredPermissions` still needs a grant to exist. `Shutdown` delegates to
+  the inner capability, `Brand` identifies the wrapper and `String` reveals
+  nothing. No schema change, so no importer mapping. **`M4-03a` is next in
+  plan order** (`M4-02b` also depends on `M4-03a`'s saved object ids, so it
+  stays blocked until that merged). See `M4-02a`'s Implementation notes.
 
 ## Step file template
 
