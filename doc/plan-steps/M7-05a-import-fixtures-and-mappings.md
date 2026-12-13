@@ -33,7 +33,7 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | profile pronouns | `accounts.profile.pronouns` (Sandstorm's `profile.pronoun` string; unknown values fall back to `neutral`) | done | M3-03 |
 | profile pictures | not imported: Sandstorm stores an id into `StaticAssets` (plus GridFS), which the importer does not read | accepted gap | M3-03 |
 | dev/email credentials | `credentials` | done | baseline |
-| OAuth credentials (google/github) | `credentials` | **todo** | M3-05 |
+| OAuth credentials (google/github) | `credentials` (from `services.google.id` (string) and `services.github.id` (numeric, formatted as decimal text); same scoped ids the providers use, so a migrated user re-links) | done | M3-05 |
 | packages (manifest, ready) | `packages` | done | baseline |
 | package `appId` | `packages.appId` (Sandstorm base32 text, copied verbatim) | done | M1-06 |
 | package `appVersion` | `packages.appVersion` (from the manifest) | done | M1-06 |

@@ -64,6 +64,7 @@ over the Context section, which describes the tree *before* the step.
 | `M3-03` | implemented |
 | `M3-04` | implemented |
 | `M3-07a` | implemented |
+| `M3-05` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -236,15 +237,35 @@ Notes on ordering that differ from the plan's numbering:
   PKCE verifier and invite token. `completeLogin` now owns the account rules
   (existing credential, invite role + redemption, verified-email link, else
   visitor); `database.AccountIDsForEmail` is the email lookup. Dev and email
-  login keep their routes and share `loginWithCredential`. `M3-05` is next: it
+  login keep their routes and share `loginWithCredential`. `M3-05` (done)
   registers providers with `srv.authRegistry.Load(srv.settings, lg,
-  auth.Factory{...})` and implements Google/GitHub; `M3-07b` is still
-  unblocked. See its Implementation notes.
+  auth.GoogleFactory(), auth.GitHubFactory())` and implements Google/GitHub;
+  `M3-07b` is still unblocked. See its Implementation notes.
+- `M3-05` (Google and GitHub OAuth login) is implemented. The five settings
+  (`GOOGLE_CLIENT_ID`/`_SECRET`, `GITHUB_CLIENT_ID`/`_SECRET`,
+  `OAUTH_REDIRECT_BASE`) are appended to `adminSettings`; a missing client
+  pair disables that provider with one warning and installs no routes.
+  `internal/server/auth/google.go` and `github.go` hand-roll the
+  authorization-code flow with PKCE (no new dependency); `scopedId` is Google's
+  ID-token `sub` and GitHub's numeric id, never the email. `completeLogin` now
+  creates the visitor account itself so it can apply the provider's display
+  name and an email-derived `preferredHandle`; `createAccount` is shared with
+  the invite path and an email link only fills empty profile fields (R6).
+  `logging.RedactAttr` + `logging.Secret` keep `*_SECRET`/`*_PASSWORD`/`*_KEY`
+  values out of logs (one predicate, shared with `settings.IsSecret` for
+  display masking). The OAuth settings are restart-required: providers are
+  built at startup. The signup page offers a button per configured provider
+  with `?invite=` carried into the sealed state cookie. The legacy importer now
+  maps `services.google.id`/`services.github.id`, closing the M7-05a OAuth row.
+  Residual: the shell has no login screen (the plain `/login/*` pages are the
+  entry points), and `AccountIDsForEmail` remains case-sensitive. Manual
+  GitHub login with real credentials was not run; see its Implementation
+  notes. Next step in plan order is `M3-07b`.
 - `M3-02` (signup invites) is implemented. `/signup/{token}` accepts a **dev
-  name only**: provider logins arrive with `M3-05`, on the `M3-04` framework
-  (its `loginWithInvite` already applies an invite to a provider-created
-  account). `database.InviteByToken` + `database.RedeemInvite` are the seam
-  those steps use. `POST /admin/invites`
+  name only**: provider logins arrive with `M3-05` (now implemented), on the
+  `M3-04` framework (its `loginWithInvite` already applies an invite to a
+  provider-created account). `database.InviteByToken` + `database.RedeemInvite`
+  are the seam those steps use. `POST /admin/invites`
   with an `email` only delivers the link. `invites.createdBy` is nullable (the
   CLI and importer have no admin to attribute); `M3-07b`'s user deletion must
   NULL it, not delete the invite. Invite create/revoke log via `slog` until
