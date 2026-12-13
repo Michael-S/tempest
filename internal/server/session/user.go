@@ -1,6 +1,8 @@
 package session
 
 import (
+	"encoding/base64"
+
 	"zenhack.net/go/tempest/internal/capnp/cookie"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
@@ -13,6 +15,13 @@ type UserSession struct {
 
 func GenSessionID() []byte {
 	return tokenutil.GenToken()
+}
+
+// IDKey returns the sessions-table key for a cookie's SessionID. The cookie
+// carries raw random bytes; the database stores base64url text. Every lookup
+// must go through this function, or it silently misses.
+func IDKey(id []byte) string {
+	return base64.RawURLEncoding.EncodeToString(id)
 }
 
 func (sess *UserSession) Unseal(store Store, payload Payload) error {

@@ -111,15 +111,7 @@ func restoreRequest(t *testing.T, srv *server, store session.Store, cred types.C
 	req.Host = "example.com"
 	req.Header.Set("Content-Type", "application/zip")
 	if cred.Type != "" {
-		token, err := session.UserSession{
-			SessionID:  []byte("sid"),
-			Credential: cred,
-		}.Seal(store)
-		require.NoError(t, err)
-		req.AddCookie(&http.Cookie{
-			Name:  session.UserSession{}.CookieName(),
-			Value: token,
-		})
+		req.AddCookie(addLiveSession(t, srv, store, cred))
 	}
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)

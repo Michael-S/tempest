@@ -229,6 +229,37 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 				UNIQUE (id, accountId)
 			)`)
 		throw(err)
+		// Server-side session records. The cookie is still the authority on
+		// *who* the caller is; this table records that the session exists and
+		// has not been revoked, so logout and revocation are possible. Rows
+		// are created at login and deleted by the purge once revoked for
+		// longer than the retention period.
+		_, err = tx.Exec(
+			`CREATE TABLE IF NOT EXISTS sessions (
+				-- base64url of UserSession.SessionID (see session.IDKey).
+				id TEXT PRIMARY KEY NOT NULL,
+
+				accountId TEXT NOT NULL REFERENCES accounts(id),
+
+				-- Unix seconds.
+				createdAt INTEGER NOT NULL,
+				lastSeenAt INTEGER NOT NULL,
+
+				userAgent TEXT NOT NULL DEFAULT '',
+				remoteAddr TEXT NOT NULL DEFAULT '',
+
+				-- NULL while the session is live; set once, by logout or an
+				-- explicit revoke. A row with revokedAt set is never valid
+				-- again; it only survives for the audit trail and the purge.
+				revokedAt INTEGER
+			)`)
+		throw(err)
+		_, err = tx.Exec(
+			`CREATE INDEX IF NOT EXISTS sessions_account ON sessions(accountId)`)
+		throw(err)
+		_, err = tx.Exec(
+			`CREATE INDEX IF NOT EXISTS sessions_revokedAt ON sessions(revokedAt)`)
+		throw(err)
 		throw(tx.Commit())
 		return DB{sqlDB: sqlDB}
 	})

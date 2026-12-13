@@ -69,15 +69,7 @@ func iconRequest(
 	req := httptest.NewRequest("GET", "http://example.com/app-icon/"+path, nil)
 	req.Host = "example.com"
 	if cred.Type != "" {
-		token, err := session.UserSession{
-			SessionID:  []byte("sid"),
-			Credential: cred,
-		}.Seal(store)
-		require.NoError(t, err)
-		req.AddCookie(&http.Cookie{
-			Name:  session.UserSession{}.CookieName(),
-			Value: token,
-		})
+		req.AddCookie(addLiveSession(t, srv, store, cred))
 	}
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)

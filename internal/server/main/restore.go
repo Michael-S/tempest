@@ -79,9 +79,12 @@ type grainBackupMetadata struct {
 //
 // M5-08 documents this endpoint for operators.
 func (s *server) handleGrainRestore(w http.ResponseWriter, req *http.Request) {
-	var sess session.UserSession
-	if err := session.ReadCookie(s.sessionStore, req, &sess); err != nil {
-		s.log.Debug("restore denied: no user session", "error", err)
+	sess, _, err := s.readUserSession(req)
+	if err != nil {
+		s.log.Debug("restore denied: no live user session", "error", err)
+		if errors.Is(err, errSessionRejected) {
+			session.ClearCookie(w, sess.CookieName(), s.cfg.HTTP.isHTTPS(req))
+		}
 		http.Error(w, "authentication required", http.StatusUnauthorized)
 		return
 	}

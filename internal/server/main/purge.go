@@ -32,6 +32,7 @@ func (s *server) purgeLoop(ctx context.Context) {
 			return
 		case now := <-t.C:
 			s.purgeTrashedBefore(now.Add(-grainPurgeRetention))
+			s.purgeSessionsBefore(now.Add(-sessionPurgeRetention))
 		}
 	}
 }
@@ -63,6 +64,29 @@ func (s *server) grainsTrashedBefore(cutoff time.Time) ([]types.GrainID, error) 
 	}
 	defer tx.Rollback()
 	return tx.GrainsTrashedBefore(cutoff)
+}
+
+// purgeSessionsBefore deletes session rows revoked before cutoff. Live rows are
+// never touched, however old. Errors are logged and the loop continues.
+func (s *server) purgeSessionsBefore(cutoff time.Time) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		s.log.Error("purging sessions: beginning transaction", "err", err)
+		return
+	}
+	defer tx.Rollback()
+	n, err := tx.DeleteSessionsRevokedBefore(cutoff)
+	if err != nil {
+		s.log.Error("purging sessions", "err", err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		s.log.Error("purging sessions: commit", "err", err)
+		return
+	}
+	if n > 0 {
+		s.log.Info("Purged revoked sessions", "count", n)
+	}
 }
 
 // purgeGrain permanently deletes a grain: it stops the container, waits for

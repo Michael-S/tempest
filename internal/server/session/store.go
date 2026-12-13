@@ -13,10 +13,18 @@ import (
 )
 
 type Store struct {
-	aead capnpAEAD
+	// sealing is always the first configured key: new cookies are sealed
+	// with the current key.
+	sealing capnpAEAD
+
+	// unsealing holds every configured key, current first. Accepting the old
+	// key keeps cookies minted before a rotation valid until they expire.
+	unsealing []capnpAEAD
 }
 
 func GetKeys() (keys [][32]byte, err error) {
+	// TODO(M5-05b): add a --rotate-session-key command that shifts this file
+	// (slot 0 becomes slot 1) so NewStore's two-key window can be used.
 	const path = config.Localstatedir + "/sandstorm/session-key"
 	data, err := os.ReadFile(config.Localstatedir + "/sandstorm/session-key")
 	if os.IsNotExist(err) {
@@ -35,9 +43,18 @@ func GetKeys() (keys [][32]byte, err error) {
 	return ret, nil
 }
 
+// NewStore returns a Store that seals with keys[0] and can unseal with any of
+// keys. GetKeys returns two keys so a rotation can move the old current key to
+// slot 1; the CLI command that does the rotation is still a TODO (see M3-01).
 func NewStore(keys [][32]byte) Store {
-	// TODO: use other keys for decryption, to allow rotation.
-	return Store{aead: newCapnpAEAD(keys[0])}
+	if len(keys) == 0 {
+		panic("session.NewStore: no keys")
+	}
+	store := Store{sealing: newCapnpAEAD(keys[0])}
+	for _, key := range keys {
+		store.unsealing = append(store.unsealing, newCapnpAEAD(key))
+	}
+	return store
 }
 
 type Payload struct {
@@ -56,11 +73,25 @@ func (p Payload) ToCookie(isHttps bool) *http.Cookie {
 	}
 }
 
+// unsealCapnp tries every configured key, newest first. A cookie sealed before
+// a rotation is accepted by the old key.
+func (s Store) unsealCapnp(buf []byte, typeId uint64) (*capnp.Message, error) {
+	var lastErr error
+	for _, aead := range s.unsealing {
+		msg, err := aead.unsealCapnp(buf, typeId)
+		if err == nil {
+			return msg, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
 func unseal(val any, typeId uint64, store Store, payload Payload) error {
 	return exn.Try0(func(throw exn.Thrower) {
 		buf, err := hex.DecodeString(payload.Data)
 		throw(err)
-		msg, err := store.aead.unsealCapnp(buf, typeId)
+		msg, err := store.unsealCapnp(buf, typeId)
 		throw(err)
 		root, err := msg.Root()
 		throw(err)
@@ -80,7 +111,7 @@ func seal[T ~capnp.StructKind, U any](
 		root, err := NewRoot(seg)
 		throw(err)
 		throw(pogs.Insert(typeId, capnp.Struct(root), &val))
-		return hex.EncodeToString(store.aead.sealCapnp(msg, typeId))
+		return hex.EncodeToString(store.sealing.sealCapnp(msg, typeId))
 	})
 }
 
@@ -102,6 +133,20 @@ func ReadCookie[T CookieReader](store Store, req *http.Request, val T) error {
 	return val.Unseal(store, Payload{
 		CookieName: c.Name,
 		Data:       c.Value,
+	})
+}
+
+// ClearCookie expires the named cookie. The attributes match ToCookie so the
+// browser recognises it as the same cookie; MaxAge < 0 deletes it.
+func ClearCookie(w http.ResponseWriter, name string, isHTTPS bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     name,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		Secure:   isHTTPS,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
 	})
 }
 

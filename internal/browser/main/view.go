@@ -48,6 +48,8 @@ func (m Model) pageTitle() string {
 		return "Tempest - Loading Shared Grain"
 	case FocusSharedLinks:
 		return "Tempest - Shared links"
+	case FocusAccountSessions:
+		return "Tempest - Active sessions"
 	default:
 		return "Tempest"
 	}
@@ -104,6 +106,8 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 			content = t(m.L10N, "Loading...")
 		case FocusSharedLinks:
 			content = m.viewSharedLinks(ms)
+		case FocusAccountSessions:
+			content = m.viewAccountSessions(ms)
 		default:
 			panic("Unknown focus value")
 		}
@@ -152,6 +156,15 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 					h("a", a{"href": "#/sharing"}, nil,
 						t(m.L10N, "Shared links"),
 					),
+					h("a", a{"href": "#/account/sessions"}, nil,
+						t(m.L10N, "Active sessions"),
+					),
+				),
+				// Logout is a same-origin form post: SameSite=Strict keeps the
+				// cookie on the request, and the server redirects to the root,
+				// which reloads the shell without a session.
+				h("form", a{"action": "/logout", "method": "post", "class": "logout-form"}, nil,
+					h("button", a{"type": "submit"}, nil, t(m.L10N, "Log out")),
 				),
 				h("h2", nil, nil, t(m.L10N, "Grains")),
 				h("nav", nil, nil,
@@ -633,6 +646,100 @@ func viewModal(dialog, closeBtn vdom.VNode) vdom.VNode {
 			h("div", a{"class": "modal-dialog__close"}, nil, closeBtn),
 		),
 	)
+}
+
+// viewAccountSessions renders the "Active sessions" page: every live login
+// with its browser, address and timestamps, plus revoke controls. Session ids
+// are only shown as a short prefix, so a screenshot is not a credential.
+func (m Model) viewAccountSessions(ms tea.MessageSender[Model]) vdom.VNode {
+	header := h("h2", nil, nil, t(m.L10N, "Active sessions"))
+	help := h("p", a{"class": "account-sessions__help"}, nil,
+		t(m.L10N, "Revoking a session logs that device out on its next request. Other devices keep working."))
+	if !m.AccountSessionsLoaded {
+		return h("div", a{"class": "account-sessions"}, nil,
+			header, t(m.L10N, "Loading..."))
+	}
+	if len(m.AccountSessions) == 0 {
+		return h("div", a{"class": "account-sessions"}, nil,
+			header, t(m.L10N, "No active sessions."))
+	}
+	var rows []vdom.VNode
+	hasOthers := false
+	for _, sess := range m.AccountSessions {
+		rows = append(rows, viewAccountSessionRow(m.L10N, ms, sess))
+		if !sess.Current {
+			hasOthers = true
+		}
+	}
+	nodes := []vdom.VNode{
+		header,
+		help,
+		h("ul", a{"class": "account-sessions__list"}, nil, rows...),
+	}
+	if hasOthers {
+		onRevokeAll := func(vdom.Event) any {
+			msg := m.L10N.Fmt("Log out all sessions except this one?")
+			if js.Global().Call("confirm", msg).Bool() {
+				ms.Send(RevokeAllAccountSessions{})
+			}
+			return nil
+		}
+		nodes = append(nodes,
+			h("button", a{"type": "button", "class": "account-sessions__revoke-all"},
+				e{"click": &onRevokeAll},
+				t(m.L10N, "Log out all other sessions"),
+			),
+		)
+	}
+	return h("div", a{"class": "account-sessions"}, nil, nodes...)
+}
+
+// viewAccountSessionRow renders one listed login. The current session is
+// marked and has no revoke button: logging out is the sidebar's job.
+func viewAccountSessionRow(l10n intl.L10N, ms tea.MessageSender[Model], sess AccountSession) vdom.VNode {
+	browser := sess.UserAgent
+	if browser == "" {
+		browser = l10n.Fmt("unknown browser")
+	}
+	parts := []vdom.VNode{
+		h("span", a{"class": "account-session__browser"}, nil, builder.T(browser)),
+		h("span", a{"class": "account-session__id"}, nil,
+			t(l10n, "session %0", sess.IDPrefix)),
+	}
+	if sess.RemoteAddr != "" {
+		parts = append(parts,
+			h("span", a{"class": "account-session__address"}, nil, builder.T(sess.RemoteAddr)))
+	}
+	if !sess.CreatedAt.IsZero() {
+		parts = append(parts,
+			h("span", a{"class": "account-session__created"}, nil,
+				t(l10n, "signed in %0", sess.CreatedAt.Local().Format("2006-01-02 15:04"))))
+	}
+	if !sess.LastSeenAt.IsZero() {
+		parts = append(parts,
+			h("span", a{"class": "account-session__seen"}, nil,
+				t(l10n, "last seen %0", sess.LastSeenAt.Local().Format("2006-01-02 15:04"))))
+	}
+	if sess.Current {
+		parts = append(parts,
+			h("span", a{"class": "account-session__current"}, nil,
+				t(l10n, "This device")))
+		return h("li", a{"class": "account-session account-session--current"}, nil, parts...)
+	}
+	onRevoke := func(vdom.Event) any {
+		msg := l10n.Fmt("Log out session %0?", sess.IDPrefix)
+		if js.Global().Call("confirm", msg).Bool() {
+			ms.Send(RevokeAccountSession{ID: sess.ID})
+		}
+		return nil
+	}
+	parts = append(parts,
+		h("button", a{"type": "button", "class": "account-session__revoke"},
+			e{"click": &onRevoke},
+			t(l10n, "Revoke"),
+		),
+	)
+	return h("li", a{"class": "account-session"}, nil, parts...)
 }
 
 func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {

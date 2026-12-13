@@ -32,12 +32,15 @@ import (
 func (s *server) handleGrainBackup(w http.ResponseWriter, req *http.Request) {
 	grainID := types.GrainID(mux.Vars(req)["id"])
 
-	var sess session.UserSession
-	if err := session.ReadCookie(s.sessionStore, req, &sess); err != nil {
-		s.log.Debug("backup denied: no user session",
+	sess, _, err := s.readUserSession(req)
+	if err != nil {
+		s.log.Debug("backup denied: no live user session",
 			"error", err,
 			"grain", grainID,
 		)
+		if errors.Is(err, errSessionRejected) {
+			session.ClearCookie(w, sess.CookieName(), s.cfg.HTTP.isHTTPS(req))
+		}
 		http.Error(w, "authentication required", http.StatusUnauthorized)
 		return
 	}

@@ -65,6 +65,11 @@ type server struct {
 	sessionStore session.Store
 	state        mutex.Mutex[serverState]
 
+	// sessionValidator caches "this session is live" answers so that static
+	// assets and the shell's polling do not query the sessions table on every
+	// request. Its database fallback is lookupSession (sessions.go).
+	sessionValidator *session.Validator
+
 	// purgeCancel stops the trash-purge goroutine (purge.go). purgeDone is
 	// closed when the goroutine has exited, so Release can wait for a purge
 	// that is in flight before closing the database.
@@ -123,6 +128,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.purgeCancel = cancel
+	s.sessionValidator = session.NewValidator(sessionValidationTTL, s.lookupSession)
 	go s.purgeLoop(ctx)
 	return s
 }
@@ -307,10 +313,16 @@ func (s *server) Handler() http.Handler {
 
 	r.Host(s.cfg.HTTP.RootDomain).Path("/login/dev").Methods("POST").
 		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			var sess session.UserSession
-			sess.Credential.Type = "dev"
-			sess.Credential.ScopedID = req.FormValue("name")
-			sess.SessionID = session.GenSessionID()
+			cred := types.Credential{
+				Type:     "dev",
+				ScopedID: req.FormValue("name"),
+			}
+			sess, err := s.startSession(req, cred)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				s.log.Error("dev login: recording session", "error", err)
+				return
+			}
 			session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req))
 			http.Redirect(w, req, "/", http.StatusSeeOther)
 			// TODO:
@@ -371,12 +383,14 @@ func (s *server) Handler() http.Handler {
 				return
 			}
 
-			sess := session.UserSession{
-				SessionID: session.GenSessionID(),
-				Credential: types.Credential{
-					Type:     types.EmailCredential,
-					ScopedID: addr,
-				},
+			sess, err := s.startSession(req, types.Credential{
+				Type:     types.EmailCredential,
+				ScopedID: addr,
+			})
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				s.log.Error("email login: recording session", "error", err)
+				return
 			}
 			session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req))
 			http.Redirect(w, req, "/", http.StatusSeeOther)
@@ -397,13 +411,18 @@ func (s *server) Handler() http.Handler {
 				return
 			}
 			var sess session.UserSession
-			err := session.ReadCookie(s.sessionStore, req, &sess)
-			if err != nil {
-				s.log.Debug("Failed to read session cookie; treating as anonymous",
+			if userSess, _, err := s.readUserSession(req); err != nil {
+				s.log.Debug("No live user session; treating as anonymous",
 					"error", err,
 				)
-				// Don't rely on ReadCookie leaving the zero value in place:
-				sess = session.UserSession{}
+				// A cookie whose session was revoked or deleted must stop
+				// being presented, so the shell sees the login form again
+				// after a reload.
+				if errors.Is(err, errSessionRejected) {
+					session.ClearCookie(w, sess.CookieName(), s.cfg.HTTP.isHTTPS(req))
+				}
+			} else {
+				sess = userSess
 			}
 			codec, err := websocketcapnp.UpgradeHTTP(
 				ws.HTTPUpgrader{
@@ -429,6 +448,22 @@ func (s *server) Handler() http.Handler {
 			})
 			<-rpcConn.Done()
 		})
+
+	// Session management. /logout is a POST: SameSite=Strict keeps the
+	// cookie off cross-site form posts, so a GET logout would be a CSRF
+	// gift. The /account/sessions routes back the shell's "Active sessions"
+	// page and are JSON; see sessions.go.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/logout").Methods("POST").
+		HandlerFunc(s.handleLogout)
+
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/sessions").Methods("GET").
+		HandlerFunc(s.handleListSessions)
+
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/sessions/revoke-all").Methods("POST").
+		HandlerFunc(s.handleRevokeAllSessions)
+
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/sessions/{id}/revoke").Methods("POST").
+		HandlerFunc(s.handleRevokeSession)
 
 	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/backup").Methods("GET").
 		HandlerFunc(s.handleGrainBackup)

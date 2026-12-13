@@ -53,15 +53,7 @@ func backupRequest(t *testing.T, srv *server, store session.Store, cred types.Cr
 	req := httptest.NewRequest("GET", "http://example.com/grain/"+grainID+"/backup", nil)
 	req.Host = "example.com"
 	if cred.Type != "" {
-		token, err := session.UserSession{
-			SessionID:  []byte("sid"),
-			Credential: cred,
-		}.Seal(store)
-		require.NoError(t, err)
-		req.AddCookie(&http.Cookie{
-			Name:  session.UserSession{}.CookieName(),
-			Value: token,
-		})
+		req.AddCookie(addLiveSession(t, srv, store, cred))
 	}
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)

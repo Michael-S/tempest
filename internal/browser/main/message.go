@@ -3,6 +3,7 @@ package browsermain
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"syscall/js"
@@ -159,6 +160,33 @@ type LoadSharingLinks struct{}
 // are absent; within a group the server returns newest first.
 type SharingLinksResult struct {
 	Grains []GrainSharingLinks
+}
+
+// LoadAccountSessions asks the server for the caller's live logins
+// (GET /account/sessions). It is sent when the page opens and after a revoke.
+type LoadAccountSessions struct{}
+
+// AccountSessionsResult fills the "Active sessions" page. The current session
+// is first and flagged.
+type AccountSessionsResult struct {
+	Sessions []AccountSession
+}
+
+// RevokeAccountSession asks the server to revoke one of the caller's sessions
+// (POST /account/sessions/{id}/revoke).
+type RevokeAccountSession struct {
+	ID string
+}
+
+// RevokeAllAccountSessions keeps the current session and revokes the rest
+// (POST /account/sessions/revoke-all).
+type RevokeAllAccountSessions struct{}
+
+// AccountSessionRevoked is the shell's local update after a successful revoke:
+// the row is removed immediately, before the refreshed list arrives.
+type AccountSessionRevoked struct {
+	ID      string
+	Current bool
 }
 
 // SetViews stores the visitor's grain keyring, so that actions which change
@@ -1453,6 +1481,150 @@ func (msg PollDebugLog) Update(m *Model) Cmd {
 	return fetchDebugLog(grain.Controller, msg.ID, msg.Epoch, msg.SinceSeq)
 }
 
+// accountSessionsPayload mirrors the server's GET /account/sessions body.
+type accountSessionsPayload struct {
+	Sessions []struct {
+		ID         string `json:"id"`
+		IDPrefix   string `json:"idPrefix"`
+		Current    bool   `json:"current"`
+		CreatedAt  string `json:"createdAt"`
+		LastSeenAt string `json:"lastSeenAt"`
+		UserAgent  string `json:"userAgent"`
+		RemoteAddr string `json:"remoteAddr"`
+	} `json:"sessions"`
+}
+
+// fetchSessionJSON posts (or gets) a JSON session endpoint and hands the
+// response body to onBody when the status is 2xx. On a non-2xx status it sends
+// the server's error text as a NewError instead.
+func fetchSessionJSON(
+	method, path string,
+	sendMsg func(Msg),
+	onBody func([]byte),
+) {
+	init := js.Global().Get("Object").New()
+	init.Set("method", method)
+	// Same-origin is fetch's default, but be explicit: the whole
+	// authentication story is the cookie.
+	init.Set("credentials", "same-origin")
+
+	var onFail, onOK, onText js.Func
+	ok := false
+	onFail = js.FuncOf(func(this js.Value, args []js.Value) any {
+		defer onFail.Release()
+		reason := "request failed"
+		if len(args) > 0 {
+			if msg := args[0].Get("message"); msg.Type() == js.TypeString && msg.String() != "" {
+				reason = msg.String()
+			}
+		}
+		sendMsg(NewError{Err: errors.New(reason)})
+		return nil
+	})
+	onText = js.FuncOf(func(this js.Value, args []js.Value) any {
+		defer onText.Release()
+		body := []byte(args[0].String())
+		if !ok {
+			var payload struct {
+				Error string `json:"error"`
+			}
+			if json.Unmarshal(body, &payload) == nil && payload.Error != "" {
+				sendMsg(NewError{Err: errors.New(payload.Error)})
+			} else {
+				sendMsg(NewError{Err: errors.New("request failed")})
+			}
+			return nil
+		}
+		onBody(body)
+		return nil
+	})
+	onOK = js.FuncOf(func(this js.Value, args []js.Value) any {
+		defer onOK.Release()
+		resp := args[0]
+		ok = resp.Get("ok").Bool()
+		resp.Call("text").Call("then", onText)
+		return nil
+	})
+	js.Global().Call("fetch", path, init).Call("then", onOK, onFail)
+}
+
+func (msg LoadAccountSessions) Update(m *Model) Cmd {
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		fetchSessionJSON("GET", "/account/sessions", sendMsg, func(body []byte) {
+			var payload accountSessionsPayload
+			if err := json.Unmarshal(body, &payload); err != nil {
+				sendMsg(NewError{Err: errors.New("could not read the session list")})
+				return
+			}
+			sessions := make([]AccountSession, len(payload.Sessions))
+			for i, s := range payload.Sessions {
+				var created, lastSeen time.Time
+				if t, err := time.Parse(time.RFC3339, s.CreatedAt); err == nil {
+					created = t
+				}
+				if t, err := time.Parse(time.RFC3339, s.LastSeenAt); err == nil {
+					lastSeen = t
+				}
+				sessions[i] = AccountSession{
+					ID:         s.ID,
+					IDPrefix:   s.IDPrefix,
+					Current:    s.Current,
+					CreatedAt:  created,
+					LastSeenAt: lastSeen,
+					UserAgent:  s.UserAgent,
+					RemoteAddr: s.RemoteAddr,
+				}
+			}
+			sendMsg(AccountSessionsResult{Sessions: sessions})
+		})
+	}
+}
+
+func (msg AccountSessionsResult) Update(m *Model) Cmd {
+	m.AccountSessions = msg.Sessions
+	m.AccountSessionsLoaded = true
+	return nil
+}
+
+func (msg RevokeAccountSession) Update(m *Model) Cmd {
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		path := "/account/sessions/" + msg.ID + "/revoke"
+		fetchSessionJSON("POST", path, sendMsg, func(body []byte) {
+			var payload struct {
+				Current bool `json:"current"`
+			}
+			// A missing body is not an error: the revoke succeeded.
+			json.Unmarshal(body, &payload)
+			sendMsg(AccountSessionRevoked{ID: msg.ID, Current: payload.Current})
+		})
+	}
+}
+
+func (msg RevokeAllAccountSessions) Update(m *Model) Cmd {
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		fetchSessionJSON("POST", "/account/sessions/revoke-all", sendMsg, func([]byte) {
+			sendMsg(LoadAccountSessions{})
+		})
+	}
+}
+
+func (msg AccountSessionRevoked) Update(m *Model) Cmd {
+	if msg.Current {
+		// The server expired the cookie in the same response. Reload so
+		// the shell comes back with no session and shows the login form.
+		js.Global().Get("location").Call("reload")
+		return nil
+	}
+	remaining := m.AccountSessions[:0]
+	for _, s := range m.AccountSessions {
+		if s.ID != msg.ID {
+			remaining = append(remaining, s)
+		}
+	}
+	m.AccountSessions = remaining
+	return LoadAccountSessions{}.Update(m)
+}
+
 func (msg Navigate) Update(m *Model) Cmd {
 	loc := strings.TrimLeft(msg.Fragment, "/#")
 	loc = strings.TrimRight(loc, "/")
@@ -1467,6 +1639,9 @@ func (msg Navigate) Update(m *Model) Cmd {
 	} else if loc == "sharing" {
 		m.CurrentFocus = FocusSharedLinks
 		return LoadSharingLinks{}.Update(m)
+	} else if loc == "account/sessions" {
+		m.CurrentFocus = FocusAccountSessions
+		return LoadAccountSessions{}.Update(m)
 	} else if eatPrefix(&loc, "grain/") {
 		m.FocusGrain(types.GrainID(strings.Split(loc, "/")[0]))
 	} else if eatPrefix(&loc, "share-grain/") {

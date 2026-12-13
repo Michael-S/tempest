@@ -442,3 +442,37 @@ body {
 	padding: var(--sz-8);
 	margin-bottom: var(--sz-8);
 }
+
+/* Active sessions page (M3-01): one row per live login. */
+.logout-form {
+	margin: var(--sz-8) 0;
+}
+.account-sessions__help {
+	color: var(--grey-4);
+}
+.account-sessions__list {
+	list-style: none;
+	padding-left: 0;
+}
+.account-session {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: var(--sz-8);
+	padding: var(--sz-4) 0;
+}
+.account-session__browser {
+	font-weight: bold;
+}
+.account-session__id,
+.account-session__address,
+.account-session__created,
+.account-session__seen {
+	color: var(--grey-4);
+}
+.account-session__current {
+	font-style: italic;
+}
+.account-session__revoke {
+	margin-left: auto;
+}

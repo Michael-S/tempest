@@ -8,7 +8,6 @@ import (
 	"zenhack.net/go/tempest/internal/common/appinfo"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
-	"zenhack.net/go/tempest/internal/server/session"
 )
 
 // handleAppIcon serves an installed app's icon from the manifest's embedded
@@ -43,8 +42,10 @@ func (s *server) appIcon(req *http.Request, key, context string) ([]byte, string
 	if key == "" {
 		return nil, "", false
 	}
-	var sess session.UserSession
-	if err := session.ReadCookie(s.sessionStore, req, &sess); err != nil {
+	// An icon request must never be an account-creation path, so a missing
+	// or revoked session is simply "not found".
+	sess, _, err := s.readUserSession(req)
+	if err != nil {
 		return nil, "", false
 	}
 

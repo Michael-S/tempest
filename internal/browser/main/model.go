@@ -92,6 +92,28 @@ type Model struct {
 	// The server still checks the admin role; this only decides the flag sent
 	// with installPackage.
 	InstallGlobal bool
+
+	// AccountSessions is the "Active sessions" page's snapshot of the
+	// caller's live logins, as returned by GET /account/sessions. The
+	// current session is first.
+	AccountSessions []AccountSession
+
+	// AccountSessionsLoaded is false until the first list arrives, so the
+	// page can say "Loading..." instead of claiming there are no sessions.
+	AccountSessionsLoaded bool
+}
+
+// AccountSession is a plain-Go copy of one entry from GET /account/sessions.
+// ID is the full session id, used to revoke it; IDPrefix is what the page
+// shows so a screenshot does not leak a usable id.
+type AccountSession struct {
+	ID         string
+	IDPrefix   string
+	Current    bool
+	CreatedAt  time.Time
+	LastSeenAt time.Time
+	UserAgent  string
+	RemoteAddr string
 }
 
 type Sessions struct {
@@ -151,6 +173,7 @@ const (
 	FocusTrash
 	FocusLoadShared
 	FocusSharedLinks
+	FocusAccountSessions
 
 	InitialFocus = FocusGrainList
 )
