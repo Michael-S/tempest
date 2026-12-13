@@ -17,6 +17,7 @@ import (
 	spk "zenhack.net/go/tempest/capnp/package"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/tokenutil"
 )
 
 // writeCollection writes a Sandstorm-style BSON collection file: a sequence
@@ -308,4 +309,79 @@ func TestImportPackageDeletionBlockedWhileGrainExists(t *testing.T) {
 	err = tx.DeletePackage("pkgImported")
 	assert.ErrorIs(t, err, database.ErrPackageInUse,
 		"an imported grain must block deleting its package")
+}
+
+// TestImportSignupKeysRedeem covers M3-02's legacy-parity requirement: a
+// Sandstorm signupKeys document becomes an invite row keyed by
+// sha256(_id), an unused key redeems successfully, and a used key does not.
+// Sandstorm's key documents carry no role, creator, or timestamp; the role
+// defaults to "user" (a signup key is what made a Sandstorm account a user),
+// the first imported admin is the creator, and "used" is a boolean with no
+// redeemer.
+func TestImportSignupKeysRedeem(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id":       "id_admin",
+		"type":      "account",
+		"isAdmin":   true,
+		"signupKey": true,
+		"profile":   bson.M{"name": "Admin", "handle": "admin"},
+	})
+	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "grains")
+	writeCollection(t, snapshotDir, "signupKeys",
+		bson.M{
+			"_id":   "sandstormInviteToken",
+			"note":  "imported invite",
+			"email": "invitee@example.com",
+		},
+		bson.M{
+			"_id":  "alreadyUsedToken",
+			"used": true,
+		},
+	)
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	db, err := database.InitDB(sqlDB)
+	require.NoError(t, err)
+	defer db.Close()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+
+	// The plaintext key is not in the database; the hash is.
+	var storedHash []byte
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT tokenHash FROM invites WHERE tokenHash = ?`,
+		tokenutil.HashToken("sandstormInviteToken"),
+	).Scan(&storedHash))
+
+	inv, err := tx.InviteByToken(tokenutil.HashToken("sandstormInviteToken"))
+	require.NoError(t, err)
+	assert.Equal(t, types.RoleUser, inv.Role)
+	assert.Equal(t, types.AccountID("id_admin"), inv.CreatedBy,
+		"the first imported admin is the invite's creator")
+	assert.Equal(t, "imported invite", inv.Note)
+	assert.Equal(t, "invitee@example.com", inv.Email)
+	assert.False(t, inv.Used())
+
+	require.NoError(t, tx.AddAccount(database.NewAccount{
+		ID:   "id_newcomer",
+		Role: types.RoleUser,
+	}))
+	role, err := tx.RedeemInvite(
+		tokenutil.HashToken("sandstormInviteToken"), "id_newcomer", time.Now())
+	require.NoError(t, err, "an unused Sandstorm invite URL must keep working")
+	assert.Equal(t, types.RoleUser, role)
+
+	_, err = tx.RedeemInvite(
+		tokenutil.HashToken("alreadyUsedToken"), "id_newcomer", time.Now())
+	assert.ErrorIs(t, err, database.ErrInviteUsed,
+		"a used Sandstorm key must not be redeemable")
 }

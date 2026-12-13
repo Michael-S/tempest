@@ -487,6 +487,20 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/app-icon/{appId}/{size}").Methods("GET").
 		HandlerFunc(s.handleAppIcon)
 
+	// Signup and invite management (M3-02). Both are plain HTML: the
+	// invitee may have no shell bundle cached, and the admin page is
+	// server-rendered so it does not depend on the wasm build.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/signup/{token}").Methods("GET").
+		HandlerFunc(s.handleSignupForm)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/signup/{token}").Methods("POST").
+		HandlerFunc(s.handleSignupSubmit)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/invites").Methods("GET").
+		HandlerFunc(s.handleListInvites)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/invites").Methods("POST").
+		HandlerFunc(s.handleCreateInvite)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/invites/{id}/revoke").Methods("POST").
+		HandlerFunc(s.handleRevokeInvite)
+
 	r.Host(s.cfg.HTTP.RootDomain).Handler(http.FileServer(http.FS(embed.Content)))
 
 	return s.checkExternalHost(r)

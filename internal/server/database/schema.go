@@ -229,6 +229,37 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 				UNIQUE (id, accountId)
 			)`)
 		throw(err)
+		// Signup invites. Only the sha256 of the token is stored, matching the
+		// sturdyRefs convention: a database leak must not reveal a usable
+		// invite link. The role lives here, never in the URL.
+		//
+		// createdBy is nullable: headless invites (the tempest-make-invite CLI,
+		// legacy import) have no logged-in admin to attribute. A NULL
+		// createdBy with note "cli" marks a CLI invite.
+		_, err = tx.Exec(
+			`CREATE TABLE IF NOT EXISTS invites (
+			-- raw sha256 hash of the token.
+			tokenHash BLOB PRIMARY KEY NOT NULL,
+
+			-- 'visitor' | 'user' | 'admin'
+			role TEXT NOT NULL,
+
+			note TEXT NOT NULL DEFAULT '',
+
+			-- Address the invite was emailed to; empty for link-only
+			-- invites. Kept for display and legacy parity.
+			email TEXT NOT NULL DEFAULT '',
+
+			createdBy TEXT REFERENCES accounts(id),
+			createdAt INTEGER NOT NULL,
+
+			-- Unix seconds; NULL means the invite never expires.
+			expiresAt INTEGER,
+
+			usedBy TEXT REFERENCES accounts(id),
+			usedAt INTEGER
+		)`)
+		throw(err)
 		// Server-side session records. The cookie is still the authority on
 		// *who* the caller is; this table records that the session exists and
 		// has not been revoked, so logout and revocation are possible. Rows

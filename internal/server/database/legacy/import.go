@@ -18,6 +18,7 @@ import (
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/config"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/tokenutil"
 	"zenhack.net/go/util/exn"
 )
 
@@ -49,6 +50,7 @@ func Import(sqlitePath, snapshotDir string) error {
 		throw(importUsers(snapshotDir, tx))
 		throw(importPackages(snapshotDir, tx))
 		throw(importGrains(snapshotDir, tx))
+		throw(importSignupKeys(snapshotDir, tx))
 		throw(tx.Commit())
 	})
 }
@@ -329,6 +331,104 @@ func importGrains(snapshotDir string, tx database.Tx) error {
 			}
 
 			throw(tx.AddGrain(grain))
+		}))
+	})
+}
+
+// signupKeyDoc is the subset of Sandstorm's signupKeys document that maps to
+// an invites row. Sandstorm stores only a boolean `used` (no timestamp or
+// redeemer), no expiry, and no creator on the key itself: the key's `_id` is
+// the plaintext token, which is what lets unused Sandstorm invite URLs keep
+// working after migration (sha256(token) matches).
+type signupKeyDoc struct {
+	ID      string
+	Role    types.Role
+	Note    string
+	Email   string
+	Created time.Time
+	Used    bool
+}
+
+func decodeSignupKey(raw bson.Raw) (signupKeyDoc, error) {
+	return exn.Try(func(throw exn.Thrower) (ret signupKeyDoc) {
+		ret.Role = types.RoleUser
+		isAdmin := false
+
+		elts, err := raw.Elements()
+		throw(err)
+		for _, e := range elts {
+			switch e.Key() {
+			case "_id":
+				ret.ID = e.Value().StringValue()
+			case "role":
+				role := types.Role(e.Value().StringValue())
+				if role.IsValid() {
+					ret.Role = role
+				}
+			case "isAdmin":
+				isAdmin = e.Value().Boolean()
+			case "note":
+				ret.Note = e.Value().StringValue()
+			case "email":
+				ret.Email = e.Value().StringValue()
+			case "created":
+				// Not present in every snapshot; a missing timestamp
+				// falls back to the import time.
+				if e.Value().Type == bson.TypeDateTime {
+					ret.Created = time.UnixMilli(e.Value().DateTime())
+				}
+			case "used":
+				ret.Used = e.Value().Boolean()
+			}
+		}
+		if isAdmin {
+			ret.Role = types.RoleAdmin
+		}
+		return
+	})
+}
+
+// importSignupKeys maps Sandstorm's signupKeys collection to invites. The
+// role defaults to "user" because a Sandstorm signup key is exactly what
+// distinguished a user from a visitor (see decodeUser's `signupKey` case).
+// createdBy is the first imported admin, or NULL when the snapshot has no
+// admin; used keys are marked with usedAt set and usedBy NULL because
+// Sandstorm does not record who redeemed them.
+func importSignupKeys(snapshotDir string, tx database.Tx) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		path := filepath.Join(snapshotDir, "signupKeys")
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			// Older exports may omit the collection.
+			return
+		}
+		createdBy, _, err := tx.FirstAdminAccountID()
+		throw(err)
+		now := time.Now()
+		throw(eachEntry(snapshotDir, "signupKeys", tx, func(raw bson.Raw) {
+			key, err := decodeSignupKey(raw)
+			throw(err)
+			if key.ID == "" {
+				return
+			}
+			createdAt := key.Created
+			if createdAt.IsZero() {
+				createdAt = now
+			}
+			var usedAt time.Time
+			if key.Used {
+				// A used key is unredeemable; the timestamp is the best
+				// available approximation, not a recorded fact.
+				usedAt = createdAt
+			}
+			throw(tx.CreateInvite(database.Invite{
+				TokenHash: tokenutil.HashToken(key.ID),
+				Role:      key.Role,
+				Note:      key.Note,
+				Email:     key.Email,
+				CreatedBy: createdBy,
+				CreatedAt: createdAt,
+				UsedAt:    usedAt,
+			}))
 		}))
 	})
 }
