@@ -65,6 +65,7 @@ over the Context section, which describes the tree *before* the step.
 | `M3-04` | implemented |
 | `M3-07a` | implemented |
 | `M3-05` | implemented |
+| `M3-07b` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -307,6 +308,28 @@ Notes on ordering that differ from the plan's numbering:
   `UpdatableGrains` filters packages with SQL on `ownerAccountId`.
 - `M5-03` (versioned migrations) formalises the ad-hoc migration helper that
   `M0-04` introduces. Write `M0-04`'s helper so `M5-03` can absorb it.
+- `M3-07b` (admin users, audit log, account lookup) is implemented and was
+  next in plan order once `M3-05` merged. It adds the server-rendered `/admin`
+  pages (users, audit; invites keep their existing page), the `auditLog` table
+  with the shared `writeAudit` helper (`M3-02`'s invite create/revoke now write
+  rows there), `accounts.disabledAt`, a per-session `sessions.csrfToken` that
+  admin forms must echo, and `UserSession.findAccounts @4`
+  (`database.FindAccounts`, privacy per `M2-04` R6). Admin mutation logic lives
+  in `internal/server/main/admin.go` and `internal/server/database/admin.go`.
+  **`M2-04` is now unblocked and is the next step in plan order.** Later
+  admin-mutating steps (`M3-07c`, `M4-07`, `M6-03a`) must audit through
+  `writeAudit`, and any new account-deleting code must extend
+  `database.DeleteAccount` (it deletes credentials, sessions, keyring entries
+  and userkeyring sturdyRefs, NULLs `invites.createdBy`/`usedBy`, and refuses
+  while grains remain; `M2-04` must add its `grants` rows). Deleting a user's
+  grains in the "delete" mode runs `purgeGrain` per grain before the account
+  transaction, because `purgeGrain` stops/waits the container and removes the
+  directory in its own transaction. `findAccounts` matches an exact email or
+  handle for everyone and a capped prefix for role user and above; emails are
+  exposed only to admins or for the exact address searched. This departs from
+  `M3-09` R4's proposal to make `UserSession.findAccounts` exact-only; that
+  requirement was corrected because it would remove `M2-04`'s autocomplete for
+  normal users. See `M3-07b`'s Implementation notes.
 - `M1-10` appended `external.Package.appId @2` (ordinals 0-2 of `Package` are
   taken; the next field is `@3`) and set it in `ListPackages` and
   `installPackage`, so the shell can group installed versions by app id. The

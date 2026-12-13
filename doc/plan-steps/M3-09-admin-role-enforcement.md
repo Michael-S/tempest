@@ -47,14 +47,25 @@ R2. `GetSessions` sets `Admin` only when `role.Encompasses(types.RoleAdmin)`.
 R3. Move every admin-only operation from the HTTP `/admin` routes (`M3-07b`) to
    `AdminSession` where the shell needs it; keep the server-rendered HTML admin
    panel as-is for settings/audit (it is not exposed to the shell). The
-   `AdminSession` is the programmatic surface; do not duplicate logic - both
-   call the same `internal/server/main/adminops` functions.
+   `AdminSession` is the programmatic surface; do not duplicate logic.
+   `M3-07b`'s handlers (`internal/server/main/admin.go`) are thin over
+   `database.Tx` methods: `SetAccountRole`, `SetAccountDisabled` +
+   `RevokeAllSessions`/`AccountSessionIDs`, `GrainsOwnedBy`/`TransferGrains`/
+   `purgeGrain`/`DeleteAccount`, and `server.writeAudit`. `AdminSession` should
+   call the same methods and the same audit helper; the self-demotion,
+   self-disable and self-delete guards are in `adminTarget`, so extract or
+   replicate that one check rather than re-deriving it.
 R4. User-facing APIs must not expose admin data:
    - `ListPackages` returns only the caller's/global packages (`M1-07`), never
      other users' packages.
-   - `findAccounts` (`M2-04`) applies its privacy rules to admins too? No -
-     admins get full lookup; that is an admin capability, so move it to
-     `AdminSession.lookupAccounts` and keep `UserSession.findAccounts` exact-only.
+   - `findAccounts` (`M2-04`, implemented by `M3-07b`) already applies the
+     privacy rule: exact email and handle for everyone, a capped prefix on
+     display name/handle for role user and above, and email exposed only to
+     admins or for the exact address searched. **Do not restrict
+     `UserSession.findAccounts` to exact-only**: normal users need the prefix
+     search to address a named grant by name, and `M2-04` R6 requires it.
+     `AdminSession.lookupAccounts` may add the full admin listing by reusing
+     `database.ListAccounts`.
 R5. Role changes take effect on the next request: permission resolution is
    per-request (`M0-02`), but the *capabilities* in `Sessions` are minted once
    per websocket connection. The shell must re-fetch sessions after a role

@@ -5,6 +5,7 @@ Plan item: M3.7 (part b of three; parts a/c are `M3-07a`/`M3-07c`)
 Depends on: M3-07a, M3-01, M3-02, M3-03, M1-02b (deleting a user's grains)
 Blocks: M2-04 (account lookup), M3-08, M3-09
 Size: 3 days
+Status: implemented (2026-12-13, commit `3012654`)
 
 ## Context
 
@@ -121,3 +122,101 @@ in the export").
 - The admin page is server-rendered; do not add a second auth check that trusts
   a cookie field other than the sealed `UserSession`.
 - `M2-04` depends on this part; land `findAccounts` before named grants.
+
+## Implementation notes
+
+Implemented as specified. Post-step line map (symbols this step added or
+moved; the Context section above is unchanged and still describes the tree
+before the step):
+
+- `internal/server/database/schema.go`: `accounts` CREATE now ends with
+  `disabledAt` (line 105-119) plus `addColumnIfMissing` for pre-existing
+  databases; `sessions.csrfToken` (line 300) likewise; `auditLog` table and
+  `auditLog_at` index (lines 316-335).
+- `internal/server/database/queries.go`: `Session.CSRFToken` (1891-1903),
+  `CreateSession` includes it (1942), new `SetSessionCSRFToken` (1960);
+  `sessionColumns`/`scanSession` changed shape.
+- `internal/server/database/admin.go` (new): `AccountSummary` and the lookup
+  helpers. `accountSummaries` 36-81, `ListAccounts` 104-130, `AccountByID`
+  131-152, `FindAccounts` 153-186, `SetAccountRole` 187-205,
+  `SetAccountDisabled` 206-226, `AccountDisabled` 227-238, `GrainsOwnedBy`
+  239-259, `TransferGrains` 260-273, `AccountSessionIDs` 274-299,
+  `DeleteAccount` 300-351, `AuditEntry`/`WriteAudit` 352-361, `ListAudit`
+  362-396.
+- `internal/server/main/admin.go` (new): `writeAudit` 30-59, route handlers
+  84-628, four templates 632-781.
+- `internal/server/main/sessions.go`: `startSession` now refuses a disabled
+  account and mints a CSRF token (112-156); `csrfToken` 370-396; `checkCSRF`
+  397-416.
+- `internal/server/main/invites.go`: `requireAdmin` unchanged at 57; the
+  invite create/revoke handlers gained CSRF checks and `writeAudit` rows
+  (421, 570), and both templates carry the hidden token.
+- `capnp/external.capnp`: `findAccounts @4` (line 143) and `struct
+  AccountInfo` (`id@0`, `displayName@1`, `handle@2`, `email@3`);
+  implementation in `internal/server/main/external-api.go:584`.
+- `internal/server/main/server.go`: `/admin`, `/admin/users`,
+  `/admin/users/{id}/role|disable|enable|delete`, `DELETE /admin/users/{id}`,
+  `/admin/audit` routes (after the invite routes).
+
+Tests added: `TestAdminRoutesRequireAdmin`, `TestAdminCannotDemoteSelf`,
+`TestDisableUserRevokesSessions`, `TestEnableUserAllowsLogin`,
+`TestDeleteUserWithGrainsRequiresChoice`, `TestDeleteUserTransfersGrains`,
+`TestDeleteUserDeletesGrains`, `TestAdminRoleChangeIsAudited`,
+`TestAuditLogWrittenForEveryMutation`, `TestAdminCSRFRequired`,
+`TestFindAccountsEmailPrivacy`, `TestFindAccountsNeverCreatesAccounts`
+(`internal/server/main/admin_test.go`); `TestFindAccountsPrivacy`,
+`TestFindAccountsExactEmail`, `TestListAccountsSearchAndPaging`
+(`internal/server/database/admin_test.go`); `TestImportLeavesAccountsEnabled`
+(`legacy/import_test.go`). `TestFindAccountsPrivacy` lives in the database
+package because that is where the privacy rule (prefix limit, exact-only for
+visitors) is testable without capnp plumbing; M2-04 should drive the same
+helper rather than add a second copy. RED was proven by disabling
+`checkCSRF` (TestAdminCSRFRequired fails) and by disabling the session revoke
+plus validator marking (TestDisableUserRevokesSessions returns 200).
+
+Deviations and choices:
+
+1. **CSRF token storage.** R6 allows "sessions or a double-submit cookie"; the
+   token is a `sessions.csrfToken` column. A double-submit cookie is weak here
+   because grain apps are served from `ui-*.root` subdomains and can set a
+   root-domain cookie. Sessions minted before the column existed get a token
+   lazily on their first admin page load, so an upgrade needs no re-login.
+   Scope: admin HTML forms (including the invite forms). `/logout` and the
+   JSON `/account/*` routes are unchanged; they are not form posts with
+   attacker-controllable fields.
+2. **Delete routes.** R3 says `DELETE /admin/users/{id}`; an HTML form cannot
+   send DELETE, so both `DELETE /admin/users/{id}` and
+   `POST /admin/users/{id}/delete` are registered and share one handler. `mode`
+   is `transfer` or `delete`; a bare delete of a user with grains answers 409
+   with the confirmation page (the same page `GET /admin/users/{id}/delete`
+   serves) and deletes nothing.
+3. **Disable/enable** are two endpoints (`POST .../disable`,
+   `POST .../enable`) rather than one toggle. Disabling revokes every session
+   row and marks the ids in `server.sessionValidator`; `startSession` refuses a
+   disabled account, so a fresh login fails with 403 and a provider login with
+   a 403 page.
+4. **Self-protection** covers disabling as well as demoting and deleting: a
+   self-disable would revoke the acting admin's own session, so it is refused
+   like the other two.
+5. **Deletion details.** `invites.usedBy` is NULLed as well as
+   `invites.createdBy` (both reference `accounts(id)`); transferred grains are
+   attached to the acting admin's keyring with `AttachGrain` (ownership alone
+   resolves permissions, but `AllUiViews` lists keyring entries). `DeleteAccount`
+   refuses while grains remain (`ErrAccountHasGrains`). `grants` does not exist
+   yet; `M2-04` must delete the account's grant rows in `DeleteAccount` (noted
+   in the code).
+6. **findAccounts privacy.** Exact email and exact handle always match; prefix
+   on display name/handle is capped at 10 and only for role user or higher.
+   Emails are returned only to admins or for the exact address searched, per
+   M2-04 R6. `M3-09` R4 proposes making `UserSession.findAccounts` exact-only
+   and moving prefix lookup to `AdminSession.lookupAccounts`; that would break
+   M2-04's autocomplete for normal users. The implementation follows M2-04
+   (the owning step) and M3-09's doc has been amended to match.
+7. **Audit detail** carries ids and field names only (`user.role`,
+   `user.disable`, `user.enable`, `user.delete`, `invite.create`,
+   `invite.revoke`). A role change to the role the account already has writes
+   no row (nothing mutated).
+8. **Manual DoD not run** (no privileged `make dev` here). The four manual
+   actions are covered at the handler level by the tests above: role change,
+   disable (session stops working, login refused), delete with transfer, and
+   every action appearing in `/admin/audit` plus a non-admin getting 403.

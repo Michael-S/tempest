@@ -32,6 +32,7 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | profile name/handle | `accounts.profile` (copied from `profile.name`/`profile.handle`) | done | baseline |
 | profile pronouns | `accounts.profile.pronouns` (Sandstorm's `profile.pronoun` string; unknown values fall back to `neutral`) | done | M3-03 |
 | profile pictures | not imported: Sandstorm stores an id into `StaticAssets` (plus GridFS), which the importer does not read | accepted gap | M3-03 |
+| disabled/suspended accounts | `accounts.disabledAt` stays NULL: Sandstorm deletes users outright (they are absent from the export), and its `suspended` object is not mapped (Tempest has no suspension state) | negative mapping; covered by `TestImportLeavesAccountsEnabled` | M3-07b |
 | dev/email credentials | `credentials` | done | baseline |
 | OAuth credentials (google/github) | `credentials` (from `services.google.id` (string) and `services.github.id` (numeric, formatted as decimal text); same scoped ids the providers use, so a migrated user re-links) | done | M3-05 |
 | packages (manifest, ready) | `packages` | done | baseline |
@@ -48,7 +49,8 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | share token creation time | `sturdyRefs.createdAt` | not imported; new rows get a timestamp, imported/legacy rows stay NULL ("unknown") | M0-04 |
 | saved capabilities | not importable | accepted gap | M4-03a |
 | invite keys (`signupKeys`) | `invites` (sha256 of `_id`; role defaults to `user` — a Sandstorm key made an account a user; `createdBy` = first imported admin or NULL; `used` keys get `usedAt` with no redeemer; no expiry; unused key URLs still redeem) | done | M3-02 |
-| sessions | not imported (re-login) | accepted; every pre-migration cookie has no `sessions` row and is rejected, so users log in once after migrating | M3-01 |
+| sessions | not imported (re-login); `csrfToken` is minted at each Tempest login | accepted; every pre-migration cookie has no `sessions` row and is rejected, so users log in once after migrating | M3-01 |
+| admin audit trail (`auditLog`) | no source: the table records Tempest admin actions only | not imported | M3-07b |
 | activity history | not imported | accepted | M4-06a |
 | organizations | `orgs` (if present) | optional | M3-08 |
 | settings | not imported | accepted | M3-07a |

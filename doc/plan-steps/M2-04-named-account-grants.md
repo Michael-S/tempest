@@ -17,9 +17,11 @@ granted what.
 there is no provenance. Named grants need provenance (who granted, when, which
 role) and a separate revocable row per (grantor, grantee, grain).
 
-Account lookup does not exist until `M3-07b` adds the admin user list; this step
-needs at least "find account by email/handle" and "list accounts matching a
-prefix".
+Account lookup was added by `M3-07b` (implemented): `UserSession.findAccounts @4`
+is backed by `database.FindAccounts`, `struct AccountInfo` exists, and the
+privacy rule in R6 below is already implemented and tested there. **Do not
+append `findAccounts`/`AccountInfo` again**, and reuse the lookup rather than
+adding a second query.
 
 ## Goal
 
@@ -58,9 +60,10 @@ R4. New `UiView.Controller` methods (append after `updateApp @9`):
    - `listGrants @11 () -> (grants :List(GrantInfo))`
    - `removeGrant @12 (grantee :Text)`
    where `grantee` is an account id; the shell resolves email/handle to an id
-   through `UserSession.findAccounts @4 (query :Text) -> (accounts :List(AccountInfo))`
-   (`AccountInfo { id, displayName, handle, email }`, email only for admins or
-   exact matches - see R6).
+   through `UserSession.findAccounts @4 (query :Text) -> (accounts :List(AccountInfo))`,
+   which `M3-07b` already implemented (`AccountInfo` is `id @0`, `displayName
+   @1`, `handle @2`, `email @3`; email only for admins or exact matches - see
+   R6). Do not re-append that method or struct.
 R5. Authorisation: only the owner or an admin may add/remove grants. A grantee
    cannot re-grant (Sandstorm allows re-sharing by visitors; that is `M2-05`'s
    policy decision - do not enable it here).
@@ -98,8 +101,10 @@ permission union is already a Go concern.
 1. `schema.go`: table + index on `(granteeId)`.
 2. `queries.go`: grant CRUD, union in `AccountGrainPermissions`, `AllUiViews`
    change, `FindAccounts(query, exactOnly bool, limit int)`.
-3. `capnp/external.capnp`: the three controller methods, `findAccounts`,
-   `GrantInfo`, `AccountInfo`.
+3. `capnp/external.capnp`: the three controller methods and `GrantInfo`
+   (`findAccounts` and `AccountInfo` already exist from `M3-07b`; append only
+   the new ordinals after `updateApp @9`: `addGrant @10`, `listGrants @11`,
+   `removeGrant @12`).
 4. `viewcontroller.go` + `external-api.go`: implementations.
 5. Shell: people section.
 6. `make build`.
@@ -114,9 +119,11 @@ permission union is already a Go concern.
   removing A's leaves `[true,false]`.
 - `TestRemoveGrantRevokesOnNextRequest`.
 - `TestNonOwnerCannotGrant`.
-- `TestFindAccountsExactEmail`.
-- `TestFindAccountsPrefixLimited`: 20 matching accounts -> 10 returned.
-- `TestFindAccountsVisitorExactOnly`.
+- `TestFindAccountsExactEmail` (`M3-07b` already covers this in
+  `internal/server/database/admin_test.go`; extend that test instead of
+  duplicating it).
+- `TestFindAccountsPrefixLimited` and `TestFindAccountsVisitorExactOnly` are
+  covered by `TestFindAccountsPrivacy` there as well - reuse it.
 
 ## Legacy import parity
 

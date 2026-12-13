@@ -207,15 +207,17 @@ Deviations (all were the recommendation offered when the clarify timed out):
    (`M3-04` added the framework those providers use, including the invite-aware
    callback path.)
 2. No `auditLog` row in this commit: the table and `writeAudit` helper belong to
-   M3-07b. Creation and revocation are logged via `slog`; M3-07b must route them
-   through `writeAudit`.
+   M3-07b. Creation and revocation were logged via `slog`; **`M3-07b` has since
+   routed both through `writeAudit`** (`invite.create`/`invite.revoke`) and the
+   invite forms now carry the per-session CSRF token.
 3. `invites.createdBy` is nullable rather than NOT NULL, as the Pitfalls
    recommend, so the CLI and importer can issue invites before any admin exists.
 4. The manual CLI DoD was replaced by `TestMakeInviteBootstrap` (the CLI cannot
    open the compile-time database path on an uninstalled host).
 
 For `M3-07b`: deleting a user must now `UPDATE invites SET createdBy = NULL
-WHERE createdBy = target` rather than deleting the invites, or an unused link
+WHERE createdBy = target` (and `usedBy`, in `database.DeleteAccount`) rather
+than deleting the invites, or an unused link
 created by the deleted admin would stop working. `M3-04` consumes the invite
 seam in `loginWithInvite` (it calls `InviteByToken` + `RedeemInvite` on an
 OAuth-created account); a provider step adds no invite logic.
