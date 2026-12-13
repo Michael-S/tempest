@@ -1,4 +1,5 @@
 # M3-03 - Profile editing and wiring Identity into sessions
+Status: implemented (2026-12-13)
 
 Milestone: M3 - Accounts, auth providers, admin
 Plan item: M3.3
@@ -123,3 +124,71 @@ on version - inspect the snapshot). If the picture cannot be imported, leave
   origin as the shell.
 - Avatar files must be written atomically (temp file + rename) so a concurrent
   GET never serves a truncated image.
+
+## Implementation notes
+
+Implemented as `404f58b` on `step/M3-03-profile-editing` (merged to `main`).
+
+Post-step map:
+
+- `internal/server/database/queries.go:838` `AccountProfile` (now maps a
+  missing row to `ErrNoSuchAccount`), `:856` `SetAccountProfile`, `:882`
+  `AccountExists`.
+- `internal/server/main/profile.go`: `validateDisplayName`, `validateHandle`,
+  `buildProfile`, `profileJSON`, `:146` `handleGetProfile`, `:188`
+  `handleUpdateProfile`, `:292` `applyProfileToUserInfo`.
+- `internal/server/main/avatar.go`: `:78` `avatarExists`, `:90` `avatarURL`,
+  `:99` `handleAvatarUpload`, `:177` `handleAvatarGet`, `resizeSquare`,
+  `writeAvatar`.
+- `internal/server/main/identity.go:83` `avatarAsset` (a `Util.StaticAsset`
+  server), `:97` `identityForAccount`.
+- `internal/server/main/sandstorm-api.go:47` `GetIdentityId`.
+- `internal/server/main/server.go:473-486` routes, `:554-562` profile read in
+  `getWebSession`, `:645-647` `UserInfo` fill, `:696` `accountProfile`.
+- `internal/config/derived.go:17` `AvatarsDir`;
+  `internal/server/main/init-storage.go` creates it.
+- Shell: `internal/browser/main/profile.go` (messages, fetch helpers and
+  `viewAccountProfile`), `#/account/profile` in the `Navigate` route, nav and
+  focus in `view.go`, form state in `model.go`.
+
+Tests added:
+
+- `TestSetProfileRoundTrip`, `TestHandleValidation`, `TestProfileRequiresSession`,
+  `TestUserInfoMatchesProfile`, `TestIdentityGetProfile`,
+  `TestGetIdentityIdRoundTrip` (`internal/server/main/profile_test.go`).
+- `TestAvatarUploadAndServe`, `TestAvatarRejectsOversizeAndWrongType`,
+  `TestAvatarPathTraversal` (`internal/server/main/avatar_test.go`).
+- `TestImportUserProfileRoundTrip` (`internal/server/database/legacy/import_test.go`).
+
+Deviations:
+
+1. **Avatar processing is server-side.** R1 says the client crops; the shell
+   does send the original file, and the server center-crops and scales anyway
+   (defence in depth, and the API stays usable without JS canvas tricks). This
+   added `golang.org/x/image` (WebP decode, Catmull-Rom scaling), the first
+   non-stdlib image dependency.
+2. **`identityForAccount` is a `*server` method**, not the free function in
+   R5, because `Profile.picture` needs the configured scheme (http/https) and
+   root domain. `identityImpl` stores the capability-free profile and rebuilds
+   a fresh `Profile` message per `getProfile` call, so the picture capability
+   is owned by the result message.
+3. **`Profile.picture` is omitted when no avatar file exists.** The public
+   route would 404; an invalid/404 URL in an app is worse than no picture.
+4. `UserInfo.identityId` and `UserInfo.identity` are still unset. R7 lists only
+   displayName/preferredHandle/pronouns/pictureUrl; the identity capability
+   wiring is `M4-01`'s job.
+5. `POST /account/profile` accepts partial JSON (any subset of the three
+   fields), so the shell can save one control without resending all of them.
+
+Legacy import parity: `importUsers` now reads Sandstorm's `profile.pronoun`
+and maps the same four enum names; profile pictures remain unimported (the
+`StaticAssets`/GridFS mapping does not exist yet). The parity table in
+`M7-05a-import-fixtures-and-mappings.md` carries both rows.
+
+The manual Definition-of-done check (open a grain and see the new name in the
+test-app) needs a privileged `make dev` and was not run here; the automated
+`TestUserInfoMatchesProfile` and `TestIdentityGetProfile` cover the server
+side of the same path. `./scripts/run-tests.sh` and `make build` pass.
+
+This step unblocks `M3-07b`, which is why it was implemented ahead of it
+(`M3-07b` lists `M3-03` as a dependency).

@@ -29,6 +29,9 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | Sandstorm data | Tempest target | Status | Step |
 |---|---|---|---|
 | accounts, roles, profiles | `accounts` | done | baseline |
+| profile name/handle | `accounts.profile` (copied from `profile.name`/`profile.handle`) | done | baseline |
+| profile pronouns | `accounts.profile.pronouns` (Sandstorm's `profile.pronoun` string; unknown values fall back to `neutral`) | done | M3-03 |
+| profile pictures | not imported: Sandstorm stores an id into `StaticAssets` (plus GridFS), which the importer does not read | accepted gap | M3-03 |
 | dev/email credentials | `credentials` | done | baseline |
 | OAuth credentials (google/github) | `credentials` | **todo** | M3-05 |
 | packages (manifest, ready) | `packages` | done | baseline |

@@ -61,6 +61,7 @@ over the Context section, which describes the tree *before* the step.
 | `M2-03` | implemented |
 | `M3-01` | implemented |
 | `M3-02` | implemented |
+| `M3-03` | implemented |
 | `M3-07a` | implemented |
 
 Update this table in the same commit as the step.
@@ -213,6 +214,16 @@ Notes on ordering that differ from the plan's numbering:
   `Main` builds the layered source after opening the DB and passes it to
   `ConfigFromSettings`, so a stored `BASE_URL`/port/cert value applies on the
   next start, while env still wins. See its Implementation notes.
+- `M3-03` (profile editing and Identity) is implemented. It shipped the
+  `/account/profile`, `/account/avatar` and `/avatar/{accountId}/{size}`
+  routes, a shell `#/account/profile` page, `Profile.picture` as a
+  `Util.StaticAsset` over the avatar route, `SandstormApi.getIdentityId`, and
+  filled `UserInfo` from the stored profile. It also closed the last missing
+  dependency of `M3-07b` (`M3-07b` lists `M3-03`), so that step is next.
+  Avatars added the `golang.org/x/image` dependency (WebP + resizing) and live
+  under `<localstatedir>/sandstorm/avatars/`. The importer now maps
+  `profile.pronoun`; profile pictures remain an accepted parity gap. See its
+  Implementation notes.
 - `M3-02` (signup invites) is implemented. `/signup/{token}` accepts a **dev
   name only**: verified email/OAuth linking arrives with `M3-04`/`M3-05`, and
   `database.InviteByToken` + `database.RedeemInvite` are the seam those steps
