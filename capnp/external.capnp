@@ -139,6 +139,33 @@ interface UserSession {
   #
   # The token strings themselves are not stored (only their hashes), so this
   # listing identifies each link by its hash and cannot reproduce the URL.
+
+  findAccounts @4 (query :Text) -> (accounts :List(AccountInfo));
+  # Find accounts to share a grain with (M2-04's named grants). `query` is
+  # matched case-insensitively three ways: exactly against a verified email
+  # address or preferred handle, and - only for callers with role user or
+  # higher - as a prefix of a display name or handle. At most ten accounts are
+  # returned.
+  #
+  # Privacy: an account's email is filled in only for admins, or when it is
+  # the exact address searched for. Other matches carry an empty email, so the
+  # lookup cannot be used to harvest addresses.
+}
+
+struct AccountInfo {
+  # One account returned by UserSession.findAccounts.
+
+  id @0 :Text;
+  # The account id, which is what addGrant takes.
+
+  displayName @1 :Text;
+
+  handle @2 :Text;
+  # Preferred handle; empty when the account has not picked one.
+
+  email @3 :Text;
+  # A verified email address, subject to the privacy rule above: empty unless
+  # the caller is an admin or `query` was this exact address.
 }
 
 struct GrainSharingLinks {

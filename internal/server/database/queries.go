@@ -1896,12 +1896,17 @@ type Session struct {
 	UserAgent  string
 	RemoteAddr string
 	RevokedAt  time.Time
+
+	// CSRFToken is the per-session token that state-changing HTML forms
+	// must echo (M3-07b). Empty for rows written before the column existed;
+	// the server generates one on first use (servermain.csrfToken).
+	CSRFToken string
 }
 
 // Revoked reports whether the session has been logged out or revoked.
 func (s Session) Revoked() bool { return !s.RevokedAt.IsZero() }
 
-const sessionColumns = `id, accountId, createdAt, lastSeenAt, userAgent, remoteAddr, revokedAt`
+const sessionColumns = `id, accountId, createdAt, lastSeenAt, userAgent, remoteAddr, revokedAt, csrfToken`
 
 // scanSession reads one row in sessionColumns order.
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
@@ -1910,8 +1915,9 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 		createdAt, lastSeenAt int64
 		userAgent, remoteAddr string
 		revokedAt             sql.NullInt64
+		csrfToken             string
 	)
-	err := row.Scan(&id, &accountID, &createdAt, &lastSeenAt, &userAgent, &remoteAddr, &revokedAt)
+	err := row.Scan(&id, &accountID, &createdAt, &lastSeenAt, &userAgent, &remoteAddr, &revokedAt, &csrfToken)
 	if err != nil {
 		return Session{}, err
 	}
@@ -1922,6 +1928,7 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 		LastSeenAt: time.Unix(lastSeenAt, 0),
 		UserAgent:  userAgent,
 		RemoteAddr: remoteAddr,
+		CSRFToken:  csrfToken,
 	}
 	if revokedAt.Valid {
 		s.RevokedAt = time.Unix(revokedAt.Int64, 0)
@@ -1934,16 +1941,36 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 // account.
 func (tx Tx) CreateSession(s Session) error {
 	_, err := tx.sqlTx.Exec(
-		`INSERT INTO sessions (id, accountId, createdAt, lastSeenAt, userAgent, remoteAddr)
-		VALUES (?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO sessions (id, accountId, createdAt, lastSeenAt, userAgent, remoteAddr, csrfToken)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		s.ID,
 		s.AccountID,
 		s.CreatedAt.Unix(),
 		s.LastSeenAt.Unix(),
 		s.UserAgent,
 		s.RemoteAddr,
+		s.CSRFToken,
 	)
 	return exc.WrapError("CreateSession", err)
+}
+
+// SetSessionCSRFToken stores the token for an existing session. It is called
+// for rows minted before the column existed; new sessions get theirs at
+// creation.
+func (tx Tx) SetSessionCSRFToken(id, token string) error {
+	res, err := tx.sqlTx.Exec(
+		`UPDATE sessions SET csrfToken = ? WHERE id = ?`, token, id)
+	if err != nil {
+		return exc.WrapError("SetSessionCSRFToken", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return exc.WrapError("SetSessionCSRFToken", err)
+	}
+	if n == 0 {
+		return ErrNoSuchSession
+	}
+	return nil
 }
 
 // SessionByID returns the session row with the given id, or ErrNoSuchSession.

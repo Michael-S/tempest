@@ -109,9 +109,16 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 				role VARCHAR NOT NULL,
 
 				-- capnp encoded Profile from identity.capnp
-				profile BLOB NOT NULL
+				profile BLOB NOT NULL,
+
+				-- Unix seconds at which an admin disabled the account; NULL
+				-- means the account may log in. Disabling revokes the
+				-- account's sessions (M3-07b). Nullable to match what
+				-- addColumnIfMissing can add to pre-existing databases.
+				disabledAt INTEGER
 			)`)
 		throw(err)
+		throw(addColumnIfMissing(tx, "accounts", "disabledAt", "INTEGER"))
 		_, err = tx.Exec(
 			// TODO: research SSO support libraries for Go.
 			`CREATE TABLE IF NOT EXISTS credentials (
@@ -282,14 +289,49 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 				-- NULL while the session is live; set once, by logout or an
 				-- explicit revoke. A row with revokedAt set is never valid
 				-- again; it only survives for the audit trail and the purge.
-				revokedAt INTEGER
+				revokedAt INTEGER,
+
+				-- Random per-session token that state-changing HTML forms
+				-- must echo back (M3-07b). Stored server-side rather than
+				-- in a readable cookie: a grain app on a subdomain could
+				-- otherwise overwrite a double-submit cookie for the root
+				-- domain. Empty for sessions minted before the column
+				-- existed; the token is generated on first use.
+				csrfToken TEXT NOT NULL DEFAULT ''
 			)`)
 		throw(err)
+		throw(addColumnIfMissing(tx, "sessions", "csrfToken", "TEXT NOT NULL DEFAULT ''"))
 		_, err = tx.Exec(
 			`CREATE INDEX IF NOT EXISTS sessions_account ON sessions(accountId)`)
 		throw(err)
 		_, err = tx.Exec(
 			`CREATE INDEX IF NOT EXISTS sessions_revokedAt ON sessions(revokedAt)`)
+		throw(err)
+		// Audit trail for admin mutations (M3-07b). The table is
+		// append-only: rows are never updated or deleted, and actorId is
+		// nullable because a CLI invite has no logged-in administrator.
+		// detail carries ids and field names only, never request bodies or
+		// secrets.
+		_, err = tx.Exec(
+			`CREATE TABLE IF NOT EXISTS auditLog (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+				-- Unix seconds.
+				at INTEGER NOT NULL,
+
+				actorId TEXT REFERENCES accounts(id),
+				action TEXT NOT NULL,
+
+				-- The id of the thing acted on (account, invite hash,
+				-- ...). Never a display value that could be confused
+				-- with an id.
+				target TEXT NOT NULL DEFAULT '',
+
+				detail TEXT NOT NULL DEFAULT ''
+			)`)
+		throw(err)
+		_, err = tx.Exec(
+			`CREATE INDEX IF NOT EXISTS auditLog_at ON auditLog(at)`)
 		throw(err)
 		// Admin settings that were changed from the environment default.
 		// The schema of each setting (type and default) is the adminSettings

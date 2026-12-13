@@ -1,6 +1,7 @@
 package servermain
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
+	"zenhack.net/go/tempest/internal/server/tokenutil"
 )
 
 const (
@@ -32,6 +34,11 @@ var (
 	// errSessionRejected means the cookie unsealed but its session is unknown,
 	// revoked, or was deleted. The browser should stop sending it.
 	errSessionRejected = errors.New("session is not live")
+
+	// errAccountDisabled means the credential resolved to an account an admin
+	// disabled (accounts.disabledAt). Login refuses to mint a session for it;
+	// existing sessions are revoked by the disable endpoint.
+	errAccountDisabled = errors.New("this account is disabled")
 )
 
 // lookupSession is the session.Validator's database fallback: it reports
@@ -119,6 +126,13 @@ func (s *server) startSession(req *http.Request, cred types.Credential) (session
 	if err != nil {
 		return session.UserSession{}, fmt.Errorf("resolving credential: %w", err)
 	}
+	disabled, err := tx.AccountDisabled(accountID)
+	if err != nil {
+		return session.UserSession{}, fmt.Errorf("checking whether the account is disabled: %w", err)
+	}
+	if disabled {
+		return session.UserSession{}, errAccountDisabled
+	}
 	err = tx.CreateSession(database.Session{
 		ID:         session.IDKey(sess.SessionID),
 		AccountID:  accountID,
@@ -126,6 +140,7 @@ func (s *server) startSession(req *http.Request, cred types.Credential) (session
 		LastSeenAt: now,
 		UserAgent:  req.UserAgent(),
 		RemoteAddr: req.RemoteAddr,
+		CSRFToken:  tokenutil.Gen128Base64(),
 	})
 	if err != nil {
 		return session.UserSession{}, err
@@ -346,6 +361,54 @@ func (s *server) handleRevokeAllSessions(w http.ResponseWriter, req *http.Reques
 		s.sessionValidator.MarkRevoked(id)
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"revoked": len(revoked)})
+}
+
+// csrfToken returns the per-session CSRF token that state-changing admin
+// forms must echo back. A session minted before the column existed has none;
+// one is generated on first use and stored, so an upgrade does not force a
+// re-login just to use the admin pages.
+func (s *server) csrfToken(sess session.UserSession) (string, error) {
+	id := session.IDKey(sess.SessionID)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	row, err := tx.SessionByID(id)
+	if errors.Is(err, database.ErrNoSuchSession) {
+		return "", errSessionRejected
+	}
+	if err != nil {
+		return "", err
+	}
+	if row.CSRFToken != "" {
+		return row.CSRFToken, nil
+	}
+	token := tokenutil.Gen128Base64()
+	if err := tx.SetSessionCSRFToken(id, token); err != nil {
+		return "", err
+	}
+	return token, tx.Commit()
+}
+
+// checkCSRF verifies the token posted by a state-changing form against the
+// caller's session. It must be called before any mutation. On failure it
+// writes 403 and returns false; the caller just returns.
+func (s *server) checkCSRF(w http.ResponseWriter, req *http.Request, sess session.UserSession) bool {
+	want, err := s.csrfToken(sess)
+	if err != nil {
+		s.log.Error("csrf: reading token", "error", err)
+		http.Error(w, "could not verify this form", http.StatusInternalServerError)
+		return false
+	}
+	got := req.FormValue("csrf")
+	if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+		s.log.Debug("admin: rejected a form with a bad CSRF token", "url", req.URL)
+		http.Error(w, "invalid or missing CSRF token; reload the page and try again",
+			http.StatusForbidden)
+		return false
+	}
+	return true
 }
 
 // writeJSON writes v as the response body. Encoding errors can only come from

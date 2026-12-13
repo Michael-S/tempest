@@ -56,6 +56,14 @@ func formRequest(t *testing.T, path string, values url.Values, cookie *http.Cook
 	return req
 }
 
+// adminForm builds a POST that carries the calling session's CSRF token, as
+// the server-rendered admin forms do (M3-07b R6).
+func adminForm(t *testing.T, srv *server, path string, values url.Values, cookie *http.Cookie) *http.Request {
+	t.Helper()
+	values.Set("csrf", csrfFor(t, srv, cookie))
+	return formRequest(t, path, values, cookie)
+}
+
 func sessionCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	name := (session.UserSession{}).CookieName()
@@ -226,7 +234,7 @@ func TestAdminInviteRequiresAdmin(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 
 	adminCookie := adminClient(t, srv, "root")
-	rec = serveHTTP(t, srv, formRequest(t, "/admin/invites",
+	rec = serveHTTP(t, srv, adminForm(t, srv, "/admin/invites",
 		url.Values{"role": {"user"}, "note": {"for the team"}}, adminCookie))
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 	assert.Contains(t, rec.Body.String(), "http://example.com/signup/")
@@ -246,11 +254,11 @@ func TestAdminInviteAdminRoleRequiresConfirmation(t *testing.T) {
 	t.Cleanup(srv.Release)
 	adminCookie := adminClient(t, srv, "root")
 
-	rec := serveHTTP(t, srv, formRequest(t, "/admin/invites",
+	rec := serveHTTP(t, srv, adminForm(t, srv, "/admin/invites",
 		url.Values{"role": {"admin"}}, adminCookie))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 
-	rec = serveHTTP(t, srv, formRequest(t, "/admin/invites",
+	rec = serveHTTP(t, srv, adminForm(t, srv, "/admin/invites",
 		url.Values{"role": {"admin"}, "confirmAdmin": {"yes"}}, adminCookie))
 	require.Equal(t, http.StatusOK, rec.Code)
 
@@ -273,7 +281,7 @@ func TestInviteEmailWithoutSMTPShowsLink(t *testing.T) {
 	t.Cleanup(srv.Release)
 	adminCookie := adminClient(t, srv, "root")
 
-	rec := serveHTTP(t, srv, formRequest(t, "/admin/invites",
+	rec := serveHTTP(t, srv, adminForm(t, srv, "/admin/invites",
 		url.Values{"role": {"user"}, "email": {"newcomer@example.com"}}, adminCookie))
 	assert.Equal(t, http.StatusBadGateway, rec.Code)
 	assert.Contains(t, rec.Body.String(), "SMTP is not configured")
@@ -297,7 +305,7 @@ func TestAdminRevokeInvite(t *testing.T) {
 	adminCookie := adminClient(t, srv, "root")
 
 	token := createInviteForTest(t, db, types.RoleUser, time.Time{})
-	rec := serveHTTP(t, srv, formRequest(t,
+	rec := serveHTTP(t, srv, adminForm(t, srv,
 		"/admin/invites/"+inviteID(tokenutil.HashToken(token))+"/revoke",
 		url.Values{}, adminCookie))
 	require.Equal(t, http.StatusSeeOther, rec.Code)

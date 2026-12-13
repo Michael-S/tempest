@@ -577,6 +577,47 @@ func (s userSessionImpl) UninstallPackage(ctx context.Context, p external.UserSe
 	})
 }
 
+// findAccountsLimit bounds UserSession.findAccounts results: the share dialog
+// has an autocomplete, not a directory.
+const findAccountsLimit = 10
+
+func (s userSessionImpl) FindAccounts(ctx context.Context, p external.UserSession_findAccounts) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		query, err := p.Args().Query()
+		throw(err)
+		results, err := p.AllocResults()
+		throw(err)
+		tx, err := s.visitor.server.db.Begin()
+		throw(err)
+		defer tx.Rollback()
+		role, err := tx.CredentialRole(s.visitor.userSession.Credential)
+		throw(err)
+		// A visitor session is never handed a UserSession capability, so
+		// prefix matching is always allowed here; the check keeps the
+		// privacy rule visible if that ever changes.
+		accounts, err := tx.FindAccounts(query, findAccountsLimit, role.Encompasses(types.RoleUser))
+		throw(err)
+		dst, err := results.NewAccounts(int32(len(accounts)))
+		throw(err)
+		isAdmin := role.Encompasses(types.RoleAdmin)
+		for i, a := range accounts {
+			item := dst.At(i)
+			throw(item.SetId(string(a.ID)))
+			throw(item.SetDisplayName(a.DisplayName))
+			throw(item.SetHandle(a.Handle))
+			// M2-04 R6: email only for admins, or when it is the exact
+			// address searched for. A prefix search cannot harvest
+			// addresses.
+			email := ""
+			if isAdmin || (a.Email != "" && strings.EqualFold(a.Email, strings.TrimSpace(query))) {
+				email = a.Email
+			}
+			throw(item.SetEmail(email))
+		}
+		throw(tx.Commit())
+	})
+}
+
 func (s userSessionImpl) ListSharingTokens(ctx context.Context, p external.UserSession_listSharingTokens) error {
 	return exn.Try0(func(throw exn.Thrower) {
 		results, err := p.AllocResults()

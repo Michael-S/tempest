@@ -111,6 +111,11 @@ func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 				authErrorPage(w, le.status, le.msg)
 				return
 			}
+			if errors.Is(err, errAccountDisabled) {
+				s.log.Debug("auth: login refused, account disabled", "provider", t)
+				authErrorPage(w, http.StatusForbidden, err.Error())
+				return
+			}
 			s.log.Error("auth: recording login", "provider", t, "error", err)
 			authErrorPage(w, http.StatusInternalServerError, "could not complete login")
 			return
@@ -329,6 +334,10 @@ var loginErrorTmpl = template.Must(template.New("login-error").Parse(`<!doctype 
 func (s *server) loginWithCredential(w http.ResponseWriter, req *http.Request, cred types.Credential) bool {
 	sess, err := s.startSession(req, cred)
 	if err != nil {
+		if errors.Is(err, errAccountDisabled) {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return false
+		}
 		s.log.Error("login: recording session", "error", err, "type", cred.Type)
 		http.Error(w, "could not log you in", http.StatusInternalServerError)
 		return false

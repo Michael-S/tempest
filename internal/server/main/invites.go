@@ -318,8 +318,9 @@ type inviteRow struct {
 }
 
 type inviteListData struct {
-	Invites []inviteRow
-	Created *inviteCreatedData
+	Invites   []inviteRow
+	Created   *inviteCreatedData
+	CSRFToken string
 }
 
 type inviteCreatedData struct {
@@ -341,7 +342,7 @@ type signupPageData struct {
 
 // handleListInvites implements GET /admin/invites.
 func (s *server) handleListInvites(w http.ResponseWriter, req *http.Request) {
-	_, _, ok := s.requireAdmin(w, req)
+	sess, _, ok := s.requireAdmin(w, req)
 	if !ok {
 		return
 	}
@@ -351,6 +352,13 @@ func (s *server) handleListInvites(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "could not list invites", http.StatusInternalServerError)
 		return
 	}
+	csrfToken, err := s.csrfToken(sess)
+	if err != nil {
+		s.log.Error("listing invites: reading CSRF token", "error", err)
+		http.Error(w, "could not list invites", http.StatusInternalServerError)
+		return
+	}
+	data.CSRFToken = csrfToken
 	renderHTML(w, http.StatusOK, inviteListTmpl, data)
 }
 
@@ -411,8 +419,11 @@ func (s *server) inviteListData() (inviteListData, error) {
 // URL exactly once: the token is never stored, so there is no way to show it
 // again after this response.
 func (s *server) handleCreateInvite(w http.ResponseWriter, req *http.Request) {
-	_, accountID, ok := s.requireAdmin(w, req)
+	sess, accountID, ok := s.requireAdmin(w, req)
 	if !ok {
+		return
+	}
+	if !s.checkCSRF(w, req, sess) {
 		return
 	}
 
@@ -477,20 +488,17 @@ func (s *server) handleCreateInvite(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "could not create invite", http.StatusInternalServerError)
 		return
 	}
+	if err := s.writeAudit(tx, accountID, auditActionInvites, inviteID(inviteTokenHash(token)),
+		"role="+string(role)); err != nil {
+		s.log.Error("create invite: audit", "error", err)
+		http.Error(w, "could not create invite", http.StatusInternalServerError)
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		s.log.Error("create invite: commit", "error", err)
 		http.Error(w, "could not create invite", http.StatusInternalServerError)
 		return
 	}
-
-	// M3-07b replaces this with a writeAudit row; the audit log table does
-	// not exist yet in M3-02.
-	s.log.Info("admin: created invite",
-		"actor", accountID,
-		"role", string(role),
-		"email", email,
-		"inviteId", inviteIDPrefix(inviteID(inviteTokenHash(token))),
-	)
 
 	expires := "never"
 	if !expiresAt.IsZero() {
@@ -560,8 +568,11 @@ func (s *server) emailInvite(addr, role, note, url string) string {
 // the hex-encoded hash, not the token; a tampered id that does not decode is
 // a 400, and an unknown but well-formed id is a 404.
 func (s *server) handleRevokeInvite(w http.ResponseWriter, req *http.Request) {
-	_, accountID, ok := s.requireAdmin(w, req)
+	sess, accountID, ok := s.requireAdmin(w, req)
 	if !ok {
+		return
+	}
+	if !s.checkCSRF(w, req, sess) {
 		return
 	}
 	id := mux.Vars(req)["id"]
@@ -587,12 +598,16 @@ func (s *server) handleRevokeInvite(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "no such invite", http.StatusNotFound)
 		return
 	}
+	if err := s.writeAudit(tx, accountID, auditActionRevoke, id, ""); err != nil {
+		s.log.Error("revoke invite: audit", "error", err)
+		http.Error(w, "could not revoke invite", http.StatusInternalServerError)
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		s.log.Error("revoke invite: commit", "error", err)
 		http.Error(w, "could not revoke invite", http.StatusInternalServerError)
 		return
 	}
-	s.log.Info("admin: revoked invite", "actor", accountID, "inviteId", inviteIDPrefix(id))
 	http.Redirect(w, req, "/admin/invites", http.StatusSeeOther)
 }
 
@@ -657,6 +672,7 @@ var inviteListTmpl = template.Must(template.New("invites").Parse(`<!doctype html
 
 <h2>Create an invite</h2>
 <form action="/admin/invites" method="post">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
   <p>
     <label for="role">Role</label>
     <select id="role" name="role">
@@ -704,6 +720,7 @@ var inviteListTmpl = template.Must(template.New("invites").Parse(`<!doctype html
   <td>{{.UsedBy}}</td>
   <td>{{if .CanRevoke}}
     <form action="/admin/invites/{{.ID}}/revoke" method="post">
+      <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
       <button type="submit">Revoke</button>
     </form>
   {{end}}</td>

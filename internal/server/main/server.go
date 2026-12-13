@@ -514,6 +514,29 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/invites/{id}/revoke").Methods("POST").
 		HandlerFunc(s.handleRevokeInvite)
 
+	// Admin pages (M3-07b). Server-rendered HTML with a per-session CSRF
+	// token; every guard re-reads the role from the database, never from a
+	// cookie flag. DELETE /admin/users/{id} is the programmatic shape;
+	// HTML forms post to /admin/users/{id}/delete instead.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin").Methods("GET").
+		HandlerFunc(s.handleAdminHome)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/users").Methods("GET").
+		HandlerFunc(s.handleAdminUsers)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/users/{id}/role").Methods("POST").
+		HandlerFunc(s.handleAdminSetRole)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/users/{id}/disable").Methods("POST").
+		HandlerFunc(s.handleAdminDisable)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/users/{id}/enable").Methods("POST").
+		HandlerFunc(s.handleAdminEnable)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/users/{id}/delete").Methods("GET").
+		HandlerFunc(s.handleAdminDeleteForm)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/users/{id}/delete").Methods("POST").
+		HandlerFunc(s.handleAdminDelete)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/users/{id}").Methods("DELETE").
+		HandlerFunc(s.handleAdminDelete)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/audit").Methods("GET").
+		HandlerFunc(s.handleAdminAudit)
+
 	r.Host(s.cfg.HTTP.RootDomain).Handler(http.FileServer(http.FS(embed.Content)))
 
 	return s.checkExternalHost(r)

@@ -2,6 +2,7 @@ package servermain
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -10,6 +11,19 @@ import (
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
 )
+
+// csrfFor returns the CSRF token of the session behind cookie, generating it
+// the same way a GET of an admin page does. Admin form posts must carry it.
+func csrfFor(t *testing.T, srv *server, cookie *http.Cookie) string {
+	t.Helper()
+	req := httptest.NewRequest("GET", "/", nil)
+	req.AddCookie(cookie)
+	var sess session.UserSession
+	require.NoError(t, session.ReadCookie(srv.sessionStore, req, &sess))
+	token, err := srv.csrfToken(sess)
+	require.NoError(t, err)
+	return token
+}
 
 // addLiveSession records a sessions row for cred's account and returns a sealed
 // cookie for it. Authenticated routes check the row, not just the sealed

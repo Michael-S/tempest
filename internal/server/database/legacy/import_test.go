@@ -67,6 +67,46 @@ func TestImportUserProfileRoundTrip(t *testing.T) {
 		"Sandstorm profile pictures are not imported; the importer has no StaticAssets/GridFS mapping yet")
 }
 
+// TestImportLeavesAccountsEnabled covers M3-07b's parity note: Sandstorm
+// removes deleted users from the export and Tempest has no suspension state,
+// so the importer never sets accounts.disabledAt. Even an account carrying a
+// `suspended` object (a field Sandstorm uses for demo/suspension bookkeeping)
+// imports as enabled; no admin block is inferred.
+func TestImportLeavesAccountsEnabled(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id":  "acc1",
+		"type": "account",
+		"profile": bson.M{
+			"name":   "Alice Smith",
+			"handle": "alice_smith",
+		},
+		"suspended": bson.M{
+			"voluntary":  false,
+			"willDelete": false,
+		},
+	})
+	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "grains")
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	db, err := database.InitDB(sqlDB)
+	require.NoError(t, err)
+	defer db.Close()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	disabled, err := tx.AccountDisabled("acc1")
+	require.NoError(t, err)
+	assert.False(t, disabled, "imported accounts must be able to log in")
+}
+
 // writeCollection writes a Sandstorm-style BSON collection file: a sequence
 // of little-endian uint32 length prefixes followed by that many bytes of
 // BSON document.
