@@ -43,6 +43,11 @@ type externalApiImpl struct {
 	server       *server
 	userSession  session.UserSession
 	sessionStore session.Store
+
+	// subs is this connection's event subscriptions (M4-04b). nil on a
+	// connection that never calls events(); server.go wires it when the
+	// websocket upgrade succeeds.
+	subs *connSubs
 }
 
 func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalApi_getSessions) error {

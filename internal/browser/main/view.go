@@ -179,9 +179,84 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 		)
 	}
 
+	// A powerbox offer (M4-04b) is a modal over whatever page is showing.
+	if dialog, ok := m.viewOfferDialog(ms); ok {
+		mainUiNodes = append(mainUiNodes, dialog)
+	}
+
 	return h("body", nil, nil,
 		h("div", a{"class": "main-ui"}, nil, mainUiNodes...),
 	)
+}
+
+// viewOfferDialog renders the powerbox offer dialog (M4-04b): the oldest
+// pending offer, its display text, and the four actions the server
+// understands. Only one dialog is on screen at a time; resolving it reveals the
+// next queued offer.
+//
+// Keyboard and focus (R6): the buttons are ordinary <button> elements inside
+// the modal, so they are in the tab order and answer Enter/Space without a
+// handler. Nothing here autofocuses: the grain iframe is a separate document
+// with its own focus, moving focus into the shell dialog would pull the user
+// out of whatever they were typing, and dismissing the dialog removes its nodes
+// without calling focus() anywhere, so the iframe keeps the focus it had.
+func (m Model) viewOfferDialog(ms tea.MessageSender[Model]) (vdom.VNode, bool) {
+	if len(m.Offers) == 0 {
+		return dummyNode, false
+	}
+	offer := m.Offers[0]
+	title := offer.Title
+	if title == "" {
+		// Sandstorm's convention: a null title means "the whole grain".
+		title = m.Grains[types.GrainID(offer.GrainID)].Title
+	}
+	if title == "" {
+		title = m.L10N.Fmt("Offered item")
+	}
+
+	actionButton := func(class string, label intl.L10NString, action string) vdom.VNode {
+		onClick := func(vdom.Event) any {
+			ms.Send(AcceptOffer{
+				Token:   offer.Token,
+				GrainID: offer.GrainID,
+				Action:  action,
+			})
+			return nil
+		}
+		return h("button",
+			a{"type": "button", "class": class},
+			e{"click": &onClick},
+			t(m.L10N, label),
+		)
+	}
+
+	kids := []vdom.VNode{
+		h("h2", nil, nil, builder.T(title)),
+	}
+	if offer.VerbPhrase != "" {
+		kids = append(kids, h("p", a{"class": "offer-dialog__verb"}, nil,
+			builder.T(offer.VerbPhrase)))
+	}
+	if offer.Description != "" {
+		kids = append(kids, h("p", a{"class": "offer-dialog__description"}, nil,
+			builder.T(offer.Description)))
+	}
+
+	buttons := []vdom.VNode{
+		actionButton("offer-dialog__add", "Add to my grain list", "add"),
+	}
+	if offer.GrainID != "" {
+		buttons = append(buttons, actionButton("offer-dialog__open", "Open in new tab", "open"))
+	}
+	buttons = append(buttons,
+		actionButton("offer-dialog__save", "Save for later", "save"),
+		actionButton("offer-dialog__dismiss", "Dismiss", "dismiss"),
+	)
+	kids = append(kids, h("div", a{"class": "offer-dialog__actions"}, nil, buttons...))
+
+	content := h("div", a{"class": "offer-dialog"}, nil, kids...)
+	closeBtn := actionButton("close-button", "dismiss offer", "dismiss")
+	return viewModal(content, closeBtn), true
 }
 
 // viewShareGrainDialog renders the share dialog: the app's roles and

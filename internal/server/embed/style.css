@@ -366,6 +366,30 @@ body {
 	color: var(--grey-4);
 }
 
+/* Powerbox offer dialog (M4-04b): one capability an app wants to hand the
+ * user, with the four actions the server understands. */
+.offer-dialog {
+	display: flex;
+	flex-direction: column;
+	min-width: 20em;
+	max-width: 36em;
+}
+.offer-dialog h2 {
+	margin-top: 0;
+}
+.offer-dialog__verb {
+	font-weight: bold;
+}
+.offer-dialog__description {
+	color: var(--grey-4);
+}
+.offer-dialog__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sz-8);
+	margin-top: var(--sz-16);
+}
+
 /* Shared-links page (M2-02): one section per grain with live links. The rows
  * are a summary only - the token hash is not rendered and there is no copy
  * control, because the URL exists only at creation time. */

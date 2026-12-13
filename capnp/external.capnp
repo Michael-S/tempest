@@ -41,12 +41,19 @@ interface ExternalApi {
   authenticator @2 () -> (authenticator :Authenticator);
   # Return an authenticator that can be used to log in.
 
-  events @3 () -> (events :ServerEvents);
-  # Subscribe to events the server pushes to this shell connection. Today the
-  # only event is an offer (M4-04b): an app called SessionContext.offer and
-  # the user should see a dialog. The capability is per-connection, so a shell
-  # reload must re-subscribe and fetch pending offers instead of relying on
-  # pushes that happened while it was gone.
+  events @3 (events :ServerEvents);
+  # Subscribe to events the server pushes to this shell connection, by passing
+  # a capability that implements ServerEvents. Today the only event is an offer
+  # (M4-04b): an app called SessionContext.offer and the user should see a
+  # dialog. The server holds its own reference to the passed capability until
+  # the connection closes, so a reload ends the subscription; the new shell must
+  # call events() again and fetch pendingOffers, because a push that happened
+  # while no shell was subscribed cannot be replayed.
+  #
+  # The direction is caller-passes-capability rather than
+  # `-> (events :ServerEvents)` because a capability returned to the caller
+  # cannot also be called by the server: the push must travel over a capability
+  # the shell owns.
 
   acceptOffer @4 (token :Text, action :Text) -> (viewId :Data);
   # Resolve an offer token pushed through ServerEvents.offer. `action` is one
@@ -68,6 +75,14 @@ interface ExternalApi {
   # caller's account, that grain and the caller's session, expires after ten
   # minutes, and may be exchanged exactly once with
   # SessionContext.claimRequest on that grain's connection.
+
+  pendingOffers @6 () -> (offers :List(OfferInfo));
+  # The offers that are still waiting for this connection's answer, oldest
+  # first. A shell calls this once per page load, right after events(): a push
+  # that happened while the shell was reloading (or before it subscribed) is
+  # not replayed, and the registration lives on the server for ten minutes, so
+  # this is the only way to catch up. Only offers bound to the caller's
+  # account and user session are listed; another tab's offers are not.
 }
 
 interface ServerEvents {
@@ -96,6 +111,11 @@ struct OfferInfo {
   tags @4 :List(Powerbox.PowerboxDescriptor.Tag);
   # The offered descriptor's tags, so the shell can render and match the offer
   # without decoding a packed descriptor again.
+
+  grainId @5 :Text;
+  # The grain whose SessionContext made the offer, i.e. what "open" should
+  # open. It is also the grain an accepted view is attached under. Empty in a
+  # malformed offer; the shell then shows no "open" action.
 }
 
 struct Sessions {

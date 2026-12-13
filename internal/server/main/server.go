@@ -497,10 +497,16 @@ func (s *server) Handler() http.Handler {
 			}
 			transport := transport.New(codec)
 			defer transport.Close()
+			// Event subscriptions live as long as the connection: the
+			// registry holds a reference to the shell's sink, and a push
+			// to a connection that is gone would hang on a dead client.
+			subs := newConnSubs(s, sess)
+			defer subs.close()
 			bootstrap := externalApiImpl{
 				server:       s,
 				userSession:  sess,
 				sessionStore: s.sessionStore,
+				subs:         subs,
 			}
 			rpcConn := rpc.NewConn(transport, &rpc.Options{
 				BootstrapClient: capnp.Client(external.ExternalApi_ServerToClient(bootstrap)),

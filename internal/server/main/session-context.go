@@ -129,8 +129,63 @@ func (c sessionCtxImpl) TieToUser(ctx context.Context, p grain.SessionContext_ti
 	return nil
 }
 
-func (sessionCtxImpl) Offer(context.Context, grain.SessionContext_offer) error {
-	return exc.New(exc.Unimplemented, "sessionCtxImpl", "TODO")
+// Offer implements SessionContext.offer (M4-04b). It registers the capability
+// as a powerbox offer bound to this session and pushes it to every shell
+// connection the same user session has open. The app's call returns as soon as
+// the registration exists: delivery runs in the background, and a shell that
+// was not subscribed (a reload) catches up through ExternalApi.pendingOffers.
+//
+// The capability is implicitly tied to the user as far as the platform is
+// concerned: the registration is bound to (account, grain, session) and the
+// keyring attach on acceptance re-resolves the user's live permissions.
+func (c sessionCtxImpl) Offer(ctx context.Context, p grain.SessionContext_offer) error {
+	args := p.Args()
+	if c.server == nil {
+		return exc.New(exc.Failed, "SessionContext.offer",
+			"session context has no server to register an offer with")
+	}
+	if !args.HasCap() {
+		return exc.New(exc.Failed, "SessionContext.offer", "no capability to offer")
+	}
+
+	// Copy everything out of the params message: p.Go() releases it and its
+	// cap table, so nothing below may point into it. addOffer itself copies
+	// the descriptor and display info into a message the registry owns.
+	requiredList, err := args.RequiredPermissions()
+	if err != nil {
+		return exc.WrapError("SessionContext.offer", err)
+	}
+	required := make([]bool, requiredList.Len())
+	for i := range required {
+		required[i] = requiredList.At(i)
+	}
+	descriptor, err := args.Descriptor()
+	if err != nil {
+		return exc.WrapError("SessionContext.offer", err)
+	}
+	display, err := args.DisplayInfo()
+	if err != nil {
+		return exc.WrapError("SessionContext.offer", err)
+	}
+
+	bindings := powerboxBindings{
+		accountID: c.accountID,
+		grainID:   c.grainID,
+		sessionID: c.sessionID,
+	}
+	client := capnp.Client(args.Cap().AddRef())
+	token, err := c.server.powerbox.addOffer(bindings, required, descriptor, display, client)
+	if err != nil {
+		client.Release()
+		return exc.WrapError("SessionContext.offer: registering the offer", err)
+	}
+
+	p.Go()
+	// The call's own context ends when it returns; delivery is bounded by
+	// the shell capability's connection, not by this call. Never blocks the
+	// app, and the token is never logged.
+	go c.server.powerbox.deliverOffer(context.Background(), token, bindings, c.server.log)
+	return nil
 }
 
 func (sessionCtxImpl) Request(context.Context, grain.SessionContext_request) error {

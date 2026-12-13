@@ -3,15 +3,22 @@ package servermain
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
 	"capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/exc"
 	"zenhack.net/go/tempest/capnp/external"
+	"zenhack.net/go/tempest/capnp/grain"
 	pb "zenhack.net/go/tempest/capnp/powerbox"
 	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
+	"zenhack.net/go/util/exn"
 )
 
 // powerboxTokenTTL is how long an offer or request token stays usable. Ten
@@ -31,7 +38,7 @@ const powerboxSweepInterval = time.Minute
 var ErrPowerboxTokenInvalid = errors.New("this powerbox request has expired or was already used")
 
 // ErrPowerboxNotImplemented is returned by the ExternalApi methods that
-// M4-04b and M4-04c wire up. They exist on the interface because the schema is
+// M4-04c wires up. They exist on the interface because the schema is
 // append-only and the shell's client is generated from it.
 var ErrPowerboxNotImplemented = exc.New(exc.Unimplemented, "powerbox",
 	"the powerbox offer and request paths are M4-04b/M4-04c")
@@ -64,6 +71,7 @@ type offerEntry struct {
 	descriptor pb.PowerboxDescriptor
 	display    pb.PowerboxDisplayInfo
 	cap        capnp.Client
+	created    time.Time
 	expires    time.Time
 }
 
@@ -97,6 +105,23 @@ type powerboxRegistries struct {
 	now      func() time.Time
 	offers   map[string]*offerEntry
 	requests map[string]*requestEntry
+
+	// subs are the live shell subscriptions, one per open _capnp-api
+	// connection that called events(). They are keyed by an id the
+	// connection owns, because a capability served by this process never
+	// drops its last reference on its own: the connection removes its
+	// subscriptions when it closes (connSubs.close).
+	subs    map[uint64]*powerboxEventSub
+	nextSub uint64
+}
+
+// powerboxEventSub is one shell connection's ServerEvents sink. The registry
+// holds its own reference to the capability so a delivery can call it without
+// racing the connection's teardown; connSubs.close releases it.
+type powerboxEventSub struct {
+	accountID types.AccountID
+	sessionID string
+	events    external.ServerEvents
 }
 
 func newPowerboxRegistries() *powerboxRegistries {
@@ -104,6 +129,7 @@ func newPowerboxRegistries() *powerboxRegistries {
 		now:      time.Now,
 		offers:   make(map[string]*offerEntry),
 		requests: make(map[string]*requestEntry),
+		subs:     make(map[uint64]*powerboxEventSub),
 	}
 }
 
@@ -153,6 +179,7 @@ func (r *powerboxRegistries) addOffer(
 		descriptor: descCopy,
 		display:    displayCopy,
 		cap:        client,
+		created:    now,
 		expires:    now.Add(powerboxTokenTTL),
 	}
 	return token, nil
@@ -262,6 +289,12 @@ func (r *powerboxRegistries) releaseAll() {
 		delete(r.requests, token)
 		entry.release()
 	}
+	for id, sub := range r.subs {
+		delete(r.subs, id)
+		if sub.events.IsValid() {
+			sub.events.Release()
+		}
+	}
 }
 
 // sweepLoop releases expired entries until ctx is cancelled.
@@ -313,19 +346,422 @@ func copyDisplayInfo(src pb.PowerboxDisplayInfo) (pb.PowerboxDisplayInfo, error)
 	return pb.PowerboxDisplayInfo(dst), nil
 }
 
-// Events implements ExternalApi.events. Delivery is M4-04b.
-func (api externalApiImpl) Events(context.Context, external.ExternalApi_events) error {
-	return ErrPowerboxNotImplemented
+// subscribe registers a shell connection's ServerEvents sink and returns the
+// id the connection uses to remove it. The registry holds its own reference to
+// events: the capability is served by this process, so it would never drop its
+// last external reference on its own, and a delivery must be able to call it
+// without racing the connection's teardown. connSubs.close() is what releases
+// the reference, when the connection closes.
+func (r *powerboxRegistries) subscribe(
+	accountID types.AccountID,
+	sessionID string,
+	events external.ServerEvents,
+) uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.nextSub++
+	id := r.nextSub
+	r.subs[id] = &powerboxEventSub{
+		accountID: accountID,
+		sessionID: sessionID,
+		events:    events,
+	}
+	return id
 }
 
-// AcceptOffer implements ExternalApi.acceptOffer. The keyring and save paths
-// are M4-04b.
-func (api externalApiImpl) AcceptOffer(context.Context, external.ExternalApi_acceptOffer) error {
-	return ErrPowerboxNotImplemented
+// unsubscribe drops one subscription and releases its capability. It is
+// idempotent, so a connection that closes after the server shut down (which
+// releases every subscription) does not double-release.
+func (r *powerboxRegistries) unsubscribe(id uint64) {
+	r.mu.Lock()
+	sub, ok := r.subs[id]
+	delete(r.subs, id)
+	r.mu.Unlock()
+	if ok && sub.events.IsValid() {
+		sub.events.Release()
+	}
+}
+
+// connSubs is one _capnp-api connection's set of event subscriptions. The
+// registry must hold its own reference to a ServerEvents sink it will call, and
+// a capability served by this process never sees its last external reference
+// drop while that reference is held; the connection therefore unsubscribes
+// explicitly when it closes, rather than relying on a Shutdown callback.
+type connSubs struct {
+	srv  *server
+	sess session.UserSession
+
+	mu     sync.Mutex
+	ids    []uint64
+	closed bool
+}
+
+func newConnSubs(srv *server, sess session.UserSession) *connSubs {
+	return &connSubs{srv: srv, sess: sess}
+}
+
+// subscribe registers sink for offers addressed to this connection's account
+// and user session. It takes ownership of sink on success: the registry
+// releases it through unsubscribe.
+func (c *connSubs) subscribe(sink external.ServerEvents) error {
+	if c.sess.Credential.Type == "" {
+		sink.Release()
+		return ErrNotLoggedIn
+	}
+	tx, err := c.srv.db.Begin()
+	if err != nil {
+		sink.Release()
+		return err
+	}
+	defer tx.Rollback()
+	accountID, err := tx.CredentialAccount(c.sess.Credential)
+	if err != nil {
+		sink.Release()
+		return err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		// The connection is already gone; there is nothing to deliver to.
+		sink.Release()
+		return nil
+	}
+	id := c.srv.powerbox.subscribe(accountID, session.IDKey(c.sess.SessionID), sink)
+	c.ids = append(c.ids, id)
+	return nil
+}
+
+// close removes every subscription this connection registered and releases
+// their capabilities. It is safe to call twice.
+func (c *connSubs) close() {
+	c.mu.Lock()
+	ids := c.ids
+	c.ids = nil
+	c.closed = true
+	c.mu.Unlock()
+	for _, id := range ids {
+		c.srv.powerbox.unsubscribe(id)
+	}
+}
+
+// deliverOffer pushes an offer to every shell connection subscribed under the
+// offering session. It runs outside the registry lock because each push is an
+// RPC, and it never fails the app's SessionContext.offer call: the
+// registration is what the offer consists of, and pendingOffers is the
+// catch-up path for a shell that was not listening (a reload, a tab opened
+// later, a push that failed). The token never appears in the log.
+func (r *powerboxRegistries) deliverOffer(
+	ctx context.Context,
+	token string,
+	b powerboxBindings,
+	lg *slog.Logger,
+) {
+	r.mu.Lock()
+	var (
+		targets []external.ServerEvents
+		snap    *offerSnapshot
+	)
+	if entry, ok := r.offers[token]; ok {
+		s := entry.snapshot(token)
+		snap = &s
+		for _, sub := range r.subs {
+			if sub.accountID == b.accountID && sub.sessionID == b.sessionID && sub.events.IsValid() {
+				targets = append(targets, external.ServerEvents(sub.events.AddRef()))
+			}
+		}
+	}
+	r.mu.Unlock()
+
+	if snap == nil {
+		// Accepted, dismissed or expired while this goroutine was queued.
+		return
+	}
+	for _, events := range targets {
+		fut, rel := events.Offer(ctx, func(p external.ServerEvents_offer_Params) error {
+			info, err := p.NewOffer()
+			if err != nil {
+				return err
+			}
+			return setOfferInfo(info, *snap)
+		})
+		_, err := fut.Struct()
+		rel()
+		events.Release()
+		if err != nil && lg != nil {
+			lg.Warn("powerbox offer could not be delivered to a shell",
+				"grain", string(b.grainID), "error", err)
+		}
+	}
+}
+
+// pendingOffers snapshots the offers still waiting for one shell session,
+// oldest first. Map iteration order is random, so the order is imposed here
+// (creation time, then token as a tie-break for two offers in the same
+// nanosecond); the shell renders them in that order.
+func (r *powerboxRegistries) pendingOffers(
+	accountID types.AccountID,
+	sessionID string,
+) []offerSnapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sweepLocked(r.now())
+
+	var out []offerSnapshot
+	for token, entry := range r.offers {
+		if entry.bindings.accountID != accountID || entry.bindings.sessionID != sessionID {
+			continue
+		}
+		out = append(out, entry.snapshot(token))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].created.Equal(out[j].created) {
+			return out[i].created.Before(out[j].created)
+		}
+		return out[i].token < out[j].token
+	})
+	return out
+}
+
+// takeOfferForShell consumes an offer presented on the user's shell
+// connection. Unlike takeOffer it does not check the grain: the shell's
+// connection carries no grain id, and the offering grain is a fact the
+// registry already stores (and uses for the keyring attach). The account and
+// user session must match, which is what binds a token to "this user, in this
+// browser session"; a mismatch leaves the entry in place, so a guessed token
+// cannot cancel the offer its owner is looking at.
+func (r *powerboxRegistries) takeOfferForShell(
+	token string,
+	accountID types.AccountID,
+	sessionID string,
+) (*offerEntry, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sweepLocked(r.now())
+
+	entry, ok := r.offers[token]
+	if !ok || entry.bindings.accountID != accountID || entry.bindings.sessionID != sessionID {
+		return nil, ErrPowerboxTokenInvalid
+	}
+	delete(r.offers, token)
+	return entry, nil
+}
+
+// offerSnapshot is the data half of an offer, copied out so delivery and
+// listing can run without the registry lock. The capnp structs stay valid for
+// as long as anything references them (only the capability is released by
+// release), which is what makes the copy safe.
+type offerSnapshot struct {
+	token      string
+	bindings   powerboxBindings
+	descriptor pb.PowerboxDescriptor
+	display    pb.PowerboxDisplayInfo
+	created    time.Time
+}
+
+func (e *offerEntry) snapshot(token string) offerSnapshot {
+	return offerSnapshot{
+		token:      token,
+		bindings:   e.bindings,
+		descriptor: e.descriptor,
+		display:    e.display,
+		created:    e.created,
+	}
+}
+
+// setOfferInfo copies a snapshot into the offer an OfferInfo message carries.
+// Every Set copies: nothing in dst points into the registry's message.
+func setOfferInfo(dst external.OfferInfo, s offerSnapshot) error {
+	if err := dst.SetToken(s.token); err != nil {
+		return err
+	}
+	if err := dst.SetGrainId(string(s.bindings.grainID)); err != nil {
+		return err
+	}
+	if s.display.IsValid() {
+		title, err := s.display.Title()
+		if err != nil {
+			return err
+		}
+		if err := dst.SetTitle(title); err != nil {
+			return err
+		}
+		verb, err := s.display.VerbPhrase()
+		if err != nil {
+			return err
+		}
+		if err := dst.SetVerbPhrase(verb); err != nil {
+			return err
+		}
+		description, err := s.display.Description()
+		if err != nil {
+			return err
+		}
+		if err := dst.SetDescription(description); err != nil {
+			return err
+		}
+	}
+	if s.descriptor.IsValid() {
+		tags, err := s.descriptor.Tags()
+		if err != nil {
+			return err
+		}
+		out, err := dst.NewTags(int32(tags.Len()))
+		if err != nil {
+			return err
+		}
+		for i := 0; i < tags.Len(); i++ {
+			out.Set(i, tags.At(i))
+		}
+	}
+	return nil
+}
+
+// Events implements ExternalApi.events: the shell hands over a capability that
+// implements ServerEvents, and the server pushes offers to it until the
+// connection closes (server.go drops the subscription then). A push that
+// happens while no shell is subscribed is not replayed; the shell fetches
+// pendingOffers after subscribing.
+func (api externalApiImpl) Events(ctx context.Context, p external.ExternalApi_events) error {
+	if api.userSession.Credential.Type == "" {
+		return ErrNotLoggedIn
+	}
+	if api.subs == nil {
+		return errors.New("events: this connection cannot receive server events")
+	}
+	sink := p.Args().Events()
+	if !sink.IsValid() {
+		return errors.New("events: no ServerEvents capability to subscribe")
+	}
+	return api.subs.subscribe(sink.AddRef())
+}
+
+// PendingOffers implements ExternalApi.pendingOffers: the catch-up path for a
+// shell that subscribed after an offer was registered (a reload). It lists
+// only offers bound to the caller's account and user session.
+func (api externalApiImpl) PendingOffers(ctx context.Context, p external.ExternalApi_pendingOffers) error {
+	if api.userSession.Credential.Type == "" {
+		return ErrNotLoggedIn
+	}
+	return exn.Try0(func(throw exn.Thrower) {
+		accountID, err := api.accountID()
+		throw(err)
+		offers := api.server.powerbox.pendingOffers(
+			accountID, session.IDKey(api.userSession.SessionID),
+		)
+		results, err := p.AllocResults()
+		throw(err)
+		dst, err := results.NewOffers(int32(len(offers)))
+		throw(err)
+		for i, offer := range offers {
+			if err := setOfferInfo(dst.At(i), offer); err != nil {
+				throw(err)
+			}
+		}
+	})
+}
+
+// accountID resolves the caller's account without creating one. The shell
+// connection always carries a live cookie (the guest identity is minted before
+// the websocket upgrade), so an empty credential is checked by the callers.
+func (api externalApiImpl) accountID() (types.AccountID, error) {
+	tx, err := api.server.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	return tx.CredentialAccount(api.userSession.Credential)
+}
+
+// AcceptOffer implements ExternalApi.acceptOffer. Every accepted or dismissed
+// offer is removed from the registry and its capability released, whatever the
+// action's later steps do; a refusal for the wrong account or session leaves
+// the registration in place (takeOfferForShell).
+func (api externalApiImpl) AcceptOffer(ctx context.Context, p external.ExternalApi_acceptOffer) error {
+	if api.userSession.Credential.Type == "" {
+		return ErrNotLoggedIn
+	}
+	return exn.Try0(func(throw exn.Thrower) {
+		token, err := p.Args().Token()
+		throw(err)
+		action, err := p.Args().Action()
+		throw(err)
+
+		accountID, err := api.accountID()
+		throw(err)
+		entry, err := api.server.powerbox.takeOfferForShell(
+			token, accountID, session.IDKey(api.userSession.SessionID),
+		)
+		throw(err)
+		// Every outcome below releases the registration's capability.
+		defer entry.release()
+
+		switch action {
+		case "dismiss":
+			return
+		case "add", "open", "save":
+		default:
+			throw(fmt.Errorf("acceptOffer: unknown action %q", action))
+		}
+
+		// The permission set to store is the app's current list. The offer
+		// carries the requiredPermissions the app passed, whose length is
+		// that list; fall back to the grain's cached ViewInfo when an app
+		// offered with an empty set.
+		permissionCount := len(entry.perms)
+		if permissionCount == 0 {
+			permissionCount, err = grainPermissionCount(api.server.db, entry.bindings.grainID)
+			throw(err)
+		}
+
+		view := grain.UiView(capnp.Client(entry.cap.AddRef()))
+		defer view.Release()
+		persist := grain.AppPersistent(view.AddRef())
+		defer persist.Release()
+		fut, rel := persist.Save(ctx, nil)
+		defer rel()
+		res, err := fut.Struct()
+		throw(err)
+
+		id, err := attachView(
+			ctx, api.server, accountID, entry.bindings.grainID, res, permissionCount,
+			"ExternalApi.acceptOffer",
+		)
+		throw(err)
+
+		results, err := p.AllocResults()
+		throw(err)
+		if action == "save" {
+			// "Saved for later" is a keyring entry like "add", minus the
+			// navigation; the shell does not open it.
+			return
+		}
+		throw(results.SetViewId([]byte(id)))
+	})
+}
+
+// grainPermissionCount returns the length of the grain's cached ViewInfo
+// permission list, or 0 when the grain has never been opened (then the app's
+// list is unknown and the stored set is empty).
+func grainPermissionCount(db database.DB, grainID types.GrainID) (int, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	viewInfo, ok, err := tx.GrainViewInfo(grainID)
+	if err != nil || !ok {
+		return 0, err
+	}
+	perms, err := viewInfo.Permissions()
+	if err != nil {
+		return 0, err
+	}
+	return int(perms.Len()), nil
 }
 
 // BeginPowerboxRequest implements ExternalApi.beginPowerboxRequest. Minting
 // request tokens from the shell is M4-04c.
-func (api externalApiImpl) BeginPowerboxRequest(context.Context, external.ExternalApi_beginPowerboxRequest) error {
+func (api externalApiImpl) BeginPowerboxRequest(ctx context.Context, p external.ExternalApi_beginPowerboxRequest) error {
 	return ErrPowerboxNotImplemented
 }

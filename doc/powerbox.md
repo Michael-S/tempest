@@ -1,8 +1,9 @@
 # Powerbox design
 
-Status: implemented foundation (M4-04a). Parts b (offer) and c (request) build
-on the registries and matcher described here; their user-visible behaviour is
-not part of this note's scope.
+Status: implemented foundation (M4-04a) and offer path (M4-04b). Part c
+(request) builds on the registries and matcher described here; its user-visible
+behaviour is not part of this note's scope, so the request sections below
+describe intent, not shipped code.
 
 The powerbox is the platform's capability-introduction service. An app either
 *offers* a capability to the user ("here is a document, do something with it")
@@ -86,8 +87,14 @@ immediately.
 
 `capnp/external.capnp` gains, append-only:
 
-- `ExternalApi.events @3 () -> (events :ServerEvents)` – the shell's
-  subscription for server-pushed offers (part b).
+- `ExternalApi.events @3 (events :ServerEvents)` – the shell passes a
+  capability that implements `ServerEvents`; the server pushes offers to it
+  (part b). The direction is caller-passes-capability, not
+  `-> (events :ServerEvents)`: a capability returned to the caller cannot also
+  be called by the server, so a push has to travel over a capability the shell
+  owns. `M4-04a` declared the return-value form and shipped it as an
+  `Unimplemented` stub; part b changed the parameter list, which is safe
+  because nothing had ever been serialized under it and no ordinal moved.
 - `ExternalApi.acceptOffer @4 (token :Text, action :Text) -> (viewId :Data)` –
   part b.
 - `ExternalApi.beginPowerboxRequest @5 (cap :Capability, descriptor :
@@ -95,11 +102,15 @@ immediately.
   shell passes the selected capability, the query descriptor it matched, and
   the grain whose iframe asked; the server returns a request token bound to the
   caller's account, that grain, and the caller's session.
+- `ExternalApi.pendingOffers @6 () -> (offers :List(OfferInfo))` – the catch-up
+  path for a shell reload (part b). A push that happened while no shell was
+  subscribed cannot be replayed, so the shell calls this once per page load.
 - `ServerEvents.offer @0 (offer :OfferInfo)` and
-  `OfferInfo{token, title, verbPhrase, description, tags}`. `title`,
+  `OfferInfo{token, grainId, title, verbPhrase, description, tags}`. `title`,
   `verbPhrase` and `description` are `Util.LocalizedText`, like every other
   user-facing string on the shell API; `tags` is the descriptor's tag list, so
-  the shell can render the offer without re-encoding the descriptor.
+  the shell can render the offer without re-encoding the descriptor. `grainId`
+  is the offering grain, which is what "open in new tab" opens.
 
 The app-facing methods are already declared in `capnp/grain.capnp`
 (`SessionContext.offer @2`, `request @3`, `claimRequest @7`). `request @3`
@@ -194,8 +205,10 @@ removes a candidate that matches.
 - Unknown, expired, replayed or wrongly bound token: one message, no
   distinction, no token in it.
 - Wrong origin on a `postMessage`: ignore silently; do not echo the rpcId.
-- Shell reload: the `ServerEvents` subscription is gone; pending offers must be
-  fetchable, not only pushed (part b).
+- Shell reload: the `ServerEvents` subscription dies with its connection;
+  pending offers are fetched with `pendingOffers` on the next load (part b).
+  The shell merges pushes and the fetched list by token, so a race between the
+  two still shows one dialog.
 - Capability revoked between offer and accept: accepting re-resolves the
   grant; a revoked capability is not attached to the keyring.
 - App crashes or the grain is stopped while an entry is live: expiry releases
@@ -205,6 +218,43 @@ removes a candidate that matches.
   rest of the platform.
 - Token collision: 128 bits make one negligible; if a duplicate ever appears,
   mint again rather than overwrite.
+
+## Offer path (M4-04b)
+
+An offer exists only as its registry entry plus the capability the registry
+holds. Three properties follow from that:
+
+- **Delivery is best effort; the entry is the offer.** `SessionContext.offer`
+  registers first and returns to the app, then a goroutine pushes
+  `ServerEvents.offer` to every shell connection subscribed under the offering
+  user session. A push that fails, or that happens while no shell is connected,
+  changes nothing: `pendingOffers` lists the entry for ten minutes.
+- **A subscription is per connection, and the registry holds the reference.**
+  A capability served by this process never sees its own last reference go
+  away, so the `Shutdown` hook cannot be the cleanup path. `server.go` creates
+  a `connSubs` tracker per `_capnp-api` connection and calls `close()` when
+  that connection ends; that is what releases the sink and removes the entry.
+- **Acceptance is bound to account and user session, not grain.** The shell's
+  connection carries no grain id, so `acceptOffer` matches the caller's account
+  and session against the entry and takes the grain from the entry itself. A
+  mismatch leaves the registration in place, so a guessed token cannot cancel
+  the offer its owner is looking at; the rightful session can still accept it.
+
+Actions are `add`, `open`, `save` and `dismiss`. `add` and `open` both attach
+the offered view to the caller's keyring through the same helper
+`SessionContext.openView` uses (`attachView`), require the grain to have saved
+the object (the id comes from `AppPersistent.save`), and return the keyring id;
+`open` additionally navigates the shell to the offering grain. `save` attaches
+it too and returns no id: it is "keep it for later", and a plain keyring entry
+is the only saved state the platform has, so it stays visible and revocable
+rather than becoming an invisible row. `dismiss` only releases. Every outcome
+releases the registration and its capability.
+
+An offer of a view that belongs to a *different* grain than the offering one is
+refused with the same "has not been saved by the grain" message as an unsaved
+view: part b derives the owning grain from the offering session, and provenance
+for cross-grain offers needs a rule it does not have. The same applies to an
+offer whose capability does not implement `AppPersistent.save`.
 
 ## Non-goals for M4-04a
 

@@ -9,6 +9,7 @@ import (
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/internal/browser/intl"
 	"zenhack.net/go/tempest/internal/common/appinfo"
+	"zenhack.net/go/tempest/internal/common/powerbox"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/util/maybe"
 	"zenhack.net/go/util/orerr"
@@ -121,6 +122,12 @@ type Model struct {
 	// cached for an hour, so the page appends ?v=<version> to see the new
 	// bytes immediately.
 	AvatarVersion int
+
+	// Offers is the queue of powerbox offers waiting for an answer (M4-04b):
+	// pushed over ServerEvents, plus whatever pendingOffers reported on load,
+	// oldest first. Only the first is shown; resolving it reveals the next.
+	// The token they carry is never rendered.
+	Offers []powerbox.Offer
 }
 
 // AccountSession is a plain-Go copy of one entry from GET /account/sessions.

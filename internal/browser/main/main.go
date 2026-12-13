@@ -68,6 +68,16 @@ func Main() {
 	defer conn.Close()
 	apiResolver.Fulfill(api.AddRef())
 
+	// Powerbox offers (M4-04b): subscribe first, then fetch what was registered
+	// while no shell was listening. The sink must outlive this function --
+	// the server pushes to it for the life of the connection -- so it is not
+	// released here.
+	sink := external.ServerEvents_ServerToClient(eventSink{send: app.SendMessage})
+	if err := subscribeEvents(ctx, api, sink); err != nil {
+		app.SendMessage(NewError{Err: err})
+	}
+	loadPendingOffers(ctx, api, app.SendMessage)
+
 	sessionsFut, rel := api.GetSessions(ctx, nil)
 	defer rel()
 	viewsFut, rel := sessionsFut.Visitor().Views(ctx, nil)

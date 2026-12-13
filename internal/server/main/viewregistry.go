@@ -80,52 +80,78 @@ func (c sessionCtxImpl) OpenView(ctx context.Context, p grain.SessionContext_ope
 	if err != nil {
 		return exc.WrapError("SessionContext.openView: asking the app for the view's object id", err)
 	}
-	oidPtr, err := res.ObjectId()
-	if err != nil {
-		return exc.WrapError("SessionContext.openView", err)
-	}
-	objectID := oidPtr.Struct()
-	if !objectID.IsValid() {
-		return exc.New(exc.Failed, "SessionContext.openView",
-			"the app returned an object id that is not a struct; Tempest can only open saved struct views")
-	}
-
-	tx, err := c.server.db.Begin()
-	if err != nil {
-		return exc.WrapError("SessionContext.openView", err)
-	}
-	defer tx.Rollback()
-
-	if _, found, err := tx.FindGrainObjectRef(c.grainID, objectID); err != nil {
-		return exc.WrapError("SessionContext.openView", err)
-	} else if !found {
-		return exc.New(exc.Failed, "SessionContext.openView",
-			"this view has not been saved by the grain; call SandstormApi.save on it (AppPersistent.save) before openView")
-	}
 
 	// "Permissions: the caller's current set", resolved live rather than from
 	// the session snapshot, so a grant widened since login is reflected.
-	permissions, err := resolvePermissions(tx, c.accountID, c.grainID, len(c.perms))
-	if errors.Is(err, ErrNoAccess) {
-		return exc.New(exc.Failed, "SessionContext.openView",
-			"you no longer have access to this grain")
-	}
+	id, err := attachView(ctx, c.server, c.accountID, c.grainID, res, len(c.perms), "SessionContext.openView")
 	if err != nil {
-		return exc.WrapError("SessionContext.openView", err)
-	}
-
-	id, err := tx.AccountKeyring(c.accountID).AddView(c.grainID, objectID, permissions)
-	if err != nil {
-		return exc.WrapError("SessionContext.openView", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return exc.WrapError("SessionContext.openView", err)
+		return err
 	}
 	if c.opened != nil {
 		c.opened.add(id)
 	}
 	c.debugLog("openView: added view to keyring", string(id))
 	return nil
+}
+
+// attachView is the one implementation behind SessionContext.openView and
+// ExternalApi.acceptOffer: it asks the app for the view's object id, requires
+// the grain to have saved that object, resolves the caller's live permissions
+// and adds a keyring entry. It is idempotent per (account, grain, object id),
+// so a repeated call returns the same keyring id rather than minting a second
+// entry.
+//
+// permissionCount is the length of the permission set to store: the app's
+// current permission list. The caller knows it from its session (openView) or
+// from the offer's requiredPermissions (acceptOffer).
+func attachView(
+	ctx context.Context,
+	srv *server,
+	accountID types.AccountID,
+	grainID types.GrainID,
+	res grain.AppPersistent_save_Results,
+	permissionCount int,
+	op string,
+) (types.ViewID, error) {
+	oidPtr, err := res.ObjectId()
+	if err != nil {
+		return "", exc.WrapError(op, err)
+	}
+	objectID := oidPtr.Struct()
+	if !objectID.IsValid() {
+		return "", exc.New(exc.Failed, op,
+			"the app returned an object id that is not a struct; Tempest can only open saved struct views")
+	}
+
+	tx, err := srv.db.Begin()
+	if err != nil {
+		return "", exc.WrapError(op, err)
+	}
+	defer tx.Rollback()
+
+	if _, found, err := tx.FindGrainObjectRef(grainID, objectID); err != nil {
+		return "", exc.WrapError(op, err)
+	} else if !found {
+		return "", exc.New(exc.Failed, op,
+			"this view has not been saved by the grain; call SandstormApi.save on it (AppPersistent.save) before offering or opening it")
+	}
+
+	permissions, err := resolvePermissions(tx, accountID, grainID, permissionCount)
+	if errors.Is(err, ErrNoAccess) {
+		return "", exc.New(exc.Failed, op, "you no longer have access to this grain")
+	}
+	if err != nil {
+		return "", exc.WrapError(op, err)
+	}
+
+	id, err := tx.AccountKeyring(accountID).AddView(grainID, objectID, permissions)
+	if err != nil {
+		return "", exc.WrapError(op, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", exc.WrapError(op, err)
+	}
+	return id, nil
 }
 
 // Close implements SessionContext.close (M4-02b). It removes the keyring
