@@ -128,6 +128,12 @@ type Model struct {
 	// oldest first. Only the first is shown; resolving it reveals the next.
 	// The token they carry is never rendered.
 	Offers []powerbox.Offer
+
+	// PowerboxRequest is the app's outstanding powerbox request (M4-04c), if
+	// any: one app iframe posted a query and the shell is showing the picker.
+	// Only one request is on screen at a time; a second one is refused so the
+	// first app is not left waiting.
+	PowerboxRequest *PowerboxRequestState
 }
 
 // AccountSession is a plain-Go copy of one entry from GET /account/sessions.
@@ -371,6 +377,13 @@ type GrainRole struct {
 type GrainViewInfo struct {
 	Permissions []GrainPermission
 	Roles       []GrainRole
+
+	// MatchRequests is the app's declaration of the powerbox requests this
+	// grain can fulfil (M4-04c), each as a standalone encoded descriptor.
+	// The capnp list points into the keyring sync's message, so it is copied
+	// out with powerbox.EncodeDescriptor and decoded again when a query
+	// arrives.
+	MatchRequests [][]byte
 }
 
 // ShareDialog is the state of the "share access" dialog. One dialog is open at

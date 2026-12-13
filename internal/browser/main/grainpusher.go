@@ -5,6 +5,7 @@ import (
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/capnp/grain"
 	utilcp "zenhack.net/go/tempest/capnp/util"
+	"zenhack.net/go/tempest/internal/common/powerbox"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/util/exn"
 )
@@ -132,6 +133,17 @@ func viewInfoToModel(viewInfo grain.UiView_ViewInfo) (GrainViewInfo, error) {
 				role.Permissions[j] = permList.At(j)
 			}
 			ret.Roles[i] = role
+		}
+
+		matchRequests, err := viewInfo.MatchRequests()
+		throw(err)
+		ret.MatchRequests = make([][]byte, 0, matchRequests.Len())
+		for i := 0; i < matchRequests.Len(); i++ {
+			data, err := powerbox.EncodeDescriptor(matchRequests.At(i))
+			throw(err)
+			if data != nil {
+				ret.MatchRequests = append(ret.MatchRequests, data)
+			}
 		}
 
 		return ret

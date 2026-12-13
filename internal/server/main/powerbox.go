@@ -11,10 +11,12 @@ import (
 
 	"capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/exc"
+	cpserver "capnproto.org/go/capnp/v3/server"
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/capnp/grain"
 	pb "zenhack.net/go/tempest/capnp/powerbox"
 	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/server/container"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
@@ -36,12 +38,6 @@ const powerboxSweepInterval = time.Minute
 // not distinguished on purpose: the token is the only key, so telling a
 // caller which case applied would confirm a guess.
 var ErrPowerboxTokenInvalid = errors.New("this powerbox request has expired or was already used")
-
-// ErrPowerboxNotImplemented is returned by the ExternalApi methods that
-// M4-04c wires up. They exist on the interface because the schema is
-// append-only and the shell's client is generated from it.
-var ErrPowerboxNotImplemented = exc.New(exc.Unimplemented, "powerbox",
-	"the powerbox offer and request paths are M4-04b/M4-04c")
 
 // powerboxBindings is who a token belongs to. A token is only usable by the
 // same account, the same grain, and the same user session that created it.
@@ -760,8 +756,127 @@ func grainPermissionCount(db database.DB, grainID types.GrainID) (int, error) {
 	return int(perms.Len()), nil
 }
 
-// BeginPowerboxRequest implements ExternalApi.beginPowerboxRequest. Minting
-// request tokens from the shell is M4-04c.
+// BeginPowerboxRequest implements ExternalApi.beginPowerboxRequest. The shell
+// picked one of the caller's keyring entries for a requesting grain's iframe;
+// this registers the picked grain's root UiView as the capability the app will
+// receive, bound to (account, requesting grain, user session), and returns the
+// single-use token the shell posts back to the iframe.
+//
+// The shell names the picked entry by its Controller capability, which is the
+// only handle it holds for a keyring entry (external.UiView carries no
+// Grain.UiView, see M4-04c's Implementation notes). The server recovers the
+// grain id from its own controller implementation, the same way
+// UiView.Keyring.attach does, and hands over the running container's MainView.
 func (api externalApiImpl) BeginPowerboxRequest(ctx context.Context, p external.ExternalApi_beginPowerboxRequest) error {
-	return ErrPowerboxNotImplemented
+	if api.userSession.Credential.Type == "" {
+		return ErrNotLoggedIn
+	}
+	return exn.Try0(func(throw exn.Thrower) {
+		args := p.Args()
+		grainIDText, err := args.GrainId()
+		throw(err)
+		requestingGrain := types.GrainID(grainIDText)
+		if requestingGrain == "" {
+			throw(exc.New(exc.Failed, "ExternalApi.beginPowerboxRequest",
+				"no requesting grain was named"))
+		}
+		descriptor, err := args.Descriptor()
+		throw(err)
+		if !capnp.Struct(descriptor).IsValid() {
+			throw(exc.New(exc.Failed, "ExternalApi.beginPowerboxRequest",
+				"no descriptor identifies the picked capability"))
+		}
+		if !args.HasCap() || !args.Cap().IsValid() {
+			throw(exc.New(exc.Failed, "ExternalApi.beginPowerboxRequest",
+				"no capability was picked"))
+		}
+
+		pickedGrain, ok := grainIDOfViewController(args.Cap())
+		if !ok {
+			// Release 1's candidates are the user's grains, and the shell
+			// names one by its Controller. Anything else would need a
+			// provenance rule this release does not have.
+			throw(exc.New(exc.Failed, "ExternalApi.beginPowerboxRequest",
+				"the picked capability is not one of this server's grains"))
+		}
+
+		accountID, err := api.accountID()
+		throw(err)
+
+		// Both ends must be the caller's: a shell can only offer what the
+		// user holds, and the token is claimable on the requesting grain.
+		tx, err := api.server.db.Begin()
+		throw(err)
+		if _, _, err := lookupPermissions(tx, accountID, requestingGrain); err != nil {
+			tx.Rollback()
+			throw(exc.New(exc.Failed, "ExternalApi.beginPowerboxRequest",
+				"you no longer have access to the requesting grain"))
+		}
+		if _, _, err := lookupPermissions(tx, accountID, pickedGrain); err != nil {
+			tx.Rollback()
+			throw(exc.New(exc.Failed, "ExternalApi.beginPowerboxRequest",
+				"you no longer have access to the picked grain"))
+		}
+		tx.Rollback()
+
+		// The app will use the capability, so the picked grain has to be
+		// running. Containers are started lazily; this is the first use.
+		view, err := api.server.currentGrainView(ctx, pickedGrain)
+		throw(err)
+
+		bindings := powerboxBindings{
+			accountID: accountID,
+			grainID:   requestingGrain,
+			sessionID: session.IDKey(api.userSession.SessionID),
+		}
+		token, err := api.server.powerbox.addRequest(
+			bindings, []pb.PowerboxDescriptor{descriptor}, capnp.Client(view),
+		)
+		if err != nil {
+			// addRequest did not take ownership on failure.
+			view.Release()
+			throw(err)
+		}
+
+		results, err := p.AllocResults()
+		throw(err)
+		throw(results.SetToken(token))
+	})
+}
+
+// grainIDOfViewController recovers the grain id from a UiView.Controller
+// capability served by this process. The shell has no other handle on a
+// keyring entry, and a capability from another server cannot be mapped to a
+// local grain.
+func grainIDOfViewController(c capnp.Client) (types.GrainID, bool) {
+	snapshot := c.Snapshot()
+	defer snapshot.Release()
+	srv, ok := cpserver.IsServer(snapshot.Brand())
+	if !ok {
+		return "", false
+	}
+	ctrl, ok := srv.(uiViewControllerImpl)
+	if !ok || ctrl.GrainID == "" {
+		return "", false
+	}
+	return ctrl.GrainID, true
+}
+
+// currentGrainView returns the running container's MainView as a UiView,
+// starting the container if it is not already up. The caller owns the returned
+// client.
+func (s *server) currentGrainView(ctx context.Context, grainID types.GrainID) (grain.UiView, error) {
+	var (
+		view grain.UiView
+		err  error
+	)
+	s.state.With(func(st *serverState) {
+		var c container.Container
+		c, err = st.containers.Get(ctx, s.log, s.db, grainID)
+		if err != nil {
+			return
+		}
+		view = grain.UiView(c.Bootstrap.AddRef())
+	})
+	return view, err
 }

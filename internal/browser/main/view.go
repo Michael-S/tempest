@@ -183,10 +183,84 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 	if dialog, ok := m.viewOfferDialog(ms); ok {
 		mainUiNodes = append(mainUiNodes, dialog)
 	}
+	// An app's powerbox request (M4-04c) is the same kind of modal.
+	if dialog, ok := m.viewPowerboxRequestDialog(ms); ok {
+		mainUiNodes = append(mainUiNodes, dialog)
+	}
 
 	return h("body", nil, nil,
 		h("div", a{"class": "main-ui"}, nil, mainUiNodes...),
 	)
+}
+
+// viewPowerboxRequestDialog renders the picker for an app's powerbox request
+// (M4-04c): the user's grains whose ViewInfo.matchRequests answer the app's
+// query, plus Cancel. Choosing one sends the pick to the server, which mints
+// the single-use token the app claims.
+//
+// Like the offer dialog, nothing here autofocuses: the grain iframe owns the
+// focus, and the buttons are ordinary tab-order elements.
+func (m Model) viewPowerboxRequestDialog(ms tea.MessageSender[Model]) (vdom.VNode, bool) {
+	req := m.PowerboxRequest
+	if req == nil {
+		return dummyNode, false
+	}
+	requestingTitle := m.Grains[req.GrainID].Title
+	if requestingTitle == "" {
+		requestingTitle = string(req.GrainID)
+	}
+
+	onCancel := func(vdom.Event) any {
+		ms.Send(PowerboxCancelRequest{})
+		return nil
+	}
+	var kids []vdom.VNode
+	kids = append(kids, h("h2", nil, nil, t(m.L10N, "Select a capability")))
+	kids = append(kids, h("p", a{"class": "powerbox-request__from"}, nil,
+		t(m.L10N, "%0 is asking for access to a capability.", requestingTitle)))
+
+	switch {
+	case req.Error != "":
+		kids = append(kids, h("p", a{"class": "powerbox-request__error"}, nil,
+			builder.T(req.Error)))
+	case len(req.Candidates) == 0:
+		kids = append(kids, h("p", a{"class": "powerbox-request__empty"}, nil,
+			builder.T(errPowerboxNoCandidates.Error())))
+	default:
+		var rows []vdom.VNode
+		for _, candidate := range req.Candidates {
+			grainID := candidate.GrainID
+			label := candidate.Title
+			if label == "" {
+				label = string(grainID)
+			}
+			onSelect := func(vdom.Event) any {
+				ms.Send(PowerboxSelectRequest{GrainID: grainID})
+				return nil
+			}
+			rows = append(rows, h("li", a{"class": "powerbox-request__candidate"}, nil,
+				h("button", a{"type": "button", "class": "powerbox-request__pick"},
+					e{"click": &onSelect},
+					builder.T(label),
+				),
+			))
+		}
+		kids = append(kids, h("ul", a{"class": "powerbox-request__candidates"}, nil, rows...))
+	}
+	kids = append(kids, h("div", a{"class": "powerbox-request__actions"}, nil,
+		h("button", a{"type": "button", "class": "powerbox-request__cancel"},
+			e{"click": &onCancel},
+			t(m.L10N, "Cancel"),
+		),
+	))
+
+	content := h("div", a{"class": "powerbox-request"}, nil, kids...)
+	closeBtn := h("button",
+		a{"class": "close-button"},
+		e{"click": &onCancel},
+		t(m.L10N, "cancel request"),
+	)
+	return viewModal(content, closeBtn), true
 }
 
 // viewOfferDialog renders the powerbox offer dialog (M4-04b): the oldest

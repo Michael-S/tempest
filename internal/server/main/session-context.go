@@ -2,6 +2,7 @@ package servermain
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"capnproto.org/go/capnp/v3"
@@ -188,12 +189,117 @@ func (c sessionCtxImpl) Offer(ctx context.Context, p grain.SessionContext_offer)
 	return nil
 }
 
+// Request implements SessionContext.request. It stays unimplemented on
+// purpose, as in Sandstorm: the postMessage request API plus claimRequest is
+// the supported path, and a half-working direct call would let an app skip the
+// user's choice entirely.
 func (sessionCtxImpl) Request(context.Context, grain.SessionContext_request) error {
-	return exc.New(exc.Unimplemented, "sessionCtxImpl", "TODO")
+	return exc.New(exc.Unimplemented, "SessionContext.request",
+		"SessionContext.request is unimplemented; use the postMessage powerbox request API and claim the token with SessionContext.claimRequest")
 }
 
-func (sessionCtxImpl) ClaimRequest(context.Context, grain.SessionContext_claimRequest) error {
-	return exc.New(exc.Unimplemented, "sessionCtxImpl", "TODO")
+// ClaimRequest implements SessionContext.claimRequest: it exchanges the token
+// the shell posted into the requesting app (M4-04c) for the capability the user
+// picked.
+//
+// The token is single use and bound to this grain's session, and the claim is
+// gated on the account's live permissions: the app names the permissions it
+// requires, and the user must hold every one of them on *this* grain right
+// now. The returned capability is wrapped in the same tie membrane as
+// tieToUser, so losing the grant later revokes it on the next call.
+func (c sessionCtxImpl) ClaimRequest(ctx context.Context, p grain.SessionContext_claimRequest) error {
+	if c.server == nil {
+		return exc.New(exc.Failed, "SessionContext.claimRequest",
+			"session context has no server to claim a request from")
+	}
+	args := p.Args()
+	token, err := args.RequestToken()
+	if err != nil {
+		return exc.WrapError("SessionContext.claimRequest", err)
+	}
+	requiredList, err := args.RequiredPermissions()
+	if err != nil {
+		return exc.WrapError("SessionContext.claimRequest", err)
+	}
+	required := make([]bool, requiredList.Len())
+	for i := range required {
+		required[i] = requiredList.At(i)
+	}
+
+	bindings := powerboxBindings{
+		accountID: c.accountID,
+		grainID:   c.grainID,
+		sessionID: c.sessionID,
+	}
+	entry, err := c.server.powerbox.takeRequest(token, bindings)
+	if err != nil {
+		return exc.WrapError("SessionContext.claimRequest", err)
+	}
+	// The registry handed over its reference. Every path below either passes
+	// it to the results message or releases it.
+	client := entry.cap
+	handed := false
+	defer func() {
+		if !handed && client.IsValid() {
+			client.Release()
+		}
+	}()
+
+	// Clamp with the *current* database resolution, not the permission set
+	// cached in the session (Pitfall): a grant revoked since login must
+	// refuse the claim.
+	tx, err := c.server.db.Begin()
+	if err != nil {
+		return exc.WrapError("SessionContext.claimRequest", err)
+	}
+	perms, err := resolvePermissions(tx, c.accountID, c.grainID, len(required))
+	tx.Rollback()
+	if errors.Is(err, ErrNoAccess) {
+		return exc.New(exc.Failed, "SessionContext.claimRequest",
+			"you no longer have access to this grain")
+	}
+	if err != nil {
+		return exc.WrapError("SessionContext.claimRequest", err)
+	}
+	for i, needed := range required {
+		if needed && !perms[i] {
+			return exc.New(exc.Failed, "SessionContext.claimRequest",
+				"you no longer hold a permission this request requires")
+		}
+	}
+
+	// Tie the capability to the user: every call re-checks the live grant on
+	// this grain, and an empty required set still needs a grant to exist.
+	snapshot := client.Snapshot()
+	client.Release()
+	hook := &tiedHook{
+		inner: &snapshot,
+		check: &tiedPermissions{
+			db:        c.server.db,
+			accountID: c.accountID,
+			grainID:   c.grainID,
+			required:  required,
+			log:       c.server.log,
+			now:       c.now,
+			ttl:       tiedPermissionTTL,
+		},
+		log: c.server.log,
+	}
+	tied := capnp.NewClient(hook)
+
+	res, err := p.AllocResults()
+	if err != nil {
+		tied.Release()
+		return err
+	}
+	if err := res.SetCap(tied); err != nil {
+		tied.Release()
+		return err
+	}
+	// SetCap hands the reference to the results message's cap table, which
+	// releases it when the message is released. Do not release it here too.
+	handed = true
+	return nil
 }
 
 func (sessionCtxImpl) FulfillRequest(context.Context, grain.SessionContext_fulfillRequest) error {

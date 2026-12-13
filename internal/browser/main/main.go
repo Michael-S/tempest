@@ -61,6 +61,11 @@ func Main() {
 			app.SendMessage(navigateMessage())
 			return nil
 		}))
+	// Powerbox requests (M4-04c): app iframes report a request with
+	// postMessage, because the shell and the app are different origins. The
+	// event is forwarded raw; the model validates event.origin against the
+	// grain iframes it knows (powerbox.PowerboxMessageEvent).
+	js.Global().Call("addEventListener", "message", powerboxMessageListener(app.SendMessage))
 	go app.Run(ctx, body)
 
 	conn, api := getCapnpApi(ctx)
