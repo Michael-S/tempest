@@ -124,6 +124,12 @@ snapshot key redeems successfully.
   escalation vector. The role lives in the invite row.
 - `RedeemInvite` must be one transaction including account creation; a
   half-created account with a used invite is unrecoverable.
+- Login after signup: call `server.startSession` (`M3-01`) only *after* the
+  signup transaction commits. `CredentialAccount` finds the credential and
+  returns the invited account; if the transaction is still open, the new
+  `sessions` row's account (and the credential lookup) cannot see the account
+  yet, and `CredentialAccount` would try to create a second, visitor account
+  with the same `(type, scopedId)`. Commit first, then start the session.
 - `createdBy` is `NOT NULL`; a headless CLI invite needs an account to attribute
   it to. Use the first admin, or add a nullable column - decide and document
   (recommend: nullable `createdBy` plus `note = 'cli'`).

@@ -122,6 +122,12 @@ Note `CredentialAccount` does not set a profile (`NewAccount{ID, Role}` leaves
 - `CredentialAccount` runs inside a write transaction; calling it from a GET
   handler that also writes a cookie is fine, but do not call it on asset
   requests (a page load would create dozens of accounts).
+- Route the anonymous login through `server.startSession` (`M3-01`): it records
+  the `sessions` row the revocation machinery needs and returns the sealed
+  cookie. An anonymous session created any other way has no row and is rejected
+  on its very next request. Logging out an anonymous session revokes the row
+  and clears the cookie, which is what "discarded permanently" means - do not
+  resurrect the account on the next request.
 - The `anonymous` credential type must not be usable for login: `credentials.login`
   is `false` for it. `CredentialRole` returns `RoleVisitor` for unknown
   credentials, which is the desired fallback.

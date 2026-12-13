@@ -59,6 +59,7 @@ over the Context section, which describes the tree *before* the step.
 | `M2-01` | implemented |
 | `M2-02` | implemented |
 | `M2-03` | implemented |
+| `M3-01` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -184,6 +185,17 @@ Notes on ordering that differ from the plan's numbering:
   app that is not installed with 409.
 - `M2-04` (named grants) needs an account lookup API, which arrives with
   `M3-07b` (admin users). Do not start it earlier.
+- `M3-01` (logout and revocation) was implemented next instead: `M2-04` is
+  still blocked, and `M3-01` is what `M3-02` and `M3-07b` depend on. It added
+  the `sessions` table (`database.Session`), `session.Validator` (30 s positive
+  cache with an authoritative in-process revoked set), and
+  `server.startSession` / `server.requireSession` on the root host (`/logout`,
+  `/account/sessions` JSON routes). Any new login path (`M3-04` providers) must
+  call `startSession`, any new authenticated route should use `requireSession`,
+  and `M2-05`'s anonymous sessions get a row through `startSession` too.
+  Every cookie minted before the step has no row and is rejected, so upgrades
+  require one re-login. Dropping capabilities held by an already-open capnp
+  connection is `M4-03b`'s job. See its Implementation notes.
 - `M2-01`'s header lists `M2-03` as a dependency "for the redemption path";
   that is backwards. `M2-03` depends on `M2-01`, and `M2-01` was implemented
   with the critical-path ordering. Only its manual DoD check (redeem a link as

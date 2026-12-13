@@ -103,7 +103,11 @@ in the export").
 - Deleting a user must handle `grains.ownerId`, `keyringEntries.accountId`,
   `grants.grantorId/granteeId` (when present), `credentials`, `sessions`,
   `invites.createdBy`. Write the delete as an explicit ordered transaction; do
-  not rely on cascades.
+  not rely on cascades. Mark each of the account's session ids revoked in
+  `server.sessionValidator` as well as deleting the rows (`M3-01`): a deleted
+  row is rejected, but the validator may still hold a cached positive for up to
+  30 s, and a dangling `sessions.accountId` would otherwise authenticate a
+  cookie whose account no longer exists.
 - `auditLog.detail` must not contain secrets or full request bodies. Log ids and
   field names only.
 - The admin page is server-rendered; do not add a second auth check that trusts

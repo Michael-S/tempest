@@ -76,16 +76,20 @@ func installAuthRoutes(r *mux.Router, root string, reg *auth.Registry, s *server
 ```
 
 `beginAuth` writes the state cookie and redirects; `finishAuth` verifies state,
-calls `HandleCallback`, then `s.loginCredential(w, req, res.Credential)` - a
-helper factored out of the dev handler that creates the session row + cookie.
+calls `HandleCallback`, then `s.startSession(req, res.Credential)` and
+`session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req))` -
+`startSession` already exists and is the only login path that records the
+`sessions` row (`M3-01`), so do not add a second helper that seals a cookie
+without a row. Factor the cookie write out of the existing handlers only if
+both call sites need it.
 
 ## Steps
 
 1. `internal/server/auth/auth.go`: interfaces, registry, state helpers.
 2. `internal/server/auth/state.go`: state cookie encode/verify (HMAC with the
    session key).
-3. `server.go`: `loginCredential` helper; route installer; refactor dev login to
-   use it.
+3. `server.go`: `finishAuth` helper (state check + `startSession` + cookie);
+   route installer; refactor the dev login handler to the same shape.
 4. Tests with a fake provider.
 
 ## Tests

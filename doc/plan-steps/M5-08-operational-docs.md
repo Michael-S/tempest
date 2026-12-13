@@ -46,8 +46,9 @@ R2. Every command in the docs must be copy-pasteable and tested by a script
    the subcommands exist (`tempest --help`).
 R3. `doc/migrate-from-sandstorm.md` is the most important page for v1.0.0: it
    must state exactly what the importer covers, referencing the parity table in
-   `M7-05`, including the known gaps (sessions, activity, saved caps, possibly
-   app ids).
+   `M7-05`, including the known gaps (sessions - everyone re-logs in, because a
+   pre-migration cookie has no `sessions` row and is rejected since `M3-01`;
+   activity, saved caps, possibly app ids).
 R4. `README.md` shrinks to: what Tempest is, a 5-line quick start, and links into
    `doc/`.
 R5. Troubleshooting must include the top five real failures discovered while

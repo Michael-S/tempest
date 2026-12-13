@@ -5,6 +5,7 @@ Plan item: M3.1
 Depends on: M0-07 (cookie/HTTPS fixes)
 Blocks: M3-02, M3-07b
 Size: 2-3 days
+Status: implemented (2026-12-12); see Implementation notes.
 
 ## Context
 
@@ -130,3 +131,119 @@ is the one user-visible interruption in the whole import.
 - `Payload.ToCookie` sets `SameSite=Strict`; a logout POST from another origin
   will not carry the cookie. That is correct (CSRF protection) but means the
   logout button must be a same-origin form/JS call.
+
+## Implementation notes
+
+Status: implemented on 2026-12-12; merged to `main` (`85225c1`).
+
+Post-step line map:
+
+- `internal/server/database/schema.go:238` - the `sessions` table; the two
+  indexes (`sessions_account`, `sessions_revokedAt`) are created immediately
+  after it. Every row is keyed by the base64url text of
+  `UserSession.SessionID` (`session.IDKey`), not by the raw bytes.
+- `internal/server/database/queries.go:1570` - `ErrNoSuchSession` and `Session`;
+  `CreateSession` (`:1624`), `SessionByID` (`:1640`), `TouchSession` (`:1660`),
+  `RevokeSession` (`:1672`), `RevokeAllSessions` (`:1693`), `ListSessions`
+  (`:1701`), `DeleteSessionsRevokedBefore` (`:1715`). `RevokeSession` carries
+  the `accountId` filter, so a foreign id changes no rows.
+- `internal/server/session/validate.go` (new) - `Validator`: 30 s positive
+  cache, authoritative in-process revoked set, `Forget`, `SetClock`, and
+  `maxCacheEntries` bounding the map.
+- `internal/server/session/user.go:19` `IDKey`; `store.go` gains
+  `Store.sealing`/`Store.unsealing` (seal with `keys[0]`, unseal with any),
+  `Store.unsealCapnp`, and `ClearCookie`; `GetKeys` carries the rotation TODO.
+- `internal/server/main/sessions.go` (new) - `lookupSession` (`:41`),
+  `readUserSession` (`:74`), `requireSession` (`:88`), `startSession` (`:105`),
+  `revokeCurrentSession`, `handleLogout` (`:170`), `handleListSessions`
+  (`:210`), `handleRevokeSession` (`:258`), `handleRevokeAllSessions` (`:300`),
+  and the JSON writer.
+- `internal/server/main/server.go:454-466` - the four routes. The login
+  handlers call `startSession` (`:313` dev, `:386` email); `/_capnp-api`
+  validates the row and clears a dead cookie (`:414`); backup, restore and
+  app-icon use `readUserSession` (`backup.go:34`, `restore.go:81`,
+  `icons.go:45`).
+- `internal/server/main/purge.go:35` calls `purgeSessionsBefore` (`:71`) every
+  tick, alongside the trash purge.
+- Shell: `internal/browser/main/model.go` (`FocusAccountSessions`,
+  `AccountSession`); `message.go:1500` `fetchSessionJSON` and the session
+  messages (`:1551` onwards), `Navigate` branch at `:1642`; `view.go:52` title,
+  `:160` nav link, `:165` logout form, `:654` `viewAccountSessions`, `:699`
+  `viewAccountSessionRow`; `internal/server/embed/style.css` (appended block).
+
+Tests added:
+
+- `internal/server/database/session_test.go`: `TestSessionLifecycle`,
+  `TestListSessionsHidesRevoked`, `TestRevokeAllSessionsKeepsOne`,
+  `TestDeleteSessionsRevokedBefore`.
+- `internal/server/session/validate_test.go`:
+  `TestValidatorCachesLiveSession`, `TestRevokedSessionRejectedImmediately`
+  (cache path, no sleep), `TestValidatorCachesUnknownSession`,
+  `TestValidatorLookupErrorsAreNotCached`, `TestValidatorForgotEntryAsksAgain`,
+  `TestEmptySessionIDIsNeverValid`, `TestValidatorBoundsJunkCache`,
+  `TestIDKeyRoundTrips`.
+- `internal/server/main/sessions_test.go`: `TestLoginCreatesSessionRow`,
+  `TestLoginRecordsAccount`, `TestLogoutRevokesAndClearsCookie`,
+  `TestRevokedSessionRejectedImmediately`, `TestRevokeOtherUsersSessionForbidden`,
+  `TestRevokeAllKeepsCurrent`, `TestSessionListShowsMetadata`,
+  `TestAccountSessionsRequireSession`, `TestLogoutWithoutCookieSucceeds`,
+  `TestExpiredSessionsPurged`.
+- The auth fixtures in `backup_test.go`, `restore_test.go` and `icons_test.go`
+  now call `addLiveSession` (`sessions_helper_test.go`) instead of sealing a
+  bare cookie: those routes check the row, so a cookie alone no longer
+  authenticates.
+
+What changed, and why:
+
+1. **Identity (R1, Pitfalls).** A cookie carries 32 raw random bytes as
+   `SessionID`; the table wants text. `session.IDKey` is the single encoding
+   point, used by `startSession`, `readUserSession`, `handleLogout` and the
+   account routes. Every pre-step cookie encodes to an id with no row, which is
+   exactly the upgrade story: everyone logs in once after migrating.
+2. **Validation (R3).** `session.Validator` caches positive answers for 30 s so
+   assets and shell polling do not query SQLite per request; the revoke path
+   calls `MarkRevoked` before responding and that entry never expires, so no
+   stale positive can outlive a revoke, in any goroutine. A cache miss also
+   writes `lastSeenAt`, which is why the sessions page's "last seen" is at most
+   one TTL stale. Unknown ids are cached too (bounded by `maxCacheEntries`) so
+   junk cookies cannot turn into a query per request or unbounded memory.
+3. **Login (R2).** `startSession` is now the only login path: resolve the
+   credential's account (creating a visitor on first dev login - the old TODO
+   in the dev handler is closed, and it is required anyway because
+   `sessions.accountId` references `accounts(id)`), insert the row, then seal
+   the cookie. `M3-04`'s providers must call it rather than building a
+   `UserSession` by hand.
+4. **HTTP surface (R4).** `requireSession` writes 401 and deletes a cookie whose
+   session is gone; `/login/dev` GET is unchanged. `/logout` is POST-only and
+   idempotent (a broken cookie still clears and redirects). Revoke of a foreign
+   or unknown id is 404, identical to a nonexistent one. Revoking the current
+   session clears the cookie in the same response and the shell reloads.
+5. **Purge (R7).** Piggybacks on `purgeLoop`: revoked rows older than 30 days
+   are deleted; live rows are never touched, however old.
+6. **Rotation (R6, partial).** `Store` now seals with `keys[0]` and unseals with
+   any configured key, so rotating the key file (once the CLI exists) keeps
+   pre-rotation cookies valid. The `--rotate-session-key` command is not
+   implemented; the TODO moved to `GetKeys` and is assigned to `M5-05b`, which
+   owns release/update tooling.
+
+Deviations and deferred work:
+
+- **R4 "id prefix".** `GET /account/sessions` returns both `id` (full, needed by
+  the revoke route) and `idPrefix` (first 8 chars, all the shell displays). The
+  full id is the caller's own session; showing a prefix still keeps a screenshot
+  from being a credential.
+- **R3 scope.** Enforcement is at the HTTP boundary and the websocket handshake.
+  A capnp connection opened before a revoke keeps the capabilities it was given
+  (grain controllers included) until the page reloads; dropping held
+  capabilities is `M4-03b`'s job, not this step's. The `/_capnp-api` handler
+  still treats a dead cookie as anonymous and clears it, so a revoked shell
+  shows the login form after a reload.
+- **R8 (anonymous sessions).** No anonymous sessions exist until `M2-05`.
+  Nothing here is user-specific, so `M2-05` should create its row through
+  `startSession` with the anonymous account.
+- **Current session first.** `ListSessions` orders by `lastSeenAt DESC`; the
+  handler hoists the current session to the top so the page always identifies
+  "this device" before the rest.
+- **Dev accounts.** The dev login path now creates a visitor account for an
+  unknown credential. Existing dev cookies (minted without a row) are rejected;
+  a developer must log in again once after upgrading.
