@@ -26,6 +26,12 @@ type sessionCtxImpl struct {
 	accountID types.AccountID
 	grainID   types.GrainID
 
+	// sessionID is session.IDKey of the user session behind this grain
+	// session. Powerbox tokens are bound to it (M4-04a), and the grain's
+	// connection carries the same value as the shell's, so a token minted
+	// on one is claimable on the other.
+	sessionID string
+
 	// server is the database owner used by the permission re-check. It is
 	// nil in unit tests that only exercise getSharedPermissions.
 	server *server

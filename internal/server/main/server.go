@@ -120,6 +120,11 @@ type server struct {
 	// use so a server built in a unit test does not need to know about it.
 	watchMu sync.Mutex
 	watches *permWatchRegistry
+
+	// powerbox holds outstanding powerbox offer and request tokens
+	// (M4-04a). It is always non-nil for a server built by newServer; the
+	// sweep goroutine releases expired capabilities once a minute.
+	powerbox *powerboxRegistries
 }
 
 // Server state that requires synchronization when accessed by multiple goroutines;
@@ -174,6 +179,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 			grainSessions: make(map[grainSessionKey]grainSession),
 		}),
 		purgeDone: make(chan struct{}),
+		powerbox:  newPowerboxRegistries(),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.purgeCancel = cancel
@@ -181,6 +187,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	s.anonLimiter = newRateLimiter(anonymousAccountLimit, anonymousAccountWindow)
 	s.smtpLimiter = newRateLimiter(adminSMTPTestLimit, adminSMTPTestWindow)
 	go s.purgeLoop(ctx)
+	go s.powerbox.sweepLoop(ctx)
 	return s
 }
 
@@ -739,6 +746,7 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 				perms:     permissions,
 				accountID: accountID,
 				grainID:   sess.GrainID,
+				sessionID: session.IDKey(sess.SessionID),
 				server:    s,
 				opened:    &openedViews{},
 				subs:      newSessionWatch(s, accountID, sess.GrainID, len(permissions)),
@@ -933,6 +941,7 @@ func (s *server) Release() {
 		<-s.purgeDone
 		s.purgeCancel = nil
 	}
+	s.powerbox.releaseAll()
 	s.db.Close()
 	s.state.With(func(state *serverState) {
 		state.containers.Release()

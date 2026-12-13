@@ -18,6 +18,7 @@ using Collection = import "collection.capnp";
 using Spk = import "package.capnp";
 using Grain = import "grain.capnp";
 using Identity = import "identity.capnp";
+using Powerbox = import "powerbox.capnp";
 
 interface ExternalApi {
   # The bootstrap interface when connecting to the externally facing
@@ -39,6 +40,60 @@ interface ExternalApi {
 
   authenticator @2 () -> (authenticator :Authenticator);
   # Return an authenticator that can be used to log in.
+
+  events @3 () -> (events :ServerEvents);
+  # Subscribe to events the server pushes to this shell connection. Today the
+  # only event is an offer (M4-04b): an app called SessionContext.offer and
+  # the user should see a dialog. The capability is per-connection, so a shell
+  # reload must re-subscribe and fetch pending offers instead of relying on
+  # pushes that happened while it was gone.
+
+  acceptOffer @4 (token :Text, action :Text) -> (viewId :Data);
+  # Resolve an offer token pushed through ServerEvents.offer. `action` is one
+  # of "add", "open", "save" or "dismiss". "add" and "open" attach the offered
+  # view to the caller's keyring (like SessionContext.openView) and return its
+  # keyring id in `viewId`; "save" persists the capability and returns an empty
+  # id; "dismiss" releases it. The token is bound to the offering session's
+  # account, grain and session, so a token presented by anyone else is
+  # refused. Every outcome releases the registration.
+
+  beginPowerboxRequest @5 (cap :Capability, descriptor :Powerbox.PowerboxDescriptor,
+                           grainId :Text) -> (token :Text);
+  # Mint a single-use request token for the grain whose iframe initiated a
+  # powerbox request (M4-04c). The shell has already picked `cap` from the
+  # user's capabilities; `descriptor` is the query descriptor that matched it,
+  # and `grainId` identifies the requesting grain. The token is bound to the
+  # caller's account, that grain and the caller's session, expires after ten
+  # minutes, and may be exchanged exactly once with
+  # SessionContext.claimRequest on that grain's connection.
+}
+
+interface ServerEvents {
+  # Events pushed from the server to one shell connection (M4-04b).
+
+  offer @0 (offer :OfferInfo);
+  # An app offered a capability to the user. The shell shows the offer dialog;
+  # the user's choice is sent back with ExternalApi.acceptOffer using the same
+  # token.
+}
+
+struct OfferInfo {
+  token @0 :Text;
+  # The bearer token for ExternalApi.acceptOffer. Never shown to the user and
+  # never logged.
+
+  title @1 :Util.LocalizedText;
+  # Short noun phrase naming the offered object.
+
+  verbPhrase @2 :Util.LocalizedText;
+  # What holding the capability lets the user do, e.g. "can edit".
+
+  description @3 :Util.LocalizedText;
+  # Longer description, suitable for a tooltip.
+
+  tags @4 :List(Powerbox.PowerboxDescriptor.Tag);
+  # The offered descriptor's tags, so the shell can render and match the offer
+  # without decoding a packed descriptor again.
 }
 
 struct Sessions {
