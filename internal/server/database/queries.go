@@ -794,6 +794,11 @@ func (tx Tx) PermanentlyDeleteGrain(grainID types.GrainID) error {
 		return exc.WrapError("PermanentlyDeleteGrain: keyringEntries", err)
 	}
 	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM grants WHERE grainId = ?`, grainID,
+	); err != nil {
+		return exc.WrapError("PermanentlyDeleteGrain: grants", err)
+	}
+	if _, err := tx.sqlTx.Exec(
 		`DELETE FROM sturdyRefs WHERE grainId = ? OR (ownerType = 'grain' AND owner = ?)`,
 		grainID, grainID,
 	); err != nil {
@@ -989,7 +994,9 @@ var ErrNoSuchGrain = errors.New("no such grain")
 // the account holds on the grain's root view.
 //
 // An account may hold more than one grant on the same grain (e.g. a share
-// link was redeemed twice); the resulting access is the union of all of them.
+// link was redeemed twice, or the owner added a named grant as well); the
+// resulting access is the union of all of them. It unions both grant sources
+// (M2-04): link-derived keyringEntries and named `grants` rows.
 // If the account holds no grant, ErrNoGrant is returned.
 func (tx Tx) AccountGrainPermissions(accountID types.AccountID, grainID types.GrainID) (permissions []bool, err error) {
 	rows, err := tx.sqlTx.Query(
@@ -1006,10 +1013,20 @@ func (tx Tx) AccountGrainPermissions(accountID types.AccountID, grainID types.Gr
 			-- expires is nullable in the schema; a NULL means "never
 			-- expires":
 			AND (sturdyRefs.expires is null OR sturdyRefs.expires > ?)
+		UNION ALL
+		SELECT
+			grants.appPermissions
+		FROM
+			grants
+		WHERE
+			grants.grainId = ?
+			AND grants.granteeId = ?
 		`,
 		grainID,
 		accountID,
 		time.Now().Unix(),
+		grainID,
+		accountID,
 	)
 	if err != nil {
 		return nil, exc.WrapError("AccountGrainPermissions", err)
@@ -1040,6 +1057,97 @@ func (tx Tx) AccountGrainPermissions(accountID types.AccountID, grainID types.Gr
 		return nil, ErrNoGrant
 	}
 	return union, nil
+}
+
+// Grant is one named share of a grain to an account (M2-04): the storage
+// shape of one `grants` row. A grant carries provenance (grantor, note,
+// creation time) that a keyring entry does not, and is stored separately so
+// two grantors can each grant and revoke their own.
+type Grant struct {
+	GrainID     types.GrainID
+	GranteeID   types.AccountID
+	GrantorID   types.AccountID
+	Permissions []bool
+	Note        string
+	CreatedAt   time.Time
+}
+
+// AddGrant inserts (or updates) the named grant from grantorID to granteeID
+// on grainID. Re-adding the same (grain, grantee, grantor) replaces the
+// permission set and note; the original creation time is kept.
+func (tx Tx) AddGrant(g Grant) error {
+	_, err := tx.sqlTx.Exec(
+		`INSERT INTO grants
+			(grainId, granteeId, grantorId, appPermissions, note, createdAt)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(grainId, granteeId, grantorId) DO UPDATE SET
+			appPermissions = excluded.appPermissions,
+			note = excluded.note
+		`,
+		g.GrainID,
+		g.GranteeID,
+		g.GrantorID,
+		fmtPermissions(g.Permissions),
+		g.Note,
+		g.CreatedAt.Unix(),
+	)
+	return exc.WrapError("AddGrant", err)
+}
+
+// GrantsForGrain returns every named grant on the grain, oldest first. The
+// caller is responsible for the owner/admin authorization check; this method
+// does not filter by grantor.
+func (tx Tx) GrantsForGrain(grainID types.GrainID) ([]Grant, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT grainId, granteeId, grantorId, appPermissions, note, createdAt
+		FROM grants
+		WHERE grainId = ?
+		ORDER BY createdAt, granteeId, grantorId`,
+		grainID,
+	)
+	if err != nil {
+		return nil, exc.WrapError("GrantsForGrain", err)
+	}
+	defer rows.Close()
+	var ret []Grant
+	for rows.Next() {
+		var (
+			perm    string
+			created int64
+			g       Grant
+		)
+		if err := rows.Scan(
+			&g.GrainID, &g.GranteeID, &g.GrantorID, &perm, &g.Note, &created,
+		); err != nil {
+			return nil, exc.WrapError("GrantsForGrain", err)
+		}
+		bits, err := parsePermissions(perm)
+		if err != nil {
+			return nil, err
+		}
+		g.Permissions = bits
+		if created != 0 {
+			g.CreatedAt = time.Unix(created, 0)
+		}
+		ret = append(ret, g)
+	}
+	return ret, exc.WrapError("GrantsForGrain", rows.Err())
+}
+
+// RemoveGrant deletes the grantorID's grant to granteeID on grainID. Grants
+// from other grantors are untouched, so two grantors can revoke
+// independently. It is idempotent.
+func (tx Tx) RemoveGrant(
+	grainID types.GrainID,
+	granteeID types.AccountID,
+	grantorID types.AccountID,
+) error {
+	_, err := tx.sqlTx.Exec(
+		`DELETE FROM grants
+		WHERE grainId = ? AND granteeId = ? AND grantorId = ?`,
+		grainID, granteeID, grantorID,
+	)
+	return exc.WrapError("RemoveGrant", err)
 }
 
 func (tx Tx) NewSharingToken(
@@ -1234,6 +1342,34 @@ func (kr Keyring) allUiViews(trashed bool) ([]UiViewInfo, error) {
 	if trashed {
 		deletedAtPredicate = "grains.deletedAt IS NOT NULL"
 	}
+	// A grain can be reachable both through a keyring entry (a redeemed link)
+	// and through a named grant (M2-04), so the two sources are merged by
+	// grain id with their permission sets unioned. Presenting it twice would
+	// duplicate the row in the grain list.
+	var ret []UiViewInfo
+	index := make(map[types.GrainID]int)
+
+	add := func(id types.GrainID, title, owner, perm string) error {
+		bits, err := parsePermissions(perm)
+		if err != nil {
+			return err
+		}
+		if i, ok := index[id]; ok {
+			ret[i].Permissions = unionPermissions(ret[i].Permissions, bits)
+			return nil
+		}
+		index[id] = len(ret)
+		ret = append(ret, UiViewInfo{
+			Grain: GrainInfo{
+				ID:    id,
+				Title: title,
+				Owner: owner,
+			},
+			Permissions: bits,
+		})
+		return nil
+	}
+
 	// deletedAtPredicate is one of two constants above, never user input.
 	rows, err := kr.tx.sqlTx.Query(
 		`SELECT
@@ -1258,27 +1394,61 @@ func (kr Keyring) allUiViews(trashed bool) ([]UiViewInfo, error) {
 	if err != nil {
 		return nil, exc.WrapError("AccountUIViews", err)
 	}
-	defer rows.Close()
-	var ret []UiViewInfo
 	for rows.Next() {
-		var item UiViewInfo
-		var perm string
-		err := rows.Scan(
-			&item.Grain.ID,
-			&item.Grain.Title,
-			&item.Grain.Owner,
-			&perm,
+		var (
+			id, title, owner, perm string
 		)
-		if err != nil {
+		if err := rows.Scan(&id, &title, &owner, &perm); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		item.Permissions, err = parsePermissions(perm)
-		if err != nil {
+		if err := add(types.GrainID(id), title, owner, perm); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		ret = append(ret, item)
 	}
-	return ret, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, exc.WrapError("AccountUIViews", err)
+	}
+	rows.Close()
+
+	// Named grants: no sturdyRef and no expiry. deletedAtPredicate is reused
+	// verbatim; grants have no expiry of their own.
+	grantRows, err := kr.tx.sqlTx.Query(
+		`SELECT
+			grains.id,
+			grains.title,
+			grains.ownerId,
+			grants.appPermissions
+		FROM
+			grains, grants
+		WHERE
+			grants.grainId = grains.id
+			AND grants.granteeId = ?
+			AND `+deletedAtPredicate+`
+		`,
+		kr.id,
+	)
+	if err != nil {
+		return nil, exc.WrapError("AccountUIViews", err)
+	}
+	defer grantRows.Close()
+	for grantRows.Next() {
+		var (
+			id, title, owner, perm string
+		)
+		if err := grantRows.Scan(&id, &title, &owner, &perm); err != nil {
+			return nil, err
+		}
+		if err := add(types.GrainID(id), title, owner, perm); err != nil {
+			return nil, err
+		}
+	}
+	if err := grantRows.Err(); err != nil {
+		return nil, exc.WrapError("AccountUIViews", err)
+	}
+	return ret, nil
 }
 
 // GrainOwner returns the account id of the owner of the given grain.

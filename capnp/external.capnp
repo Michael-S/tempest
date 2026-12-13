@@ -168,6 +168,32 @@ struct AccountInfo {
   # the caller is an admin or `query` was this exact address.
 }
 
+struct GrantInfo {
+  # One named grant on a grain, as returned by UiView.Controller.listGrants.
+
+  accountId @0 :Text;
+  # The grantee's account id.
+
+  displayName @1 :Text;
+
+  handle @2 :Text;
+
+  permissions @3 :Identity.PermissionSet;
+  # The permission set this grant carries, indexed as in
+  # UiView.ViewInfo.permissions. Its length is the length the grant was made
+  # with, which may differ from the app's current list after an upgrade.
+
+  note @4 :Text;
+
+  created @5 :UInt64;
+  # Unix timestamp (seconds) at which the grant was created; 0 if unknown.
+
+  grantorId @6 :Text;
+  # The account that made this grant. Only that grantor (or an account
+  # removing it through removeGrant) may revoke it; another grantor's grant on
+  # the same grain is independent.
+}
+
 struct GrainSharingLinks {
   # One grain's outstanding sharing links, as returned by
   # UserSession.listSharingTokens. A group appears only when it has at least
@@ -334,6 +360,25 @@ struct UiView {
     # grain's current version. When the grain already runs the newest visible
     # version, ok is true with a message saying so and nothing changes.
     # Requires the caller to own the grain or hold the admin role.
+
+    addGrant @10 (grantee :Text, permissions :Identity.PermissionSet, note :Text);
+    # Grant the account `grantee` (an account id from findAccounts) the given
+    # permissions on this grain, recording the caller as the grantor. Access
+    # is the union of every grant on the grain (named grants and redeemed
+    # links). The account must already exist; no account is created as a side
+    # effect. Requires the caller to own the grain or hold the admin role. A
+    # grantee cannot re-grant; broader re-sharing policy is M2-05's.
+
+    listGrants @11 () -> (grants :List(GrantInfo));
+    # List the named grants on this grain, in creation order. Requires the
+    # caller to own the grain or hold the admin role.
+
+    removeGrant @12 (grantee :Text);
+    # Remove the caller's own grant to `grantee` on this grain. Other
+    # grantors' grants are untouched, so two grantors can revoke
+    # independently. Takes effect on the grantee's next request, which
+    # re-resolves permissions. Idempotent. Requires the caller to own the
+    # grain or hold the admin role.
   }
 
   interface Keyring extends (Collection.Puller(Text, UiView)) {

@@ -236,6 +236,29 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 				UNIQUE (id, accountId)
 			)`)
 		throw(err)
+		// Named account grants (M2-04). A grant is a revocable, provenance-
+		// carrying share of a grain to one account, separate from keyringEntries
+		// (which exist only by redeeming a link and carry no provenance). There
+		// is one row per (grain, grantee, grantor), so two grantors can grant
+		// different permission sets and each can revoke their own.
+		//
+		// appPermissions uses the same 't'/'f' encoding as keyringEntries. The
+		// owner is never represented here: resolvePermissions checks ownership
+		// first and returns every permission regardless.
+		_, err = tx.Exec(
+			`CREATE TABLE IF NOT EXISTS grants (
+				grainId VARCHAR(22) NOT NULL REFERENCES grains(id),
+				granteeId VARCHAR NOT NULL REFERENCES accounts(id),
+				grantorId VARCHAR NOT NULL REFERENCES accounts(id),
+				appPermissions VARCHAR NOT NULL,
+				note VARCHAR NOT NULL DEFAULT '',
+				createdAt INTEGER NOT NULL,
+				PRIMARY KEY (grainId, granteeId, grantorId)
+			)`)
+		throw(err)
+		_, err = tx.Exec(
+			`CREATE INDEX IF NOT EXISTS grants_grantee ON grants(granteeId)`)
+		throw(err)
 		// Signup invites. Only the sha256 of the token is stored, matching the
 		// sturdyRefs convention: a database leak must not reveal a usable
 		// invite link. The role lives here, never in the URL.

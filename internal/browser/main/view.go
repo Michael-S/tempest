@@ -268,6 +268,8 @@ func viewShareForm(
 		)
 	}
 
+	kids = append(kids, viewSharePeople(l10n, ms, id, grain, dialog))
+
 	// Note: the label says why it exists; the server stores it for the
 	// shared-links list (M2-02).
 	kids = append(kids,
@@ -303,6 +305,135 @@ func viewShareForm(
 		),
 	)
 	return h("div", a{"class": "share-dialog"}, nil, kids...)
+}
+
+// viewSharePeople renders the "People" section (M2-04 R8): the grain's named
+// grants, a remove button per grant, and an add-by-email/handle field whose
+// autocomplete results are clickable. Adding uses the dialog's current
+// permission set and note, so the picker above doubles as the grant's role.
+func viewSharePeople(
+	l10n intl.L10N,
+	ms tea.MessageSender[Model],
+	id types.GrainID,
+	grain Grain,
+	dialog ShareDialog,
+) vdom.VNode {
+	kids := []vdom.VNode{
+		h("h3", a{"class": "share-people__heading"}, nil, t(l10n, "People")),
+	}
+
+	switch {
+	case !dialog.GrantsLoaded:
+		kids = append(kids, h("p", a{"class": "share-people__loading"}, nil,
+			t(l10n, "Loading...")))
+	case len(dialog.Grants) == 0:
+		kids = append(kids, h("p", a{"class": "share-people__empty"}, nil,
+			t(l10n, "No one else has access yet.")))
+	default:
+		var rows []vdom.VNode
+		for _, grant := range dialog.Grants {
+			label := grant.DisplayName
+			if label == "" {
+				label = grant.Handle
+			}
+			if label == "" {
+				label = grant.AccountID
+			}
+			removeAttrs := a{
+				"type":  "button",
+				"class": "share-people__remove",
+			}
+			rows = append(rows, h("li", a{"class": "share-people__row"},
+				nil,
+				h("span", a{"class": "share-people__name"}, nil,
+					builder.T(label)),
+				h("span", a{"class": "share-people__perms"}, nil,
+					builder.T(describeGrant(l10n, grain, grant.Permissions))),
+				h("button", removeAttrs,
+					e{"click": ms.Event(RemoveGrant{ID: id, AccountID: grant.AccountID})},
+					t(l10n, "Remove"),
+				),
+			))
+		}
+		kids = append(kids, h("ul", a{"class": "share-people__list"}, nil, rows...))
+	}
+
+	// Add-by-email/handle. Typing triggers UserSession.findAccounts; each
+	// result is a button that sends addGrant with the current permission set.
+	kids = append(kids, h("input", a{
+		"id":          "share-add-person",
+		"name":        "share-add-person",
+		"placeholder": l10n.Fmt("Add a person by email or handle"),
+		"value":       dialog.AddQuery,
+	}, e{
+		"input": events.OnInput(func(v string) {
+			ms.Send(EditGrantQuery{Query: v})
+		}),
+	}))
+	if len(dialog.AddMatches) > 0 {
+		var buttons []vdom.VNode
+		for _, match := range dialog.AddMatches {
+			label := match.DisplayName
+			if label == "" {
+				label = match.Handle
+			}
+			if label == "" {
+				label = match.Email
+			}
+			if label == "" {
+				label = match.ID
+			}
+			buttons = append(buttons, h("button", a{
+				"type":  "button",
+				"class": "share-people__match",
+			},
+				e{"click": ms.Event(AddGrant{ID: id, AccountID: match.ID})},
+				builder.T(label),
+			))
+		}
+		kids = append(kids, h("div", a{"class": "share-people__matches"}, nil, buttons...))
+	}
+	return h("div", a{"class": "share-people"}, nil, kids...)
+}
+
+// describeGrant summarizes a grant's permission set against the app's current
+// permission list: "Full access" when every live permission is held, "No
+// permissions" when none is, otherwise the titles joined by commas.
+func describeGrant(l10n intl.L10N, grain Grain, perms []bool) string {
+	n := len(grain.ViewInfo.Permissions)
+	if n == 0 {
+		// The app declares no permissions: anyone shared gets full access.
+		return l10n.Fmt("Full access")
+	}
+	var names []string
+	held := false
+	all := true
+	for i, def := range grain.ViewInfo.Permissions {
+		granted := i < len(perms) && perms[i]
+		if granted {
+			held = true
+		}
+		if !def.Obsolete && !granted {
+			all = false
+		}
+		if granted && !def.Obsolete {
+			label := def.Title
+			if label == "" {
+				label = def.Name
+			}
+			if label == "" {
+				label = l10n.Fmt("Permission %0", strconv.Itoa(i+1))
+			}
+			names = append(names, label)
+		}
+	}
+	if !held {
+		return l10n.Fmt("No permissions")
+	}
+	if all {
+		return l10n.Fmt("Full access")
+	}
+	return strings.Join(names, ", ")
 }
 
 // viewShareRoleSelect renders the optional role dropdown. "Full access" is

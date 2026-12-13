@@ -557,3 +557,102 @@ func (c uiViewControllerImpl) UpdateApp(ctx context.Context, p external.UiView_C
 		)))
 	})
 }
+
+// AddGrant records a named grant from the caller to grantee. The caller must
+// own the grain or hold the admin role (authorizeGrainWrite); a grantee
+// therefore cannot re-grant. The account must already exist: sharing with an
+// unknown address errors instead of creating an account as a side effect.
+func (c uiViewControllerImpl) AddGrant(ctx context.Context, p external.UiView_Controller_addGrant) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		args := p.Args()
+		grantee, err := args.Grantee()
+		throw(err)
+		note, err := args.Note()
+		throw(err)
+		permList, err := args.Permissions()
+		throw(err)
+		perms := make([]bool, permList.Len())
+		for i := range perms {
+			perms[i] = permList.At(i)
+		}
+
+		tx, err := c.DB.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
+		accountID, err := tx.CredentialAccount(c.Session.Credential)
+		throw(err)
+		granteeID := types.AccountID(grantee)
+		if _, err := tx.AccountByID(granteeID); err != nil {
+			if errors.Is(err, database.ErrNoSuchAccount) {
+				throw(fmt.Errorf("no such account: %q", grantee))
+			}
+			throw(err)
+		}
+		throw(tx.AddGrant(database.Grant{
+			GrainID:     c.GrainID,
+			GranteeID:   granteeID,
+			GrantorID:   accountID,
+			Permissions: perms,
+			Note:        note,
+			CreatedAt:   time.Now(),
+		}))
+		throw(tx.Commit())
+	})
+}
+
+// ListGrants lists every named grant on the grain. The owner and admins may
+// read it (the same rule that governs adding and removing).
+func (c uiViewControllerImpl) ListGrants(ctx context.Context, p external.UiView_Controller_listGrants) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		results, err := p.AllocResults()
+		throw(err)
+		tx, err := c.DB.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
+		grants, err := tx.GrantsForGrain(c.GrainID)
+		throw(err)
+		dst, err := results.NewGrants(int32(len(grants)))
+		throw(err)
+		for i, g := range grants {
+			item := dst.At(i)
+			acct, err := tx.AccountByID(g.GranteeID)
+			if err != nil && !errors.Is(err, database.ErrNoSuchAccount) {
+				throw(err)
+			}
+			throw(item.SetAccountId(string(g.GranteeID)))
+			throw(item.SetDisplayName(acct.DisplayName))
+			throw(item.SetHandle(acct.Handle))
+			perms, err := item.NewPermissions(int32(len(g.Permissions)))
+			throw(err)
+			for j, granted := range g.Permissions {
+				perms.Set(j, granted)
+			}
+			throw(item.SetNote(g.Note))
+			if !g.CreatedAt.IsZero() {
+				item.SetCreated(uint64(g.CreatedAt.Unix()))
+			}
+			throw(item.SetGrantorId(string(g.GrantorID)))
+		}
+		throw(tx.Commit())
+	})
+}
+
+// RemoveGrant deletes the caller's own grant to grantee. Grants made by
+// another grantor on the same grain are left alone, so two grantors can revoke
+// independently; idempotent.
+func (c uiViewControllerImpl) RemoveGrant(ctx context.Context, p external.UiView_Controller_removeGrant) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		grantee, err := p.Args().Grantee()
+		throw(err)
+		tx, err := c.DB.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
+		accountID, err := tx.CredentialAccount(c.Session.Credential)
+		throw(err)
+		throw(tx.RemoveGrant(c.GrainID, types.AccountID(grantee), accountID))
+		throw(tx.Commit())
+	})
+}

@@ -298,9 +298,9 @@ func (tx Tx) AccountSessionIDs(accountID types.AccountID) ([]string, error) {
 // the call fails with ErrAccountHasGrains. Foreign keys are not enforced in
 // SQLite (no PRAGMA foreign_keys), so the ordering here is the only guard.
 //
-// M2-04 adds a `grants` table whose grantorId/granteeId reference accounts.
-// That step must extend this method to delete the account's grant rows; there
-// is nothing to delete today.
+// M2-04's `grants` table has grantorId/granteeId columns referencing accounts;
+// both directions are deleted here. (Deleting a grain deletes its grants in
+// PermanentlyDeleteGrain, so an account's grains must still be gone first.)
 func (tx Tx) DeleteAccount(accountID types.AccountID) error {
 	var grains int
 	if err := tx.sqlTx.QueryRow(
@@ -317,6 +317,8 @@ func (tx Tx) DeleteAccount(accountID types.AccountID) error {
 	}{
 		{`UPDATE invites SET createdBy = NULL WHERE createdBy = ?`, []any{accountID}},
 		{`UPDATE invites SET usedBy = NULL WHERE usedBy = ?`, []any{accountID}},
+		{`DELETE FROM grants WHERE grantorId = ?`, []any{accountID}},
+		{`DELETE FROM grants WHERE granteeId = ?`, []any{accountID}},
 		{`DELETE FROM keyringEntries WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM sturdyRefs WHERE ownerType = 'userkeyring' AND owner = ?`, []any{accountID}},
 		{`DELETE FROM credentials WHERE accountId = ?`, []any{accountID}},

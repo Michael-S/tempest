@@ -3,6 +3,7 @@ package legacy
 import (
 	"database/sql"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -51,7 +52,9 @@ func Import(sqlitePath, snapshotDir string) error {
 		defer tx.Rollback()
 		throw(importUsers(snapshotDir, tx))
 		throw(importPackages(snapshotDir, tx))
-		throw(importGrains(snapshotDir, tx))
+		viewInfos, err := importGrains(snapshotDir, tx)
+		throw(err)
+		throw(importApiTokens(snapshotDir, tx, viewInfos))
 		throw(importSignupKeys(snapshotDir, tx))
 		throw(tx.Commit())
 	})
@@ -380,13 +383,35 @@ func importPackages(snapshotDir string, tx database.Tx) error {
 	})
 }
 
-func importGrains(snapshotDir string, tx database.Tx) error {
-	return exn.Try0(func(throw exn.Thrower) {
+// decodedGrainViewInfo is the part of Sandstorm's cachedViewInfo JSON needed to
+// resolve a share's permissions at import time: how many permissions the app
+// declares and each role's permission bits.
+type decodedGrainViewInfo struct {
+	permCount int
+	rolePerms [][]bool
+}
+
+// legacyGrainShare is one entry of an old grain document's `users` array.
+type legacyGrainShare struct {
+	Grantee     types.AccountID
+	Permissions []bool
+}
+
+// importGrains imports the grains, their legacy `users` shares (best effort),
+// and returns each grain's cachedViewInfo dimensions so importApiTokens can
+// resolve role-based grants. Sandstorm's real sharing lives in apiTokens; the
+// `users` array exists only in some older exports and is mapped when present.
+func importGrains(snapshotDir string, tx database.Tx) (map[types.GrainID]decodedGrainViewInfo, error) {
+	viewInfos := make(map[types.GrainID]decodedGrainViewInfo)
+	err := exn.Try0(func(throw exn.Thrower) {
 		throw(eachEntry(snapshotDir, "grains", tx, func(raw bson.Raw) {
 			elts, err := raw.Elements()
 			throw(err)
 
 			var grain database.NewGrain
+			var legacyShares []legacyGrainShare
+			var viewInfo decodedGrainViewInfo
+			haveViewInfo := false
 
 			for _, e := range elts {
 				switch e.Key() {
@@ -398,10 +423,384 @@ func importGrains(snapshotDir string, tx database.Tx) error {
 					grain.Title = e.Value().StringValue()
 				case "userId":
 					grain.OwnerID = types.AccountID(e.Value().StringValue())
+				case "cachedViewInfo":
+					if vi, ok := decodeCachedViewInfo(e.Value()); ok {
+						viewInfo = vi
+						haveViewInfo = true
+					}
+				case "users":
+					legacyShares = decodeLegacyGrainShares(e.Value())
 				}
 			}
 
 			throw(tx.AddGrain(grain))
+			if haveViewInfo {
+				viewInfos[grain.GrainID] = viewInfo
+			}
+
+			// Old exports carried the sharees on the grain document itself.
+			// Map each to a grant from the owner, skipping ids the import did
+			// not create (a grant must not point at a nonexistent account).
+			for _, share := range legacyShares {
+				if share.Grantee == "" || share.Grantee == grain.OwnerID {
+					continue
+				}
+				if _, err := tx.AccountByID(share.Grantee); err != nil {
+					continue
+				}
+				if _, err := tx.AccountByID(grain.OwnerID); err != nil {
+					continue
+				}
+				throw(tx.AddGrant(database.Grant{
+					GrainID:     grain.GrainID,
+					GranteeID:   share.Grantee,
+					GrantorID:   grain.OwnerID,
+					Permissions: share.Permissions,
+					CreatedAt:   time.Now(),
+				}))
+			}
+		}))
+	})
+	return viewInfos, err
+}
+
+// decodeCachedViewInfo reads the app's permission width and role bits out of
+// Sandstorm's cachedViewInfo object. capnp JSON encodes a BitList as an array
+// of booleans and a struct list as an array of objects.
+func decodeCachedViewInfo(v bson.RawValue) (decodedGrainViewInfo, bool) {
+	var vi decodedGrainViewInfo
+	if v.Type != bsontype.EmbeddedDocument {
+		return vi, false
+	}
+	doc := v.Document()
+	if p, err := doc.LookupErr("permissions"); err == nil && p.Type == bsontype.Array {
+		if vals, err := p.Array().Values(); err == nil {
+			vi.permCount = len(vals)
+		}
+	}
+	if r, err := doc.LookupErr("roles"); err == nil && r.Type == bsontype.Array {
+		if vals, err := r.Array().Values(); err == nil {
+			for _, rv := range vals {
+				var perms []bool
+				if rv.Type == bsontype.EmbeddedDocument {
+					perms, _ = decodePermissionField(rv.Document(), "permissions")
+				}
+				vi.rolePerms = append(vi.rolePerms, perms)
+			}
+		}
+	}
+	return vi, vi.permCount > 0 || len(vi.rolePerms) > 0
+}
+
+// decodeLegacyGrainShares reads an old grain document's `users` array. Each
+// entry names an account (accountId in newer exports, userId in older ones)
+// and, when this mapping is possible at all, a permission set.
+func decodeLegacyGrainShares(v bson.RawValue) []legacyGrainShare {
+	if v.Type != bsontype.Array {
+		return nil
+	}
+	vals, err := v.Array().Values()
+	if err != nil {
+		return nil
+	}
+	var ret []legacyGrainShare
+	for _, uv := range vals {
+		if uv.Type != bsontype.EmbeddedDocument {
+			continue
+		}
+		doc := uv.Document()
+		var share legacyGrainShare
+		if a, err := doc.LookupErr("accountId"); err == nil && a.Type == bsontype.String {
+			share.Grantee = types.AccountID(a.StringValue())
+		} else if a, err := doc.LookupErr("userId"); err == nil && a.Type == bsontype.String {
+			share.Grantee = types.AccountID(a.StringValue())
+		}
+		perms, ok := decodePermissionField(doc, "permissions")
+		if share.Grantee == "" || !ok {
+			// A role name without the app's role table cannot be resolved at
+			// import time; skip rather than guess a permission set.
+			continue
+		}
+		share.Permissions = perms
+		ret = append(ret, share)
+	}
+	return ret
+}
+
+// decodePermissionField decodes a permissions field from a BSON document.
+func decodePermissionField(doc bson.Raw, key string) ([]bool, bool) {
+	v, err := doc.LookupErr(key)
+	if err != nil {
+		return nil, false
+	}
+	return decodePermissionValue(v)
+}
+
+// decodePermissionValue reads a permission set stored either as a 't'/'f'
+// string or as an array of booleans.
+func decodePermissionValue(v bson.RawValue) ([]bool, bool) {
+	switch v.Type {
+	case bsontype.String:
+		s := v.StringValue()
+		perms := make([]bool, len(s))
+		for i := range s {
+			switch s[i] {
+			case 't':
+				perms[i] = true
+			case 'f':
+			default:
+				return nil, false
+			}
+		}
+		return perms, true
+	case bsontype.Array:
+		vals, err := v.Array().Values()
+		if err != nil {
+			return nil, false
+		}
+		perms := make([]bool, len(vals))
+		for i, x := range vals {
+			perms[i] = x.Boolean()
+		}
+		return perms, true
+	}
+	return nil, false
+}
+
+// roleAssignment mirrors the subset of Grain.ViewSharingLink.RoleAssignment
+// that Sandstorm stores on an apiToken.
+type roleAssignment struct {
+	mode   string // "", "none", "allAccess" or "roleId"
+	roleID int
+	add    []bool
+	remove []bool
+}
+
+// decodeRoleAssignment reads a roleAssignment. Meteor stores it as an embedded
+// document ({allAccess: null}, {roleId: 1}, ...); some exports stringify it.
+func decodeRoleAssignment(v bson.RawValue) (roleAssignment, bool) {
+	var ra roleAssignment
+	switch v.Type {
+	case bsontype.EmbeddedDocument:
+		elts, err := v.Document().Elements()
+		if err != nil {
+			return ra, false
+		}
+		for _, e := range elts {
+			switch e.Key() {
+			case "allAccess":
+				ra.mode = "allAccess"
+			case "none":
+				ra.mode = "none"
+			case "roleId":
+				ra.mode = "roleId"
+				switch e.Value().Type {
+				case bsontype.Int32:
+					ra.roleID = int(e.Value().Int32())
+				case bsontype.Int64:
+					ra.roleID = int(e.Value().Int64())
+				}
+			case "addPermissions":
+				ra.add, _ = decodePermissionValue(e.Value())
+			case "removePermissions":
+				ra.remove, _ = decodePermissionValue(e.Value())
+			}
+		}
+		return ra, true
+	case bsontype.String:
+		var j struct {
+			AllAccess         *struct{} `json:"allAccess"`
+			None              *struct{} `json:"none"`
+			RoleID            *int      `json:"roleId"`
+			AddPermissions    []bool    `json:"addPermissions"`
+			RemovePermissions []bool    `json:"removePermissions"`
+		}
+		if err := json.Unmarshal([]byte(v.StringValue()), &j); err != nil {
+			return ra, false
+		}
+		switch {
+		case j.AllAccess != nil:
+			ra.mode = "allAccess"
+		case j.None != nil:
+			ra.mode = "none"
+		case j.RoleID != nil:
+			ra.mode = "roleId"
+			ra.roleID = *j.RoleID
+		}
+		ra.add = j.AddPermissions
+		ra.remove = j.RemovePermissions
+		return ra, true
+	}
+	return ra, false
+}
+
+// permissions resolves the role assignment against the app's view info. It
+// fails when "all access" is requested but the app's permission width is
+// unknown (a grain never opened before export), since an empty set would mean
+// "no permissions" rather than "all".
+func (ra roleAssignment) permissions(vi decodedGrainViewInfo) ([]bool, bool) {
+	n := vi.permCount
+	perms := make([]bool, n)
+	switch ra.mode {
+	case "allAccess", "":
+		if n == 0 {
+			return nil, false
+		}
+		for i := range perms {
+			perms[i] = true
+		}
+	case "none":
+		// All false.
+	case "roleId":
+		if ra.roleID < 0 || ra.roleID >= len(vi.rolePerms) {
+			return nil, false
+		}
+		copy(perms, vi.rolePerms[ra.roleID])
+	default:
+		return nil, false
+	}
+	if len(ra.add) > len(perms) {
+		perms = append(perms, make([]bool, len(ra.add)-len(perms))...)
+	}
+	for i, b := range ra.add {
+		if b {
+			perms[i] = true
+		}
+	}
+	for i, b := range ra.remove {
+		if b && i < len(perms) {
+			perms[i] = false
+		}
+	}
+	return perms, true
+}
+
+// decodeOwnerAccountID reads owner.user.accountId from an apiToken document;
+// tokens owned by "the web" (webkey) or a grain have no named grantee.
+func decodeOwnerAccountID(v bson.RawValue) string {
+	if v.Type != bsontype.EmbeddedDocument {
+		return ""
+	}
+	user, err := v.Document().LookupErr("user")
+	if err != nil || user.Type != bsontype.EmbeddedDocument {
+		return ""
+	}
+	acc, err := user.Document().LookupErr("accountId")
+	if err != nil || acc.Type != bsontype.String {
+		return ""
+	}
+	return acc.StringValue()
+}
+
+// importApiTokens maps Sandstorm's apiTokens collection to named grants. A
+// token shared with a named user (owner.user.accountId) becomes one grants
+// row; webkey tokens (plain share links) are skipped because their token
+// cannot be recovered, and non-UiView tokens (objectId set) are not shares.
+//
+// This is the real sharing table in modern Sandstorm (the grains `users`
+// array only exists in older exports). Permissions come from roleAssignment,
+// resolved against the grain's cached ViewInfo; a share whose permissions
+// cannot be resolved is skipped with a note rather than guessed.
+func importApiTokens(
+	snapshotDir string,
+	tx database.Tx,
+	viewInfos map[types.GrainID]decodedGrainViewInfo,
+) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		path := filepath.Join(snapshotDir, "apiTokens")
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			// Older exports may omit the collection.
+			return
+		}
+		now := time.Now()
+		throw(eachEntry(snapshotDir, "apiTokens", tx, func(raw bson.Raw) {
+			elts, err := raw.Elements()
+			throw(err)
+
+			var (
+				grainID types.GrainID
+				grantee types.AccountID
+				grantor types.AccountID
+				note    string
+				ra      roleAssignment
+				created = now
+				skip    bool
+			)
+			for _, e := range elts {
+				switch e.Key() {
+				case "grainId":
+					grainID = types.GrainID(e.Value().StringValue())
+				case "accountId":
+					grantor = types.AccountID(e.Value().StringValue())
+				case "petname":
+					note = e.Value().StringValue()
+				case "objectId":
+					// A capability the app saved, not a UiView share.
+					skip = true
+				case "revoked":
+					if e.Value().Boolean() {
+						skip = true
+					}
+				case "suspended":
+					if e.Value().Boolean() {
+						skip = true
+					}
+				case "trashed":
+					skip = true
+				case "expires":
+					if e.Value().Type == bson.TypeDateTime &&
+						time.UnixMilli(e.Value().DateTime()).Before(now) {
+						skip = true
+					}
+				case "created":
+					if e.Value().Type == bson.TypeDateTime {
+						created = time.UnixMilli(e.Value().DateTime())
+					}
+				case "owner":
+					grantee = types.AccountID(decodeOwnerAccountID(e.Value()))
+				case "roleAssignment":
+					if r, ok := decodeRoleAssignment(e.Value()); ok {
+						ra = r
+					}
+				}
+			}
+			if skip || grainID == "" || grantee == "" {
+				return
+			}
+
+			owner, err := tx.GrainOwner(grainID)
+			if err != nil {
+				return // grain was not imported
+			}
+			if grantee == owner {
+				return // the owner already has every permission
+			}
+			if grantor == "" {
+				grantor = owner
+			}
+			if _, err := tx.AccountByID(grantee); err != nil {
+				return
+			}
+			if _, err := tx.AccountByID(grantor); err != nil {
+				return
+			}
+			perms, ok := ra.permissions(viewInfos[grainID])
+			if !ok {
+				fmt.Printf(
+					"TODO: skipping apiToken share on grain %s: "+
+						"permissions cannot be resolved without cachedViewInfo\n",
+					grainID,
+				)
+				return
+			}
+			throw(tx.AddGrant(database.Grant{
+				GrainID:     grainID,
+				GranteeID:   grantee,
+				GrantorID:   grantor,
+				Permissions: perms,
+				Note:        note,
+				CreatedAt:   created,
+			}))
 		}))
 	})
 }

@@ -26,8 +26,16 @@ func TestPermanentDeleteRemovesKeyringEntries(t *testing.T) {
 	testWithTx(t, func(tx Tx) {
 		addTestData(t, tx)
 		require.NoError(t, tx.AccountKeyring("id_alice").AttachGrain("grain123", []bool{true}))
+		require.NoError(t, tx.AddGrant(Grant{
+			GrainID:     "grain123",
+			GranteeID:   "id_bob",
+			GrantorID:   "id_alice",
+			Permissions: []bool{true},
+			CreatedAt:   time.Now(),
+		}))
 		require.NotZero(t, countRows(t, tx, "keyringEntries"))
 		require.NotZero(t, countRows(t, tx, "sturdyRefs"))
+		require.NotZero(t, countRows(t, tx, "grants"))
 
 		require.NoError(t, tx.PermanentlyDeleteGrain("grain123"))
 
@@ -35,6 +43,8 @@ func TestPermanentDeleteRemovesKeyringEntries(t *testing.T) {
 			"the grain's keyring entries must be deleted")
 		assert.Zero(t, countRows(t, tx, "sturdyRefs"),
 			"the grain's sturdyRefs must be deleted")
+		assert.Zero(t, countRows(t, tx, "grants"),
+			"the grain's named grants must be deleted")
 		assert.Zero(t, countRows(t, tx, "grains"),
 			"the grain row must be deleted")
 	})

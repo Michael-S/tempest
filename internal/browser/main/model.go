@@ -349,6 +349,40 @@ type ShareDialog struct {
 	// Link is the complete share URL, set once the server has minted a
 	// token. The token itself is not recoverable afterwards.
 	Link string
+
+	// Grants is the grain's named grants (M2-04), as returned by
+	// UiView.Controller.listGrants. GrantsLoaded is false until the first
+	// list arrives, so the People section can say "Loading..." rather than
+	// claim no one has access.
+	Grants       []GrainGrant
+	GrantsLoaded bool
+
+	// AddQuery is the add-by-email/handle field's current text. AddMatches
+	// is the autocomplete result (UserSession.findAccounts) for the current
+	// query; the user clicks a match to send addGrant.
+	AddQuery   string
+	AddMatches []AccountMatch
+}
+
+// GrainGrant is a plain-Go copy of external.GrantInfo: one named grant on a
+// grain. Capnp structs are only valid while their message is alive.
+type GrainGrant struct {
+	AccountID   string
+	DisplayName string
+	Handle      string
+	Permissions []bool
+	Note        string
+	Created     time.Time
+	GrantorID   string
+}
+
+// AccountMatch is one autocomplete result for the add-by-email field, copied
+// out of external.AccountInfo.
+type AccountMatch struct {
+	ID          string
+	DisplayName string
+	Handle      string
+	Email       string
 }
 
 // Role selections that are not an index into GrainViewInfo.Roles. "Full

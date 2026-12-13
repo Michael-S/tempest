@@ -129,6 +129,56 @@ type ShareLinkCreated struct {
 	Token string
 }
 
+// LoadGrants asks the grain controller for its named grants (M2-04). It is
+// sent when the share dialog opens and after every add/remove.
+type LoadGrants struct {
+	ID types.GrainID
+}
+
+// GrantsResult fills the dialog's People section.
+type GrantsResult struct {
+	ID     types.GrainID
+	Grants []GrainGrant
+}
+
+// EditGrantQuery updates the add-by-email/handle field and triggers the
+// UserSession.findAccounts autocomplete.
+type EditGrantQuery struct {
+	Query string
+}
+
+// GrantMatchesResult carries the autocomplete hits for one query. The query is
+// echoed so a late reply for stale text is ignored.
+type GrantMatchesResult struct {
+	Query   string
+	Matches []AccountMatch
+}
+
+// AddGrant asks the grain controller to share with AccountID using the
+// dialog's current permission set and note.
+type AddGrant struct {
+	ID        types.GrainID
+	AccountID string
+}
+
+// GrantAdded is sent after a successful addGrant; it clears the picker and
+// reloads the list.
+type GrantAdded struct {
+	ID types.GrainID
+}
+
+// RemoveGrant asks the controller to revoke the caller's grant to AccountID.
+type RemoveGrant struct {
+	ID        types.GrainID
+	AccountID string
+}
+
+// GrantRemoved triggers a list refresh after removeGrant succeeds.
+type GrantRemoved struct {
+	ID        types.GrainID
+	AccountID string
+}
+
 // ListSharingTokens asks the grain controller for the outstanding sharing
 // links. M2-02 renders the result; the messages exist here so the browser
 // model already models the state.
@@ -372,8 +422,14 @@ func (msg UpsertGrain) Update(m *Model) Cmd {
 	m.Grains[msg.ID] = msg.Grain
 	// A deep link to #/share-grain/<id> can arrive before the keyring sync
 	// does; initialise the dialog as soon as the app's permissions are known.
-	if m.CurrentFocus == FocusShareGrain && m.Share.GrainID == msg.ID && !m.Share.Inited {
-		m.Share = newShareDialog(msg.ID, msg.Grain)
+	if m.CurrentFocus == FocusShareGrain && m.Share.GrainID == msg.ID {
+		if !m.Share.Inited {
+			m.Share = newShareDialog(msg.ID, msg.Grain)
+			return LoadGrants{ID: msg.ID}.Update(m)
+		}
+		if !m.Share.GrantsLoaded {
+			return LoadGrants{ID: msg.ID}.Update(m)
+		}
 	}
 	if m.CurrentFocus == FocusLoadShared {
 		return func(context.Context, func(Msg)) {
@@ -1063,6 +1119,235 @@ func (msg ShareLinkCreated) Update(m *Model) Cmd {
 	return nil
 }
 
+// grantFromInfo copies one listed grant out of its capnp message, which is
+// released when the RPC ends.
+func grantFromInfo(info external.GrantInfo) (GrainGrant, error) {
+	var g GrainGrant
+	id, err := info.AccountId()
+	if err != nil {
+		return g, err
+	}
+	g.AccountID = id
+	if g.DisplayName, err = info.DisplayName(); err != nil {
+		return g, err
+	}
+	if g.Handle, err = info.Handle(); err != nil {
+		return g, err
+	}
+	permList, err := info.Permissions()
+	if err != nil {
+		return g, err
+	}
+	g.Permissions = make([]bool, permList.Len())
+	for i := range g.Permissions {
+		g.Permissions[i] = permList.At(i)
+	}
+	if g.Note, err = info.Note(); err != nil {
+		return g, err
+	}
+	if created := info.Created(); created != 0 {
+		g.Created = time.Unix(int64(created), 0)
+	}
+	if g.GrantorID, err = info.GrantorId(); err != nil {
+		return g, err
+	}
+	return g, nil
+}
+
+// LoadGrants fetches the grain's named grants. A grain whose controller has
+// not been handed to the shell yet is skipped; UpsertGrain retries once it is.
+func (msg LoadGrants) Update(m *Model) Cmd {
+	grain, ok := m.Grains[msg.ID]
+	if !ok || !grain.Controller.IsValid() {
+		return nil
+	}
+	ctrl := grain.Controller.AddRef()
+	id := msg.ID
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.ListGrants(ctx, nil)
+		defer rel()
+		res, err := fut.Struct()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		infos, err := res.Grants()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		grants := make([]GrainGrant, 0, infos.Len())
+		for i := 0; i < infos.Len(); i++ {
+			g, err := grantFromInfo(infos.At(i))
+			if err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			grants = append(grants, g)
+		}
+		sendMsg(GrantsResult{ID: id, Grants: grants})
+	}
+}
+
+func (msg GrantsResult) Update(m *Model) Cmd {
+	if msg.ID != m.Share.GrainID {
+		return nil
+	}
+	m.Share.Grants = msg.Grants
+	m.Share.GrantsLoaded = true
+	return nil
+}
+
+// EditGrantQuery runs UserSession.findAccounts for the add field. The lookup
+// never creates accounts, so an unknown address simply yields no match.
+func (msg EditGrantQuery) Update(m *Model) Cmd {
+	m.Share.AddQuery = msg.Query
+	query := strings.TrimSpace(msg.Query)
+	if query == "" {
+		m.Share.AddMatches = nil
+		return nil
+	}
+	res, ok := m.LoginSessions.Get()
+	if !ok {
+		return nil
+	}
+	sessions, err := res.Get()
+	if err != nil || !sessions.HasUser() {
+		return nil
+	}
+	user := sessions.User.AddRef()
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer user.Release()
+		fut, rel := user.FindAccounts(ctx, func(p external.UserSession_findAccounts_Params) error {
+			return p.SetQuery(query)
+		})
+		defer rel()
+		res, err := fut.Struct()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		accounts, err := res.Accounts()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		matches := make([]AccountMatch, 0, accounts.Len())
+		for i := 0; i < accounts.Len(); i++ {
+			account := accounts.At(i)
+			var match AccountMatch
+			if match.ID, err = account.Id(); err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			if match.DisplayName, err = account.DisplayName(); err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			if match.Handle, err = account.Handle(); err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			if match.Email, err = account.Email(); err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			matches = append(matches, match)
+		}
+		sendMsg(GrantMatchesResult{Query: query, Matches: matches})
+	}
+}
+
+func (msg GrantMatchesResult) Update(m *Model) Cmd {
+	// Ignore a reply for text the user has already changed.
+	if msg.Query != strings.TrimSpace(m.Share.AddQuery) {
+		return nil
+	}
+	m.Share.AddMatches = msg.Matches
+	return nil
+}
+
+// AddGrant shares with one account using the dialog's current permission set
+// and note, then reloads the People list.
+func (msg AddGrant) Update(m *Model) Cmd {
+	grain, ok := m.Grains[msg.ID]
+	if !ok {
+		return func(_ context.Context, sendMsg func(Msg)) {
+			sendMsg(NewError{Err: errors.New("the grain has not loaded yet; cannot share it")})
+		}
+	}
+	if msg.ID != m.Share.GrainID {
+		return nil
+	}
+	ctrl := grain.Controller.AddRef()
+	grantee := msg.AccountID
+	checked := append([]bool(nil), m.Share.Checked...)
+	note := truncateRunes(m.Share.Note, maxShareNoteLen)
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.AddGrant(ctx, func(p external.UiView_Controller_addGrant_Params) error {
+			if err := p.SetGrantee(grantee); err != nil {
+				return err
+			}
+			perms, err := p.NewPermissions(int32(len(checked)))
+			if err != nil {
+				return err
+			}
+			for i, granted := range checked {
+				perms.Set(i, granted)
+			}
+			return p.SetNote(note)
+		})
+		defer rel()
+		if _, err := fut.Struct(); err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		sendMsg(GrantAdded{ID: msg.ID})
+	}
+}
+
+func (msg GrantAdded) Update(m *Model) Cmd {
+	if msg.ID != m.Share.GrainID {
+		return nil
+	}
+	m.Share.AddQuery = ""
+	m.Share.AddMatches = nil
+	return LoadGrants{ID: msg.ID}.Update(m)
+}
+
+// RemoveGrant revokes the caller's grant to one account, then reloads the
+// People list.
+func (msg RemoveGrant) Update(m *Model) Cmd {
+	grain, ok := m.Grains[msg.ID]
+	if !ok || !grain.Controller.IsValid() {
+		return nil
+	}
+	ctrl := grain.Controller.AddRef()
+	grantee := msg.AccountID
+	id := msg.ID
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.RemoveGrant(ctx, func(p external.UiView_Controller_removeGrant_Params) error {
+			return p.SetGrantee(grantee)
+		})
+		defer rel()
+		if _, err := fut.Struct(); err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		sendMsg(GrantRemoved{ID: id, AccountID: grantee})
+	}
+}
+
+func (msg GrantRemoved) Update(m *Model) Cmd {
+	if msg.ID != m.Share.GrainID {
+		return nil
+	}
+	return LoadGrants{ID: msg.ID}.Update(m)
+}
+
 func (msg SetViews) Update(m *Model) Cmd {
 	m.Views.Release()
 	m.Views = msg.Views
@@ -1652,6 +1937,7 @@ func (msg Navigate) Update(m *Model) Cmd {
 		m.FocusGrain(grainID)
 		m.CurrentFocus = FocusShareGrain
 		m.OpenShareDialog(grainID)
+		return LoadGrants{ID: grainID}.Update(m)
 	} else if eatPrefix(&loc, "shared/") {
 		m.CurrentFocus = FocusLoadShared
 		api := m.API.AddRef()
