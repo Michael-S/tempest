@@ -52,7 +52,7 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | sessions | not imported (re-login); `csrfToken` is minted at each Tempest login | accepted; every pre-migration cookie has no `sessions` row and is rejected, so users log in once after migrating | M3-01 |
 | admin audit trail (`auditLog`) | no source: the table records Tempest admin actions only | not imported | M3-07b |
 | activity history | not imported | accepted | M4-06a |
-| organizations | `orgs` (if present) | optional | M3-08 |
+| organizations | `orgs` from the optional `organization` document (`_id` → id, `name`, `domain`/`emailDomain` → lower-case unique domain, `disallowOutsideCollaboration`/`disallowCollaboration`, `tosUrl`, `privacyUrl`; duplicate domains are skipped). `orgMembers` is **not** imported: membership is derived, and the Tempest startup backfill recreates it from imported `email` credentials (a provider-only account joins on its next login). Branding (`logo`/`splash` in Sandstorm's `StaticAssets`/GridFS) is not imported. Self-hosted snapshots have no `organization` file and import unchanged. Covered by `TestImportOrganization` / `TestImportWithoutOrganization`. | done; membership recomputed, branding accepted gap | M3-08 |
 | settings | not imported | accepted | M3-07a |
 
 R1. Every "todo" row lands in its owning step, in the same commit as the schema

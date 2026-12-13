@@ -212,9 +212,11 @@ Behaviour worth knowing:
   grant writes), so `Restore` now refuses empty credentials explicitly.
   `M2-05` R3 is updated to say it removes this guard rather than "verify" that
   restore works anonymously.
-- **R3 policy check is deferred, as specified.** `TODO(M3-08)` at
-  `external-api.go:130`; visitors may redeem any link, matching Sandstorm's
-  default until the "disallow outside collaboration" setting exists.
+- **R3 policy check was deferred, as specified, and is now closed.** The
+  `TODO(M3-08)` at `external-api.go` was replaced by `M3-08`: `Restore` now
+  refuses a redeemer outside the grain owner's organization when the
+  "disallow outside collaboration" policy is on. Until then visitors could
+  redeem any link, matching Sandstorm's default.
 - **Manual DoD not run.** It needs a privileged `make dev`, a second account
   and a private window (it is the deferred check from `M2-01` as well). The
   restore -> keyring -> `getWebSession` -> app-permission path is covered by

@@ -15,7 +15,9 @@ show admin controls and the guest banner. There is still no admin
 *capability*: the `// TODO(M3-09)` marker at the end of `GetSessions` waits for
 one, and user-facing APIs therefore carry no admin operations.
 `types.Role.Encompasses` (`internal/common/types/types.go`) makes `admin`
-encompass `user`, so admins get the user session.
+encompass `user`, so admins get the user session. `M3-08` added organizations;
+for release 1 an organization's administrators are ordinary server admins, so
+this step adds no org-scoped role or org-scoped API.
 
 `external.capnp` has no `AdminSession` interface. Ordinals 0-3 of `Sessions` are
 already used (`visitor`, `user`, `isAdmin`, `isAnonymous` from `M2-05`), so the

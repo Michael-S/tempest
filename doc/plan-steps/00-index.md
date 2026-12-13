@@ -69,6 +69,7 @@ over the Context section, which describes the tree *before* the step.
 | `M3-07b` | implemented |
 | `M2-05` | implemented |
 | `M3-07c` | implemented |
+| `M3-08` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -347,9 +348,10 @@ Notes on ordering that differ from the plan's numbering:
   Sandstorm's `apiTokens` collection (named grants only; webkey links remain
   the accepted gap) because the `grains.users` array named in the step does not
   exist in modern exports; a legacy `users` array is still accepted when
-  present. `M3-07c` is implemented; **`M3-08` is the next step in plan order**
-  (`M2-05` is merged; `M2-03`, `M2-04` and the rest are done). `M3-09` and the
-  M4/M5/M7 steps remain. See `M2-04`'s Implementation notes.
+  present. `M3-07c` is implemented and `M3-08` followed it;
+  **`M3-09` is the next step in plan order** (`M2-05` is merged; `M2-03`,
+  `M2-04`, `M3-08` and the rest are done). The M4/M5/M7 steps remain. See
+  `M2-04`'s Implementation notes.
 - `M1-10` appended `external.Package.appId @2` (ordinals 0-2 of `Package` are
   taken; the next field is `@3`) and set it in `ListPackages` and
   `installPackage`, so the shell can group installed versions by app id. The
@@ -396,6 +398,30 @@ Notes on ordering that differ from the plan's numbering:
   `admin.go`; `emailInvite` now reads SMTP live, so an admin fix applies to
   invites without a restart. No schema change, so no importer mapping was
   needed. **`M3-08` is next in plan order.** See its Implementation notes.
+- `M3-08` (organizations) is implemented. It adds the `orgs` and `orgMembers`
+  tables (one unique email domain per org; `orgMembers.removedAt` marks an
+  admin removal and keeps the next login from re-adding the member), the
+  `database.Org` queries in `internal/server/database/orgs.go`, and the policy
+  in `internal/server/main/policy.go`. Membership is derived from verified
+  email domains: `startSession` syncs on every login, `finishLogin` applies a
+  provider's verified address (which is not stored as an email credential), and
+  the startup `backfillOrgMembership` covers existing accounts. Enforcement is
+  server-side in all three places the step names: `AddGrant` refuses a
+  non-member grantee when the grain owner's org disallows outside
+  collaboration, `makeSharingToken` refuses to mint a link at all (a link has
+  no bounded recipient), and `ExternalApi.Restore` re-checks every redeemer, so
+  links minted before the policy was enabled stop working. Guest identities get
+  the "log in to continue" message. `/admin/orgs` provides CRUD, the policy
+  toggle, terms/privacy links, logo/splash upload and member removal (audited
+  through `writeAudit`); `/org/logo` and `/org/splash` are public and the
+  signup and dev-login pages show branding. `database.DeleteAccount` now also
+  deletes the account's `orgMembers` rows. The legacy importer maps Sandstorm's
+  optional `organization` document but not membership (recomputed by the
+  backfill); the M7-05a row is updated. Deviations: one domain per org for
+  release 1, link minting refused under the policy, no shell branding (the
+  wasm shell has no login screen), and org admins are server admins (R7).
+  `./scripts/run-tests.sh` and `make build` pass; the manual two-session DoD was
+  not run. **`M3-09` is next in plan order.** See its Implementation notes.
 
 ## Step file template
 

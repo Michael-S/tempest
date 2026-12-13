@@ -170,4 +170,4 @@ Deviations:
   also applies to invites without a restart. SMTP settings remain live-editable
   (not restart-required), so nothing else was needed.
 
-Next step in plan order is `M3-08`.
+Next step in plan order was `M3-08`, which is now implemented.

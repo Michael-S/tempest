@@ -5,6 +5,7 @@ Plan item: M3.8
 Depends on: M3-07b, M2-04, M2-05
 Blocks: M6-01b (org-scoped app market), M3-09
 Size: 4-5 days
+Status: implemented
 
 ## Context
 
@@ -126,3 +127,98 @@ source and that membership is recomputed.
   UI; a token is a bearer credential and must be checked at `Restore`.
 - Removing a member who owns grains shared into the org must not delete their
   grains; membership affects sharing only.
+
+## Implementation notes
+
+Post-step line map:
+
+- Schema: `orgs` and `orgMembers` in `internal/server/database/schema.go:273`
+  and `:291` (after `grants`). `orgs.domain` is UNIQUE; `orgMembers` has a
+  `removedAt` column and a `removedAt IS NOT NULL` test distinguishes a
+  removed member. `internal/server/database/orgs.go` has the model
+  (`Org`, `OrgMember`) and every query: `OrgForAccount` (:45),
+  `IsOrgMember`, `SyncOrgMembership` (:85), `BackfillOrgMembership` (:156),
+  `Orgs`/`OrgByID`/`OrgByDomain`/`OrgByEmail`, `CreateOrg` (:262),
+  `UpdateOrg`, `SetOrgLogo`/`SetOrgSplash`, `DeleteOrg`, `OrgMembers`,
+  `RemoveOrgMember`. `database.DeleteAccount` now also deletes the account's
+  `orgMembers` rows.
+- Policy: `internal/server/main/policy.go` owns
+  `OutsideCollaborationError` (:18), `canCollaborate` (:52) and
+  `canCreateSharingLink` (:72). Wired into `makeSharingToken`
+  (`viewcontroller.go:153`), `uiViewControllerImpl.AddGrant`
+  (`viewcontroller.go:619`) and `ExternalApi.Restore`
+  (`external-api.go:135`, with the guest "log in to continue" flag).
+- Membership hooks: `server.startSession` (`sessions.go:136`) syncs from the
+  account's verified `email` credentials on every login;
+  `server.finishLogin` (`auth.go:142`) additionally applies a provider's
+  verified address, which is not stored as a credential. Startup backfill:
+  `backfillOrgMembership` (`orgs.go:819`), called from `main.go:38`.
+- Admin and branding: `internal/server/main/orgs.go` — `/admin/orgs` CRUD
+  (`handleAdminOrgs` :275, `handleAdminOrg` :409), policy/terms form,
+  logo/splash upload (`handleAdminOrgBranding` :554), member removal, delete,
+  and the public `/org/logo` / `/org/splash` routes (`handleOrgLogo` :213).
+  Audit actions `org.create`, `org.update`, `org.delete`, `org.member.remove`,
+  `org.branding`; the admin home page links Organizations. Branding files live
+  under the new `config.OrgsDir` (`<localstatedir>/sandstorm/orgs`), stored as
+  paths relative to it, re-encoded to PNG and bounded like avatars.
+  Signup/login branding: `server.signupBranding` (`orgs.go:842`) feeds
+  `signupTmpl` (invite email domain, then an `org` query hint), and the dev
+  login page takes `?org=` (`loginDevTmpl`). Terms/privacy links are on the
+  signup page.
+- Routes are registered in `server.go:589`.
+
+New tests: `internal/server/database/orgs_test.go` (`TestOrgCRUD`,
+`TestMembershipSyncExactDomain`, `TestRemovedMemberNotReadded`,
+`TestMembershipBackfill`, `TestOrgMembersOrderAndRemoved`,
+`TestDeleteAccountRemovesOrgMembers`, `TestEmailDomainParsing`), and
+`internal/server/main/orgs_test.go` (the eight named tests plus
+`TestOutsideCollaborationBlocksLinkCreation`, `TestAdminOrgLifecycle`,
+`TestOrgRoutesRequireAdmin`, `TestSignupPageShowsBranding`).
+`internal/server/database/legacy/import_test.go` gained
+`TestImportOrganization` and `TestImportWithoutOrganization`.
+
+Deviations and decisions (the step allowed alternatives):
+
+- **One domain per org.** `orgs.domain` is UNIQUE; multiple domains per org
+  (the `orgDomains` alternative in R1) are a release-1 limit, stated in the
+  schema comment. Matching is exact and case-insensitive: `a@sub.example.com`
+  does not join an org for `example.com`.
+- **Link creation is refused, not just checked at redemption.** `R3`/`Step 3`
+  asks for the policy in M2-01's link creation, but a link has no bounded
+  recipient, so under the policy `makeSharingToken` returns
+  `OutsideCollaborationError` instead of minting a link that would only work
+  for members. Links minted before the policy was enabled are still checked
+  per redeemer at `Restore` (the authoritative check). This is the
+  release-1 reading of "links cannot be created for non-members".
+- **R5 shell branding is not implemented.** The wasm shell
+  (`internal/browser`) has no login screen, and adding branding there needs a
+  new ExternalApi surface; release 1 implements the server-rendered login and
+  signup surfaces. `/org/logo` and `/org/splash` are public and stable, so a
+  later shell change can use them without schema work.
+- **R6 removal uses the sanctioned `removedAt` column**, not a separate
+  `orgMembersRemoved` table: the row is kept (so `SyncOrgMembership`'s
+  `ON CONFLICT DO NOTHING` cannot resurrect the member) and the admin page
+  lists removed members as "removed". Membership affects sharing only; a
+  removed member keeps their grains and grants.
+- **R7: org admins are server admins.** No org-scoped role was added; M3-09
+  does not need to know about organizations.
+- **Provider-only accounts join at login, not at startup.** The backfill sees
+  `email` credentials only; a Google/GitHub account's verified address is not
+  persisted as an email credential, so its membership is recorded by the next
+  login (`finishLogin`). A domain change keeps existing members: membership is
+  per account, and only new logins are matched against the new domain.
+- **Legacy parity:** `importOrgs` (`internal/server/database/legacy/import.go`)
+  maps an optional `organization` document (`_id`, `name`,
+  `domain`/`emailDomain`, `disallowOutsideCollaboration`/
+  `disallowCollaboration`, `tosUrl`, `privacyUrl`) and ignores a duplicate
+  domain. Membership is not imported; the startup backfill derives it from
+  imported `email` credentials. Branding assets (Sandstorm `StaticAssets` /
+  GridFS) remain an accepted gap. The M7-05a parity row is updated in the
+  docs commit for this step.
+- **Manual DoD not run.** It needs a privileged `make dev` and two logged-in
+  sessions; the policy paths are covered end to end at the capnp level
+  (`AddGrant`, `Restore`) and at the database level. `./scripts/run-tests.sh`
+  and `make build` pass.
+
+Next step in plan order is `M3-09`.
+
