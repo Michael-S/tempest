@@ -25,8 +25,11 @@ interface ExternalApi {
 
   getSessions @0 () -> Sessions;
   # Return handles to sessions for the current user. Fields representing
-  # roles the user does not have will be left null. If the user is not logged
-  # in, this will throw an exception. logged-in status is determined by
+  # roles the user does not have will be left null. A caller with no
+  # credential at all (no session cookie) is refused; a guest identity
+  # (M2-05) is a real credential, so a not-logged-in visitor who opens a
+  # share link gets a visitor session (visitor non-null, user null,
+  # isAnonymous true). logged-in status is determined by
   # the HTTP headers used in the websocket connection request (A session
   # cookie for the web UI. TODO: we may want to support bearer tokens
   # or something for programmatic access?
@@ -46,6 +49,12 @@ struct Sessions {
   # show admin-only controls (e.g. installing a package for everyone). It is
   # a convenience for presentation only; the server re-checks the role on
   # every privileged operation.
+
+  isAnonymous @3 :Bool;
+  # True when the caller is browsing with a guest identity the server minted
+  # on this connection (M2-05). Guests get a visitor session so shared grains
+  # open without a login prompt; the shell shows a banner and hides the
+  # account-only pages, which require the user role.
 }
 
 interface Authenticator {

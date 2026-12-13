@@ -144,6 +144,15 @@ body {
 	background-color: var(--error-bgcolor);
 }
 
+/* A guest identity (M2-05) is not an error, so it does not use the error
+ * palette: the banner sits at the top of the content area and explains why
+ * the account-only pages are absent. */
+.guest-banner {
+	background-color: var(--yellow-6);
+	color: var(--yellow-3);
+	padding: 0.5em 1em;
+}
+
 .grain-iframe {
 	height: 100%;
 	width: 100%;

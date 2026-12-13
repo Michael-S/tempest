@@ -112,6 +112,7 @@ func Main() {
 			sessions.User = res.User().AddRef()
 		}
 		sessions.IsAdmin = res.IsAdmin()
+		sessions.IsAnonymous = res.IsAnonymous()
 		app.SendMessage(LoginSessionResult{
 			Result: orerr.New(sessions, nil),
 		})

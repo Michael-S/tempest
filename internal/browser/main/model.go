@@ -143,6 +143,12 @@ type Sessions struct {
 	// IsAdmin is copied from external.Sessions; it is presentation state,
 	// not an authorization check. The server re-checks the role.
 	IsAdmin bool
+
+	// IsAnonymous is true when the server minted a guest identity for this
+	// connection (M2-05): the caller opened a share link without logging
+	// in. The shell shows a banner and hides the pages that need the user
+	// role; the server enforces both rules regardless.
+	IsAnonymous bool
 }
 
 // HasUser reports whether the logged-in account has the user role. A visitor
@@ -176,6 +182,21 @@ func (m Model) IsAdmin() bool {
 		return false
 	}
 	return sessions.IsAdmin
+}
+
+// IsAnonymous reports whether the caller is browsing with a guest identity
+// minted for a share link (M2-05). Guests get a visitor session, so the grain
+// list works; account-only pages and sharing links do not.
+func (m Model) IsAnonymous() bool {
+	res, ok := m.LoginSessions.Get()
+	if !ok {
+		return false
+	}
+	sessions, err := res.Get()
+	if err != nil {
+		return false
+	}
+	return sessions.IsAnonymous
 }
 
 type ServerAddr struct {

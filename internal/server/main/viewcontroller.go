@@ -41,6 +41,15 @@ var ErrEmptySharingTokenPermissions = errors.New(
 // to list or revoke its sharing tokens.
 var ErrNotGrainOwner = errors.New("only the grain owner can manage sharing links")
 
+// ErrVisitorCannotShare is returned when a caller whose role is below user
+// tries to mint a sharing link on a grain it does not own. A guest identity
+// (M2-05) can redeem links and open grains, but re-sharing them is reserved
+// for real accounts until organizations can express an outside-collaboration
+// policy (M3-08).
+var ErrVisitorCannotShare = errors.New(
+	"visitors cannot create sharing links; log in to share this grain",
+)
+
 // ErrInvalidTitle is returned when a grain title is empty after trimming
 // whitespace, or longer than maxGrainTitleLen bytes. It is a user error:
 // the shell displays it like any other failed action.
@@ -129,6 +138,18 @@ func makeSharingToken(
 	return exn.Try(func(throw exn.Thrower) string {
 		isOwner, held, err := lookupPermissions(tx, accountID, grainID)
 		throw(err)
+
+		// R6: a visitor may redeem links but must not mint them, even for
+		// permissions it holds. Re-sharing by visitors would let a link
+		// cascade beyond what the owner intended; M3-08's organizations
+		// setting is where an "outside collaboration" policy lands.
+		if !isOwner {
+			role, err := tx.AccountRole(accountID)
+			throw(err)
+			if !role.Encompasses(types.RoleUser) {
+				throw(ErrVisitorCannotShare)
+			}
+		}
 
 		n := len(want)
 		if len(held) > n {

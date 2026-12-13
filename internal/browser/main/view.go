@@ -124,7 +124,7 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 	for _, k := range keys {
 		activeGrainNodes = append(
 			activeGrainNodes,
-			viewOpenGrain(m.L10N, ms, k, m.Grains[k], m.OpenGrains[k], m.FocusedGrain == k),
+			viewOpenGrain(m.L10N, ms, k, m.Grains[k], m.OpenGrains[k], m.FocusedGrain == k, m.HasUser()),
 		)
 	}
 	var iframes []vdom.VNode
@@ -137,7 +137,15 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 		}
 		iframes = append(iframes, vnode)
 	}
-	contentNodes := append([]vdom.VNode{content}, iframes...)
+	contentNodes := make([]vdom.VNode, 0, len(iframes)+2)
+	if m.IsAnonymous() && session.Err() == nil {
+		// A guest opened a share link: say so, because the identity
+		// is local to this browser and the account-only pages are
+		// hidden rather than broken.
+		contentNodes = append(contentNodes, viewGuestBanner())
+	}
+	contentNodes = append(contentNodes, content)
+	contentNodes = append(contentNodes, iframes...)
 
 	mainUiNodes := []vdom.VNode{
 		h("div", a{"class": "main-ui__main"}, nil,
@@ -147,26 +155,7 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 						t(m.L10N, "Tempest"),
 					),
 				),
-				viewNavLinks(
-					h("a", a{"href": "#/apps"}, nil,
-						t(m.L10N, "Apps"),
-					),
-					h("a", a{"href": "#/grains"}, nil,
-						t(m.L10N, "Grains"),
-					),
-					h("a", a{"href": "#/trash"}, nil,
-						t(m.L10N, "Trash (%0)", strconv.Itoa(len(m.TrashedGrains))),
-					),
-					h("a", a{"href": "#/sharing"}, nil,
-						t(m.L10N, "Shared links"),
-					),
-					h("a", a{"href": "#/account/sessions"}, nil,
-						t(m.L10N, "Active sessions"),
-					),
-					h("a", a{"href": "#/account/profile"}, nil,
-						t(m.L10N, "Account profile"),
-					),
-				),
+				viewNavLinks(m.sidebarNavLinks()...),
 				// Logout is a same-origin form post: SameSite=Strict keeps the
 				// cookie on the request, and the server redirects to the root,
 				// which reloads the shell without a session.
@@ -1155,7 +1144,7 @@ func viewLoginForm(l10n intl.L10N, lf LoginForm, ms tea.MessageSender[Model]) vd
 	)
 }
 
-func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, grain Grain, og OpenGrain, isFocused bool) vdom.VNode {
+func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, grain Grain, og OpenGrain, isFocused, canShare bool) vdom.VNode {
 	classes := "open-grain-tab"
 	if isFocused {
 		classes += " open-grain-tab--focused"
@@ -1179,7 +1168,7 @@ func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID
 	)
 	kids := []vdom.VNode{titleRow}
 	if isFocused {
-		kids = append(kids, viewOpenGrainMenu(l10n, ms, id, grain))
+		kids = append(kids, viewOpenGrainMenu(l10n, ms, id, grain, canShare))
 		kids = append(kids, viewRenameForm(l10n, ms, id, grain.RenameInput))
 		if og.DebugLogOpen {
 			kids = append(kids, viewDebugLogPanel(l10n, og))
@@ -1312,6 +1301,47 @@ func viewRestoreBackupForm(l10n intl.L10N, ms tea.MessageSender[Model]) vdom.VNo
 	)
 }
 
+// sidebarNavLinks is the top-level navigation. The account-only pages need
+// the user role, so a guest identity (M2-05) does not get links that would
+// only show an error; the server re-checks the role on every endpoint.
+func (m Model) sidebarNavLinks() []vdom.VNode {
+	links := []vdom.VNode{
+		h("a", a{"href": "#/apps"}, nil,
+			t(m.L10N, "Apps"),
+		),
+		h("a", a{"href": "#/grains"}, nil,
+			t(m.L10N, "Grains"),
+		),
+		h("a", a{"href": "#/trash"}, nil,
+			t(m.L10N, "Trash (%0)", strconv.Itoa(len(m.TrashedGrains))),
+		),
+	}
+	if m.IsAnonymous() {
+		return links
+	}
+	return append(links,
+		h("a", a{"href": "#/sharing"}, nil,
+			t(m.L10N, "Shared links"),
+		),
+		h("a", a{"href": "#/account/sessions"}, nil,
+			t(m.L10N, "Active sessions"),
+		),
+		h("a", a{"href": "#/account/profile"}, nil,
+			t(m.L10N, "Account profile"),
+		),
+	)
+}
+
+// viewGuestBanner explains a share-link visitor's identity: it lives only in
+// this browser, and the account-only pages are hidden rather than broken.
+// There is no generic login page yet (M3-05), so the banner links nowhere; an
+// invite or a provider URL still works.
+func viewGuestBanner() vdom.VNode {
+	return h("div", a{"class": "guest-banner", "role": "status"}, nil,
+		builder.T("You are browsing as a guest. Your guest identity lives only in this browser; sharing and account settings require a login."),
+	)
+}
+
 func viewNavLinks(links ...vdom.VNode) vdom.VNode {
 	for i := range links {
 		links[i] = h("li", nil, nil, links[i])
@@ -1319,19 +1349,25 @@ func viewNavLinks(links ...vdom.VNode) vdom.VNode {
 	return h("nav", nil, nil, h("ul", a{"class": "nav-links"}, nil, links...))
 }
 
-func viewOpenGrainMenu(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, grain Grain) vdom.VNode {
-	items := []vdom.VNode{
-		viewOpenGrainMenuItem(
+func viewOpenGrainMenu(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, grain Grain, canShare bool) vdom.VNode {
+	var items []vdom.VNode
+	if canShare {
+		// A guest or a visitor-role account cannot mint links (M2-05 R6),
+		// so the control would only produce an error. The server enforces
+		// the rule regardless.
+		items = append(items, viewOpenGrainMenuItem(
 			l10n,
 			"Share access",
 			"share",
 			"#/share-grain/"+string(id),
-		),
+		))
+	}
+	items = append(items,
 		viewDownloadBackupItem(l10n, id),
 		viewRestartGrainMenuItem(l10n, ms, id, grain.Title),
 		viewDebugLogMenuItem(l10n, ms, id),
 		viewTrashGrainMenuItem(l10n, ms, id, grain.Title),
-	}
+	)
 	if grain.UpdateAvailable {
 		// The update control sits first: it is the one action that changes
 		// which app version runs.

@@ -46,6 +46,8 @@ type externalApiImpl struct {
 }
 
 func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalApi_getSessions) error {
+	// A caller with no credential at all has no cookie and no identity; a
+	// guest identity (M2-05) is a real credential and gets a visitor session.
 	if api.userSession.Credential.Type == "" {
 		return ErrNotLoggedIn
 	}
@@ -74,6 +76,7 @@ func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalA
 		}
 
 		results.SetIsAdmin(role.Encompasses(types.RoleAdmin))
+		results.SetIsAnonymous(api.userSession.IsAnonymous())
 
 		// TODO(M3-09): set an admin session when the role encompasses admin.
 	})
@@ -83,10 +86,12 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 	p.Go()
 	return exn.Try0(func(throw exn.Thrower) {
 		// Restoring a system object other than a share link is harmless,
-		// but redeeming a link attaches a grant to the caller's account,
-		// and CredentialAccount would invent a fresh visitor account for
-		// an empty credential. Anonymous redemption is M2-05's job; do
-		// not create accounts here.
+		// but redeeming a link attaches a grant to the caller's account.
+		// A guest identity (M2-05) is minted before the shell calls
+		// Restore, so an anonymous credential is a real account; only a
+		// caller with no credential at all is still refused, because
+		// CredentialAccount would invent an account for an empty
+		// credential outside the rate limiter.
 		if api.userSession.Credential.Type == "" {
 			throw(ErrNotLoggedIn)
 		}

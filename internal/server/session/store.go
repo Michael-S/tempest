@@ -60,6 +60,10 @@ func NewStore(keys [][32]byte) Store {
 type Payload struct {
 	CookieName string
 	Data       string
+
+	// MaxAge is the cookie lifetime in seconds. Zero means a browser-session
+	// cookie (the default for every cookie except a guest identity).
+	MaxAge int
 }
 
 func (p Payload) ToCookie(isHttps bool) *http.Cookie {
@@ -67,6 +71,7 @@ func (p Payload) ToCookie(isHttps bool) *http.Cookie {
 		Name:     p.CookieName,
 		Value:    p.Data,
 		Path:     "/",
+		MaxAge:   p.MaxAge,
 		Secure:   isHttps,
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
@@ -154,6 +159,19 @@ func ClearCookie(w http.ResponseWriter, name string, isHTTPS bool) {
 // scheme the client used (see HTTPConfig.isHTTPS); req.URL.Scheme is empty on
 // server requests, which is why the caller decides rather than this function.
 func WriteCookie[T CookieWriter](store Store, w http.ResponseWriter, val T, isHTTPS bool) error {
+	return WriteCookieMaxAge(store, w, val, isHTTPS, 0)
+}
+
+// WriteCookieMaxAge is WriteCookie with an explicit lifetime in seconds. A
+// guest identity uses it so a visitor who opened a share link keeps access
+// after closing the browser; every login cookie stays a session cookie.
+func WriteCookieMaxAge[T CookieWriter](
+	store Store,
+	w http.ResponseWriter,
+	val T,
+	isHTTPS bool,
+	maxAge int,
+) error {
 	data, err := val.Seal(store)
 	if err != nil {
 		return err
@@ -161,6 +179,7 @@ func WriteCookie[T CookieWriter](store Store, w http.ResponseWriter, val T, isHT
 	http.SetCookie(w, Payload{
 		CookieName: val.CookieName(),
 		Data:       data,
+		MaxAge:     maxAge,
 	}.ToCookie(isHTTPS))
 	return nil
 }

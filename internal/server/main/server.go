@@ -78,6 +78,10 @@ type server struct {
 	// request. Its database fallback is lookupSession (sessions.go).
 	sessionValidator *session.Validator
 
+	// anonLimiter bounds how often one remote IP can mint a guest identity
+	// (M2-05). It is in-memory and resets on restart, by design.
+	anonLimiter *rateLimiter
+
 	// authRegistry holds the login providers whose routes are installed
 	// (M3-04). It is normally populated once at startup; empty means only
 	// the dev and email login paths exist.
@@ -144,6 +148,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	ctx, cancel := context.WithCancel(context.Background())
 	s.purgeCancel = cancel
 	s.sessionValidator = session.NewValidator(sessionValidationTTL, s.lookupSession)
+	s.anonLimiter = newRateLimiter(anonymousAccountLimit, anonymousAccountWindow)
 	go s.purgeLoop(ctx)
 	return s
 }
@@ -421,15 +426,29 @@ func (s *server) Handler() http.Handler {
 			}
 			var sess session.UserSession
 			if userSess, _, err := s.readUserSession(req); err != nil {
-				s.log.Debug("No live user session; treating as anonymous",
-					"error", err,
-				)
 				// A cookie whose session was revoked or deleted must stop
-				// being presented, so the shell sees the login form again
-				// after a reload.
+				// being presented, so the shell sees a guest identity (and
+				// its banner) after a reload rather than replaying a dead
+				// cookie forever.
 				if errors.Is(err, errSessionRejected) {
 					session.ClearCookie(w, sess.CookieName(), s.cfg.HTTP.isHTTPS(req))
 				}
+				// No live login: mint a guest identity so a share link
+				// opened in a private window works without a login prompt
+				// (M2-05). This is the only place guest accounts are
+				// created; asset requests never mint.
+				anonSess, mintErr := s.mintAnonymousSession(w, req)
+				if errors.Is(mintErr, errAnonymousRateLimited) {
+					http.Error(w, mintErr.Error(), http.StatusTooManyRequests)
+					return
+				}
+				if mintErr != nil {
+					s.log.Error("failed to create guest session", "error", mintErr)
+					http.Error(w, "could not start a guest session",
+						http.StatusInternalServerError)
+					return
+				}
+				sess = anonSess
 			} else {
 				sess = userSess
 			}

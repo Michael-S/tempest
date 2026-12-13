@@ -40,3 +40,11 @@ func (sess UserSession) Seal(store Store) (string, error) {
 func (sess UserSession) CookieName() string {
 	return "sandstorm-user-session"
 }
+
+// IsAnonymous reports whether the session is a guest identity the server
+// minted for a visitor who has no login (M2-05). The credential is a real
+// credential: it authenticates the session and names an account, but it can
+// never be used to log in (its credentials row has login = false).
+func (sess UserSession) IsAnonymous() bool {
+	return sess.Credential.Type == types.AnonymousCredential
+}

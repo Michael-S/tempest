@@ -543,6 +543,30 @@ func (tx Tx) AddCredential(c NewCredential) error {
 	return err
 }
 
+// AddAnonymousAccount creates a visitor account for a guest identity (M2-05)
+// with the given profile, plus its anonymous credential marked login = false.
+// The credential exists so the session and any redeemed grants have an account
+// to hang off; it must never authenticate a login. The caller supplies the id
+// because the display name ("Anonymous <suffix>") is derived from it.
+func (tx Tx) AddAnonymousAccount(
+	id types.AccountID,
+	profile identity.Profile,
+	cred types.Credential,
+) error {
+	if err := tx.AddAccount(NewAccount{
+		ID:      id,
+		Role:    types.RoleVisitor,
+		Profile: profile,
+	}); err != nil {
+		return err
+	}
+	return tx.AddCredential(NewCredential{
+		AccountID:  id,
+		Login:      false,
+		Credential: cred,
+	})
+}
+
 func (tx Tx) AddGrain(g NewGrain) error {
 	_, err := tx.sqlTx.Exec(
 		`INSERT INTO grains(id, packageId, title, ownerId) VALUES (?, ?, ?, ?)`,
