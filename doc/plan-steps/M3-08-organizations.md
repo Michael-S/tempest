@@ -9,7 +9,8 @@ Size: 4-5 days
 ## Context
 
 There is no org model. Sharing policy is global: anyone with a link can redeem
-(`M2-03`), and visitors can redeem freely (`M2-05`).
+(`M2-03`), and guests redeem freely (`M2-05`; the hook for the policy below is
+the `TODO(M3-08)` in `ExternalApi.Restore`).
 
 Sandstorm's organizations: users with an email at a configured domain join an
 org automatically; orgs have settings (name, logo, splash, ToS/privacy URLs) and

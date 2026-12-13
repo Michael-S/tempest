@@ -67,6 +67,7 @@ over the Context section, which describes the tree *before* the step.
 | `M3-07a` | implemented |
 | `M3-05` | implemented |
 | `M3-07b` | implemented |
+| `M2-05` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -283,14 +284,16 @@ Notes on ordering that differ from the plan's numbering:
 - `M2-02` added `UserSession.listSharingTokens @3`, so ordinals 0-3 of
   `UserSession` are taken. It is the cross-grain, owner-only listing behind the
   single grouped `#/sharing` page (not a second per-grain surface; see its
-  Implementation notes). The later planned `findAccounts @4` (`M3-07b`),
-  `convertAnonymous @5` (`M2-05`) and `activity @6` (`M4-06a`) keep their
-  ordinals.
+  Implementation notes). The planned `findAccounts @4` (`M3-07b`) and
+  `activity @6` (`M4-06a`) keep their ordinals. `M2-05`'s planned
+  `convertAnonymous @5` was **not** implemented (R5 was skipped for release
+  1), so ordinal 5 stays free.
 - `M2-03` makes `ExternalApi.Restore` attach the token's permission bits to the
   caller's keyring before returning the `UiView`, so a redeemed link no longer
-  403s in `getWebSession`. It also refuses anonymous callers (`ErrNotLoggedIn`)
-  rather than letting `CredentialAccount` invent a visitor account; `M2-05` is
-  what replaces that guard. Unknown, expired and revoked tokens all report
+  403s in `getWebSession`. Its `ErrNotLoggedIn` guard refused every caller
+  without a credential; `M2-05` has since narrowed it to callers with **no
+  credential at all**, so a guest identity can redeem. Unknown, expired and
+  revoked tokens all report
   "this link has expired or been revoked". The shell's
   `UiView.Keyring.attach` stays for the post-restore refresh but is now a
   no-op union on the redemption path; it cannot carry permissions.
@@ -300,8 +303,9 @@ Notes on ordering that differ from the plan's numbering:
 - `M1-07` made installed apps per-user: `CredentialPackages` returns the
   caller's packages plus global (NULL owner) rows, `Package.controller`
   re-checks ownership, and restore (`M1-03b`) refuses a backup naming another
-  user's private app. `Sessions` gained `isAdmin @2 :Bool`; ordinals 0-2 are
-  taken, so `M3-09`'s `AdminSession` is `admin @3`.
+  user's private app. `Sessions` gained `isAdmin @2 :Bool`; `M2-05` then added
+  `isAnonymous @3 :Bool`, so ordinals 0-3 are taken and `M3-09`'s
+  `AdminSession` is `admin @4`.
 - `M1-09` must use `packageAccessibleTo` for package visibility;
   `NewestPackageForApp` itself is not account-filtered. `M1-07`'s
   Implementation notes carry the post-step line map. `M1-08` follows the same
@@ -342,9 +346,9 @@ Notes on ordering that differ from the plan's numbering:
   Sandstorm's `apiTokens` collection (named grants only; webkey links remain
   the accepted gap) because the `grains.users` array named in the step does not
   exist in modern exports; a legacy `users` array is still accepted when
-  present. **`M2-05` is the next step in plan order** (`M2-03` and `M2-04` are
-  both merged); `M3-07c`, `M3-09` and the M4/M5/M7 steps remain. See `M2-04`'s
-  Implementation notes.
+  present. **`M3-07c` is the next step in plan order** (`M2-05` is merged;
+  `M2-03`, `M2-04` and the rest are done); `M3-09` and the M4/M5/M7 steps
+  remain. See `M2-04`'s Implementation notes.
 - `M1-10` appended `external.Package.appId @2` (ordinals 0-2 of `Package` are
   taken; the next field is `@3`) and set it in `ListPackages` and
   `installPackage`, so the shell can group installed versions by app id. The
@@ -355,6 +359,26 @@ Notes on ordering that differ from the plan's numbering:
   files: `size` is an icon-context allowlist and the caller's session decides
   which per-user package may be served. Legacy rows (empty appId) group and ask
   for the icon by package id. See its Implementation notes.
+- `M2-05` (guest identities) is implemented. A `/_capnp-api` request with no
+  live session mints an anonymous credential, a visitor account with an
+  `"Anonymous <id>"` profile and a non-login credential, a `sessions` row
+  through `startSession`, and a 30-day cookie (`session.WriteCookieMaxAge`).
+  `GetSessions` accepts the credential and sets the new `Sessions.isAnonymous
+  @3`; `Restore` now refuses only callers with **no** credential at all.
+  `internal/server/main/anonymous.go` owns minting and
+  `internal/server/main/ratelimit.go` is a reusable sliding-window limiter
+  (10 guest accounts per IP per hour, in memory, 429 after that). R6 is
+  enforced in `makeSharingToken`: a non-owner below the user role gets
+  `ErrVisitorCannotShare`. The shell shows a guest banner, hides the
+  account-only nav links, and hides the "Share access" menu item. **R5
+  (`convertAnonymous`/`mergeAccounts`) was skipped**, so there is no account
+  conversion and ordinal `@5` of `UserSession` stays free; `M5-08` documents
+  the limitation. `/_sandstorm-init` does not mint (it is on the `ui-*` host,
+  where the root-host cookie is never sent and the grain session already
+  carries the account), and the cookie stays `SameSite=Strict` because the
+  shell and its websocket are same-site and the grain iframe uses its own
+  cookie. No schema change, so no importer mapping was needed. See its
+  Implementation notes.
 
 ## Step file template
 

@@ -8,16 +8,18 @@ Size: 2 days
 
 ## Context
 
-`GetSessions` (`external-api.go:38-70`) returns `Visitor` and (for role >= user)
-`User`, and sets the presentation bit `Sessions.isAdmin @2 :Bool` (added by
-`M1-07`) so the shell can show admin controls. There is still no admin
-*capability*: the `// TODO(M3-09)` marker at line 68 waits for one, and
-user-facing APIs therefore carry no admin operations. `types.Role.Encompasses`
-(`internal/common/types/types.go:67-81`) makes `admin` encompass `user`, so
-admins get the user session.
+`GetSessions` (`external-api.go:48-81`) returns `Visitor` and (for role >= user)
+`User`, and sets the presentation bits `Sessions.isAdmin @2 :Bool` (added by
+`M1-07`) and `Sessions.isAnonymous @3 :Bool` (added by `M2-05`) so the shell can
+show admin controls and the guest banner. There is still no admin
+*capability*: the `// TODO(M3-09)` marker at the end of `GetSessions` waits for
+one, and user-facing APIs therefore carry no admin operations.
+`types.Role.Encompasses` (`internal/common/types/types.go`) makes `admin`
+encompass `user`, so admins get the user session.
 
-`external.capnp` has no `AdminSession` interface. Ordinals 0-2 of `Sessions` are
-already used (`visitor`, `user`, `isAdmin`), so the new field must be `@3`.
+`external.capnp` has no `AdminSession` interface. Ordinals 0-3 of `Sessions` are
+already used (`visitor`, `user`, `isAdmin`, `isAnonymous` from `M2-05`), so the
+new field must be `@4`.
 
 ## Goal
 
@@ -30,7 +32,7 @@ compromised user session cannot perform admin actions.
 R1. Append to `capnp/external.capnp`:
 
 ```capnp
-struct Sessions { visitor @0 :VisitorSession; user @1 :UserSession; isAdmin @2 :Bool; admin @3 :AdminSession; }
+struct Sessions { visitor @0 :VisitorSession; user @1 :UserSession; isAdmin @2 :Bool; isAnonymous @3 :Bool; admin @4 :AdminSession; }
 interface AdminSession {
   users @0 (into :Collection.Pusher(Text, AccountInfo));
   setRole @1 (accountId :Text, role :Text);
@@ -90,8 +92,8 @@ func (api externalApiImpl) GetSessions(...) {
 
 ## Steps
 
-1. `capnp/external.capnp`: `AdminSession` + `Sessions.admin @3` (do not reuse
-   `isAdmin @2` from `M1-07`).
+1. `capnp/external.capnp`: `AdminSession` + `Sessions.admin @4` (do not reuse
+   `isAdmin @2` from `M1-07` or `isAnonymous @3` from `M2-05`).
 2. `internal/server/main/admin.go`: factor operations into plain functions taking
    `(tx, actor, args)`; call from both HTTP and capnp.
 3. `external-api.go`: `adminSessionImpl`; `GetSessions` wiring.

@@ -58,6 +58,16 @@ R5. Troubleshooting must include the top five real failures discovered while
 R6. Hardening doc must be honest: namespaces, seccomp, no user namespace,
    no cgroup limits until `M6-05`, capnp connection memory unbounded until
    `M6-06`.
+R7. `doc/sharing.md` must document guest identities (`M2-05`): a visitor who
+   opens a link without logging in gets a temporary account named
+   "Anonymous <id>", persistent in that browser for 30 days (the cookie is
+   the identity, and clearing it discards the identity); a guest can open
+   shared grains but cannot create sharing links; and, because `M2-05` R5
+   (account conversion) was not implemented, logging in later does **not**
+   merge the guest's grains into the new account. Guests count against the
+   per-IP guest-account creation limit and appear in the admin users list
+   (role visitor, no login credential), where they can be disabled or
+   deleted.
 
 ## Steps
 

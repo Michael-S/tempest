@@ -73,7 +73,8 @@ pull in a mail library.
 ## Steps
 
 1. `internal/server/main/email.go`: implementation + MIME builder.
-2. `internal/server/main/ratelimit.go` (or reuse `M2-05`'s): token bucket.
+2. Reuse `internal/server/main/ratelimit.go` (`M2-05`'s `rateLimiter`); do not
+   add a second limiter.
 3. Wire into the powerbox/manifest API path.
 4. Tests.
 

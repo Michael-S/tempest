@@ -236,11 +236,12 @@ Deviations and deferred work:
   A capnp connection opened before a revoke keeps the capabilities it was given
   (grain controllers included) until the page reloads; dropping held
   capabilities is `M4-03b`'s job, not this step's. The `/_capnp-api` handler
-  still treats a dead cookie as anonymous and clears it, so a revoked shell
-  shows the login form after a reload.
-- **R8 (anonymous sessions).** No anonymous sessions exist until `M2-05`.
-  Nothing here is user-specific, so `M2-05` should create its row through
-  `startSession` with the anonymous account.
+  treats a dead cookie as anonymous: it clears it (`M2-05` then mints a fresh
+  guest identity), so a revoked shell reloads as a guest rather than replaying
+  the revoked cookie.
+- **R8 (anonymous sessions).** No anonymous sessions existed until `M2-05`,
+  which creates its row through `startSession` with the anonymous account;
+  logout and revocation therefore apply to guests unchanged.
 - **Current session first.** `ListSessions` orders by `lastSeenAt DESC`; the
   handler hoists the current session to the top so the page always identifies
   "this device" before the rest.

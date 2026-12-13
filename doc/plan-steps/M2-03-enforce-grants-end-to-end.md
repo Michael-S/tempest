@@ -171,7 +171,9 @@ What changed, and why:
    Redemption now writes a grant, and `CredentialAccount` creates a visitor
    account for an unseen credential. `Restore` therefore returns
    `ErrNotLoggedIn` when the credential type is empty, before any lookup, so a
-   share link cannot mint accounts (Pitfall 5). `M2-05` R3 removes this guard.
+   share link cannot mint accounts (Pitfall 5). `M2-05` R3 narrows this guard:
+   with guest identities implemented, `Restore` refuses only a caller with no
+   credential at all and a minted anonymous credential redeems normally.
 4. **No clamping at attach (R4).** The bits are stored exactly as the token has
    them; `getWebSession` sizes the keyring union to the app's current
    permission list, and `sessionCtxImpl` reports the same list. There is no
