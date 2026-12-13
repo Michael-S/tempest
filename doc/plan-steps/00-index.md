@@ -73,6 +73,7 @@ over the Context section, which describes the tree *before* the step.
 | `M3-09` | implemented |
 | `M4-01` | implemented |
 | `M4-02a` | implemented |
+| `M4-03a` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -474,9 +475,30 @@ Notes on ordering that differ from the plan's numbering:
   error fails closed and is cached for the same TTL; an empty
   `requiredPermissions` still needs a grant to exist. `Shutdown` delegates to
   the inner capability, `Brand` identifies the wrapper and `String` reveals
-  nothing. No schema change, so no importer mapping. **`M4-03a` is next in
-  plan order** (`M4-02b` also depends on `M4-03a`'s saved object ids, so it
-  stays blocked until that merged). See `M4-02a`'s Implementation notes.
+  nothing. No schema change, so no importer mapping. See `M4-02a`'s
+  Implementation notes. `M4-03a` is implemented; `M4-02b` (which depends on
+  its saved object ids) is next in plan order.
+- `M4-03a` (save/restore) is implemented. `sandstormApiImpl` is now a real
+  server carrying the DB, session store, grain id and a `grainMainView`; it is
+  built per container in `ContainerSet.Start`, and a new
+  `container.Command.OnBootstrap` hook records the bootstrap `MainView`
+  before the app's first call. `dropGrainRuntime` clears that view, so a
+  restart never restores through a dead connection. `save` downcasts to
+  `AppPersistent`, canonicalises the object id (`encodeCapnp`, the same
+  encoding `FindGrainObjectRef` queries), dedupes by
+  `(grainId, objectId)` under the new partial unique index
+  `sturdyrefs_grain_object`, and returns the existing token on a repeat save;
+  `restore` resolves the token with owner type `grain` + the grain id and
+  calls `MainView.restore`. Schema gains `sturdyRefs.label` and
+  `sturdyRefs.token`. The token column is the one deviation from R6: it holds
+  the token **sealed with the session key** (`session.Store.SealToken`),
+  because reuse across a restart needs the plaintext and a sha256 cannot
+  supply it; a DB leak alone still yields no usable token. Non-struct
+  `AppObjectId` values are refused. Tests: `TestSaveRestoreRoundTrip`,
+  `TestSaveDedupesByObjectID`, `TestSaveConcurrent`, `TestRestoreWrongGrainFails`,
+  `TestSaveSurvivesServerRestart`. The manual Wekan restart check was not run
+  (needs an installed launcher). Legacy import still skips grain sturdy refs;
+  the `M7-05a` row is unchanged. See `M4-03a`'s Implementation notes.
 
 ## Step file template
 

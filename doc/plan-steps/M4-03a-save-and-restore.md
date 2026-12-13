@@ -1,4 +1,5 @@
 # M4-03a - Persistent capabilities: save and restore
+Status: implemented
 
 Milestone: M4 - App platform APIs
 Plan item: M4.3 (part a of two; part b is `M4-03b`)
@@ -32,11 +33,11 @@ survive server restarts. Dropping and `deleted` are `M4-03b`.
 
 ## Requirements
 
-R1. `sandstormApiImpl` becomes
-   `struct { server *server; grainID types.GrainID; mainView grain.MainView; log *slog.Logger }`
-   constructed in `containerset.Get` (which has the bootstrap) and in
-   `pkgController.Create`. `mainView` is `grain.MainView(c.Bootstrap.AddRef())`;
-   release it when the container dies.
+R1. `sandstormApiImpl` gains access to the DB, the session store, the grain id
+   and the grain's live `MainView` (see Implementation notes; it is constructed
+   per container in `ContainerSet.Start`, and the view is attached through
+   `container.Command.OnBootstrap`). Release the `MainView` when the container
+   dies.
 R2. `save`:
    - downcast `cap` to `grain.AppPersistent` (`grain.AppPersistent(cap.AddRef())`)
    - call `save()` -> `(objectId, label)`
@@ -63,8 +64,10 @@ R5. Concurrency: two concurrent `save` calls for the same object id must not
    `CREATE UNIQUE INDEX sturdyrefs_grain_object ON sturdyRefs(grainId, objectId)
    WHERE ownerType='grain'` (partial index) and handle the conflict by
    re-reading.
-R6. Tokens are bearer secrets: store only `sha256(token)` (already the case),
-   return the token once. Never log it.
+R6. Tokens are bearer secrets: store only `sha256(token)` plus, for
+   grain-owned refs, a copy sealed with the session-store key so a repeat save
+   can return the same token (see Implementation notes deviation 1 and
+   `sturdyRefs.token`). Return the token once per call; never log it.
 R7. Release `AppPersistent`/`MainView` clients on every path (defer).
 
 ## Design
@@ -140,3 +143,63 @@ startup; document any app that does not).
   storing. `capnp.Canonicalize` returns a message whose data you must copy.
 - Do not use `RestoreSturdyRef` for this: it checks `expires > now` and the
   `ownerType` you pass must match exactly `"grain"`.
+
+## Implementation notes
+
+Implemented 2026-12-13. `save`/`restore` work; `drop`/`deleted` remain
+`M4-03b`'s.
+
+Deviations and the choices behind them:
+
+1. **R6 vs R2: the token is stored, sealed, not only hashed.** A second save
+   of the same object must return the same token, but a sha256 cannot be
+   inverted after a restart. `sturdyRefs.token BLOB` holds the token encrypted
+   with the session-store key (`session.Store.SealToken`/`UnsealToken`, with a
+   purpose-bound AD and every configured key accepted so a future key rotation
+   keeps working). A database leak alone still does not yield a usable token.
+   `FindGrainObjectRef` unseals it on dedupe.
+2. **`sandstormApiImpl` carries `db`/`sessions`/`log`, not `server`.** The
+   construction sites have what they need directly: `ContainerSet.Start` gets
+   the DB and log per call, and `session.Store` is now a `ContainerSet` field
+   set by `newServer`. There is no other use for the whole server here; `M4-03b`
+   can widen it if it needs one.
+3. **The API is constructed in `ContainerSet.Start`, not `Get`, and the view is
+   attached through a new `container.Command.OnBootstrap` hook.** The bootstrap
+   client (`grain.MainView`) exists only after `Command.Start` has established
+   the RPC connection, which is also why the step's "constructed in `Get`, which
+   has the bootstrap" cannot be literal. The hook runs before the app can issue
+   its first call. `grainMainView` (in `containerset.go`) holds the client under
+   a mutex, `get` hands out an `AddRef`, and `dropGrainRuntime`/`Release` clear
+   it so a dead connection is never used for `restore`.
+4. **App object ids must be structs.** `AppObjectId` is `AnyPointer`, but
+   canonicalisation and `sturdyRefs.objectId` (`SturdyRefValue.ObjectID
+   capnp.Struct`) are struct-shaped. A non-struct id is refused with a clear
+   exception instead of being stored under a colliding empty struct.
+5. **Dedupe compares the stored encoding.** Both `FindGrainObjectRef` and
+   `SaveSturdyRef` run the object id through `encodeCapnp` (canonicalise +
+   packed), so comparison is bytewise on the same canonical form. The partial
+   unique index `sturdyrefs_grain_object ON sturdyRefs(grainId, objectId)
+   WHERE ownerType='grain' AND objectId IS NOT NULL` enforces one row;
+   a concurrent loser re-reads the winner in a fresh transaction and returns its
+   token. The label stored is `AppPersistent.save`'s `defaultText`; a later save
+   with a different label keeps the first one.
+
+Schema: `sturdyRefs.label TEXT` and `sturdyRefs.token BLOB` are added through
+`addColumnIfMissing`, plus the partial unique index, so pre-existing databases
+migrate in place.
+
+Tests added in `internal/server/main/save_restore_test.go`:
+`TestSaveRestoreRoundTrip`, `TestSaveDedupesByObjectID`, `TestSaveConcurrent`
+(`-race`; each goroutine gets its own client because go-capnp's in-process
+server shares one args buffer), `TestRestoreWrongGrainFails`,
+`TestSaveSurvivesServerRestart` (closes and reopens the on-disk DB). The fake
+`MainView` in `server_test.go` gained an optional `restoreFunc`.
+
+DoD: `./scripts/run-tests.sh -race ./internal/server/main/
+./internal/server/database/` and `make build` pass. The manual Wekan
+restart check was **not run** (it needs an installed launcher and a real app);
+the restart path is covered by `TestSaveSurvivesServerRestart`.
+
+Legacy import: `sturdyRefs` rows of owner type `grain` are not imported, as the
+step specifies; the `M7-05a` "saved capabilities" row already names `M4-03a`
+and stays an accepted gap.

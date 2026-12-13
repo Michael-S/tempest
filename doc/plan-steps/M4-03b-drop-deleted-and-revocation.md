@@ -8,8 +8,9 @@ Size: 2 days
 
 ## Context
 
-`M4-03a` makes `save`/`restore` work and adds `sturdyRefs.label` and the
-`(grainId, objectId)` unique index. Still stubs:
+`M4-03a` makes `save`/`restore` work and adds `sturdyRefs.label`, the sealed
+`sturdyRefs.token` (for dedupe across restarts) and the `(grainId, objectId)`
+unique index. Still stubs:
 
 - `drop @5 (token)` - forget a saved capability (idempotent)
 - `deleted @6 (ref :AppObjectId)` - the app's object was deleted; drop incoming
