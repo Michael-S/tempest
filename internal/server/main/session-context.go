@@ -2,11 +2,13 @@ package servermain
 
 import (
 	"context"
+	"time"
 
 	"capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/exc"
 	"zenhack.net/go/tempest/capnp/grain"
 	utilcp "zenhack.net/go/tempest/capnp/util"
+	"zenhack.net/go/tempest/internal/common/types"
 )
 
 type sessionCtxImpl struct {
@@ -16,6 +18,21 @@ type sessionCtxImpl struct {
 	// produces a new session (see the permissions part of the grain session
 	// cache key).
 	perms []bool
+
+	// accountID and grainID identify whose session this is. tieToUser
+	// re-checks the live grant for this account on this grain on every
+	// call on the tied capability; perms above is only a snapshot taken
+	// when the session was created.
+	accountID types.AccountID
+	grainID   types.GrainID
+
+	// server is the database owner used by the permission re-check. It is
+	// nil in unit tests that only exercise getSharedPermissions.
+	server *server
+
+	// now is the injected clock for the tied-permission cache (see
+	// tied.go). nil means time.Now.
+	now func() time.Time
 }
 
 func (c sessionCtxImpl) GetSharedPermissions(ctx context.Context, p grain.SessionContext_getSharedPermissions) error {
@@ -27,8 +44,66 @@ func (c sessionCtxImpl) GetSharedPermissions(ctx context.Context, p grain.Sessio
 	return res.SetVar(utilcp.Getter_ServerToClient(permsGetter{perms: perms}))
 }
 
-func (sessionCtxImpl) TieToUser(context.Context, grain.SessionContext_tieToUser) error {
-	return exc.New(exc.Unimplemented, "sessionCtxImpl", "TODO")
+func (c sessionCtxImpl) TieToUser(ctx context.Context, p grain.SessionContext_tieToUser) error {
+	args := p.Args()
+	if !args.HasCap() {
+		return exc.New(exc.Failed, "tieToUser", "no capability to tie")
+	}
+	if c.server == nil {
+		return exc.New(
+			exc.Failed,
+			"tieToUser",
+			"session context has no server to re-check permissions against",
+		)
+	}
+
+	requiredList, err := args.RequiredPermissions()
+	if err != nil {
+		return err
+	}
+	required := make([]bool, requiredList.Len())
+	for i := range required {
+		required[i] = requiredList.At(i)
+	}
+
+	// Take our own reference to the capability before the params message
+	// (and its cap table) is released. Snapshot holds a reference of its
+	// own, so the original client reference can be dropped immediately.
+	inner := args.Cap().AddRef()
+	snap := inner.Snapshot()
+	inner.Release()
+	if !snap.IsValid() {
+		return exc.New(exc.Failed, "tieToUser", "capability resolved to null")
+	}
+
+	hook := &tiedHook{
+		inner: &snap,
+		check: &tiedPermissions{
+			db:        c.server.db,
+			accountID: c.accountID,
+			grainID:   c.grainID,
+			required:  required,
+			log:       c.server.log,
+			now:       c.now,
+			ttl:       tiedPermissionTTL,
+		},
+		log: c.server.log,
+	}
+	tied := capnp.NewClient(hook)
+
+	res, err := p.AllocResults()
+	if err != nil {
+		tied.Release()
+		return err
+	}
+	if err := res.SetTiedCap(tied); err != nil {
+		tied.Release()
+		return err
+	}
+	// SetTiedCap hands the reference to the results message's cap table,
+	// which releases it when the message is released. Do not release it
+	// here as well.
+	return nil
 }
 
 func (sessionCtxImpl) Offer(context.Context, grain.SessionContext_offer) error {

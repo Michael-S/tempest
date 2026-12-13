@@ -724,8 +724,14 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 			}
 
 			// One source of truth: the session context reports exactly the
-			// permissions this session was created with.
-			sessionCtx := grain.SessionContext_ServerToClient(sessionCtxImpl{perms: permissions})
+			// permissions this session was created with; tieToUser re-checks
+			// the live grant against the account and grain below.
+			sessionCtx := grain.SessionContext_ServerToClient(sessionCtxImpl{
+				perms:     permissions,
+				accountID: accountID,
+				grainID:   sess.GrainID,
+				server:    s,
+			})
 
 			newSessionFut, rel := mainView.NewSession(
 				ctx,
