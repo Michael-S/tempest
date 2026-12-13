@@ -24,12 +24,16 @@ to 4 and needs an explicit decision.
 ## What the framework already gives you
 
 `M3-04` defines `auth.Provider` with `LoginURL`/`HandleCallback` and a registry.
-Both LDAP and SAML fit it, with caveats:
+`installAuthRoutes` installs exactly `GET /login/<type>` and
+`GET /login/<type>/callback`; a provider with its own form (LDAP) must get that
+form route either by extending `installAuthRoutes` with an optional
+`FormPath()`, or by registering the form under a different path the provider
+owns. Both LDAP and SAML fit the interface, with caveats:
 
 - LDAP is not a redirect flow: the user submits a username/password form to us
-  and we bind to the directory. Model it as a provider with `LoginURL`
-  returning a local form path (`/login/ldap/form`) and `HandleCallback` doing
-  the bind. The `State`/PKCE machinery is unused.
+  and we bind to the directory. Model it as a provider whose `LoginURL` returns
+  the path of a form route the provider registers itself; `HandleCallback` does
+  the bind. The `State`/PKCE machinery is present but unused.
 - SAML is a redirect flow with its own request-id replay protection; use the
   `state` cookie for the `RelayState` and a separate signed `AuthnRequest` id
   store. Do not reuse PKCE.

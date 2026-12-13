@@ -11,13 +11,34 @@ Size: 3-4 days
 `M3-04` gives the provider interface and routes. This step implements two
 providers and their settings.
 
+The framework lives in `internal/server/auth`: implement `auth.Provider`
+(`Type`, `LoginURL(auth.State)`, `HandleCallback`), and register factories in
+`Main` with `srv.authRegistry.Load(s.settings, lg, auth.Factory{...})`. A
+factory returns `*auth.MissingSettingsError` when its settings are absent; the
+registry logs one warning and installs no routes. `auth.State` carries
+`Value`, `PKCEVerifier` and `InviteToken`; `auth.WriteStateCookie`,
+`auth.ReadStateCookie` and `auth.CheckState` already handle sealing, the
+five-minute window, and the callback comparison, so a provider only renders
+`state.Value` / `state.PKCEChallenge()` into its URL and returns them in
+`HandleCallback`.
+
+`Result.Email` is the **verified** address or empty. The account rules are
+already implemented in `completeLogin` (`internal/server/main/auth.go`):
+existing `(type, scopedId)` logs in, an invite creates and redeems its account,
+a verified email matching one account links the credential, and otherwise a
+visitor is created. Do not re-implement those decisions in a provider; this
+step supplies the provider-specific parts (stable subject, verified email,
+display name).
+
 `M3-02` implemented the invite model: `/signup/{token}` creates an account from
 a dev name only, but `database.InviteByToken(token)` plus
 `database.RedeemInvite(tokenHash, accountID, now)` are the reusable seam. An
 OAuth callback that arrived from an invite can create the account with
 `InviteByToken(...).Role`, add the provider credential, and redeem in the same
 transaction. Extending the signup page to start a provider flow (and carry the
-token into it) belongs to this step.
+token into it) belongs to this step: link to `/login/{type}?invite=<token>`;
+the framework stores the token in the sealed state cookie and passes it back in
+`state.InviteToken`.
 
 Sandstorm supports Google, GitHub, and generic OIDC/SAML. The first release
 ships Google and GitHub only (decision 5).
@@ -47,7 +68,9 @@ R3. GitHub: authorization-code flow with PKCE, scopes `read:user user:email`.
    `primary && verified` address.
 R4. `scopedId` = the provider's stable subject: Google `sub`, GitHub numeric
    `id` (as string). Never the email (it can change).
-R5. Account linking rules:
+R5. Account linking rules (the first three are already implemented by
+   `M3-04`'s `completeLogin`; this step makes the provider return the data they
+   need and adds the profile fields):
    - existing `(type, scopedId)` -> log in to that account
    - else, if a verified email matches exactly one account's `email` credential
      -> link a new `credentials` row `(type, scopedId)` to that account, `login
@@ -55,6 +78,8 @@ R5. Account linking rules:
    - else -> create a visitor account (or apply an invite if the login started
      from one, `M3-02`), with display name from the provider and
      `preferredHandle` derived from the email local part, sanitised
+   Providers must set `Result.Email` only after verifying it; `M3-04` uses an
+   empty `Email` to mean "do not link by email".
 R6. Do not overwrite an existing profile on subsequent logins; only fill empty
    fields on first link.
 R7. Provider errors (user denied, bad state, network) render a friendly page and
@@ -85,7 +110,9 @@ not vendor a full OIDC library for two providers.
 
 1. `capnp/settings.capnp`: five settings.
 2. `internal/server/auth/google.go`, `github.go`.
-3. `internal/server/main/main.go`: register providers whose settings are present.
+3. `internal/server/main/main.go`: register providers whose settings are
+   present via `srv.authRegistry.Load(srv.settings, lg, auth.Factory{...})`
+   after `newServer`; no route code is added.
 4. `internal/server/logging`: secret redaction.
 5. `make build`.
 
@@ -124,3 +151,6 @@ endpoints configurable fields, defaulting to the real URLs):
 - If two accounts have the same email (possible: email credential + imported
   account), refuse to auto-link and show "an account with this email already
   exists; log in with email and link from account settings" - do not pick one.
+- Do not repeat `M3-04`'s account rules in a provider. Return the stable
+  `scopedId`, the verified `Email` (or empty), and the display name; let
+  `completeLogin` decide between login, invite, email link and visitor.

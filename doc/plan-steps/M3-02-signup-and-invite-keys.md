@@ -202,8 +202,10 @@ Deviations (all were the recommendation offered when the clarify timed out):
 
 1. Signup accepts a dev name only. R3's "email address pending verification"
    contradicts its own requirement to write a UserSession: an unverified email
-   cannot safely log in, and no verified-email credential flow exists until
-   M3-04/05. `POST /admin/invites` with an email still delivers the link.
+   cannot safely log in, and no verified-email login flow exists until M3-05's
+   providers. `POST /admin/invites` with an email still delivers the link.
+   (`M3-04` added the framework those providers use, including the invite-aware
+   callback path.)
 2. No `auditLog` row in this commit: the table and `writeAudit` helper belong to
    M3-07b. Creation and revocation are logged via `slog`; M3-07b must route them
    through `writeAudit`.
@@ -214,7 +216,6 @@ Deviations (all were the recommendation offered when the clarify timed out):
 
 For `M3-07b`: deleting a user must now `UPDATE invites SET createdBy = NULL
 WHERE createdBy = target` rather than deleting the invites, or an unused link
-created by the deleted admin would stop working. For `M3-04`: use
-`InviteByToken` + `RedeemInvite` to apply an invite to an OAuth-created account;
-`RedeemInvite` already takes the account id and runs in the caller's
-transaction.
+created by the deleted admin would stop working. `M3-04` consumes the invite
+seam in `loginWithInvite` (it calls `InviteByToken` + `RedeemInvite` on an
+OAuth-created account); a provider step adds no invite logic.

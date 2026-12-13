@@ -62,6 +62,7 @@ over the Context section, which describes the tree *before* the step.
 | `M3-01` | implemented |
 | `M3-02` | implemented |
 | `M3-03` | implemented |
+| `M3-04` | implemented |
 | `M3-07a` | implemented |
 
 Update this table in the same commit as the step.
@@ -219,15 +220,31 @@ Notes on ordering that differ from the plan's numbering:
   routes, a shell `#/account/profile` page, `Profile.picture` as a
   `Util.StaticAsset` over the avatar route, `SandstormApi.getIdentityId`, and
   filled `UserInfo` from the stored profile. It also closed the last missing
-  dependency of `M3-07b` (`M3-07b` lists `M3-03`), so that step is next.
-  Avatars added the `golang.org/x/image` dependency (WebP + resizing) and live
-  under `<localstatedir>/sandstorm/avatars/`. The importer now maps
-  `profile.pronoun`; profile pictures remain an accepted parity gap. See its
-  Implementation notes.
+  dependency of `M3-07b` (`M3-07b` lists `M3-03`); at the time the index said
+  `M3-07b` was next, but the following step chose plan order instead (see the
+  `M3-04` bullet). Avatars added the `golang.org/x/image` dependency (WebP +
+  resizing) and live under `<localstatedir>/sandstorm/avatars/`. The importer
+  now maps `profile.pronoun`; profile pictures remain an accepted parity gap.
+  See its Implementation notes.
+- `M3-04` (generic login-provider framework) is implemented, chosen over
+  `M3-07b` because it is lower-numbered and its `M3-01, M3-03` dependencies
+  were already merged. It adds `internal/server/auth` (`Provider`,
+  `Registry`, `Factory`/`MissingSettingsError`, `Registry.Load`,
+  `auth.State`/`NewState`/`CheckState`), the `/login/{type}` and
+  `/login/{type}/callback` routes, and a sealed per-provider state cookie
+  (`session.AuthState` over a new `cookie.capnp` struct) carrying CSRF state,
+  PKCE verifier and invite token. `completeLogin` now owns the account rules
+  (existing credential, invite role + redemption, verified-email link, else
+  visitor); `database.AccountIDsForEmail` is the email lookup. Dev and email
+  login keep their routes and share `loginWithCredential`. `M3-05` is next: it
+  registers providers with `srv.authRegistry.Load(srv.settings, lg,
+  auth.Factory{...})` and implements Google/GitHub; `M3-07b` is still
+  unblocked. See its Implementation notes.
 - `M3-02` (signup invites) is implemented. `/signup/{token}` accepts a **dev
-  name only**: verified email/OAuth linking arrives with `M3-04`/`M3-05`, and
-  `database.InviteByToken` + `database.RedeemInvite` are the seam those steps
-  use to apply an invite to a provider-created account. `POST /admin/invites`
+  name only**: provider logins arrive with `M3-05`, on the `M3-04` framework
+  (its `loginWithInvite` already applies an invite to a provider-created
+  account). `database.InviteByToken` + `database.RedeemInvite` are the seam
+  those steps use. `POST /admin/invites`
   with an `email` only delivers the link. `invites.createdBy` is nullable (the
   CLI and importer have no admin to attribute); `M3-07b`'s user deletion must
   NULL it, not delete the invite. Invite create/revoke log via `slog` until

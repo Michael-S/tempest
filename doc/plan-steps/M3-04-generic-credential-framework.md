@@ -5,6 +5,7 @@ Plan item: M3.4
 Depends on: M3-01, M3-03
 Blocks: M3-05, M3-06
 Size: 3-4 days
+Status: implemented (2026-12-13); see Implementation notes.
 
 ## Context
 
@@ -126,3 +127,103 @@ both call sites need it.
 - `credentials.scopedId` is `NOT NULL`; never write an empty string.
 - Do not store provider access tokens in `credentials`; the table is for
   identity mapping only. If you need refresh tokens later, add a separate table.
+
+## Implementation notes
+
+Implemented 2026-12-13, commit `040d945`. Code changes; the plan-doc sync is a
+separate commit by request.
+
+### Post-step line map
+
+- `internal/server/main/auth.go` (new): `installAuthRoutes` 22-33,
+  `beginAuth` 34-65, `finishAuth` 66-129, `completeLogin` 145-219,
+  `loginWithInvite` 220-281, `authErrorPage` 288-312,
+  `loginWithCredential` 313-326.
+- `internal/server/main/server.go`: `authRegistry` field `:81-84`, initialized
+  `:134`; dev GET `:311` (+7 lines vs the pre-step tree), dev POST `:329` (+7),
+  email route `:346` (+3); `installAuthRoutes(...)` call `:406`. Every route
+  below the install call moved down one line (`/_capnp-api` is `:408`).
+- `internal/server/auth/auth.go` (new): `State` 36-41, `Result` 59-63,
+  `Provider` 67-84, `Registry` 86-89, `NewRegistry` 91-97, `Register` 98-111,
+  `Get` 112-120, `All` 121-152, `Factory` 138-143,
+  `MissingSettingsError` 145-160, `Load` 161-189, `NewState` 190-202,
+  `PKCEChallenge` 203-206.
+- `internal/server/auth/state.go` (new): `CheckState` 29-41,
+  `WriteStateCookie` 48-77, `ReadStateCookie` 82-101, `ClearStateCookie`
+  104-114.
+- `internal/server/session/authstate.go` (new): `AuthState` type and its
+  `Seal`/`Unseal`/`CookieName`; the schema struct is
+  `internal/capnp/cookie.capnp` `AuthState` (new struct, ordinals 0-4).
+- `internal/server/database/queries.go`: `AccountIDsForEmail` 1320-1348
+  (inserted after `CredentialAccountID`; everything below shifted 32 lines
+  from the pre-step tree).
+- `internal/server/main/invites.go`: `devProfile` renamed `profileWithName`
+  (`:259-273`), same behavior, now shared with provider-created accounts.
+
+### Design details and deviations
+
+1. **State cookie crypto: sealed AEAD, not HMAC.** `auth/state.go` writes the
+   state through `session.AuthState` (a new `cookie.capnp` struct) and
+   `session.Store`, i.e. XChaCha20-Poly1305 with the session key rather than a
+   bare HMAC. This keeps one sealing implementation and also hides the PKCE
+   verifier and invite token from the browser, not just detects tampering.
+   The cookie is `HttpOnly`, `SameSite=Lax`, `MaxAge=300`, and
+   `Path=/login/<type>`; `CheckState` additionally rejects a cookie older than
+   five minutes because a client can replay one.
+2. **`Result.Email` means "verified".** R1's struct has no separate
+   verification flag, so the interface documents that a provider must leave
+   `Email` empty unless it verified the address in this callback. M3-05's
+   providers are the first users of that contract.
+3. **Account rules live in `completeLogin`, not in providers.** Existing
+   `(type, scopedId)` logs in; an invite creates the account with the invite's
+   role and redeems it in the same transaction; a verified email matching one
+   account links the credential with `login = true`; otherwise a visitor
+   account is created (today's `CredentialAccount` behavior, retained on
+   purpose). An invite takes precedence over email matching: an invite is for
+   a new account, and matching first could grant an existing account the
+   invite's role. The account-creating transaction commits before
+   `startSession`, because the credential lookup cannot see an uncommitted row.
+4. **`database.AccountIDsForEmail` returns a slice but is unambiguous today.**
+   `credentials` is keyed by `(type, scopedId)`, so at most one account can
+   hold an email credential for an address. The slice and the 409 refusal in
+   `completeLogin` keep the "never pick one" rule explicit for M3-05, whose
+   email matching may later include profile data.
+5. **`Registry.Load` is the R6 seam, wired in M3-05.** There are no providers
+   to register in this step, so `Main` is unchanged; M3-05 calls
+   `srv.authRegistry.Load(s.settings, s.log, ...)` after `newServer`. A factory
+   returns `*auth.MissingSettingsError` (or any error), and the registry logs
+   exactly one warning: `google login disabled: GOOGLE_CLIENT_ID not set`.
+6. **Dev and email keep their routes (R5).** Dev's POST handler and the email
+   handler now share `loginWithCredential`, which is the one place that calls
+   `startSession` and writes the cookie; the providers' callback uses
+   `startSession` directly after `completeLogin`. No provider type may be
+   named `dev` or `email`: the earlier explicit routes would shadow it.
+
+### Tests added
+
+`internal/server/auth/auth_test.go`: `TestRegistryRegisterAndGet`,
+`TestRegistryRejectsDuplicateAndEmptyTypes`,
+`TestMissingSettingsDisablesProvider`, `TestLoadRegistersConfiguredProvider`,
+`TestPKCEChallengeMatchesRFC7636` (RFC 7636 Appendix B vector),
+`TestNewStateIsRandomAndCarriesInvite`.
+
+`internal/server/main/auth_test.go`: `TestRegistryRoutesInstalled`,
+`TestStateMismatchRejected`, `TestStateExpiredRejected`,
+`TestCallbackExistingCredentialLogsIn`,
+`TestCallbackUnknownCredentialCreatesVisitor`,
+`TestCallbackUnknownCredentialWithInviteGetsRole`,
+`TestCallbackLinksVerifiedEmail`, `TestCallbackProviderErrorRendersPage`, and
+the regression `TestEmailLinkStillWorks`.
+
+RED was proven by disabling the `CheckState` branch and the invite and
+verified-email branches in `completeLogin`: the four state/invite/email tests
+failed, then passed again after restoring the byte-identical file.
+
+The manual DoD (register a fake provider in a test binary) is covered by
+`TestRegistryRoutesInstalled` plus the callback tests, which drive the real
+`server.Handler()`; no separate manual run.
+
+### Legacy import parity
+
+No database schema changed: `cookie.capnp` is a cookie payload, not a table.
+No `import.go` mapping or M7-05a parity row is required.

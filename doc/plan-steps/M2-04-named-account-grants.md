@@ -147,8 +147,9 @@ different permission sets; assert both grants exist and resolve correctly.
   effect of `findAccounts`. Sharing with an unknown email should error with
   "no such account". `M3-02`'s invites are role-only links (the invitee chooses
   a dev name), not account-addressed grants, so they cannot stand in for this
-  case; the owner sends a link out of band. Email-addressed account linking
-  belongs to `M3-04`/`M3-05`.
+  case; the owner sends a link out of band. Linking a provider identity to an
+  existing account by verified email exists now (`M3-04` `completeLogin`), but
+  addressing a grant by email still needs this step's account lookup.
 - The union query must not double-count the owner: `resolvePermissions` checks
   owner first and returns all-true, so owner rows in `grants` are irrelevant.
 - `AllUiViews` returning a grain twice (once via keyring, once via grant) will
