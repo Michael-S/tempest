@@ -5,6 +5,7 @@ Plan item: M4.4 (part b of three; parts a/c are `M4-04a`/`M4-04c`)
 Depends on: M4-04a, M4-02b (openView), M4-03a (save)
 Blocks: M4-05
 Size: 3-4 days
+Status: implemented
 
 ## Context
 
@@ -120,3 +121,125 @@ the "save it now" path rather than duplicating the insert here.
 - A shell reload loses the `ServerEvents` subscription; pending offers must be
   fetchable, not only pushed.
 - Release the capability on every accept/dismiss/expiry path.
+
+## Implementation notes
+
+Implemented. Line map is as of the implementing commit.
+
+### Server
+
+- `internal/server/main/powerbox.go`:
+  - `powerboxRegistries` gained `subs map[uint64]*powerboxEventSub` /
+    `nextSub` (`powerbox.go:355-388`), `subscribe` (`:355`), `unsubscribe`
+    (`:375`), `deliverOffer` (`:454`), `pendingOffers` (`:502`),
+    `takeOfferForShell` (`:533`), `offerSnapshot` (`:554`), `setOfferInfo`
+    (`:574`); `offerEntry` gained `created` so pending offers are listed
+    oldest first (`:59-79`). `ExternalApi.events` (`:625`),
+    `pendingOffers` (`:642`), `acceptOffer` (`:680`) are implemented;
+    `beginPowerboxRequest` is still the M4-04c stub.
+  - `connSubs` (`powerbox.go:390-447`) is the per-`_capnp-api`-connection
+    subscription tracker. `server.go` creates it next to the bootstrap and
+    closes it when the connection ends; `releaseAll` also drops subscriptions
+    at server teardown.
+- `internal/server/main/session-context.go:141` `SessionContext.offer`:
+  copies `requiredPermissions`, `descriptor` and `displayInfo` out of the
+  params message, registers the offer with `capnp.Client(cap.AddRef())`,
+  answers the app with `p.Go()`, then pushes from a goroutine.
+- `internal/server/main/viewregistry.go`: `openView`'s keyring attach was
+  factored into `attachView` (`viewregistry.go:107`) and is now shared with
+  `acceptOffer` (the step's Design asks for "the same helper openView uses").
+- `capnp/external.capnp`: `events @3` now takes the sink
+  (`events @3 (events :ServerEvents)`, `:44`); `pendingOffers @6` (`:79`);
+  `OfferInfo.grainId @5` (`:115`). All are append-only ordinals; only @3's
+  parameter list changed (deviation 1).
+- No database schema change, so the legacy importer is untouched (`M7-05a`
+  parity table unchanged): offers live only in the in-memory registry.
+
+### Shell (`internal/browser/main`)
+
+- `offer.go` is new: `eventSink` (implements `ServerEvents.offer` and forwards
+  into the tea loop), `subscribeEvents`, `loadPendingOffers`.
+- `main.go` builds the sink and subscribes right after the bootstrap, then
+  fetches pending offers (the sink is deliberately not released there: the
+  server pushes to it for the life of the connection).
+- `model.go` `Offers []powerbox.Offer` (`:130`) is the queue;
+  `message.go` adds `OfferReceived`, `OffersLoaded`, `AcceptOffer`,
+  `OfferResolved` (`:2059-2145`); `view.go:203` `viewOfferDialog` renders the
+  oldest offer in the existing modal with the four actions plus a dismiss
+  close button.
+- `internal/common/powerbox/offer.go` holds `Offer`/`OfferFromInfo`, the
+  host-buildable copy of `OfferInfo` the shell consumes (the shell package is
+  wasm-only and cannot be unit-tested); `offer_test.go` covers it.
+- `internal/server/embed/style.css` gained the `offer-dialog` rules.
+
+### Deviations
+
+1. **`events @3`'s signature changed** from `() -> (events :ServerEvents)` to
+   `(events :ServerEvents)`. A capability returned to the caller cannot also be
+   called by the server, so a push must travel over a capability the shell
+   passes in. The method had never been called (it was `Unimplemented`), no
+   data was ever serialized under it, and no ordinal changed. `doc/powerbox.md`
+   records the reasoning.
+2. **`acceptOffer` binds on account + user session, not grain.** The shell's
+   `_capnp-api` connection carries no grain id, so the grain is taken from the
+   registration (which stores it) instead of being re-checked against the
+   caller. A mismatch on account or session is refused without consuming the
+   entry; a wrong-session attempt therefore cannot cancel the owner's offer
+   (asserted by `TestOfferAcceptWrongSessionRejected`).
+3. **`save` attaches to the keyring; it does not call `M4-03a`'s save.** That
+   save is grain-side (`SandstormApi.save` on an `AppPersistent`) and the shell
+   has no equivalent store. The step's own pitfall rules out a persisted,
+   invisible capability, so `save` is `add` without opening and returns an
+   empty `viewId`. The object must still be one the grain saved (checked the
+   same way `openView` checks it), which is the part of `M4-03a` that matters.
+4. **`OfferInfo.grainId @5` was added** so "open in new tab" has a destination.
+   The shell can only render grains (one keyring row per grain, see `M4-02b`),
+   so `open` navigates to `#/grain/<grainId>` after the attach.
+5. **Cross-grain offers are refused.** `AddView` needs the owning grain;
+   `addOffer` stores the *offering* grain, so an offered view saved under a
+   different grain gets the same "has not been saved by the grain" refusal as
+   an unsaved view. A provenance rule for cross-grain offers is not in this
+   part.
+6. **The dialog does not autofocus.** R6 asks for keyboard access without
+   stealing focus from the grain iframe. The buttons are ordinary `<button>`
+   elements inside the modal (tab-reachable, Enter/Space work), and nothing
+   calls `focus()` either when it opens or when it closes, so an iframe that
+   had focus keeps it. This is the strongest form the shell can express; it was
+   verified by reading `view.go`, not in a browser.
+7. **The per-view row limitation is inherited.** Accepting an offer for a view
+   other than the grain's root view creates a keyring entry, but `AllUiViews`
+   still joins to `grains`, so the grain list does not grow a second row
+   (`M4-02b` deviation). Add/save therefore look the same in the list for a
+   non-root view; the server-side entry and its permissions are real and
+   `TestOfferAcceptAddsToKeyring` asserts them.
+
+### Tests added (`internal/server/main/powerbox_test.go`)
+
+`TestOfferDeliveredToShell`, `TestPendingOffersSurviveShellReconnect`,
+`TestOfferAcceptAddsToKeyring`, `TestOfferAcceptSaveUsesSavedObject` (the
+step's `TestOfferAcceptSaveUsesM4-03a`; the name is not a legal Go identifier),
+`TestOfferAcceptUnsavedViewRefused`, `TestOfferAcceptWrongSessionRejected`,
+`TestOfferDismissReleasesCap`, `TestOfferAcceptRemovesPendingOffer`. The
+existing `TestOfferRegistryExpiry` / `TestOfferExpiryCheckedOnAccess` cover R4;
+`TestPowerboxTokenNotLogged` was extended to run delivery as well.
+
+RED was reconstructed for the three behaviours that matter: removing the
+account/session check makes `TestOfferAcceptWrongSessionRejected` fail (the
+offer is consumed by the wrong session), making `attachView` a no-op makes the
+accept tests fail, and returning before the push makes
+`TestOfferDeliveredToShell` fail. `internal/common/powerbox/offer_test.go`
+covers the `OfferInfo` copy.
+
+### Verification
+
+- `./scripts/run-tests.sh` and `make build` pass (build also type-checks the
+  wasm shell).
+- The manual DoD ("with Davros, offer a document; the dialog appears; Add
+  creates an entry") was **not run**: it needs an installed launcher and a
+  running `make dev`, neither available here. The push, pending fetch,
+  keyring attach, save, dismiss and wrong-session paths are covered by the
+  tests above; the dialog itself was verified by reading `view.go`.
+
+Next step in plan order is `M4-04c`, which inherits `pendingOffers`' ordinal
+(@6 is taken; the next free `ExternalApi` method is @7, though `M4-04c` fills
+the existing `beginPowerboxRequest @5`).

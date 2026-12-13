@@ -19,8 +19,9 @@ Concretely, from `M4-04a`:
   `beginPowerboxRequest @5 (cap :Capability, descriptor :Powerbox.PowerboxDescriptor,
   grainId :Text) -> (token :Text)`; it is an `Unimplemented` stub. The shell
   passes the picked capability, the query descriptor it matched, and the grain
-  whose iframe asked. `ExternalApi` ordinals @3-@5 are taken; the next free
-  method ordinal is @6.
+  whose iframe asked. `ExternalApi` ordinals @3-@6 are taken (`events`,
+  `acceptOffer`, `beginPowerboxRequest` and, from `M4-04b`, `pendingOffers`);
+  the next free method ordinal is @7.
 - `internal/server/main/powerbox.go` has `addRequest(bindings, query, cap)
   (token string, err)` and `takeRequest(token, bindings) (*requestEntry, error)`.
   `addRequest` takes ownership of the capability; `takeRequest` is single use

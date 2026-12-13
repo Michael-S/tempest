@@ -50,6 +50,10 @@ R1. `capnp/external.capnp` additions (append only):
    `OfferInfo{token, title, verbPhrase, description, tags}`,
    `ExternalApi.acceptOffer(token, action)`,
    `ExternalApi.beginPowerboxRequest(...)`. Regenerate with `make build`.
+   (After `M4-04b`: `events @3` takes the sink as a parameter,
+   `events @3 (events :ServerEvents)`, because a capability returned to the
+   caller cannot also be called by the server; `OfferInfo` gained `grainId @5`
+   and `ExternalApi` gained `pendingOffers @6`.)
 R2. `internal/server/main/powerbox.go`: per-server `offerRegistry` and
    `requestRegistry` entry types, keyed by random 128-bit tokens, bound to
    `(accountID, grainID, sessionID)`, each with `expires time.Time`. Entries
@@ -138,6 +142,11 @@ M4-04b/C in case the reviewer objects.
 No user-visible behaviour changed: `SessionContext.offer`/`request`/`claimRequest`
 stay `Unimplemented`, and the new `ExternalApi` methods are stubs that name the
 part that will implement them.
+
+Corrections after `M4-04b`: `SessionContext.offer`, `ExternalApi.events`,
+`ExternalApi.acceptOffer` and `ExternalApi.pendingOffers` are implemented, so
+the sentence above describes only `request`/`claimRequest` (M4-04c) now. The
+`events` signature changed as noted under R1.
 
 Deviations and the choices behind them:
 

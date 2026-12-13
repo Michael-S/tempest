@@ -76,6 +76,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-03a` | implemented |
 | `M4-02b` | implemented |
 | `M4-04a` | implemented |
+| `M4-04b` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -538,12 +539,35 @@ Notes on ordering that differ from the plan's numbering:
   `Unimplemented` stubs naming parts b/c; `SessionContext.offer`/`request`/
   `claimRequest` are unchanged, so there is no user-visible behaviour yet.
   `ExternalApi` ordinals @3-@5 are taken (`events`, `acceptOffer`,
-  `beginPowerboxRequest`), so `M4-04b`'s pending-offers method would be @6;
-  `Sessions` ordinals are untouched. Request tokens are claimable on the
-  grain's connection because a `GrainSession` carries the same user-session id
-  as the shell's.
-  **`M4-04b` is next in plan order** (the offer path, which `M4-04a` blocks).
+  `beginPowerboxRequest`); `M4-04b` then used @6 for `pendingOffers`, so the
+  next free method ordinal is @7. `Sessions` ordinals are untouched. Request
+  tokens are claimable on the grain's connection because a `GrainSession`
+  carries the same user-session id as the shell's.
+  `M4-04b` is implemented (below); **`M4-04c` is next in plan order**.
   See `M4-04a`'s Implementation notes.
+- `M4-04b` (powerbox offer path) is implemented. `SessionContext.offer`
+  registers the capability and pushes `ServerEvents.offer` to every shell
+  connection subscribed under the same user session; the shell hands its sink
+  to `ExternalApi.events` and fetches `ExternalApi.pendingOffers` on each load,
+  so a reload cannot lose an offer. `acceptOffer` implements `add`, `open`,
+  `save` and `dismiss`: the first three attach the offered view to the caller's
+  keyring through `attachView`, the helper `SessionContext.openView` now shares;
+  `open` also navigates to the offering grain, `save` attaches without
+  navigating, and every outcome releases the registration. The dialog is
+  `viewOfferDialog` in the shell, with no autofocus (R6). Deviations, all in
+  its Implementation notes: `events @3` takes the sink as a parameter instead
+  of returning one (a returned capability cannot also be called by the
+  server); acceptance is bound to account + user session because the shell's
+  connection has no grain id (the grain comes from the registration);
+  `save` attaches to the keyring rather than calling `M4-03a`'s grain-side
+  save, because the shell has no capability store and the step's pitfall rules
+  out an invisible persisted entry; `OfferInfo.grainId @5` was added for
+  "open"; cross-grain offers are refused until a provenance rule exists; and
+  the per-view row limitation from `M4-02b` still applies. `ExternalApi`
+  ordinals @3-@6 are taken; the next free method is @7. No database schema
+  change, so no importer mapping. The manual Davros DoD was not run (no
+  installed launcher); the push, pending, attach, save, dismiss and
+  wrong-session paths are test-covered. **`M4-04c` is next in plan order.**
 
 ## Step file template
 
