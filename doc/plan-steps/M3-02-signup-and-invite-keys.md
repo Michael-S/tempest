@@ -5,6 +5,7 @@ Plan item: M3.2
 Depends on: M3-01, M0-05
 Blocks: M3-08, M3-07b (moves the invite page under `/admin`)
 Size: 3-4 days
+Status: implemented
 
 ## Context
 
@@ -32,7 +33,8 @@ CREATE TABLE IF NOT EXISTS invites (
   tokenHash BLOB PRIMARY KEY,     -- sha256 of the token, never the token
   role TEXT NOT NULL,             -- 'visitor' | 'user' | 'admin'
   note TEXT NOT NULL DEFAULT '',
-  createdBy TEXT NOT NULL REFERENCES accounts(id),
+  email TEXT NOT NULL DEFAULT '', -- address the invite was sent to; '' = link-only
+  createdBy TEXT REFERENCES accounts(id), -- NULL for CLI/import invites
   createdAt INTEGER NOT NULL,
   expiresAt INTEGER,              -- NULL = never
   usedBy TEXT REFERENCES accounts(id),
@@ -40,7 +42,12 @@ CREATE TABLE IF NOT EXISTS invites (
 );
 ```
 
-   Store only the hash, matching the `sturdyRefs` convention.
+   Store only the hash, matching the `sturdyRefs` convention. `createdBy` is
+   nullable so a headless invite (the CLI or the importer) can exist without a
+   logged-in admin; a NULL `createdBy` with `note = 'cli'` marks a CLI invite.
+   The `email` column is display/parity only in this step: it records the
+   address an invite was sent to, but signup itself accepts a dev name (see
+   R3).
 R2. Admin-only routes: `POST /admin/invites` (role, note, expiryDays) -> returns
    the URL once; `GET /admin/invites` lists (id = hash prefix, role, note,
    created, expires, used-by); `POST /admin/invites/{id}/revoke` deletes.
@@ -48,17 +55,23 @@ R3. Signup route: `GET /signup/{token}` renders a form; `POST /signup/{token}`
    creates an account:
    - validates the token hash, expiry, and unused state inside one transaction
    - creates `accounts` (role from the invite) + a `credentials` row for the
-     chosen login method (`dev` name, or `email` address pending verification)
+     chosen login method. In this step the only login method is a `dev` name:
+     the current `email` flow verifies control of an address, not a credential
+     row, so an email address is **not** accepted as a signup credential here.
+     `M3-04` adds provider/verified-email linking; it can reuse
+     `database.InviteByToken` + `database.RedeemInvite` to attach a provider
+     credential to an invited account
    - marks the invite used (atomic: `UPDATE invites SET usedBy=?, usedAt=? WHERE
      tokenHash=? AND usedBy IS NULL` and check `RowsAffected()==1`)
    - writes a `UserSession` cookie and a `sessions` row
 R4. Email invites: `POST /admin/invites` with `email` sends the link via
    `SMTPConfig.SendMail`; the email contains the URL and the role. If SMTP is
-   unconfigured, return an error telling the admin to copy the link manually
-   (the UI already shows it).
+   unconfigured, the response says so and still shows the link for the admin to
+   copy (the token is not stored, so this is its only display).
 R5. Role assignment is exactly the invite's role. An admin invite can create an
-   admin - require a confirmation checkbox in the UI and log it to the audit
-   log (`M3-07`).
+   admin - require a confirmation checkbox in the UI. The durable audit row
+   (`M3-07b`'s `writeAudit`) does not exist yet; this step logs the creation via
+   `slog` and `M3-07b` routes it through `writeAudit`.
 R6. Expiry: default 7 days; the admin may choose never. An expired invite
    returns 410 with "this invite has expired".
 R7. Existing accounts: if the signup credential already maps to an account,
@@ -101,25 +114,37 @@ Hash with `sha256.Sum256([]byte(token))`, store `hash[:]`.
 
 ## Legacy import parity
 
-**Required in this commit.** Sandstorm's `signupKeys` collection has
-`_id` (the token), `role`/`isAdmin`, `created`, `used`, `owner`. Import:
+**Required in this commit.** Sandstorm's `signupKeys` collection stores the
+token as `_id` (plaintext), plus `used` (bool), `note`, `email`, `quota`, and
+`definitelySent`. It does **not** carry a role, creator, or timestamp: the
+signup key is what made a Sandstorm account a `user` (see the importer's
+`signupKey` handling in `decodeUser`). Import mapping:
 
-- insert a row per key with `tokenHash = sha256(_id)`,
-- `role` from the document (`admin` when `isAdmin`, else `user`),
-- `createdBy` = the key's `owner` if it maps to an imported account, else the
-  first imported admin (fall back to a synthetic system account if none),
-- `usedAt`/`usedBy` when the document says it was used (map the user id).
+- one row per key, `tokenHash = sha256(_id)`;
+- `role` = `user` (or `admin` when the document has `isAdmin`, or a valid
+  `role` field — the importer accepts both, but real exports have neither);
+- `createdBy` = the first imported admin, else NULL (the first release can be
+  bootstrapped without an admin);
+- `createdAt` from a `created` timestamp when present, else the import time;
+- `used` keys get `usedAt` (best available timestamp; Sandstorm records no
+  redeemer) and `usedBy` NULL, so they can never be redeemed;
+- `expiresAt` NULL: Sandstorm invite keys do not expire.
 
 Unused Sandstorm invite URLs must keep working after migration, which is why
 the plaintext token must be hashed exactly as Tempest hashes its own: Sandstorm
-stores the token itself, so `sha256(token)` matches. Add an import test that a
-snapshot key redeems successfully.
+stores the token itself, so `sha256(token)` matches. `TestImportSignupKeysRedeem`
+imports one unused and one used key and asserts the first redeems while the
+second does not.
 
 ## Definition of done
 
 - `./scripts/run-tests.sh` passes; `make build` passes.
 - Manual: `tempest-make-invite --role user` prints a URL; opening it creates a
-  user who can install apps; the same URL fails the second time.
+  user who can install apps; the same URL fails the second time. The CLI's
+  database path is compile-time (`/usr/local/var/lib/...`), so on a host without
+  the installed layout the automated equivalents are
+  `cmd/tempest-make-invite`'s `TestMakeInviteBootstrap` (URL, role, single use,
+  NULL creator) plus the `/signup` HTTP tests; the manual check was not run.
 
 ## Pitfalls
 
@@ -133,7 +158,63 @@ snapshot key redeems successfully.
   `sessions` row's account (and the credential lookup) cannot see the account
   yet, and `CredentialAccount` would try to create a second, visitor account
   with the same `(type, scopedId)`. Commit first, then start the session.
-- `createdBy` is `NOT NULL`; a headless CLI invite needs an account to attribute
-  it to. Use the first admin, or add a nullable column - decide and document
-  (recommend: nullable `createdBy` plus `note = 'cli'`).
+- `createdBy` is nullable (implemented; the CLI leaves it NULL with
+  `note = 'cli'`). A NOT NULL column would make a fresh install unable to
+  bootstrap an invite before any admin exists.
 - Email delivery failures must not consume the invite.
+
+## Implementation notes
+
+Status: implemented (commit `911d443`). Post-step locations:
+
+- `internal/server/database/schema.go:232-261`: the `invites` table.
+- `internal/server/database/queries.go:1570-1804`: `Invite`, `CreateInvite`,
+  `InviteByToken`, `ListInvites`, `RevokeInvite`, `RedeemInvite`, `AccountRole`,
+  `FirstAdminAccountID`, and the NULL helpers. `ErrNoSuchSession` now starts at
+  `:1806`.
+- `internal/server/tokenutil/tokenutil.go:11-18`: `HashToken`, the single
+  sha256 encoding used by the server, the CLI, and the importer.
+- `internal/server/main/invites.go`: `requireAdmin` (`:57`), signup handlers
+  (`:109`, `:138`), admin list/create/revoke (`:311`, `:381`, `:530`), and the
+  templates (`:577`, `:600`).
+- `internal/server/main/server.go:490-504`: route registration under the root
+  host.
+- `cmd/tempest-make-invite/main.go`: the CLI; `createInvite` is factored out and
+  unit-tested in `main_test.go`.
+- `internal/server/database/legacy/import.go:340-432`: `signupKeyDoc`,
+  `decodeSignupKey`, `importSignupKeys`; called from `Import`.
+- `internal/make/make.go:388` builds the new command;
+  `scripts/run-tests.sh:13` adds its package.
+
+Tests added: `TestInviteRedeemCreatesAccountWithRole`,
+`TestInviteSignupFormRenders`, `TestInviteSingleUse`,
+`TestExpiredInviteRejected`, `TestInviteRevokedCannotRedeem`,
+`TestInviteExistingCredentialRejected`, `TestAdminInviteRequiresAdmin`,
+`TestAdminInviteAdminRoleRequiresConfirmation`,
+`TestInviteEmailWithoutSMTPShowsLink`, `TestAdminRevokeInvite`,
+`TestInviteRoleNotInURL`, `TestInviteTokenNotStoredInPlaintext`,
+`TestInviteRedeemReturnsRole`, `TestInviteSingleUse` (database),
+`TestExpiredInviteRejected` (database), `TestInviteNeverExpires`,
+`TestImportSignupKeysRedeem`, and the CLI's `TestMakeInviteBootstrap`,
+`TestMakeInviteAttributesFirstAdmin`, `TestMakeInviteRejectsBadInput`.
+
+Deviations (all were the recommendation offered when the clarify timed out):
+
+1. Signup accepts a dev name only. R3's "email address pending verification"
+   contradicts its own requirement to write a UserSession: an unverified email
+   cannot safely log in, and no verified-email credential flow exists until
+   M3-04/05. `POST /admin/invites` with an email still delivers the link.
+2. No `auditLog` row in this commit: the table and `writeAudit` helper belong to
+   M3-07b. Creation and revocation are logged via `slog`; M3-07b must route them
+   through `writeAudit`.
+3. `invites.createdBy` is nullable rather than NOT NULL, as the Pitfalls
+   recommend, so the CLI and importer can issue invites before any admin exists.
+4. The manual CLI DoD was replaced by `TestMakeInviteBootstrap` (the CLI cannot
+   open the compile-time database path on an uninstalled host).
+
+For `M3-07b`: deleting a user must now `UPDATE invites SET createdBy = NULL
+WHERE createdBy = target` rather than deleting the invites, or an unused link
+created by the deleted admin would stop working. For `M3-04`: use
+`InviteByToken` + `RedeemInvite` to apply an invite to an OAuth-created account;
+`RedeemInvite` already takes the account id and runs in the caller's
+transaction.

@@ -47,6 +47,11 @@ R2. Route shape: `GET /login/{type}` -> redirect to provider;
      **verified** email, then link the credential to it. Never auto-create a
      `user`-role account from an OAuth login (that would bypass invites);
      auto-created accounts are `visitor` (matching today's behaviour).
+     `M3-02`'s signup page accepts only a dev name, so this step carries the
+     invite token through the provider flow: read it with
+     `database.InviteByToken`, create the account with that role, add the
+     provider credential, and call `database.RedeemInvite(tokenHash, accountID,
+     now)` in the same transaction.
 R3. CSRF/state: a random 32-byte `state` stored in a short-lived
    `HttpOnly`, `SameSite=Lax` cookie (5 minutes), compared on callback. PKCE for
    providers that support it (both Google and GitHub do).

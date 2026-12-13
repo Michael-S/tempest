@@ -11,6 +11,14 @@ Size: 3-4 days
 `M3-04` gives the provider interface and routes. This step implements two
 providers and their settings.
 
+`M3-02` implemented the invite model: `/signup/{token}` creates an account from
+a dev name only, but `database.InviteByToken(token)` plus
+`database.RedeemInvite(tokenHash, accountID, now)` are the reusable seam. An
+OAuth callback that arrived from an invite can create the account with
+`InviteByToken(...).Role`, add the provider credential, and redeem in the same
+transaction. Extending the signup page to start a provider flow (and carry the
+token into it) belongs to this step.
+
 Sandstorm supports Google, GitHub, and generic OIDC/SAML. The first release
 ships Google and GitHub only (decision 5).
 

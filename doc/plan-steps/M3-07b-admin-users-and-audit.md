@@ -36,7 +36,9 @@ R3. `POST /admin/users/{id}/role` (`visitor|user|admin`);
 R4. Audit log: table
    `auditLog(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, actorId TEXT, action TEXT, target TEXT, detail TEXT)`.
    Every mutating admin endpoint in this part and in `M3-07c` writes one row
-   through a shared `writeAudit` helper. `GET /admin/audit?limit=100`.
+   through a shared `writeAudit` helper. `M3-02`'s invite create/revoke
+   currently log via `slog`; route those through `writeAudit` too.
+   `GET /admin/audit?limit=100`.
 R5. Account lookup for `M2-04`: `UserSession.findAccounts @4` backed by
    `database.FindAccounts` (prefix on handle/displayName, exact on email), with
    the privacy rules from `M2-04` R6.
@@ -53,10 +55,15 @@ if mode == transfer:
     reassign keyring/sturdyRef owner rows as needed
 else:
     for each grain: purgeGrain(id)   // M1-02b: stops+waits, removes dir, deletes rows
-DELETE credentials, sessions, invites.createdBy, keyringEntries.accountId]
+UPDATE invites SET createdBy = NULL WHERE createdBy = target
+DELETE credentials, sessions, keyringEntries.accountId]
 DELETE accounts row
 INSERT auditLog(actor, "user.delete", target, mode)
 ```
+
+`invites.createdBy` is nullable (M3-02), so deleting a user must NULL it, not
+delete the invites: an unused invite link created by the deleted admin must keep
+working, and it stays revocable by the remaining admins.
 
 The `grants` table does not exist until `M2-04`; if it exists, handle
 `grantorId`/`granteeId` here too (guard with a migration-version check, or
@@ -102,7 +109,8 @@ in the export").
 
 - Deleting a user must handle `grains.ownerId`, `keyringEntries.accountId`,
   `grants.grantorId/granteeId` (when present), `credentials`, `sessions`,
-  `invites.createdBy`. Write the delete as an explicit ordered transaction; do
+  `invites.createdBy` (NULL it: the column is nullable, and the invite links
+  survive). Write the delete as an explicit ordered transaction; do
   not rely on cascades. Mark each of the account's session ids revoked in
   `server.sessionValidator` as well as deleting the rows (`M3-01`): a deleted
   row is rejected, but the validator may still hold a cached positive for up to

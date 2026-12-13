@@ -60,6 +60,7 @@ over the Context section, which describes the tree *before* the step.
 | `M2-02` | implemented |
 | `M2-03` | implemented |
 | `M3-01` | implemented |
+| `M3-02` | implemented |
 | `M3-07a` | implemented |
 
 Update this table in the same commit as the step.
@@ -93,10 +94,11 @@ lettered parts: `M3-07a`, `M3-07b`, `M3-07c`. Rules:
   `internal/browser`, which is `GOOS=js` only, see `M0-01` Pitfalls); under
   `GOOS=js GOARCH=wasm` it fails on `pkg/exp/spk` (uses `unix.Mmap`).
 - `scripts/run-tests.sh` runs `go test` over `./internal/server/...`,
-  `./internal/common/...`, `./internal/make/...`, `./pkg/...`. It deliberately
-  skips `internal/browser/...` because that package only builds for `GOOS=js`.
-  Changes under `internal/browser/` are type-checked by `make build`
-  (tinygo/wasm), not by the test script.
+  `./internal/common/...`, `./internal/make/...`, `./pkg/...`, and
+  `./cmd/tempest-make-invite/...`. It deliberately skips `internal/browser/...`
+  because that package only builds for `GOOS=js`. Changes under
+  `internal/browser/` are type-checked by `make build` (tinygo/wasm), not by
+  the test script.
 - Tests that need root (namespaces, mounts, cgroups) must be skipped unless
   `TEMPEST_PRIVILEGED_TESTS=1` is set. Never make `./scripts/run-tests.sh`
   fail for an unprivileged developer. The sandbox suite
@@ -200,7 +202,7 @@ Notes on ordering that differ from the plan's numbering:
 - `M3-07a` (settings store) was implemented before `M3-02` because the next
   two steps in plan order were mutually dependent: `M3-02` named `M3-07b` as a
   dependency "for the admin UI to issue invites", while `M3-07b` names `M3-02`
-  (its audit log covers invite mutations, and its user deletion clears
+  (its audit log covers invite mutations, and its user deletion NULLs
   `invites.createdBy`). `M3-07a` depends only on `M0-04`, so it is the
   unblocked member of the chain and unblocks `M3-07b`. The cycle is **resolved
   in the step headers**: `M3-02` now depends only on `M3-01` and `M0-05`, ships
@@ -211,6 +213,15 @@ Notes on ordering that differ from the plan's numbering:
   `Main` builds the layered source after opening the DB and passes it to
   `ConfigFromSettings`, so a stored `BASE_URL`/port/cert value applies on the
   next start, while env still wins. See its Implementation notes.
+- `M3-02` (signup invites) is implemented. `/signup/{token}` accepts a **dev
+  name only**: verified email/OAuth linking arrives with `M3-04`/`M3-05`, and
+  `database.InviteByToken` + `database.RedeemInvite` are the seam those steps
+  use to apply an invite to a provider-created account. `POST /admin/invites`
+  with an `email` only delivers the link. `invites.createdBy` is nullable (the
+  CLI and importer have no admin to attribute); `M3-07b`'s user deletion must
+  NULL it, not delete the invite. Invite create/revoke log via `slog` until
+  `M3-07b` adds `writeAudit`. The legacy importer now maps `signupKeys`, and
+  the parity table in `M7-05a` is updated. See its Implementation notes.
 - `M2-01`'s header lists `M2-03` as a dependency "for the redemption path";
   that is backwards. `M2-03` depends on `M2-01`, and `M2-01` was implemented
   with the critical-path ordering. Only its manual DoD check (redeem a link as

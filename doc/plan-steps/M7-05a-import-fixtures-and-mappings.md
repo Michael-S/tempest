@@ -44,7 +44,7 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | grain sharing tokens | `sturdyRefs` (hash-only, token unrecoverable) | accepted gap | M2-04 |
 | share token creation time | `sturdyRefs.createdAt` | not imported; new rows get a timestamp, imported/legacy rows stay NULL ("unknown") | M0-04 |
 | saved capabilities | not importable | accepted gap | M4-03a |
-| invite keys (`signupKeys`) | `invites` | **todo** | M3-02 |
+| invite keys (`signupKeys`) | `invites` (sha256 of `_id`; role defaults to `user` — a Sandstorm key made an account a user; `createdBy` = first imported admin or NULL; `used` keys get `usedAt` with no redeemer; no expiry; unused key URLs still redeem) | done | M3-02 |
 | sessions | not imported (re-login) | accepted; every pre-migration cookie has no `sessions` row and is rejected, so users log in once after migrating | M3-01 |
 | activity history | not imported | accepted | M4-06a |
 | organizations | `orgs` (if present) | optional | M3-08 |
