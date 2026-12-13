@@ -12,6 +12,27 @@ Size: 3-4 days
 and descriptor matching. An app can now `SessionContext.offer` a capability, but
 nothing delivers it to the user or lets them accept it.
 
+Concretely, from `M4-04a`:
+
+- `capnp/external.capnp` already declares `ExternalApi.events @3`,
+  `acceptOffer @4 (token :Text, action :Text) -> (viewId :Data)`,
+  `beginPowerboxRequest @5`, `interface ServerEvents { offer @0 }` and
+  `OfferInfo { token, title, verbPhrase, description, tags }` (display fields
+  are `Util.LocalizedText`; `tags` is `List(PowerboxDescriptor.Tag)`). The
+  `ExternalApi` methods are `Unimplemented` stubs (`ErrPowerboxNotImplemented`)
+  to be filled in here. `ExternalApi` ordinals @3-@5 are taken; the next free
+  method ordinal is @6.
+- `internal/server/main/powerbox.go` has `powerboxRegistries` with
+  `addOffer(bindings, perms, descriptor, display, cap) (token string, err)` and
+  `takeOffer(token, bindings) (*offerEntry, error)`. `addOffer` takes ownership
+  of the capability; `takeOffer` is single use and returns the entry (with its
+  capability, also owned by the caller) or `ErrPowerboxTokenInvalid`. Entries
+  expire after `powerboxTokenTTL`; the server's sweeper releases them.
+  `powerboxBindings` is `{accountID, grainID, sessionID}` and `sessionID` is
+  `session.IDKey` of the user session (a grain session carries the same value
+  as the shell's).
+- `internal/common/powerbox` has `DescriptorMatches`/`DescriptorListMatches`.
+
 ## Goal
 
 An app can offer a capability; the user sees a dialog in the shell, and
@@ -28,7 +49,8 @@ R2. Deliver the offer to the shell over the shell's own connection: implement
    registered, call `ServerEvents.offer` with `OfferInfo{token, title,
    verbPhrase, description, tags}`. A shell that has not subscribed yet misses
    the event; document that offers are fetched on reconnect from a
-   `pendingOffers` list (add `ExternalApi.pendingOffers` if needed).
+   `pendingOffers` list (add `ExternalApi.pendingOffers @6` if needed; @3-@5 are
+   taken).
 R3. The shell renders an offer dialog with actions: "Add to my grain list",
    "Open in new tab", "Save for later", "Dismiss". Each action calls
    `ExternalApi.acceptOffer(token, action)`, which:

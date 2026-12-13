@@ -13,6 +13,27 @@ of a request is the Sandstorm `postMessage` protocol: the app posts a
 `powerboxRequest` to its parent, the shell shows a picker, and the app redeems a
 token with `SessionContext.claimRequest`.
 
+Concretely, from `M4-04a`:
+
+- `capnp/external.capnp` already declares
+  `beginPowerboxRequest @5 (cap :Capability, descriptor :Powerbox.PowerboxDescriptor,
+  grainId :Text) -> (token :Text)`; it is an `Unimplemented` stub. The shell
+  passes the picked capability, the query descriptor it matched, and the grain
+  whose iframe asked. `ExternalApi` ordinals @3-@5 are taken; the next free
+  method ordinal is @6.
+- `internal/server/main/powerbox.go` has `addRequest(bindings, query, cap)
+  (token string, err)` and `takeRequest(token, bindings) (*requestEntry, error)`.
+  `addRequest` takes ownership of the capability; `takeRequest` is single use
+  (removed even if later work fails) and returns the entry, or
+  `ErrPowerboxTokenInvalid` for unknown/expired/replayed/wrongly-bound tokens.
+  `powerboxBindings` is `{accountID, grainID, sessionID}`; the grain's
+  connection carries the same user-session id as the shell's, so a token minted
+  by `beginPowerboxRequest` is claimable by `claimRequest` on that grain.
+- `internal/common/powerbox.DescriptorMatches` / `DescriptorListMatches` are
+  importable from the wasm shell (that is why they do not live in
+  `internal/server/main`), for filtering keyring entries and "create new"
+  candidates against the posted query.
+
 ## Goal
 
 An app can request a capability matching a descriptor, the user picks one from
@@ -32,7 +53,8 @@ R2. Candidate sources, in order: the user's keyring (grains), the user's
    create-new; identity requests return an empty result with a clear message.
 R3. `ViewInfo.matchRequests` filters "create new" options; a grain with no
    `matchRequests` cannot fulfil any request.
-R4. On selection, the shell calls `ExternalApi.beginPowerboxRequest(...)`, gets
+R4. On selection, the shell calls
+   `ExternalApi.beginPowerboxRequest(cap, descriptor, grainId)`, gets
    a one-time `requestToken` from `M4-04a`'s registry, and posts
    `{powerboxResponse: {rpcId, token: requestToken}}` to the iframe with the
    iframe's exact origin.

@@ -1,4 +1,5 @@
 # M4-04a - Powerbox foundation: design, registries, descriptor matching
+Status: implemented
 
 Milestone: M4 - App platform APIs
 Plan item: M4.4 (part a of three; parts b/c are `M4-04b`/`M4-04c`)
@@ -124,3 +125,84 @@ Message schema (documented in `doc/powerbox.md`):
 - Registry entries hold capability references; forgetting to release on expiry
   leaks clients and can keep a container alive.
 - Do not invent request ordinals - read `capnp/grain.capnp:454-560`.
+
+## Implementation notes
+
+Implemented 2026-12-13. Design note: `doc/powerbox.md` (R0). The note was
+drafted and put to the reviewer together with four design questions (matcher
+location, `OfferInfo` string type, `beginPowerboxRequest` signature, note
+approval); no answer came back in-session, so the recommended options were
+taken and are listed as deviations below. Re-read `doc/powerbox.md` before
+M4-04b/C in case the reviewer objects.
+
+No user-visible behaviour changed: `SessionContext.offer`/`request`/`claimRequest`
+stay `Unimplemented`, and the new `ExternalApi` methods are stubs that name the
+part that will implement them.
+
+Deviations and the choices behind them:
+
+1. **The matcher lives in `internal/common/powerbox/match.go`, not
+   `internal/server/main/powerbox_match.go` (R4).** `M4-04c`'s picker filters
+   "create new" candidates by `ViewInfo.matchRequests` inside the wasm shell,
+   which cannot import `internal/server/main`. The package is host- and
+   wasm-buildable and pure, and `./scripts/run-tests.sh` already covers
+   `./internal/common/...`. `DescriptorMatches` and `DescriptorListMatches`
+   are the exported surface; quality is ignored (see R4).
+2. **`OfferInfo.tags` is `List(PowerboxDescriptor.Tag)`.** `Powerbox.Tag` is
+   not a name in the schema (`Tag` is nested in `PowerboxDescriptor`), so this
+   is the literal correct spelling. Display fields are `Util.LocalizedText`,
+   like the rest of the shell API.
+3. **`beginPowerboxRequest` takes `(cap, descriptor, grainId)`.** Those are
+   the three things the shell knows at pick time. `acceptOffer` returns
+   `viewId :Data`, the keyring id `add`/`open` create. Request tokens are bound
+   to `(account, grain, session)`; the grain's connection carries the same
+   user-session id as the shell's, so a token minted on one is claimable on the
+   other.
+4. **The new `ExternalApi` methods are unimplemented stubs.** The interface is
+   append-only and the generated server interface requires every method, so
+   they exist and return an `Unimplemented` exception naming `M4-04b`/`M4-04c`.
+   That is not delivery: no shell subscribes, no offer is pushed.
+5. **One `powerboxRegistries` holds both maps.** R2's "offerRegistry and
+   requestRegistry" are the `offerEntry`/`requestEntry` types plus the `offers`
+   and `requests` maps; one mutex and one sweeper cover both. Tokens are the
+   map keys and are never logged; entries store copies of the descriptor and
+   display info in a message the registry owns, because Cap'n Proto structs
+   point into the message that delivered them. Adding an entry takes ownership
+   of the capability; claim/dismiss/expiry/shutdown release it.
+6. **Composite lists are detected through the canonical encoding.**
+   `capnp.List` does not expose its element kind, and `List.Struct(0)` returns
+   a struct even for primitive lists, so `listsMatch` canonicalises each list
+   through a wrapper struct and reads the element size code from the list
+   pointer word (7 = composite, i.e. a struct list, which the schema treats as
+   a set). Non-struct lists compare byte-for-byte, which keeps element type,
+   order and contents significant.
+7. **A capability-valued tag never matches a different non-null capability.**
+   Capability ids are only meaningful within one connection, so treating them
+   as equal would be a guess; the alternative (excluding the tag) is stricter
+   and observable. This is documented in `doc/powerbox.md`.
+8. **`sessionCtxImpl` gained `sessionID`** (`server.go:746`), wired from
+   `session.IDKey(sess.SessionID)`. Parts b/c use it for token binding.
+9. **The sweeper is a goroutine started by `newServer`** and cancelled by
+   the same context as `purgeLoop`; `server.Release` calls
+   `powerbox.releaseAll()` so an outstanding offer cannot keep a container
+   alive. Lookups also sweep, so expiry is observable without waiting for the
+   tick.
+
+Tests added:
+
+- `internal/common/powerbox/match_test.go`: `TestDescriptorMatches` (26
+  table-driven cases: wildcard, conjunction, set semantics, struct fields,
+  primitive list order, element types), `TestDescriptorMatchesIgnoresQuality`,
+  `TestDescriptorMatchesNullDescriptor`, `TestDescriptorListMatches`.
+- `internal/server/main/powerbox_test.go`: `TestOfferRegistryExpiry` (expired
+  offer is gone and its capability is released), `TestOfferExpiryCheckedOnAccess`,
+  `TestRequestRegistrySingleUse`, `TestRegistryTokenBoundToSession` (wrong
+  account, grain and session, for offers and requests, without consuming the
+  token), `TestRegistryReleaseAll`, `TestPowerboxTokenNotLogged` (drives every
+  token-bearing path through a captured `slog` logger).
+
+DoD: `./scripts/run-tests.sh` and `make build` pass. Manual checks do not
+apply: this part has no user-visible behaviour.
+
+Legacy import: no schema change, so no importer mapping was needed.
+

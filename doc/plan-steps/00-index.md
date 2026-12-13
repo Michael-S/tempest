@@ -75,6 +75,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-02a` | implemented |
 | `M4-03a` | implemented |
 | `M4-02b` | implemented |
+| `M4-04a` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -523,6 +524,24 @@ Notes on ordering that differ from the plan's numbering:
   `TestSaveSurvivesServerRestart`. The manual Wekan restart check was not run
   (needs an installed launcher). Legacy import still skips grain sturdy refs;
   the `M7-05a` row is unchanged. See `M4-03a`'s Implementation notes.
+- `M4-04a` (powerbox foundation) is implemented. It ships `doc/powerbox.md`
+  (the R0 design note: tokens, registries, iframe messages, picker sources,
+  failure modes; it was put to the reviewer with four design questions and no
+  answer came back, so the recommended options were taken), the append-only
+  `ExternalApi` additions (`events @3`,
+  `acceptOffer @4`, `beginPowerboxRequest @5`, `ServerEvents`, `OfferInfo`),
+  `internal/server/main/powerbox.go` (offer/request registries bound to
+  `(account, grain, session)`, 10-minute expiry, single use, a per-server
+  sweeper, capability release on every removal path), and the descriptor
+  matcher in `internal/common/powerbox` (not `internal/server/main`, because
+  `M4-04c`'s wasm shell needs it). The new `ExternalApi` methods are
+  `Unimplemented` stubs naming parts b/c; `SessionContext.offer`/`request`/
+  `claimRequest` are unchanged, so there is no user-visible behaviour yet.
+  `ExternalApi` ordinal 3 is taken (`events`); `Sessions` ordinals are
+  untouched. Request tokens are claimable on the grain's connection because a
+  `GrainSession` carries the same user-session id as the shell's.
+  **`M4-04b` is next in plan order** (the offer path, which `M4-04a` blocks).
+  See `M4-04a`'s Implementation notes.
 
 ## Step file template
 
