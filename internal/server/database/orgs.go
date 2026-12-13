@@ -478,8 +478,8 @@ func scanOrg(row interface{ Scan(...any) error }) (Org, error) {
 	return org, nil
 }
 
-// nullString maps "" to NULL: the org row uses NULL for "absent", and an empty
-// path or URL is indistinguishable from absent to the rest of the code.
+// nullString maps "" to NULL: an empty string is stored as absent. Used by the
+// org row and by sturdyRef labels, where "no value" is the meaningful state.
 func nullString(s string) any {
 	if s == "" {
 		return nil

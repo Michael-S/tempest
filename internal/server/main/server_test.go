@@ -41,10 +41,30 @@ type fakeMainView struct {
 	gotDisplayName, gotHandle, gotPictureURL string
 	gotPronouns                              identity.Profile_Pronouns
 	gotIdentityID                            []byte
+	// restoreFunc, when set, is what MainView.restore returns for a saved
+	// object. The object id it receives points into the call's message and
+	// is only valid during the call, so it is passed through rather than
+	// stored.
+	restoreFunc func(objectID capnp.Struct) (capnp.Client, error)
 }
 
-func (v *fakeMainView) Restore(context.Context, grain.MainView_restore) error {
-	return errors.New("unimplemented")
+func (v *fakeMainView) Restore(_ context.Context, p grain.MainView_restore) error {
+	oid, err := p.Args().ObjectId()
+	if err != nil {
+		return err
+	}
+	if v.restoreFunc == nil {
+		return errors.New("unimplemented")
+	}
+	client, err := v.restoreFunc(oid.Struct())
+	if err != nil {
+		return err
+	}
+	results, err := p.AllocResults()
+	if err != nil {
+		return err
+	}
+	return results.SetCap(client)
 }
 
 func (v *fakeMainView) Drop(context.Context, grain.MainView_drop) error {

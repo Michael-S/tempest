@@ -57,6 +57,32 @@ func NewStore(keys [][32]byte) Store {
 	return store
 }
 
+// sturdyRefTokenAD separates sealed sturdy-ref tokens from every other use of
+// the session key, so a token sealed here cannot be opened as a cookie.
+var sturdyRefTokenAD = []byte("tempest/sturdyref-token/v1")
+
+// SealToken encrypts a bearer token for storage in the database, under the
+// current sealing key. The result is not usable without that key, so a
+// database leak alone does not hand out restorable capabilities.
+func (s Store) SealToken(token []byte) ([]byte, error) {
+	ciphertext := s.sealing.sealBytes(token, sturdyRefTokenAD)
+	return ciphertext, nil
+}
+
+// UnsealToken decrypts a token sealed by SealToken. Any configured key is
+// accepted, so tokens stored before a key rotation keep working.
+func (s Store) UnsealToken(payload []byte) ([]byte, error) {
+	var err error
+	for _, aead := range s.unsealing {
+		var token []byte
+		token, err = aead.openBytes(payload, sturdyRefTokenAD)
+		if err == nil {
+			return token, nil
+		}
+	}
+	return nil, err
+}
+
 type Payload struct {
 	CookieName string
 	Data       string

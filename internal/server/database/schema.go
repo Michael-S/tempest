@@ -203,14 +203,37 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 				-- Unix timestamp at which this entry was created. Nullable,
 				-- because databases created before this column existed (and
 				-- imported rows) have no value for it.
-				createdAt INTEGER
-			)`)
+				createdAt INTEGER,
+
+				-- Human-readable description of a grain-saved capability
+				-- (SandstormApi.save's label), so the owner UI can list it.
+				-- Nullable: only ownerType='grain' rows use it.
+				label TEXT,
+
+				-- The bearer token sealed with the session key (session.Store.
+				-- SealToken). Only ownerType='grain' rows use it: re-saving the
+				-- same object must return the same token, and the sha256 alone
+				-- cannot reproduce it. Sealed so a database leak does not yield
+				-- a restorable token.
+				token BLOB
+				)`)
 		throw(err)
 		// Databases created before createdAt was added to the CREATE TABLE
 		// statement above need the column added in place. This helper is the
 		// ad-hoc migration mechanism for now; M5-03 replaces it with a
 		// versioned migration list.
 		throw(addColumnIfMissing(tx, "sturdyRefs", "createdAt", "INTEGER"))
+		throw(addColumnIfMissing(tx, "sturdyRefs", "label", "TEXT"))
+		throw(addColumnIfMissing(tx, "sturdyRefs", "token", "BLOB"))
+		// Re-saving the same app object must reuse its token, so a grain can
+		// hold at most one row per object id. objectId is a BLOB and SQLite
+		// compares blobs bytewise, so the canonical encoding is the key.
+		// Partial: keyring and external-api rows have no grain/object id.
+		_, err = tx.Exec(
+			`CREATE UNIQUE INDEX IF NOT EXISTS sturdyrefs_grain_object
+			 ON sturdyRefs(grainId, objectId)
+			 WHERE ownerType = 'grain' AND objectId IS NOT NULL`)
+		throw(err)
 		_, err = tx.Exec(
 			`-- Entries in users' keyrings -- these hold references to a user's
 			 -- capabilities and give them names that can be used in URLs and such.

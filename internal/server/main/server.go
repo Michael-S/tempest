@@ -161,6 +161,8 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 			containers: ContainerSet{
 				containersByGrainID: make(map[types.GrainID]container.Container),
 				rings:               make(map[types.GrainID]*logging.Ring),
+				views:               make(map[types.GrainID]*grainMainView),
+				sessions:            sessionStore,
 			},
 			grainSessions: make(map[grainSessionKey]grainSession),
 		}),
@@ -856,6 +858,9 @@ func (s *server) dropGrainRuntime(grainID types.GrainID) (container.Container, b
 			found = true
 			delete(st.containers.containersByGrainID, grainID)
 		}
+		// The MainView client belongs to the connection that is about to
+		// die; a restarted container gets a fresh one from Start.
+		st.containers.releaseView(grainID)
 		for k := range st.grainSessions {
 			if k.grainID == grainID {
 				st.grainSessions[k].Release()

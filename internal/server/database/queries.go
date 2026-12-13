@@ -1765,6 +1765,15 @@ type SturdyRefValue struct {
 	Expires  time.Time
 	GrainID  types.GrainID
 	ObjectID capnp.Struct
+
+	// Label is the human-readable description a grain supplied when it saved
+	// the capability. Only ownerType='grain' rows use it.
+	Label string
+
+	// SealedToken is the bearer token encrypted with the session key. Only
+	// ownerType='grain' rows use it; FindGrainObjectRef returns it so a
+	// second save of the same object can hand back the original token.
+	SealedToken []byte
 }
 
 // Save a SturdyRef in the database. k's token must not be nil. Returns the sha256
@@ -1797,8 +1806,10 @@ func (tx Tx) SaveSturdyRef(k SturdyRefKey, v SturdyRefValue) ([sha256.Size]byte,
 			, grainId
 			, objectId
 			, createdAt
+			, label
+			, token
 			)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`,
 		hash[:],
 		k.OwnerType,
@@ -1807,8 +1818,58 @@ func (tx Tx) SaveSturdyRef(k SturdyRefKey, v SturdyRefValue) ([sha256.Size]byte,
 		grainID,
 		objectID,
 		time.Now().Unix(),
+		nullString(v.Label),
+		v.SealedToken,
 	)
 	return hash, err
+}
+
+// FindGrainObjectRef looks up a grain's saved capability by the canonical
+// object id the app returned from AppPersistent.save. The boolean reports
+// whether a row exists. Callers use it to reuse an existing token instead of
+// creating a second row for the same object.
+func (tx Tx) FindGrainObjectRef(grainID types.GrainID, objectID capnp.Struct) (SturdyRefValue, bool, error) {
+	objectIDBytes, err := encodeCapnp(objectID)
+	if err != nil {
+		return SturdyRefValue{}, false, err
+	}
+	var (
+		expires int64
+		oid     []byte
+		gid     *types.GrainID
+		label   sql.NullString
+		token   []byte
+		ret     SturdyRefValue
+	)
+	err = tx.sqlTx.QueryRow(
+		`SELECT expires, grainId, objectId, label, token
+		FROM sturdyRefs
+		WHERE ownerType = 'grain' AND grainId = ? AND objectId = ?
+		LIMIT 1`,
+		grainID,
+		objectIDBytes,
+	).Scan(&expires, &gid, &oid, &label, &token)
+	if err == sql.ErrNoRows {
+		return ret, false, nil
+	}
+	if err != nil {
+		return ret, false, err
+	}
+	ret.Expires = time.Unix(expires, 0)
+	if gid != nil {
+		ret.GrainID = *gid
+	}
+	if len(oid) > 0 {
+		ret.ObjectID, err = decodeCapnp[capnp.Struct](oid)
+		if err != nil {
+			return SturdyRefValue{}, false, err
+		}
+	}
+	if label.Valid {
+		ret.Label = label.String
+	}
+	ret.SealedToken = token
+	return ret, true, nil
 }
 
 // Restore a SturdyRef from the database.

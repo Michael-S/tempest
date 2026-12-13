@@ -3,6 +3,7 @@ package servermain
 import (
 	"context"
 	"encoding/base64"
+	"sync"
 
 	"capnproto.org/go/capnp/v3"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"zenhack.net/go/tempest/internal/server/container"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/logging"
+	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/util"
 )
 
@@ -37,12 +39,55 @@ type ContainerSet struct {
 	//   their own.
 	containersByGrainID map[types.GrainID]container.Container
 
+	// sessions seals the tokens of grain-saved capabilities. Grain APIs
+	// outlive any one user session, so the store is held here rather than
+	// passed per call.
+	sessions session.Store
+
+	// views holds each running grain's MainView, keyed by grain id. The
+	// SandstormApi for a container reaches its MainView through this; the
+	// entry is replaced when the container restarts and cleared when it is
+	// killed.
+	views map[types.GrainID]*grainMainView
+
 	// rings holds the bounded in-memory debug log of every grain whose app
 	// has started since the server started. A ring outlives its container:
 	// after a restart the user still wants to see the crash that preceded
 	// it. It is dropped only when the grain is trashed or deleted, by
 	// deleteRing. The two maps are guarded by the server's state mutex.
 	rings map[types.GrainID]*logging.Ring
+}
+
+// grainMainView is the current container's MainView, with its own lock: the
+// SandstormApi is served on the container's RPC connection and can call save
+// or restore while the server is replacing the container.
+type grainMainView struct {
+	mu   sync.Mutex
+	view grain.MainView
+}
+
+func (g *grainMainView) set(view grain.MainView) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.view.IsValid() {
+		g.view.Release()
+	}
+	g.view = view
+}
+
+// get returns the MainView with an extra reference, or an invalid client if
+// the container is not running. The caller must Release it.
+func (g *grainMainView) get() grain.MainView {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.view.IsValid() {
+		return grain.MainView{}
+	}
+	return g.view.AddRef()
+}
+
+func (g *grainMainView) clear() {
+	g.set(grain.MainView{})
 }
 
 // Ring returns the grain's debug log ring, creating an empty one if the grain
@@ -78,7 +123,14 @@ func (cset *ContainerSet) Get(ctx context.Context, lg *slog.Logger, db database.
 // Start launches a container for grainID with the given grain agent arguments
 // and records it, so later lookups do not spawn a second one.
 func (cset *ContainerSet) Start(ctx context.Context, lg *slog.Logger, db database.DB, grainID types.GrainID, args []string) (container.Container, error) {
-	api := grain.SandstormApi_ServerToClient(sandstormApiImpl{})
+	view := &grainMainView{}
+	api := grain.SandstormApi_ServerToClient(sandstormApiImpl{
+		db:       db,
+		sessions: cset.sessions,
+		grainID:  grainID,
+		view:     view,
+		log:      lg,
+	})
 	// The ring is created before the process starts, so output that arrives
 	// immediately (the launcher's startup failures, typically) is kept.
 	c, err := container.Command{
@@ -88,14 +140,40 @@ func (cset *ContainerSet) Start(ctx context.Context, lg *slog.Logger, db databas
 		GrainID: grainID,
 		Api:     api,
 		Args:    args,
+		// The bootstrap only exists once the agent has connected. Record
+		// it there, before the app can make its first call, rather than
+		// after Start returns.
+		OnBootstrap: func(bootstrap capnp.Client) {
+			view.set(grain.MainView(bootstrap.AddRef()))
+		},
 	}.Start(ctx)
 	if err == nil {
 		cset.containersByGrainID[grainID] = c
+		if old, ok := cset.views[grainID]; ok && old != view {
+			old.clear()
+		}
+		if cset.views == nil {
+			cset.views = make(map[types.GrainID]*grainMainView)
+		}
+		cset.views[grainID] = view
 	}
 	return c, err
 }
 
+// releaseView clears a grain's MainView before its container is discarded: a
+// client from a dead connection must not be handed to restore. The caller must
+// hold the server's state mutex.
+func (cset *ContainerSet) releaseView(grainID types.GrainID) {
+	if view, ok := cset.views[grainID]; ok {
+		view.clear()
+		delete(cset.views, grainID)
+	}
+}
+
 func (cset *ContainerSet) Release() {
+	for _, view := range cset.views {
+		view.clear()
+	}
 	for _, c := range cset.containersByGrainID {
 		c.Kill()
 	}

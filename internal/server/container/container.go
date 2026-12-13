@@ -100,6 +100,12 @@ type Command struct {
 	// Api will be provided to the grain as our bootstrap interface.
 	Api grain.SandstormApi
 
+	// OnBootstrap, if non-nil, is called with the container's bootstrap
+	// client as soon as the RPC connection exists, before the app can make
+	// its first call. It is how the caller records a MainView for the
+	// bootstrap server to use.
+	OnBootstrap func(capnp.Client)
+
 	// Args will be passed to the grain agent as extra arguments.
 	Args []string
 }
@@ -242,6 +248,9 @@ func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
 	}
 	conn := rpc.NewConn(trans, options)
 	grainBootstrap := conn.Bootstrap(ctx)
+	if cmd.OnBootstrap != nil {
+		cmd.OnBootstrap(grainBootstrap)
+	}
 	exited := make(chan struct{})
 	go func() {
 		<-ctx.Done()

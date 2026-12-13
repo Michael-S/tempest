@@ -42,6 +42,26 @@ func typeIDToAD(id uint64) [8]byte {
 	return ret
 }
 
+// sealBytes encrypts & authenticates an arbitrary byte string. ad is bound
+// into the ciphertext, so a payload sealed for one purpose cannot be opened
+// as another.
+func (a capnpAEAD) sealBytes(plaintext, ad []byte) []byte {
+	var nonce [nonceSize]byte
+	_, err := rand.Read(nonce[:])
+	util.Chkfatal(err)
+	ret := a.aead.Seal(nil, nonce[:], plaintext, ad)
+	return append(nonce[:], ret...)
+}
+
+// openBytes is the inverse of sealBytes.
+func (a capnpAEAD) openBytes(payload, ad []byte) ([]byte, error) {
+	if len(payload) < nonceSize {
+		return nil, ErrPayloadTooShort
+	}
+	nonce, ciphertext := payload[:nonceSize], payload[nonceSize:]
+	return a.aead.Open(nil, nonce, ciphertext, ad)
+}
+
 // sealCapnp encrypts & authenticates a capnproto message, whose root object's
 // type is given as typeID.
 func (a capnpAEAD) sealCapnp(msg *capnp.Message, typeID uint64) []byte {
