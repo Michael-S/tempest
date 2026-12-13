@@ -55,6 +55,16 @@ func (api externalApiImpl) AcceptOffer(ctx context.Context, p external.ExternalA
 }
 ```
 
+`M4-02b` is implemented, so "the same helper openView uses" is concrete:
+`tx.AccountKeyring(accountID).AddView(grainID, objectID, permissions)
+(types.ViewID, error)` in `internal/server/database/queries.go`. It is
+idempotent per `(account, grain, objectId)` and takes the canonical object id as
+a `capnp.Struct`, so an accepted offer must supply both the offered view's object
+id and the grain it belongs to. An offer whose capability has no saved object id
+in that grain is refused by name, exactly as `openView` refuses an unsaved view;
+if offers may legitimately name an unsaved capability, `AddView` is where to add
+the "save it now" path rather than duplicating the insert here.
+
 ## Steps
 
 1. `session-context.go`: `Offer`.

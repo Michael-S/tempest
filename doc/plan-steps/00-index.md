@@ -74,6 +74,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-01` | implemented |
 | `M4-02a` | implemented |
 | `M4-03a` | implemented |
+| `M4-02b` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -476,8 +477,31 @@ Notes on ordering that differ from the plan's numbering:
   `requiredPermissions` still needs a grant to exist. `Shutdown` delegates to
   the inner capability, `Brand` identifies the wrapper and `String` reveals
   nothing. No schema change, so no importer mapping. See `M4-02a`'s
-  Implementation notes. `M4-03a` is implemented; `M4-02b` (which depends on
-  its saved object ids) is next in plan order.
+  Implementation notes. `M4-03a` is implemented, then `M4-02b` (the next
+  bullet); **`M4-04a` is next in plan order.**
+- `M4-02b` (openView, close, subscribe) is implemented. `openView` adds a
+  non-root view to the caller's keyring: it learns the object id by calling
+  `AppPersistent.save` on the passed view (a capability carries no id), requires
+  the grain to have saved it already, and writes one `keyringEntries` row plus a
+  `userkeyring` sturdyRef whose id and token are derived from
+  (account, grain, objectId), so repeat calls are idempotent
+  (`Keyring.AddView`/`RemoveView`/`Views`, `internal/server/main/viewregistry.go`).
+  `close` removes the entries this session opened and refuses a root-view
+  session with a message pointing at the trash; it never detaches or deletes a
+  grain. `getSharedPermissions().subscribe` is no longer `Unimplemented`: one
+  poller per `(account, grain)` on the server (`server.watches`,
+  `internal/server/main/permwatch.go`) resolves the live permissions once a
+  second and pushes a `BitList` to every setter, publishing the empty set when
+  the last grant is revoked; the subscription ends with its `Util.Handle`, with
+  `SessionContext.Shutdown`, or when a setter call fails, and the last
+  subscriber stops the goroutine. Deviations (see its Implementation notes):
+  `openView @6` has no result in `grain.capnp`, so there is no `Util.Handle` to
+  return; the grain list still shows one row per grain because `AllUiViews`
+  joins to `grains`, so the manual "second entry" DoD check was not run; and
+  `AccountGrainPermissions` still counts only root entries. `types.ViewID` is
+  new (a view id is not a grain id). No schema change, so no importer mapping.
+  **`M4-04a` is next in plan order** (the powerbox foundation, which `M4-02b`
+  blocks).
 - `M4-03a` (save/restore) is implemented. `sandstormApiImpl` is now a real
   server carrying the DB, session store, grain id and a `grainMainView`; it is
   built per container in `ContainerSet.Start`, and a new
