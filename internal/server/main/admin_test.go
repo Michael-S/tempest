@@ -407,6 +407,27 @@ func TestAuditLogWrittenForEveryMutation(t *testing.T) {
 				url.Values{"csrf": {csrf}}, adminCookie))
 			require.Equal(t, http.StatusSeeOther, rec.Code)
 		}},
+		{"app.uninstall", auditActionAppUninstall, func(t *testing.T, db database.DB, srv *server, adminCookie *http.Cookie, csrf string) {
+			overrideDataDirs(t)
+			seedPackage(t, db, "", "pkg_audit")
+			rec := serveHTTP(t, srv, formRequest(t, "/admin/apps/pkg_audit/uninstall",
+				url.Values{"csrf": {csrf}}, adminCookie))
+			require.Equal(t, http.StatusSeeOther, rec.Code)
+		}},
+		{"setting.update", auditActionSetting, func(t *testing.T, db database.DB, srv *server, adminCookie *http.Cookie, csrf string) {
+			t.Setenv("SMTP_PORT", "")
+			rec := serveHTTP(t, srv, formRequest(t, "/admin/settings",
+				url.Values{"csrf": {csrf}, "SMTP_PORT": {"2525"}}, adminCookie))
+			require.Equal(t, http.StatusSeeOther, rec.Code)
+		}},
+		{"smtp.test", auditActionSMTPTest, func(t *testing.T, db database.DB, srv *server, adminCookie *http.Cookie, csrf string) {
+			setSetting(t, db, "SMTP_HOST", "smtp.example")
+			setSetting(t, db, "SMTP_PORT", "587")
+			srv.smtpSend = func(SMTPConfig, []string, []byte) error { return nil }
+			rec := serveHTTP(t, srv, formRequest(t, "/admin/smtp-test",
+				url.Values{"csrf": {csrf}, "to": {"admin@example.com"}}, adminCookie))
+			require.Equal(t, http.StatusOK, rec.Code)
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, srv, adminCookie := newAdminServer(t)

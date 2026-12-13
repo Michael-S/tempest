@@ -208,6 +208,90 @@ func RestartRequired(name string) bool {
 	return restartRequiredSettings[name]
 }
 
+// Origin values reported by Layered.Origin. The admin settings page shows
+// where the effective value comes from, which is what explains why editing a
+// setting that is also set in the environment appears to do nothing.
+const (
+	OriginEnv     = "env"
+	OriginDB      = "db"
+	OriginDefault = "default"
+)
+
+// Origin reports which layer supplies name's effective value: OriginEnv,
+// OriginDB, or OriginDefault. It mirrors raw's lookup order, so a stored
+// override that the environment shadows still reports "env". A stored name
+// that is no longer in the schema reports OriginDB (there is nothing else it
+// could come from).
+func (l *Layered) Origin(name string) string {
+	if _, ok := settingsInfo[name]; !ok {
+		return OriginDB
+	}
+	if l.env(name) != "" {
+		return OriginEnv
+	}
+	if l.db != nil {
+		_, ok, err := l.db.SettingValue(name)
+		if err != nil {
+			util.Chkfatal(err)
+		}
+		if ok {
+			return OriginDB
+		}
+	}
+	return OriginDefault
+}
+
+// Default returns name's schema default rendered as text ("" when the schema
+// declares none). The admin settings page shows it next to the current value.
+func Default(name string) string {
+	return settingDefaults[name]
+}
+
+// Known reports whether name is declared in settings.capnp. Names() also
+// returns stored overrides for names that have since disappeared from the
+// schema; those are shown read-only, because they cannot be validated.
+func Known(name string) bool {
+	_, ok := settingsInfo[name]
+	return ok
+}
+
+// TypeName is the schema-declared type of name in human terms: "text",
+// "bool" or "int". Unknown names report "unknown".
+func TypeName(name string) string {
+	s, ok := settingsInfo[name]
+	if !ok {
+		return "unknown"
+	}
+	typ, err := s.Type()
+	if err != nil {
+		return "unknown"
+	}
+	switch typ.Which() {
+	case schema.Type_Which_text:
+		return "text"
+	case schema.Type_Which_bool:
+		return "bool"
+	case schema.Type_Which_int8, schema.Type_Which_int16,
+		schema.Type_Which_int32, schema.Type_Which_int64,
+		schema.Type_Which_uint8, schema.Type_Which_uint16,
+		schema.Type_Which_uint32, schema.Type_Which_uint64:
+		return "int"
+	default:
+		return "unknown"
+	}
+}
+
+// Validate reports whether value is acceptable for name without storing it.
+// It is the same check SetAs applies, exported so a caller that writes several
+// settings in one transaction (the admin page) can validate the whole form
+// before touching the database.
+func Validate(name, value string) error {
+	if !Known(name) {
+		return fmt.Errorf("settings: no such setting %q", name)
+	}
+	return validateValue(name, value)
+}
+
 // validateValue checks that value parses as the schema-declared type. It
 // deliberately does not reject an empty string: several text settings default
 // to "" (BIND_ADDRESS), so empty is a legitimate value.

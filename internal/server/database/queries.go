@@ -284,6 +284,44 @@ func (tx Tx) CredentialPackages(cred types.Credential) ([]Package, error) {
 	return ret, exc.WrapError("CredentialPackages", rows.Err())
 }
 
+// PackageWithUsage is one installed package plus how many grains reference it.
+// It is what the admin apps page lists (M3-07c).
+type PackageWithUsage struct {
+	Package
+	GrainCount int
+}
+
+// AllPackages returns every installed package, with its grain count, ordered
+// by app id then newest version. Unlike CredentialPackages it is not filtered
+// by owner: the admin apps page lists global and per-user installs alike.
+// Counts include trashed grains, matching CountGrainsForPackage, so a row with
+// a non-zero count cannot be uninstalled.
+func (tx Tx) AllPackages() ([]PackageWithUsage, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT ` + packageColumns + `,
+			(SELECT count(*) FROM grains WHERE grains.packageId = packages.id)
+		FROM packages
+		ORDER BY appId, appVersion DESC, id`,
+	)
+	if err != nil {
+		return nil, exc.WrapError("AllPackages", err)
+	}
+	defer rows.Close()
+	var ret []PackageWithUsage
+	for rows.Next() {
+		var row PackageWithUsage
+		var count int64
+		pkg, err := scanPackage(rows, &count)
+		if err != nil {
+			return nil, exc.WrapError("AllPackages", err)
+		}
+		row.Package = pkg
+		row.GrainCount = int(count)
+		ret = append(ret, row)
+	}
+	return ret, exc.WrapError("AllPackages", rows.Err())
+}
+
 // CountGrainsForPackage returns how many grains reference pkgID. It counts
 // both live and trashed grains: a trashed grain can still be restored, so it
 // keeps the package installed just as a live one does. It is the check that

@@ -538,7 +538,10 @@ func (s *server) handleCreateInvite(w http.ResponseWriter, req *http.Request) {
 // emailInvite sends the invite link to addr. It returns a warning message for
 // the admin page; an empty string means the mail was handed to SMTP.
 func (s *server) emailInvite(addr, role, note, url string) string {
-	cfg := s.cfg.SMTP
+	// Read SMTP from the live settings source, not the startup Config: the
+	// SMTP settings are not restart-required (M3-07a), so an admin who fixes
+	// them on /admin/settings expects the next invite to use the new relay.
+	cfg := SMTPConfigFromSettings(s.settings)
 	if cfg.Host == "" || cfg.Port == "" || cfg.Username == "" {
 		return "SMTP is not configured; copy the invite link below and send it yourself"
 	}

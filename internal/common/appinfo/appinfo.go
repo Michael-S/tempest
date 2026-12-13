@@ -214,6 +214,20 @@ func localized(text util.LocalizedText, err error) (string, error) {
 	return text.DefaultText()
 }
 
+// Title returns the manifest's app title, or "" when the manifest is
+// unreadable. The admin apps page uses it as the human-facing app name; a
+// failed decode must not hide the package row.
+func Title(m spk.Manifest) string {
+	if !capnp.Struct(m).IsValid() {
+		return ""
+	}
+	title, err := localized(m.AppTitle())
+	if err != nil {
+		return ""
+	}
+	return title
+}
+
 // Icon returns the manifest's icon data for context, plus its media type.
 // ok is false when the manifest has no usable icon for that context.
 //

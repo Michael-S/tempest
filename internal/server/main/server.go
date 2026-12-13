@@ -60,6 +60,17 @@ func (p *webSessionParams) Insert(into websession.Params) error {
 	return pogs.Insert(websession.Params_TypeID, capnp.Struct(into), p)
 }
 
+// settingsSource is the layered source the server reads settings from. It is
+// settings.Source plus the display helpers the admin settings page needs
+// (M3-07c): secrets must be redacted on read, and the page shows which layer
+// supplied the effective value. Environ implements only Source and is not used
+// here.
+type settingsSource interface {
+	settings.Source
+	DisplayString(name string) string
+	Origin(name string) string
+}
+
 // A server encapsulates the state of a running server.
 type server struct {
 	cfg          Config
@@ -70,7 +81,7 @@ type server struct {
 	// settings is the layered env > database > schema-default source.
 	// Startup-only settings go through Config; handlers that need a value
 	// per request (live-editable settings, the admin page) read it here.
-	settings settings.Source
+	settings settingsSource
 	state    mutex.Mutex[serverState]
 
 	// sessionValidator caches "this session is live" answers so that static
@@ -81,6 +92,16 @@ type server struct {
 	// anonLimiter bounds how often one remote IP can mint a guest identity
 	// (M2-05). It is in-memory and resets on restart, by design.
 	anonLimiter *rateLimiter
+
+	// smtpLimiter bounds POST /admin/smtp-test to one message per admin per
+	// minute (M3-07c), keyed by account id. Like anonLimiter it is in-memory:
+	// the limit protects the mail relay from a stuck form, not a privilege
+	// boundary, so losing it on restart is fine.
+	smtpLimiter *rateLimiter
+
+	// smtpSend is the seam for the SMTP test. nil means use the real
+	// SMTPConfig.SendMail; tests inject a fake so they do not need a relay.
+	smtpSend func(SMTPConfig, []string, []byte) error
 
 	// authRegistry holds the login providers whose routes are installed
 	// (M3-04). It is normally populated once at startup; empty means only
@@ -149,6 +170,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	s.purgeCancel = cancel
 	s.sessionValidator = session.NewValidator(sessionValidationTTL, s.lookupSession)
 	s.anonLimiter = newRateLimiter(anonymousAccountLimit, anonymousAccountWindow)
+	s.smtpLimiter = newRateLimiter(adminSMTPTestLimit, adminSMTPTestWindow)
 	go s.purgeLoop(ctx)
 	return s
 }
@@ -555,6 +577,20 @@ func (s *server) Handler() http.Handler {
 		HandlerFunc(s.handleAdminDelete)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/audit").Methods("GET").
 		HandlerFunc(s.handleAdminAudit)
+
+	// Admin apps and settings (M3-07c). Same guard, CSRF and audit trail as
+	// the user pages above; these add the package list (including global
+	// installs), live-editable settings, and the SMTP test.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/apps").Methods("GET").
+		HandlerFunc(s.handleAdminApps)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/apps/{id}/uninstall").Methods("POST").
+		HandlerFunc(s.handleAdminUninstallApp)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/settings").Methods("GET").
+		HandlerFunc(s.handleAdminSettings)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/settings").Methods("POST").
+		HandlerFunc(s.handleAdminSettingsSave)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/smtp-test").Methods("POST").
+		HandlerFunc(s.handleAdminSMTPTest)
 
 	r.Host(s.cfg.HTTP.RootDomain).Handler(http.FileServer(http.FS(embed.Content)))
 

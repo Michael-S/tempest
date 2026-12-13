@@ -46,6 +46,11 @@ const (
 	auditActionDelete  = "user.delete"
 	auditActionInvites = "invite.create"
 	auditActionRevoke  = "invite.revoke"
+
+	// M3-07c surfaces.
+	auditActionAppUninstall = "app.uninstall"
+	auditActionSetting      = "setting.update"
+	auditActionSMTPTest     = "smtp.test"
 )
 
 type adminUserRow struct {
@@ -642,6 +647,8 @@ var adminHomeTmpl = template.Must(template.New("admin-home").Parse(`<!doctype ht
 <ul>
   <li><a href="/admin/users">Users</a> — list, search, change roles, disable, delete.</li>
   <li><a href="/admin/invites">Invites</a> — create and revoke signup links.</li>
+  <li><a href="/admin/apps">Apps</a> — installed packages, grains and uninstall.</li>
+  <li><a href="/admin/settings">Settings</a> — effective configuration, live edits, SMTP test.</li>
   <li><a href="/admin/audit">Audit log</a> — every administrative change.</li>
 </ul>
 <p><a href="/">Back to Tempest</a></p>

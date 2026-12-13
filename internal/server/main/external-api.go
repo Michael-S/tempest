@@ -521,61 +521,20 @@ func (s userSessionImpl) UninstallPackage(ctx context.Context, p external.UserSe
 			return
 		}
 
-		pkgID := types.ID[database.Package](id)
-		pkg, _, err := tx.PackageByID(pkgID)
-		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, database.ErrNoSuchPackage) {
-			// Nothing to do. Report it as a refusal with a reason rather
-			// than an RPC error: another tab may have uninstalled it
-			// already, and that is a normal outcome.
-			refuse("no such app is installed")
+		pkg, reason, err := s.visitor.server.uninstallPackage(
+			tx,
+			role,
+			accountID,
+			types.ID[database.Package](id),
+		)
+		exn.WrapThrow(throw, "uninstalling package", err)
+		if reason != "" {
+			refuse(reason)
 			return
-		}
-		exn.WrapThrow(throw, "looking up package", err)
-
-		// The capability that named the package may outlive the list that
-		// produced it, so list filtering is not an access check. A global
-		// package (NULL owner, including every legacy-imported app) is
-		// admin-only; a private package belongs to its owner.
-		if !packageAccessibleTo(role, accountID, pkg) {
-			refuse(ErrInsufficientRole.Error())
-			return
-		}
-		if pkg.Owner == "" && !role.Encompasses(types.RoleAdmin) {
-			refuse("only an admin can uninstall an app installed for everyone")
-			return
-		}
-
-		n, err := tx.CountGrainsForPackage(pkg.ID)
-		exn.WrapThrow(throw, "counting grains", err)
-		if n > 0 {
-			refuse(fmt.Sprintf(
-				"%d grain(s) still use this app; move them to the trash and delete them first",
-				n,
-			))
-			return
-		}
-
-		if err := tx.DeletePackage(pkg.ID); err != nil {
-			if errors.Is(err, database.ErrPackageInUse) {
-				refuse(err.Error())
-				return
-			}
-			exn.WrapThrow(throw, "deleting package", err)
 		}
 		exn.WrapThrow(throw, "committing transaction", tx.Commit())
 
-		// The row is gone, so the package is no longer visible even if the
-		// directory removal fails. The directory is inert without a row;
-		// log and leave it rather than resurrect the row.
-		dir := filepath.Join(packagesDir, string(pkg.ID))
-		if err := os.RemoveAll(dir); err != nil {
-			s.visitor.server.log.Error(
-				"uninstall: removing package directory failed",
-				"pkg", string(pkg.ID),
-				"path", dir,
-				"error", err,
-			)
-		}
+		s.visitor.server.removePackageDir(pkg.ID)
 
 		results.SetOk(true)
 		throw(results.SetReason(""))
