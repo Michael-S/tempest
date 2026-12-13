@@ -66,18 +66,14 @@ func (s *server) requireAdmin(w http.ResponseWriter, req *http.Request) (session
 		return sess, "", false
 	}
 	defer tx.Rollback()
-	role, err := tx.AccountRole(accountID)
-	if errors.Is(err, database.ErrNoSuchAccount) || (err == nil && !role.IsValid()) {
+	err = authorizeAdmin(tx, accountID)
+	if errors.Is(err, ErrAdminRequired) {
 		http.Error(w, "admin access required", http.StatusForbidden)
 		return sess, "", false
 	}
 	if err != nil {
 		s.log.Error("admin check: reading role", "error", err)
 		http.Error(w, "could not verify admin access", http.StatusInternalServerError)
-		return sess, "", false
-	}
-	if !role.Encompasses(types.RoleAdmin) {
-		http.Error(w, "admin access required", http.StatusForbidden)
 		return sess, "", false
 	}
 	return sess, accountID, true

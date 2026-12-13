@@ -1038,7 +1038,8 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 	}
 	// Only admins may install for everyone; the checkbox must be set before
 	// choosing the file, because selection starts the install immediately.
-	if m.IsAdmin() {
+	// Gate on the AdminSession capability, not the isAdmin bit (M3-09).
+	if m.HasAdmin() {
 		globalAttrs := a{"type": "checkbox", "name": "install-global"}
 		if m.InstallGlobal {
 			globalAttrs["checked"] = ""
@@ -1319,7 +1320,7 @@ func (m Model) sidebarNavLinks() []vdom.VNode {
 	if m.IsAnonymous() {
 		return links
 	}
-	return append(links,
+	links = append(links,
 		h("a", a{"href": "#/sharing"}, nil,
 			t(m.L10N, "Shared links"),
 		),
@@ -1330,6 +1331,17 @@ func (m Model) sidebarNavLinks() []vdom.VNode {
 			t(m.L10N, "Account profile"),
 		),
 	)
+	// The admin panel is server-rendered plain HTML (it must work without
+	// the shell bundle), so this is an ordinary link to /admin. Gate it on
+	// the AdminSession capability; the server re-checks the role (M3-09).
+	if m.HasAdmin() {
+		links = append(links,
+			h("a", a{"href": "/admin"}, nil,
+				t(m.L10N, "Administration"),
+			),
+		)
+	}
+	return links
 }
 
 // viewGuestBanner explains a share-link visitor's identity: it lives only in

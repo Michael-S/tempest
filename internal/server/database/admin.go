@@ -346,6 +346,33 @@ func (tx Tx) DeleteAccount(accountID types.AccountID) error {
 	return nil
 }
 
+// ServerStats is the counter set AdminSession.stats reports. Grains counts
+// live and trashed grains; packages counts installed packages (global and
+// per-user).
+type ServerStats struct {
+	Users    int
+	Grains   int
+	Packages int
+}
+
+// ServerStats reads the three table counts in one transaction.
+func (tx Tx) ServerStats() (ServerStats, error) {
+	var s ServerStats
+	for _, q := range []struct {
+		sql string
+		dst *int
+	}{
+		{`SELECT count(*) FROM accounts`, &s.Users},
+		{`SELECT count(*) FROM grains`, &s.Grains},
+		{`SELECT count(*) FROM packages`, &s.Packages},
+	} {
+		if err := tx.sqlTx.QueryRow(q.sql).Scan(q.dst); err != nil {
+			return ServerStats{}, exc.WrapError("ServerStats: "+q.sql, err)
+		}
+	}
+	return s, nil
+}
+
 // AuditEntry is one row of the admin audit trail.
 type AuditEntry struct {
 	ID     int64

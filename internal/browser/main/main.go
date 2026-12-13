@@ -111,6 +111,11 @@ func Main() {
 		if capnp.Client(res.User()).IsValid() {
 			sessions.User = res.User().AddRef()
 		}
+		// Only an admin is handed an AdminSession; do not AddRef a null
+		// client.
+		if capnp.Client(res.Admin()).IsValid() {
+			sessions.Admin = res.Admin().AddRef()
+		}
 		sessions.IsAdmin = res.IsAdmin()
 		sessions.IsAnonymous = res.IsAnonymous()
 		app.SendMessage(LoginSessionResult{

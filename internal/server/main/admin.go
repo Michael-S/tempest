@@ -238,28 +238,18 @@ func (s *server) handleAdminSetRole(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	oldRole, err := tx.AccountRole(target)
-	if errors.Is(err, database.ErrNoSuchAccount) {
+	err = adminChangeRole(s, tx, actor, target, role)
+	switch {
+	case errors.Is(err, database.ErrNoSuchAccount):
 		http.Error(w, "no such user", http.StatusNotFound)
 		return
-	}
-	if err != nil {
-		s.log.Error("admin role: reading current role", "error", err)
+	case errors.Is(err, ErrInvalidRole):
+		http.Error(w, "invalid role", http.StatusBadRequest)
+		return
+	case err != nil:
+		s.log.Error("admin role: setting", "error", err)
 		http.Error(w, "could not change the role", http.StatusInternalServerError)
 		return
-	}
-	if oldRole != role {
-		if err := tx.SetAccountRole(target, role); err != nil {
-			s.log.Error("admin role: setting", "error", err)
-			http.Error(w, "could not change the role", http.StatusInternalServerError)
-			return
-		}
-		if err := s.writeAudit(tx, actor, auditActionRole, string(target),
-			"from="+string(oldRole)+" to="+string(role)); err != nil {
-			s.log.Error("admin role: audit", "error", err)
-			http.Error(w, "could not change the role", http.StatusInternalServerError)
-			return
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		s.log.Error("admin role: commit", "error", err)
@@ -302,40 +292,13 @@ func (s *server) setAdminDisabled(w http.ResponseWriter, req *http.Request, disa
 		return
 	}
 	defer tx.Rollback()
-	if _, err := tx.AccountRole(target); errors.Is(err, database.ErrNoSuchAccount) {
+	sessionIDs, err := adminChangeDisabled(s, tx, actor, target, disabled, time.Now())
+	if errors.Is(err, database.ErrNoSuchAccount) {
 		http.Error(w, "no such user", http.StatusNotFound)
 		return
-	} else if err != nil {
-		s.log.Error("admin disable: reading account", "error", err)
-		http.Error(w, "could not update the account", http.StatusInternalServerError)
-		return
 	}
-	sessionIDs, err := tx.AccountSessionIDs(target)
 	if err != nil {
-		s.log.Error("admin disable: listing sessions", "error", err)
-		http.Error(w, "could not update the account", http.StatusInternalServerError)
-		return
-	}
-	now := time.Now()
-	if err := tx.SetAccountDisabled(target, disabled, now); err != nil {
-		s.log.Error("admin disable: writing state", "error", err)
-		http.Error(w, "could not update the account", http.StatusInternalServerError)
-		return
-	}
-	action := auditActionDisable
-	if !disabled {
-		action = auditActionEnable
-	}
-	if disabled {
-		// R3: a disabled user's sessions stop working immediately.
-		if _, err := tx.RevokeAllSessions(target, "", now); err != nil {
-			s.log.Error("admin disable: revoking sessions", "error", err)
-			http.Error(w, "could not update the account", http.StatusInternalServerError)
-			return
-		}
-	}
-	if err := s.writeAudit(tx, actor, action, string(target), ""); err != nil {
-		s.log.Error("admin disable: audit", "error", err)
+		s.log.Error("admin disable: updating account", "error", err)
 		http.Error(w, "could not update the account", http.StatusInternalServerError)
 		return
 	}
@@ -445,111 +408,57 @@ func (s *server) handleAdminDelete(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	tx, err := s.db.Begin()
-	if err != nil {
-		s.log.Error("admin delete: beginning transaction", "error", err)
-		http.Error(w, "could not delete the user", http.StatusInternalServerError)
-		return
-	}
-	account, err := tx.AccountByID(target)
+	// Read the account and its grains to decide whether the request needs
+	// an explicit choice. The snapshot releases its transaction before any
+	// purge or write; adminDeleteUser re-reads under its own transaction.
+	grainIDs, _, err := s.adminDeleteSnapshot(target)
 	if errors.Is(err, database.ErrNoSuchAccount) {
-		tx.Rollback()
 		http.Error(w, "no such user", http.StatusNotFound)
 		return
 	}
 	if err != nil {
-		tx.Rollback()
 		s.log.Error("admin delete: reading account", "error", err)
 		http.Error(w, "could not delete the user", http.StatusInternalServerError)
 		return
 	}
-	grainIDs, err := tx.GrainsOwnedBy(target)
-	if err != nil {
-		tx.Rollback()
-		s.log.Error("admin delete: listing grains", "error", err)
-		http.Error(w, "could not delete the user", http.StatusInternalServerError)
-		return
-	}
-	sessionIDs, err := tx.AccountSessionIDs(target)
-	if err != nil {
-		tx.Rollback()
-		s.log.Error("admin delete: listing sessions", "error", err)
-		http.Error(w, "could not delete the user", http.StatusInternalServerError)
-		return
-	}
-	// Release the read transaction before purging or writing: SQLite (and
-	// the purge's own transactions) cannot write behind an open reader.
-	tx.Rollback()
 
 	if len(grainIDs) > 0 && mode == "" {
+		// Resolve the CSRF token first: it may write (a legacy session), and
+		// an in-memory SQLite database gives every connection its own
+		// tables, so it must not run while the read transaction below is
+		// open (same rule as handleAdminAudit).
 		csrfToken, err := s.csrfToken(sess)
 		if err != nil {
 			s.log.Error("admin delete: reading CSRF token", "error", err)
 			http.Error(w, "could not load the delete form", http.StatusInternalServerError)
 			return
 		}
+		tx, err := s.db.Begin()
+		if err != nil {
+			s.log.Error("admin delete: beginning transaction", "error", err)
+			http.Error(w, "could not load the delete form", http.StatusInternalServerError)
+			return
+		}
+		defer tx.Rollback()
+		account, err := tx.AccountByID(target)
+		if err != nil {
+			s.log.Error("admin delete: reading account", "error", err)
+			http.Error(w, "could not load the delete form", http.StatusInternalServerError)
+			return
+		}
 		s.renderAdminDelete(w, http.StatusConflict, csrfToken, account, actor, len(grainIDs))
 		return
 	}
-	if mode == "" {
-		mode = "delete"
-	}
 
-	if mode == "delete" {
-		for _, grainID := range grainIDs {
-			if err := s.purgeGrain(grainID); err != nil {
-				s.log.Error("admin delete: purging grain", "grain", grainID, "error", err)
-				http.Error(w, "could not delete one of the user's grains; nothing else was deleted",
-					http.StatusInternalServerError)
-				return
-			}
-		}
+	_, _, err = s.adminDeleteUser(actor, target, mode != "transfer")
+	if errors.Is(err, database.ErrNoSuchAccount) {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return
 	}
-
-	tx, err = s.db.Begin()
 	if err != nil {
-		s.log.Error("admin delete: beginning transaction", "error", err)
+		s.log.Error("admin delete: deleting user", "error", err)
 		http.Error(w, "could not delete the user", http.StatusInternalServerError)
 		return
-	}
-	defer tx.Rollback()
-	if mode == "transfer" {
-		if _, err := tx.TransferGrains(target, actor); err != nil {
-			s.log.Error("admin delete: transferring grains", "error", err)
-			http.Error(w, "could not transfer the grains", http.StatusInternalServerError)
-			return
-		}
-		// Ownership resolves permissions, but the shell lists what the
-		// keyring holds; give the new owner an entry per grain.
-		for _, grainID := range grainIDs {
-			if err := tx.AccountKeyring(actor).AttachGrain(grainID, nil); err != nil {
-				s.log.Error("admin delete: attaching grain to the new owner",
-					"grain", grainID, "error", err)
-				http.Error(w, "could not transfer the grains", http.StatusInternalServerError)
-				return
-			}
-		}
-	}
-	if err := tx.DeleteAccount(target); err != nil {
-		s.log.Error("admin delete: deleting account", "error", err)
-		http.Error(w, "could not delete the user", http.StatusInternalServerError)
-		return
-	}
-	detail := "mode=" + mode + " grains=" + strconv.Itoa(len(grainIDs))
-	if err := s.writeAudit(tx, actor, auditActionDelete, string(target), detail); err != nil {
-		s.log.Error("admin delete: audit", "error", err)
-		http.Error(w, "could not delete the user", http.StatusInternalServerError)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		s.log.Error("admin delete: commit", "error", err)
-		http.Error(w, "could not delete the user", http.StatusInternalServerError)
-		return
-	}
-	// The rows are gone; the validator may still hold a cached positive for
-	// up to 30 s, so make the revocation authoritative in-process.
-	for _, id := range sessionIDs {
-		s.sessionValidator.MarkRevoked(id)
 	}
 	s.redirectAdminUsers(w, req)
 }

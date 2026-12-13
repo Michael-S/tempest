@@ -78,7 +78,13 @@ func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalA
 		results.SetIsAdmin(role.Encompasses(types.RoleAdmin))
 		results.SetIsAnonymous(api.userSession.IsAnonymous())
 
-		// TODO(M3-09): set an admin session when the role encompasses admin.
+		// M3-09: admin is a capability, not just a flag. It is set only for
+		// admins, and adminSessionImpl re-checks the role on every call.
+		if role.Encompasses(types.RoleAdmin) {
+			results.SetAdmin(external.AdminSession_ServerToClient(
+				adminSessionImpl{api: api},
+			))
+		}
 	})
 }
 

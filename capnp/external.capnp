@@ -55,6 +55,47 @@ struct Sessions {
   # on this connection (M2-05). Guests get a visitor session so shared grains
   # open without a login prompt; the shell shows a banner and hides the
   # account-only pages, which require the user role.
+
+  admin @4 :AdminSession;
+  # Present only when the account's role encompasses admin (M3-09). It is a
+  # separate capability, not a flag: user-facing APIs carry no admin
+  # operations, so a user session cannot perform one even if the shell is
+  # tricked. The capability is per-connection; the server re-checks the role
+  # on every admin call, so a demotion takes effect on the caller's next
+  # request (their existing connection keeps working until they reload).
+}
+
+interface AdminSession {
+  # An AdminSession provides operations that require the 'admin' role. It is
+  # handed out by ExternalApi.getSessions only to admins, and every method
+  # re-checks the caller's role in the database, so a forged client is
+  # refused too. Each mutation mirrors the server-rendered /admin panel and
+  # writes the same audit row through the same helper.
+
+  users @0 (into :Collection.Pusher(Text, AccountInfo));
+  # Push the full account listing, keyed by account id. Unlike
+  # UserSession.findAccounts this exposes every account, and fills
+  # AccountInfo.role and AccountInfo.disabled.
+
+  setRole @1 (accountId :Text, role :Text);
+  # Change an account's role. Only "visitor", "user" and "admin" are
+  # accepted. An admin may not change their own role (self-demotion could
+  # lock the last admin out); the call fails with a permission error.
+
+  disable @2 (accountId :Text, disabled :Bool);
+  # Disable or re-enable an account. Disabling revokes every session the
+  # account has; the change is effective immediately. An admin may not
+  # disable their own account.
+
+  deleteUser @3 (accountId :Text, deleteGrains :Bool);
+  # Delete an account. When the account owns grains, deleteGrains selects
+  # what happens to them first: true purges the grains and their data,
+  # false transfers them to the calling admin's keyring. An admin may not
+  # delete their own account.
+
+  stats @4 () -> (users :UInt32, grains :UInt32, packages :UInt32, diskBytes :UInt64);
+  # Server-wide counters: accounts, grains (live and trashed), installed
+  # packages, and the bytes used by the grain and package data directories.
 }
 
 interface Authenticator {
@@ -175,6 +216,12 @@ struct AccountInfo {
   email @3 :Text;
   # A verified email address, subject to the privacy rule above: empty unless
   # the caller is an admin or `query` was this exact address.
+
+  role @4 :Text;
+  disabled @5 :Bool;
+  # The account's role and disabled state. They are filled only by
+  # AdminSession.users; UserSession.findAccounts leaves them at their
+  # defaults, because a share dialog has no use for them (M3-09).
 }
 
 struct GrantInfo {

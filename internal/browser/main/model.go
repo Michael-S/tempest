@@ -140,8 +140,13 @@ type Sessions struct {
 	Visitor external.VisitorSession
 	User    external.UserSession
 
+	// Admin is the admin capability (M3-09). It is present, and valid,
+	// only for admins; the shell gates admin-only UI on it rather than on
+	// the isAdmin bit below. The server re-checks the role on every call.
+	Admin external.AdminSession
+
 	// IsAdmin is copied from external.Sessions; it is presentation state,
-	// not an authorization check. The server re-checks the role.
+	// not an authorization check. HasAdmin() is the capability check.
 	IsAdmin bool
 
 	// IsAnonymous is true when the server minted a guest identity for this
@@ -169,6 +174,27 @@ func (m Model) HasUser() bool {
 		return false
 	}
 	return sessions.HasUser()
+}
+
+// HasAdmin reports whether the server handed this connection an AdminSession
+// capability (M3-09). Admin UI is gated on this validity check, the same way
+// HasUser gates user pages.
+func (s Sessions) HasAdmin() bool {
+	return capnp.Client(s.Admin).IsValid()
+}
+
+// HasAdmin reports whether the current login sessions include the admin
+// capability.
+func (m Model) HasAdmin() bool {
+	res, ok := m.LoginSessions.Get()
+	if !ok {
+		return false
+	}
+	sessions, err := res.Get()
+	if err != nil {
+		return false
+	}
+	return sessions.HasAdmin()
 }
 
 // IsAdmin reports whether the current login sessions grant the admin role.
