@@ -13,7 +13,6 @@ import (
 	"zenhack.net/go/tempest/internal/server/auth"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
-	"zenhack.net/go/tempest/internal/server/tokenutil"
 )
 
 // installAuthRoutes installs /login/{type} and /login/{type}/callback for
@@ -87,6 +86,10 @@ func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 			// The provider's error text is user-facing (denied consent,
 			// bad code); log the detail at debug and show a plain page.
 			s.log.Debug("auth: provider rejected callback", "provider", t, "error", err)
+			var pe *auth.ProviderError
+			if errors.As(err, &pe) && pe.Cause != nil {
+				s.log.Debug("auth: provider callback detail", "provider", t, "cause", pe.Cause)
+			}
 			authErrorPage(w, http.StatusUnauthorized, "login failed: "+err.Error())
 			return
 		}
@@ -193,6 +196,11 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 			if err != nil {
 				return session.UserSession{}, err
 			}
+			// R6: linking never overwrites the existing profile; it only
+			// fills fields the account left empty.
+			if err := fillEmptyProfile(tx, accountIDs[0], res); err != nil {
+				return session.UserSession{}, err
+			}
 			if err := tx.Commit(); err != nil {
 				return session.UserSession{}, err
 			}
@@ -205,10 +213,26 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 		}
 	}
 
-	// No credential, no invite, no unique email match. startSession's
-	// CredentialAccount creates a visitor account, which is the behaviour
-	// every login path has had.
-	if err := tx.Rollback(); err != nil {
+	// No credential, no invite, no unique email match: create a visitor
+	// account with the provider's profile (display name and a handle derived
+	// from the email). The account-creating transaction must commit before
+	// startSession: its credential lookup cannot see an uncommitted row and
+	// would create a second account.
+	profile, err := profileForLogin(res.DisplayName, res.Email)
+	if err != nil {
+		return session.UserSession{}, err
+	}
+	_, err = createAccount(tx, types.RoleVisitor, profile, res.Credential)
+	if err == errCredentialTaken {
+		if err := tx.Rollback(); err != nil {
+			return session.UserSession{}, err
+		}
+		return s.startSession(req, res.Credential)
+	}
+	if err != nil {
+		return session.UserSession{}, err
+	}
+	if err := tx.Commit(); err != nil {
 		return session.UserSession{}, err
 	}
 	return s.startSession(req, res.Credential)
@@ -230,20 +254,12 @@ func (s *server) loginWithInvite(
 		return session.UserSession{}, &loginError{status: status, msg: msg}
 	}
 
-	accountID := types.AccountID(tokenutil.Gen128Base64())
-	if err := tx.AddAccount(database.NewAccount{
-		ID:      accountID,
-		Role:    inv.Role,
-		Profile: profileWithName(res.DisplayName),
-	}); err != nil {
+	profile, err := profileForLogin(res.DisplayName, res.Email)
+	if err != nil {
 		return session.UserSession{}, err
 	}
-	err := tx.AddCredential(database.NewCredential{
-		AccountID:  accountID,
-		Login:      true,
-		Credential: res.Credential,
-	})
-	if isUniqueCredentialError(err) {
+	accountID, err := createAccount(tx, inv.Role, profile, res.Credential)
+	if err == errCredentialTaken {
 		// Another request linked this credential between our check and
 		// insert; its account wins and the invite stays unused.
 		if err := tx.Rollback(); err != nil {

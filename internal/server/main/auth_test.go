@@ -61,7 +61,7 @@ func findResponseCookie(rec *httptest.ResponseRecorder, name string) *http.Cooki
 
 // beginFakeAuth runs GET /login/<type> and returns the state cookie plus the
 // state payload it carries.
-func beginFakeAuth(t *testing.T, srv *server, p *fakeAuthProvider, inviteToken string) (*http.Cookie, auth.State) {
+func beginFakeAuth(t *testing.T, srv *server, p auth.Provider, inviteToken string) (*http.Cookie, auth.State) {
 	t.Helper()
 	path := "/login/" + p.Type()
 	if inviteToken != "" {

@@ -7,12 +7,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"capnproto.org/go/capnp/v3"
 	_ "github.com/mattn/go-sqlite3"
 
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/bsontype"
 	"zenhack.net/go/tempest/capnp/identity"
 	spk "zenhack.net/go/tempest/capnp/package"
 	"zenhack.net/go/tempest/internal/common/types"
@@ -91,6 +93,15 @@ type user struct {
 		}
 		Email struct {
 			Email string
+		}
+		// Google and Github are Sandstorm's OAuth services. Their `id` is
+		// the credential's scoped id: Google's stable subject (a string)
+		// and GitHub's numeric user id (Meteor stores it as a number).
+		Google struct {
+			ID string
+		}
+		Github struct {
+			ID string
 		}
 	}
 
@@ -182,14 +193,51 @@ func decodeUser(raw bson.Raw) (user, error) {
 								ret.Services.Email.Email = ee.Value().StringValue()
 							}
 						}
+					case "google":
+						gelts, err := se.Value().Document().Elements()
+						throw(err)
+						for _, ge := range gelts {
+							switch ge.Key() {
+							case "id":
+								ret.Services.Google.ID = bsonIDString(ge.Value())
+							}
+						}
+					case "github":
+						gelts, err := se.Value().Document().Elements()
+						throw(err)
+						for _, ge := range gelts {
+							switch ge.Key() {
+							case "id":
+								ret.Services.Github.ID = bsonIDString(ge.Value())
+							}
+						}
 					default:
-						// TODO: handle github, google, etc.
+						// Other Sandstorm services (ldap, saml, ...) stay
+						// out of scope; see decision 5.
 					}
 				}
 			}
 		}
 		return
 	})
+}
+
+// bsonIDString reads a BSON value that Sandstorm stores as either text
+// (Google's subject) or a number (GitHub's numeric id) as its string form.
+// Anything else is empty, which the caller treats as "no credential".
+func bsonIDString(v bson.RawValue) string {
+	switch v.Type {
+	case bsontype.String:
+		return v.StringValue()
+	case bsontype.Int32:
+		return strconv.FormatInt(int64(v.Int32()), 10)
+	case bsontype.Int64:
+		return strconv.FormatInt(v.Int64(), 10)
+	case bsontype.Double:
+		return strconv.FormatInt(int64(v.Double()), 10)
+	default:
+		return ""
+	}
 }
 
 type credentialOwner struct {
@@ -260,6 +308,20 @@ func importUsers(snapshotDir string, tx database.Tx) error {
 				entry.Credential = types.Credential{
 					Type:     types.EmailCredential,
 					ScopedID: u.Services.Email.Email,
+				}
+			} else if u.Services.Google.ID != "" {
+				// Google's subject survives the migration: Tempest's google
+				// provider keys the credential by the same `sub`.
+				entry.Credential = types.Credential{
+					Type:     types.GoogleCredential,
+					ScopedID: u.Services.Google.ID,
+				}
+			} else if u.Services.Github.ID != "" {
+				// Sandstorm already used GitHub's numeric id; keep it, so a
+				// migrated user's next GitHub login lands on this account.
+				entry.Credential = types.Credential{
+					Type:     types.GitHubCredential,
+					ScopedID: u.Services.Github.ID,
 				}
 			} else {
 				fmt.Println("TODO: add support for other credential types (skipping)")

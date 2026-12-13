@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"zenhack.net/go/tempest/internal/server/auth"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/tempest/internal/server/session"
@@ -35,6 +36,12 @@ func Main() {
 	sessionStore := session.NewStore(util.Must(session.GetKeys()))
 	srv := newServer(cfg, lg, db, sessionStore)
 	defer srv.Release()
+
+	// Login providers whose client settings are present install their
+	// /login/{type} routes here; a missing pair logs one warning and
+	// disables that provider. No route code is added by M3-05: the framework
+	// installs one pair per registered provider.
+	srv.authRegistry.Load(srv.settings, lg, auth.GoogleFactory(), auth.GitHubFactory())
 
 	if cfg.HTTP.KeyFile != "" {
 		fi, err := os.Lstat(cfg.HTTP.KeyFile)

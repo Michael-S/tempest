@@ -124,10 +124,41 @@ func (s *server) handleSignupForm(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	renderHTML(w, status, signupTmpl, signupPageData{
-		Token: token,
-		Role:  string(inv.Role),
-		Email: inv.Email,
+		Token:     token,
+		Role:      string(inv.Role),
+		Email:     inv.Email,
+		Providers: s.signupProviders(),
 	})
+}
+
+// signupProvider is one "continue with" button on the signup page. Only
+// providers whose settings are configured are listed: a dead button that
+// 404s is worse than no button.
+type signupProvider struct {
+	Type  string
+	Label string
+}
+
+// providerLabels are the human names of the login providers. A provider
+// without an entry falls back to its type, capitalised.
+var providerLabels = map[string]string{
+	string(types.GoogleCredential): "Google",
+	string(types.GitHubCredential): "GitHub",
+}
+
+// signupProviders lists the configured providers in registry order.
+func (s *server) signupProviders() []signupProvider {
+	all := s.authRegistry.All()
+	ret := make([]signupProvider, 0, len(all))
+	for _, p := range all {
+		label, ok := providerLabels[p.Type()]
+		if !ok {
+			t := p.Type()
+			label = strings.ToUpper(t[:1]) + t[1:]
+		}
+		ret = append(ret, signupProvider{Type: p.Type(), Label: label})
+	}
+	return ret
 }
 
 // handleSignupSubmit implements POST /signup/{token}. It creates the account
@@ -301,10 +332,11 @@ type inviteCreatedData struct {
 }
 
 type signupPageData struct {
-	Token string
-	Role  string
-	Email string
-	Error string
+	Token     string
+	Role      string
+	Email     string
+	Error     string
+	Providers []signupProvider
 }
 
 // handleListInvites implements GET /admin/invites.
@@ -592,6 +624,12 @@ var signupTmpl = template.Must(template.New("signup").Parse(`<!doctype html>
   </p>
   <p><button type="submit">Create account</button></p>
 </form>
+{{if .Providers}}
+<p>Or create your account with:</p>
+<ul>
+{{range .Providers}}  <li><a href="/login/{{.Type}}?invite={{$.Token}}">Continue with {{.Label}}</a></li>
+{{end}}</ul>
+{{end}}
 <p>Already have an account? <a href="/login/dev">Log in</a>.</p>
 </body>
 </html>

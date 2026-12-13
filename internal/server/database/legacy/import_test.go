@@ -358,6 +358,83 @@ func TestImportPackageDeletionBlockedWhileGrainExists(t *testing.T) {
 		"an imported grain must block deleting its package")
 }
 
+// TestImportOAuthCredentials covers M3-05's legacy-parity mapping: Sandstorm
+// kept a user's Google and GitHub logins in services.google/services.github,
+// keyed by the same identifiers Tempest's providers use (Google's subject, and
+// GitHub's numeric user id). A migrated user must log back in to the same
+// account, so the credential rows must match exactly.
+func TestImportOAuthCredentials(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users",
+		bson.M{
+			"_id":              "id_google",
+			"type":             "account",
+			"signupKey":        true,
+			"profile":          bson.M{"name": "Gee Owl", "handle": "gee"},
+			"loginCredentials": []bson.M{{"id": "cred_google"}},
+		},
+		bson.M{
+			"_id":  "cred_google",
+			"type": "credential",
+			"services": bson.M{
+				"google": bson.M{
+					"id":             "google-sub-1",
+					"email":          "gee@example.com",
+					"verified_email": true,
+					"name":           "Gee Owl",
+				},
+			},
+		},
+		bson.M{
+			"_id":              "id_github",
+			"type":             "account",
+			"signupKey":        true,
+			"profile":          bson.M{"name": "Hub Cat", "handle": "hubcat"},
+			"loginCredentials": []bson.M{{"id": "cred_github"}},
+		},
+		bson.M{
+			"_id":  "cred_github",
+			"type": "credential",
+			"services": bson.M{
+				// Meteor stores GitHub's id as a number, not a string.
+				"github": bson.M{"id": int32(4242), "username": "hubcat"},
+			},
+		},
+	)
+	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "grains")
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	db, err := database.InitDB(sqlDB)
+	require.NoError(t, err)
+	defer db.Close()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+
+	got, err := tx.CredentialAccountID(types.Credential{
+		Type:     types.GoogleCredential,
+		ScopedID: "google-sub-1",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, types.AccountID("id_google"), got,
+		"the google credential must keep its subject, so the next login re-links")
+
+	got, err = tx.CredentialAccountID(types.Credential{
+		Type:     types.GitHubCredential,
+		ScopedID: "4242",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, types.AccountID("id_github"), got,
+		"GitHub's numeric id must arrive as its decimal string, matching the provider")
+}
+
 // TestImportSignupKeysRedeem covers M3-02's legacy-parity requirement: a
 // Sandstorm signupKeys document becomes an invite row keyed by
 // sha256(_id), an unused key redeems successfully, and a used key does not.

@@ -98,6 +98,35 @@ const adminSettings: List(Setting) = [
     type = (text = void),
   ),
 
+  ( # Google OAuth client id. Setting this (with GOOGLE_CLIENT_SECRET)
+    # enables "log in with Google". Changing the client id breaks every
+    # existing link: credentials are scoped to Google's `sub`, which is
+    # stable only per client id, so users must re-link.
+    name = "GOOGLE_CLIENT_ID",
+    type = (text = void),
+  ),
+  ( # Google OAuth client secret. Never logged; see internal/server/logging.
+    name = "GOOGLE_CLIENT_SECRET",
+    type = (text = void),
+  ),
+  ( # GitHub OAuth app client id. Setting this (with GITHUB_CLIENT_SECRET)
+    # enables "log in with GitHub".
+    name = "GITHUB_CLIENT_ID",
+    type = (text = void),
+  ),
+  ( # GitHub OAuth app client secret. Never logged.
+    name = "GITHUB_CLIENT_SECRET",
+    type = (text = void),
+  ),
+  ( # External base URL used to build OAuth callback URLs
+    # (<base>/login/{type}/callback). Defaults to BASE_URL. Set it when a
+    # reverse proxy exposes Tempest under a different URL than BASE_URL, e.g.
+    # when BASE_URL has no port but the proxy listens on one. It must match
+    # the redirect URI registered with the provider exactly.
+    name = "OAUTH_REDIRECT_BASE",
+    type = (text = void),
+  ),
+
   ( # Trust X-Forwarded-Proto and X-Forwarded-Host from a reverse proxy that
     # terminates TLS in front of Tempest.  When false (the default) those
     # headers are ignored; trusting them from an exposed port lets any client

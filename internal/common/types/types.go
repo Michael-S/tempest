@@ -42,6 +42,12 @@ const (
 
 	// Email login.
 	EmailCredential CredentialType = "email"
+
+	// Google OAuth login. The scoped id is the ID token's `sub` claim.
+	GoogleCredential CredentialType = "google"
+
+	// GitHub OAuth login. The scoped id is GitHub's numeric user id.
+	GitHubCredential CredentialType = "github"
 )
 
 type Role string
