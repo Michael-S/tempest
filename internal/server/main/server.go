@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/capnp/grain"
+	"zenhack.net/go/tempest/capnp/identity"
 	websession "zenhack.net/go/tempest/capnp/web-session"
 	"zenhack.net/go/tempest/internal/capnp/system"
 	"zenhack.net/go/tempest/internal/common/types"
@@ -472,6 +473,17 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/account/sessions/{id}/revoke").Methods("POST").
 		HandlerFunc(s.handleRevokeSession)
 
+	// Profile editing (M3-03). The profile routes are JSON for the shell;
+	// the avatar route is public because apps embed the URL in <img>.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/profile").Methods("GET").
+		HandlerFunc(s.handleGetProfile)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/profile").Methods("POST").
+		HandlerFunc(s.handleUpdateProfile)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/avatar").Methods("POST").
+		HandlerFunc(s.handleAvatarUpload)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/avatar/{accountId}/{size}").Methods("GET").
+		HandlerFunc(s.handleAvatarGet)
+
 	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/backup").Methods("GET").
 		HandlerFunc(s.handleGrainBackup)
 
@@ -538,6 +550,14 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 	// request must fail with 403 before we spin up a container. Do not
 	// hold the state mutex across this database I/O.
 	permissionsKey, err := s.grainPermissionsDigest(sess.GrainID, accountID)
+	if err != nil {
+		return websession.WebSession{}, err
+	}
+
+	// The profile is also part of every new session's UserInfo. Read it
+	// here, outside the keyed session thunk, so a changed name is visible
+	// to the next session and not cached with the grain's container.
+	profile, err := s.accountProfile(accountID)
 	if err != nil {
 		return websession.WebSession{}, err
 	}
@@ -625,6 +645,9 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 					for i, granted := range permissions {
 						userPermissions.Set(i, granted)
 					}
+					if err := s.applyProfileToUserInfo(userInfo, accountID, profile); err != nil {
+						return err
+					}
 
 					p.SetSessionType(websession.WebSession_TypeID)
 					p.SetContext(sessionCtx)
@@ -665,6 +688,22 @@ func (s *server) grainPermissionsDigest(grainID types.GrainID, accountID types.A
 	}
 	defer tx.Rollback()
 	return permissionsDigest(tx, accountID, grainID)
+}
+
+// accountProfile reads an account's stored profile in a short transaction.
+// It is used on the web-session path, where reading the profile with the
+// grain transaction would hold a lock across the container handshake.
+func (s *server) accountProfile(accountID types.AccountID) (identity.Profile, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return identity.Profile{}, err
+	}
+	defer tx.Rollback()
+	profile, err := tx.AccountProfile(accountID)
+	if errors.Is(err, database.ErrNoSuchAccount) {
+		return identity.Profile{}, ErrNoAccess
+	}
+	return profile, err
 }
 
 // grainTrashed reports whether the grain is in the trash. A missing grain is

@@ -1642,6 +1642,9 @@ func (msg Navigate) Update(m *Model) Cmd {
 	} else if loc == "account/sessions" {
 		m.CurrentFocus = FocusAccountSessions
 		return LoadAccountSessions{}.Update(m)
+	} else if loc == "account/profile" {
+		m.CurrentFocus = FocusAccountProfile
+		return LoadAccountProfile{}.Update(m)
 	} else if eatPrefix(&loc, "grain/") {
 		m.FocusGrain(types.GrainID(strings.Split(loc, "/")[0]))
 	} else if eatPrefix(&loc, "share-grain/") {

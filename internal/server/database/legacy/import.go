@@ -79,6 +79,9 @@ type user struct {
 	Profile struct {
 		DisplayName     string
 		PreferredHandle string
+		// Pronouns is Sandstorm's profile.pronoun string: "neutral",
+		// "male", "female" or "robot".
+		Pronouns string
 	}
 
 	Services struct {
@@ -144,6 +147,8 @@ func decodeUser(raw bson.Raw) (user, error) {
 						ret.Profile.DisplayName = pe.Value().StringValue()
 					case "handle":
 						ret.Profile.PreferredHandle = pe.Value().StringValue()
+					case "pronoun":
+						ret.Profile.Pronouns = pe.Value().StringValue()
 					}
 				}
 			case "loginCredentials":
@@ -212,6 +217,10 @@ func importUsers(snapshotDir string, tx database.Tx) error {
 			throw(err)
 			throw(displayName.SetDefaultText(u.Profile.DisplayName))
 			throw(profile.SetPreferredHandle(u.Profile.PreferredHandle))
+			// identity.capnp's enum has the same four names Sandstorm
+			// stores; an unknown value falls back to neutral (the
+			// schema's default) rather than failing the migration.
+			profile.SetPronouns(identity.Profile_PronounsFromString(u.Profile.Pronouns))
 			throw(tx.AddAccount(database.NewAccount{
 				ID:      types.AccountID(u.ID),
 				Role:    u.Role,

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"zenhack.net/go/tempest/capnp/grain"
+	"zenhack.net/go/tempest/capnp/identity"
 	websession "zenhack.net/go/tempest/capnp/web-session"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/container"
@@ -36,6 +37,9 @@ type fakeMainView struct {
 	// gotContext is the SessionContext capability passed to the most recent
 	// newSession call (held with an extra reference for the test to query).
 	gotContext grain.SessionContext
+	// UserInfo fields, copied for tests that check the profile plumbing.
+	gotDisplayName, gotHandle, gotPictureURL string
+	gotPronouns                              identity.Profile_Pronouns
 }
 
 func (v *fakeMainView) Restore(context.Context, grain.MainView_restore) error {
@@ -85,6 +89,16 @@ func (v *fakeMainView) NewSession(ctx context.Context, p grain.UiView_newSession
 		return err
 	}
 	v.gotTabID = string(tabID)
+	if dn, err := userInfo.DisplayName(); err == nil {
+		v.gotDisplayName, _ = dn.DefaultText()
+	}
+	if v.gotHandle, err = userInfo.PreferredHandle(); err != nil {
+		return err
+	}
+	v.gotPronouns = userInfo.Pronouns()
+	if v.gotPictureURL, err = userInfo.PictureUrl(); err != nil {
+		return err
+	}
 	if v.gotContext.IsValid() {
 		v.gotContext.Release()
 	}

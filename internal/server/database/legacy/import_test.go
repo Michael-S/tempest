@@ -14,11 +14,58 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"zenhack.net/go/tempest/capnp/identity"
 	spk "zenhack.net/go/tempest/capnp/package"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
 )
+
+// TestImportUserProfileRoundTrip covers the M3-03 legacy-parity mapping:
+// Sandstorm's profile.name/profile.handle/profile.pronoun land in the
+// accounts.profile capnp Profile, so a migrated user keeps their identity.
+func TestImportUserProfileRoundTrip(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id":       "acc1",
+		"type":      "account",
+		"signupKey": "key1",
+		"profile": bson.M{
+			"name":    "Alice Smith",
+			"handle":  "alice_smith",
+			"pronoun": "female",
+		},
+	})
+	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "grains")
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	db, err := database.InitDB(sqlDB)
+	require.NoError(t, err)
+	defer db.Close()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	profile, err := tx.AccountProfile("acc1")
+	require.NoError(t, err)
+	dn, err := profile.DisplayName()
+	require.NoError(t, err)
+	name, err := dn.DefaultText()
+	require.NoError(t, err)
+	assert.Equal(t, "Alice Smith", name)
+	handle, err := profile.PreferredHandle()
+	require.NoError(t, err)
+	assert.Equal(t, "alice_smith", handle)
+	assert.Equal(t, identity.Profile_Pronouns_female, profile.Pronouns())
+	assert.False(t, profile.HasPicture(),
+		"Sandstorm profile pictures are not imported; the importer has no StaticAssets/GridFS mapping yet")
+}
 
 // writeCollection writes a Sandstorm-style BSON collection file: a sequence
 // of little-endian uint32 length prefixes followed by that many bytes of

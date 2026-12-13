@@ -101,6 +101,26 @@ type Model struct {
 	// AccountSessionsLoaded is false until the first list arrives, so the
 	// page can say "Loading..." instead of claiming there are no sessions.
 	AccountSessionsLoaded bool
+
+	// AccountProfile is the "Account profile" page's editable copy of the
+	// caller's profile (M3-03). The server validates and stores it.
+	AccountProfile AccountProfile
+
+	// AccountProfileLoaded is false until the first GET completes.
+	AccountProfileLoaded bool
+
+	// AccountProfileError is the server's specific validation message
+	// (e.g. a bad handle), shown inline next to the form.
+	AccountProfileError string
+
+	// AccountProfileSaved is set after a successful save, so the page can
+	// acknowledge it without a modal.
+	AccountProfileSaved bool
+
+	// AvatarVersion is bumped after an upload. Avatar URLs are stable and
+	// cached for an hour, so the page appends ?v=<version> to see the new
+	// bytes immediately.
+	AvatarVersion int
 }
 
 // AccountSession is a plain-Go copy of one entry from GET /account/sessions.
@@ -174,6 +194,7 @@ const (
 	FocusLoadShared
 	FocusSharedLinks
 	FocusAccountSessions
+	FocusAccountProfile
 
 	InitialFocus = FocusGrainList
 )

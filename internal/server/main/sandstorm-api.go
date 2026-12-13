@@ -3,7 +3,9 @@ package servermain
 import (
 	"context"
 
+	"capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/exc"
+	cpserver "capnproto.org/go/capnp/v3/server"
 	"zenhack.net/go/tempest/capnp/grain"
 )
 
@@ -42,8 +44,28 @@ func (sandstormApiImpl) StayAwake(context.Context, grain.SandstormApi_stayAwake)
 func (sandstormApiImpl) BackgroundActivity(context.Context, grain.SandstormApi_backgroundActivity) error {
 	return exc.New(exc.Unimplemented, "SandstormApi", "TODO")
 }
-func (sandstormApiImpl) GetIdentityId(context.Context, grain.SandstormApi_getIdentityId) error {
-	return exc.New(exc.Unimplemented, "SandstormApi", "TODO")
+func (sandstormApiImpl) GetIdentityId(_ context.Context, p grain.SandstormApi_getIdentityId) error {
+	// The argument is a capability, not data: snapshot it and look at the
+	// brand to see whether it is one of ours. A capability from another
+	// server (or a proxy) cannot be mapped to a local account id, and
+	// guessing would be worse than saying so.
+	snapshot := capnp.Client(p.Args().Identity()).Snapshot()
+	defer snapshot.Release()
+	srv, ok := cpserver.IsServer(snapshot.Brand())
+	if !ok {
+		return exc.New(exc.Unimplemented, "SandstormApi",
+			"getIdentityId: identity is not a local identity")
+	}
+	id, ok := srv.(identityImpl)
+	if !ok {
+		return exc.New(exc.Unimplemented, "SandstormApi",
+			"getIdentityId: identity is from another server")
+	}
+	res, err := p.AllocResults()
+	if err != nil {
+		return err
+	}
+	return res.SetId([]byte(id.accountID))
 }
 func (sandstormApiImpl) Schedule(context.Context, grain.SandstormApi_schedule) error {
 	return exc.New(exc.Unimplemented, "SandstormApi", "TODO")

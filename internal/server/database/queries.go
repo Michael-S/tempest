@@ -833,16 +833,61 @@ func (tx Tx) GrainsTrashedBefore(t time.Time) ([]types.GrainID, error) {
 	return ret, nil
 }
 
+// AccountProfile returns the stored profile of an account, or
+// ErrNoSuchAccount if the id is unknown.
 func (tx Tx) AccountProfile(accountID types.AccountID) (identity.Profile, error) {
 	var (
 		buf []byte
 	)
 	row := tx.sqlTx.QueryRow("SELECT profile FROM accounts WHERE id = ?", accountID)
 	err := row.Scan(&buf)
+	if err == sql.ErrNoRows {
+		return identity.Profile{}, ErrNoSuchAccount
+	}
 	if err != nil {
 		return identity.Profile{}, err
 	}
 	return decodeCapnp[identity.Profile](buf)
+}
+
+// SetAccountProfile replaces the stored profile of an account. It returns
+// ErrNoSuchAccount if the account does not exist, so a caller cannot create
+// half an account by writing a profile.
+func (tx Tx) SetAccountProfile(accountID types.AccountID, profile identity.Profile) error {
+	buf, err := encodeCapnp(profile)
+	if err != nil {
+		return err
+	}
+	res, err := tx.sqlTx.Exec(
+		`UPDATE accounts SET profile = ? WHERE id = ?`,
+		buf,
+		accountID,
+	)
+	if err != nil {
+		return exc.WrapError("SetAccountProfile", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return exc.WrapError("SetAccountProfile", err)
+	}
+	if n == 0 {
+		return ErrNoSuchAccount
+	}
+	return nil
+}
+
+// AccountExists reports whether an account with the given id exists. It is
+// used by read paths that must not create an account as a side effect (e.g.
+// serving a public avatar URL).
+func (tx Tx) AccountExists(accountID types.AccountID) (bool, error) {
+	var one int
+	err := tx.sqlTx.QueryRow(
+		`SELECT 1 FROM accounts WHERE id = ?`, accountID,
+	).Scan(&one)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, exc.WrapError("AccountExists", err)
 }
 
 type GrainInfo struct {

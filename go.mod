@@ -17,6 +17,7 @@ require (
 	// before they can talk to this tool.
 	go.mongodb.org/mongo-driver v1.17.10
 	golang.org/x/crypto v0.61.0
+	golang.org/x/image v0.0.0-20220302094943-723b81ca9867
 	golang.org/x/sys v0.51.0
 	zenhack.net/go/jsapi v0.0.0-20230418065259-200f45ece3f9
 	zenhack.net/go/tea v0.0.0-20230524023758-356c069b5d8c

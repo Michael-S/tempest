@@ -50,6 +50,8 @@ func (m Model) pageTitle() string {
 		return "Tempest - Shared links"
 	case FocusAccountSessions:
 		return "Tempest - Active sessions"
+	case FocusAccountProfile:
+		return "Tempest - Account profile"
 	default:
 		return "Tempest"
 	}
@@ -108,6 +110,8 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 			content = m.viewSharedLinks(ms)
 		case FocusAccountSessions:
 			content = m.viewAccountSessions(ms)
+		case FocusAccountProfile:
+			content = m.viewAccountProfile(ms)
 		default:
 			panic("Unknown focus value")
 		}
@@ -158,6 +162,9 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 					),
 					h("a", a{"href": "#/account/sessions"}, nil,
 						t(m.L10N, "Active sessions"),
+					),
+					h("a", a{"href": "#/account/profile"}, nil,
+						t(m.L10N, "Account profile"),
 					),
 				),
 				// Logout is a same-origin form post: SameSite=Strict keeps the
