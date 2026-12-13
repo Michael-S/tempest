@@ -70,6 +70,7 @@ over the Context section, which describes the tree *before* the step.
 | `M2-05` | implemented |
 | `M3-07c` | implemented |
 | `M3-08` | implemented |
+| `M3-09` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -422,6 +423,24 @@ Notes on ordering that differ from the plan's numbering:
   wasm shell has no login screen), and org admins are server admins (R7).
   `./scripts/run-tests.sh` and `make build` pass; the manual two-session DoD was
   not run. **`M3-09` is next in plan order.** See its Implementation notes.
+- `M3-09` (admin role as a capability) is implemented. `Sessions.admin @4`
+  carries an `AdminSession` (`users`, `setRole`, `disable`, `deleteUser`,
+  `stats`); `GetSessions` sets it only for role >= admin, and every method
+  re-checks the role through `authorizeAdmin`, which `requireAdmin` now also
+  uses (R6). The HTTP handlers and the capnp surface share the operations in
+  `internal/server/main/admin_ops.go` (`adminChangeRole`,
+  `adminChangeDisabled`, `server.adminDeleteUser`) and `writeAudit`; the
+  server-rendered `/admin` panel is otherwise unchanged. `AccountInfo` gained
+  `role @4`/`disabled @5` (ordinals 0-5 taken), filled only by
+  `AdminSession.users`. `deleteUser(id, true)` purges the account's grains and
+  `false` transfers them to the acting admin. The shell stores the capability
+  and gates admin UI on `HasAdmin()`; its only admin surface is an
+  "Administration" nav link to the server-rendered `/admin`. R5 is documented:
+  a role change applies to the target's next `GetSessions`/page load, while
+  `AdminSession` calls re-read the role immediately. `UserSession.findAccounts`
+  keeps its prefix search (R4's exact-only proposal stays corrected). No
+  schema column changed, so no importer mapping was needed.
+  **`M4-01` is next in plan order.** See `M3-09`'s Implementation notes.
 
 ## Step file template
 

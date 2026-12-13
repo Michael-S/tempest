@@ -179,9 +179,10 @@ func (s Sessions) HasUser() bool { return capnp.Client(s.User).IsValid() }
 ## Implementation notes
 
 - R1: `externalApiImpl.GetSessions` (`external-api.go:39`) always sets
-  `Visitor` and sets `User` only when `role.Encompasses(types.RoleUser)`. The
-  admin session is still absent (`external.capnp` has no `AdminSession` yet);
-  the `TODO(M3-09)` marks where it lands.
+  `Visitor` and sets `User` only when `role.Encompasses(types.RoleUser)`.
+  At the time of this step the admin session was absent;
+  `M3-09` has since added `Sessions.admin @4` and set it for admins, and
+  removed the `TODO(M3-09)`.
 - R2/R3: `Sessions` gained `HasUser()` (validity check on the `User` client,
   `model.go:54`) and `Model.HasUser()` (`model.go:59`). The shell
   (`main.go:100`) only `AddRef`s capabilities that are valid; `NewAppPkgFile`
