@@ -4,6 +4,8 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -57,6 +59,18 @@ type fakeSource map[string]string
 func (f fakeSource) GetString(name string) string { return f[name] }
 func (f fakeSource) GetUint16(string) uint16      { return 0 }
 func (f fakeSource) GetBool(name string) bool     { return f[name] == "true" }
+func (f fakeSource) GetInt(name string) int {
+	n, _ := strconv.Atoi(f[name])
+	return n
+}
+func (f fakeSource) Names() []string {
+	ret := make([]string, 0, len(f))
+	for name := range f {
+		ret = append(ret, name)
+	}
+	sort.Strings(ret)
+	return ret
+}
 
 func TestHTTPConfigFromSettings(t *testing.T) {
 	t.Parallel()

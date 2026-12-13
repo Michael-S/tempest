@@ -5,6 +5,7 @@ package settings
 import (
 	"math"
 	"os"
+	"sort"
 	"strconv"
 
 	"capnproto.org/go/capnp/v3/std/capnp/schema"
@@ -14,15 +15,23 @@ import (
 
 var settingsInfo map[string]settings.Setting
 
+// settingDefaults holds each setting's schema default rendered as text ("" for
+// settings with no declared default). It is built from adminSettings so a
+// schema change cannot silently disagree with a hand-written table.
+var settingDefaults map[string]string
+
 func init() {
 	settings.AdminSettings.Message().ResetReadLimit(math.MaxUint64)
 	size := settings.AdminSettings.Len()
 	settingsInfo = make(map[string]settings.Setting, size)
+	settingDefaults = make(map[string]string, size)
 	for i := 0; i < size; i++ {
 		setting := settings.AdminSettings.At(i)
 		name, err := setting.Name()
 		util.Chkfatal(err)
 		settingsInfo[name] = setting
+		def, _ := defaultString(setting)
+		settingDefaults[name] = def
 	}
 }
 
@@ -36,6 +45,14 @@ type Source interface {
 
 	// Get the value of a setting by name, which must have type bool (panics otherwise).
 	GetBool(name string) bool
+
+	// Get a numeric setting as an int. Accepts decimal text settings too, so
+	// GetInt("HTTP_PORT") works despite the port being text in the schema.
+	GetInt(name string) int
+
+	// Names returns the names of every setting this source can serve,
+	// including ones still at their schema default.
+	Names() []string
 }
 
 // Environ is a Source that pulls settings from environment variables
@@ -80,6 +97,28 @@ func (envSource) GetBool(name string) bool {
 	val, err := strconv.ParseBool(str)
 	util.Chkfatal(err)
 	return val
+}
+
+func (envSource) GetInt(name string) int {
+	getSettingInfoAny(name)
+	str := getFromEnv(settingsInfo[name])
+	if str == "" {
+		return util.Must(strconv.Atoi(settingDefaults[name]))
+	}
+	val, err := strconv.Atoi(str)
+	util.Chkfatal(err)
+	return val
+}
+
+// Names returns the settings declared in the schema: those are exactly the
+// variables the environment can override.
+func (envSource) Names() []string {
+	ret := make([]string, 0, len(settingsInfo))
+	for name := range settingsInfo {
+		ret = append(ret, name)
+	}
+	sort.Strings(ret)
+	return ret
 }
 
 // Read the environment variable specified in s.name

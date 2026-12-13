@@ -24,6 +24,7 @@ import (
 	"zenhack.net/go/tempest/internal/server/embed"
 	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/tempest/internal/server/session"
+	"zenhack.net/go/tempest/internal/server/settings"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
 	"zenhack.net/go/util/orerr"
 	"zenhack.net/go/util/sync/mutex"
@@ -63,7 +64,12 @@ type server struct {
 	log          *slog.Logger
 	db           database.DB
 	sessionStore session.Store
-	state        mutex.Mutex[serverState]
+
+	// settings is the layered env > database > schema-default source.
+	// Startup-only settings go through Config; handlers that need a value
+	// per request (live-editable settings, the admin page) read it here.
+	settings settings.Source
+	state    mutex.Mutex[serverState]
 
 	// sessionValidator caches "this session is live" answers so that static
 	// assets and the shell's polling do not query the sessions table on every
@@ -117,6 +123,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 		log:          lg,
 		db:           db,
 		sessionStore: sessionStore,
+		settings:     settings.NewLayered(db),
 		state: mutex.New[serverState](serverState{
 			containers: ContainerSet{
 				containersByGrainID: make(map[types.GrainID]container.Container),

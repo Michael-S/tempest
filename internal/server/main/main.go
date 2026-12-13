@@ -18,10 +18,14 @@ import (
 func Main() {
 	initStorage()
 	lg := logging.NewLogger()
-	cfg := ConfigFromSettings(lg, settings.Environ)
+	db := util.Must(database.Open())
+	// Layered settings must be built after the database schema exists: env
+	// still wins, but a value an admin stored now applies at startup too, so
+	// restart-required settings take effect on the next start.
+	settingsSource := settings.NewLayered(db)
+	cfg := ConfigFromSettings(lg, settingsSource)
 	httpAddr := listenAddress(cfg.HTTP.BindAddress, cfg.HTTP.Port)
 	httpsAddr := listenAddress(cfg.HTTP.BindAddress, cfg.HTTP.TLSPort)
-	db := util.Must(database.Open())
 	if err := backfillPackageMetadata(db, lg); err != nil {
 		// One broken package directory must not keep the server from
 		// serving: the backfill already warns per-package, so this is a

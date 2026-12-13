@@ -1,0 +1,282 @@
+package settings
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+
+	"capnproto.org/go/capnp/v3/std/capnp/schema"
+	"zenhack.net/go/tempest/capnp/settings"
+	"zenhack.net/go/util"
+)
+
+// Storage is the database-backed half of a layered Source. *database.DB
+// implements it; the settings package does not import the database so that
+// tests can substitute a map.
+type Storage interface {
+	// SettingValue returns the stored override for name. ok is false when
+	// there is no row, which is different from a stored empty string.
+	SettingValue(name string) (value string, ok bool, err error)
+
+	// SettingNames returns the names of every stored override.
+	SettingNames() ([]string, error)
+
+	// SetSettingValue inserts or replaces an override. updatedBy may be
+	// empty for headless writes (CLI, import).
+	SetSettingValue(name, value, updatedBy string) error
+}
+
+// Layered is a Source that reads env > database > capnp default, in that
+// order. Env wins so an operator can always override a value that an admin
+// stored in the database; this is the existing contract, documented rather
+// than reversed.
+//
+// Reads run per request (live-editable settings); there is no cache. A
+// database error is fatal, matching the environment parser's behaviour for a
+// malformed value.
+type Layered struct {
+	env func(string) string
+	db  Storage
+}
+
+// NewLayered returns a Source backed by db and the process environment.
+func NewLayered(db Storage) *Layered {
+	return newLayered(os.Getenv, db)
+}
+
+// newLayered is the test seam: env is consulted first and must return "" for
+// an unset variable (the same "empty means unset" contract as Environ).
+func newLayered(env func(string) string, db Storage) *Layered {
+	return &Layered{env: env, db: db}
+}
+
+// raw resolves name through all three layers without type-checking.
+func (l *Layered) raw(name string) string {
+	if _, ok := settingsInfo[name]; !ok {
+		panic("No such setting: " + name)
+	}
+	if v := l.env(name); v != "" {
+		return v
+	}
+	if l.db != nil {
+		v, ok, err := l.db.SettingValue(name)
+		if err != nil {
+			util.Chkfatal(err)
+		}
+		if ok {
+			return v
+		}
+	}
+	return settingDefaults[name]
+}
+
+func (l *Layered) GetString(name string) string {
+	getSettingInfo(name, schema.Type_Which_text)
+	return l.raw(name)
+}
+
+func (l *Layered) GetUint16(name string) uint16 {
+	getSettingInfo(name, schema.Type_Which_uint16)
+	u64, err := strconv.ParseUint(l.raw(name), 10, 16)
+	util.Chkfatal(err)
+	return uint16(u64)
+}
+
+func (l *Layered) GetBool(name string) bool {
+	getSettingInfo(name, schema.Type_Which_bool)
+	val, err := strconv.ParseBool(l.raw(name))
+	util.Chkfatal(err)
+	return val
+}
+
+// GetInt reads a numeric setting as an int. Unlike the typed getters this
+// accepts text settings whose value is decimal (ports are text in the schema),
+// as well as the integer schema types.
+func (l *Layered) GetInt(name string) int {
+	getSettingInfoAny(name)
+	val, err := strconv.Atoi(strings.TrimSpace(l.raw(name)))
+	util.Chkfatal(err)
+	return val
+}
+
+// Names returns every setting an admin could edit: the schema's adminSettings
+// (which includes settings still at their default) plus any stored row for a
+// name that has since disappeared from the schema. Sorted.
+func (l *Layered) Names() []string {
+	names := make(map[string]struct{}, len(settingsInfo))
+	for name := range settingsInfo {
+		names[name] = struct{}{}
+	}
+	if l.db != nil {
+		stored, err := l.db.SettingNames()
+		if err != nil {
+			util.Chkfatal(err)
+		}
+		for _, name := range stored {
+			names[name] = struct{}{}
+		}
+	}
+	ret := make([]string, 0, len(names))
+	for name := range names {
+		ret = append(ret, name)
+	}
+	sort.Strings(ret)
+	return ret
+}
+
+// MutableSource is a Source that can also write overrides. It is deliberately
+// not part of Source: every read-only fake would otherwise have to grow a
+// mutator.
+type MutableSource interface {
+	Source
+	Set(name, value string) error
+}
+
+// Set stores an override with no account attribution. Use SetAs from an
+// authenticated admin request so the audit trail records who changed what.
+func (l *Layered) Set(name, value string) error {
+	return l.SetAs(name, value, "")
+}
+
+// SetAs stores an override and records updatedBy (empty for headless writes).
+// Restart-required settings may be written; RestartRequired reports that the
+// new value takes effect on the next start rather than rejecting the write.
+func (l *Layered) SetAs(name, value, updatedBy string) error {
+	if _, ok := settingsInfo[name]; !ok {
+		return fmt.Errorf("settings: no such setting %q", name)
+	}
+	if err := validateValue(name, value); err != nil {
+		return err
+	}
+	if l.db == nil {
+		return fmt.Errorf("settings: %s is read-only (no database storage)", name)
+	}
+	return l.db.SetSettingValue(name, value, updatedBy)
+}
+
+// DisplayString returns name's value for an admin UI: secrets are redacted to
+// "<set>" (or "" when unset). Use this, not GetString, anywhere a value is
+// about to be rendered or sent to a client.
+func (l *Layered) DisplayString(name string) string {
+	v := l.raw(name)
+	if IsSecret(name) {
+		if v == "" {
+			return ""
+		}
+		return "<set>"
+	}
+	return v
+}
+
+// IsSecret reports whether the setting is write-only: reading it through a
+// display path must never reveal the value. The naming convention is the
+// contract; SMTP_PASSWORD is the first such setting.
+func IsSecret(name string) bool {
+	name = strings.ToUpper(name)
+	return strings.HasSuffix(name, "_PASSWORD") ||
+		strings.HasSuffix(name, "_SECRET") ||
+		strings.HasSuffix(name, "_KEY")
+}
+
+// restartRequiredSettings are read once at startup (listeners, TLS, the
+// canonical URL). A stored change is allowed, but it takes effect only on the
+// next start.
+var restartRequiredSettings = map[string]bool{
+	"BASE_URL":        true,
+	"BIND_ADDRESS":    true,
+	"HTTP_PORT":       true,
+	"HTTPS_PORT":      true,
+	"HTTPS_CERT_FILE": true,
+	"HTTPS_KEY_FILE":  true,
+	// ACME config feeds certificate acquisition, which happens at startup.
+	"ACME_DIRECTORY_URL": true,
+	"ACME_DNS_PROVIDER":  true,
+	"ACME_EMAIL":         true,
+}
+
+// RestartRequired reports whether a change to name only takes effect after a
+// restart. Live-editable settings return false and are read per request.
+func RestartRequired(name string) bool {
+	return restartRequiredSettings[name]
+}
+
+// validateValue checks that value parses as the schema-declared type. It
+// deliberately does not reject an empty string: several text settings default
+// to "" (BIND_ADDRESS), so empty is a legitimate value.
+func validateValue(name, value string) error {
+	s := settingsInfo[name]
+	typ, err := s.Type()
+	if err != nil {
+		return err
+	}
+	switch typ.Which() {
+	case schema.Type_Which_text:
+		return nil
+	case schema.Type_Which_bool:
+		if _, err := strconv.ParseBool(value); err != nil {
+			return fmt.Errorf("settings: %s expects a bool: %w", name, err)
+		}
+		return nil
+	case schema.Type_Which_int8, schema.Type_Which_int16,
+		schema.Type_Which_int32, schema.Type_Which_int64,
+		schema.Type_Which_uint8, schema.Type_Which_uint16,
+		schema.Type_Which_uint32, schema.Type_Which_uint64:
+		if _, err := strconv.ParseInt(value, 10, 64); err != nil {
+			return fmt.Errorf("settings: %s expects an integer: %w", name, err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("settings: %s has unsupported type %s", name, typ.Which())
+	}
+}
+
+// getSettingInfoAny is getSettingInfo without the type assertion, for callers
+// that accept more than one schema type.
+func getSettingInfoAny(name string) settings.Setting {
+	s, ok := settingsInfo[name]
+	if !ok {
+		panic("No such setting: " + name)
+	}
+	return s
+}
+
+// defaultString renders a setting's schema default as text. It is called from
+// init in settings.go, so every known setting has an entry in settingDefaults
+// ("" when the schema declares no default).
+func defaultString(s settings.Setting) (string, bool) {
+	if !s.HasDefault() {
+		return "", false
+	}
+	def, err := s.Default()
+	util.Chkfatal(err)
+	typ, err := s.Type()
+	util.Chkfatal(err)
+	switch typ.Which() {
+	case schema.Type_Which_text:
+		v, err := def.Text()
+		util.Chkfatal(err)
+		return v, true
+	case schema.Type_Which_bool:
+		return strconv.FormatBool(def.Bool()), true
+	case schema.Type_Which_int8:
+		return strconv.FormatInt(int64(def.Int8()), 10), true
+	case schema.Type_Which_int16:
+		return strconv.FormatInt(int64(def.Int16()), 10), true
+	case schema.Type_Which_int32:
+		return strconv.FormatInt(int64(def.Int32()), 10), true
+	case schema.Type_Which_int64:
+		return strconv.FormatInt(def.Int64(), 10), true
+	case schema.Type_Which_uint8:
+		return strconv.FormatUint(uint64(def.Uint8()), 10), true
+	case schema.Type_Which_uint16:
+		return strconv.FormatUint(uint64(def.Uint16()), 10), true
+	case schema.Type_Which_uint32:
+		return strconv.FormatUint(uint64(def.Uint32()), 10), true
+	case schema.Type_Which_uint64:
+		return strconv.FormatUint(def.Uint64(), 10), true
+	default:
+		panic(fmt.Sprintf("settings: no default encoding for type %s", typ.Which()))
+	}
+}

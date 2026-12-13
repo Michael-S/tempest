@@ -260,6 +260,32 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 		_, err = tx.Exec(
 			`CREATE INDEX IF NOT EXISTS sessions_revokedAt ON sessions(revokedAt)`)
 		throw(err)
+		// Admin settings that were changed from the environment default.
+		// The schema of each setting (type and default) is the adminSettings
+		// constant in capnp/settings.capnp; this table only stores overrides.
+		// Reads are layered env > this table > schema default (M3-07a).
+		// Secrets are stored here like any other value; redaction happens on
+		// the read path, not at rest, so SMTP delivery keeps working.
+		_, err = tx.Exec(
+			`CREATE TABLE IF NOT EXISTS settings (
+				-- The setting name, matching Setting.name in
+				-- capnp/settings.capnp (e.g. "BASE_URL").
+				name TEXT PRIMARY KEY NOT NULL,
+
+				-- The value as text; bools are "true"/"false" and numbers
+				-- are decimal. An empty string is a valid value, so a
+				-- missing row (not "") means "not overridden here".
+				value TEXT NOT NULL,
+
+				-- Unix seconds of the last write.
+				updatedAt INTEGER NOT NULL,
+
+				-- Account that made the last write; NULL for headless
+				-- writes (CLI, import) and rows written before admin
+				-- attribution existed.
+				updatedBy TEXT REFERENCES accounts(id)
+			)`)
+		throw(err)
 		throw(tx.Commit())
 		return DB{sqlDB: sqlDB}
 	})
