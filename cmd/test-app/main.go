@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 )
 
 // probeResponse is what an app can observe about its own sandbox from the
@@ -119,6 +120,26 @@ func writeJSON(w http.ResponseWriter, v any) {
 	}
 }
 
+// handleWhoAmI returns the X-Sandstorm-* request headers the app received, as
+// a JSON object keyed by header name. Those headers are not set by the app or
+// by the browser: sandstorm-http-bridge derives them from the UserInfo the
+// platform passes to newSession. A missing X-Sandstorm-User-Id therefore means
+// the bundle is not running under the bridge, not that the platform failed.
+func handleWhoAmI(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodGet {
+		http.Error(w, "only GET is supported", http.StatusMethodNotAllowed)
+		return
+	}
+	headers := make(map[string]string)
+	for name, values := range req.Header {
+		if !strings.HasPrefix(http.CanonicalHeaderKey(name), "X-Sandstorm-") {
+			continue
+		}
+		headers[http.CanonicalHeaderKey(name)] = strings.Join(values, ", ")
+	}
+	writeJSON(w, headers)
+}
+
 func main() {
 	http.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
 		log.Println("Incoming request.")
@@ -138,5 +159,6 @@ func main() {
 	})
 	http.HandleFunc("/sandbox-probe", handleProbe)
 	http.HandleFunc("/sandbox-fs", handleFS)
+	http.HandleFunc("/whoami", handleWhoAmI)
 	panic(http.ListenAndServe(":8000", nil))
 }

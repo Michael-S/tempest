@@ -40,6 +40,7 @@ type fakeMainView struct {
 	// UserInfo fields, copied for tests that check the profile plumbing.
 	gotDisplayName, gotHandle, gotPictureURL string
 	gotPronouns                              identity.Profile_Pronouns
+	gotIdentityID                            []byte
 }
 
 func (v *fakeMainView) Restore(context.Context, grain.MainView_restore) error {
@@ -99,6 +100,12 @@ func (v *fakeMainView) NewSession(ctx context.Context, p grain.UiView_newSession
 	if v.gotPictureURL, err = userInfo.PictureUrl(); err != nil {
 		return err
 	}
+	// Copy: the slice points into the call's message, which is recycled once
+	// NewSession returns.
+	if v.gotIdentityID, err = userInfo.IdentityId(); err != nil {
+		return err
+	}
+	v.gotIdentityID = append([]byte(nil), v.gotIdentityID...)
 	if v.gotContext.IsValid() {
 		v.gotContext.Release()
 	}

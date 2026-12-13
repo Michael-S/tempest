@@ -734,6 +734,12 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 					if err != nil {
 						return err
 					}
+					// The id is a digest, not the account id: the bridge
+					// requires 32 bytes. See identityIDForAccount.
+					if err := userInfo.SetIdentityId(
+						identityIDForAccount(accountID)); err != nil {
+						return err
+					}
 
 					userPermissions, err := userInfo.NewPermissions(int32(len(permissions)))
 					if err != nil {

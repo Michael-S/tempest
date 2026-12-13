@@ -188,6 +188,15 @@ func TestUserInfoMatchesProfile(t *testing.T) {
 	assert.Equal(t, "alice_smith", view.gotHandle)
 	assert.Equal(t, identity.Profile_Pronouns_female, view.gotPronouns)
 	assert.Equal(t, "http://example.com/avatar/id_alice/64", view.gotPictureURL)
+
+	// M4-01: the remaining UserInfo fields. The bridge requires a 32-byte
+	// identity id (see identityIDForAccount), and the tab id and permission
+	// bits must be passed through unchanged.
+	assert.Equal(t, identityIDForAccount("id_alice"), view.gotIdentityID)
+	assert.Len(t, view.gotIdentityID, 32)
+	assert.NotEmpty(t, view.gotTabID)
+	assert.Equal(t, []bool{true}, view.gotPermissions,
+		"the owner holds every permission")
 }
 
 // TestIdentityGetProfile: the Identity capability carries the stored profile
@@ -254,7 +263,9 @@ func TestIdentityGetProfile(t *testing.T) {
 }
 
 // TestGetIdentityIdRoundTrip: SandstormApi.getIdentityId maps one of our own
-// Identity capabilities back to the account id, and refuses a foreign one.
+// Identity capabilities back to the identity id UserInfo carries, and refuses
+// a foreign one. The id is a 32-byte digest of the account id because
+// sandstorm-http-bridge asserts that length; see identityIDForAccount.
 func TestGetIdentityIdRoundTrip(t *testing.T) {
 	db := openTestDB(t)
 	srv, _ := newTestServer(t, db)
@@ -283,5 +294,6 @@ func TestGetIdentityIdRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	got, err := res.Id()
 	require.NoError(t, err)
-	assert.Equal(t, "id_alice", string(got))
+	assert.Equal(t, identityIDForAccount("id_alice"), got)
+	assert.Len(t, got, 32, "sandstorm-http-bridge requires a SHA-256-sized id")
 }

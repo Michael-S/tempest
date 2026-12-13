@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"capnproto.org/go/capnp/v3"
 	"github.com/tj/assert"
 	utilcp "zenhack.net/go/tempest/capnp/util"
 	websession "zenhack.net/go/tempest/capnp/web-session"
@@ -73,6 +74,67 @@ func TestGetPath(t *testing.T) {
 		httptest.NewRequest("GET", "/"+expected, nil),
 	)
 	assert.Equal(t, expected, rec.Body.String())
+}
+
+// TestClientCannotSpoofIdentityHeaders is the regression test for M4-01 R6.
+// sandstorm-http-bridge derives X-Sandstorm-User-Id, -Username, -Permissions
+// and friends from UserInfo, so a browser must never be able to inject them
+// through WebSession.Context.additionalHeaders. Only x-sandstorm-app-* is
+// whitelisted (web-session.capnp Context.headerWhitelist); identity headers
+// are not. The control header proves the filter is not simply dropping
+// everything.
+func TestClientCannotSpoofIdentityHeaders(t *testing.T) {
+	_, seg := capnp.NewSingleSegmentMessage(nil)
+	wsCtx, err := websession.NewRootContext(seg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest("GET", "/", nil)
+	for _, name := range []string{
+		"X-Sandstorm-User-Id",
+		"X-Sandstorm-Username",
+		"X-Sandstorm-Permissions",
+		"X-Sandstorm-Tab-Id",
+		"X-Sandstorm-User-Picture",
+		"X-Sandstorm-User-Pronouns",
+		"X-Sandstorm-Session-Id",
+	} {
+		req.Header.Set(name, "attacker")
+	}
+	req.Header.Set("X-Sandstorm-App-Custom", "kept")
+
+	if err := placeContext(wsCtx, req, utilcp.ByteStream{}); err != nil {
+		t.Fatal(err)
+	}
+
+	headers, err := wsCtx.AdditionalHeaders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string]string, headers.Len())
+	for i := 0; i < headers.Len(); i++ {
+		h := headers.At(i)
+		name, err := h.Key()
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := h.Value()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[name.Text()] = v.Text()
+	}
+
+	for name := range got {
+		if strings.HasPrefix(name, "X-Sandstorm-") &&
+			!strings.HasPrefix(name, "X-Sandstorm-App-") {
+			t.Errorf("identity header %q reached the app: %v", name, got)
+		}
+	}
+	if got["X-Sandstorm-App-Custom"] != "kept" {
+		t.Errorf("the app-header escape hatch was dropped: %v", got)
+	}
 }
 
 func doRequest(t testWebSessionImpl, req *http.Request) *httptest.ResponseRecorder {

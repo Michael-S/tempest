@@ -2,6 +2,7 @@ package servermain
 
 import (
 	"context"
+	"crypto/sha256"
 
 	"capnproto.org/go/capnp/v3"
 	"zenhack.net/go/tempest/capnp/identity"
@@ -9,6 +10,26 @@ import (
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
 )
+
+// identityIDForAccount derives the identity id an app sees for an account.
+// Two properties are load-bearing:
+//
+//   - It must be exactly 32 bytes. The schema says the id is a SHA-256 digest,
+//     and sandstorm-http-bridge asserts that length (textIdentityId() in
+//     sandstorm-http-bridge.c++, which hex-encodes the first 16 bytes into
+//     X-Sandstorm-User-Id). The bridge aborts on any other length, so the raw
+//     account id - a 22-character base64url string - can never be sent as-is.
+//   - It is a one-way digest of the account id, so app code that only needs a
+//     stable identifier is not handed the account id that appears in URLs and
+//     session cookies.
+//
+// UserInfo.identityId and SandstormApi.getIdentityId must both use this
+// helper: apps compare the two values, and sandstorm-http-bridge maps one
+// back to the other.
+func identityIDForAccount(accountID types.AccountID) []byte {
+	sum := sha256.Sum256([]byte(accountID))
+	return sum[:]
+}
 
 // Implementation of identity.Identity. getProfile() returns the stored
 // profile, with the picture injected as a fresh StaticAsset pointing at the

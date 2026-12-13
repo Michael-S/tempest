@@ -65,7 +65,9 @@ func (sandstormApiImpl) GetIdentityId(_ context.Context, p grain.SandstormApi_ge
 	if err != nil {
 		return err
 	}
-	return res.SetId([]byte(id.accountID))
+	// The same 32-byte digest that UserInfo.identityId carries; see
+	// identityIDForAccount for why it is a digest and not the account id.
+	return res.SetId(identityIDForAccount(id.accountID))
 }
 func (sandstormApiImpl) Schedule(context.Context, grain.SandstormApi_schedule) error {
 	return exc.New(exc.Unimplemented, "SandstormApi", "TODO")
