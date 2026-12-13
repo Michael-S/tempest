@@ -60,6 +60,7 @@ over the Context section, which describes the tree *before* the step.
 | `M2-02` | implemented |
 | `M2-03` | implemented |
 | `M3-01` | implemented |
+| `M3-07a` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -196,6 +197,18 @@ Notes on ordering that differ from the plan's numbering:
   Every cookie minted before the step has no row and is rejected, so upgrades
   require one re-login. Dropping capabilities held by an already-open capnp
   connection is `M4-03b`'s job. See its Implementation notes.
+- `M3-07a` (settings store) was implemented before `M3-02` because the next
+  two steps in plan order are mutually dependent: `M3-02` names `M3-07b` as a
+  dependency "for the admin UI to issue invites", while `M3-07b` names `M3-02`
+  (its audit log covers invite mutations). `M3-07a` depends only on `M0-04`, so
+  it is the unblocked member of the chain and unblocks `M3-07b`. Resolution for
+  the cycle: land `M3-02` next with its CLI (`tempest-make-invite`, its own
+  step 4) and root routes; the bootstrap path does not need `M3-07b`'s admin
+  page, and `M3-07b` can then add invite management to `/admin` without
+  changing the invite model. `M3-07a` also changed startup config: `Main`
+  builds the layered source after opening the DB and passes it to
+  `ConfigFromSettings`, so a stored `BASE_URL`/port/cert value applies on the
+  next start, while env still wins. See its Implementation notes.
 - `M2-01`'s header lists `M2-03` as a dependency "for the redemption path";
   that is backwards. `M2-03` depends on `M2-01`, and `M2-01` was implemented
   with the critical-path ordering. Only its manual DoD check (redeem a link as

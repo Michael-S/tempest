@@ -5,6 +5,7 @@ Plan item: M3.7 (part a of three; parts b/c are `M3-07b`/`M3-07c`)
 Depends on: M0-04 (migration helper)
 Blocks: M3-07b, M3-07c, M4-07, M5-06, M5-08
 Size: 2 days
+Status: implemented (2026-12-12); see Implementation notes.
 
 ## Context
 
@@ -115,3 +116,91 @@ imported; `M5-08` documents the mapping table".
   deleted row or NULL, and document the choice.
 - Generated defaults from capnp need a stable name mapping; a schema field
   rename must fail the build, not silently change a setting name.
+
+## Implementation notes
+
+Status: implemented on 2026-12-12; merged to `main` (`d01051a`, with the
+`ACME_DNS_PROIVDER` spelling fix in `2f78985`).
+
+Post-step line map:
+
+- `internal/server/database/schema.go:263-294` - the `settings` table.
+  It stores overrides only; type and default stay in `capnp/settings.capnp`'s
+  `adminSettings`. `value` is `NOT NULL`, so a stored empty string is a real
+  value; a missing row is "not overridden". `updatedBy` is nullable and
+  references `accounts(id)`.
+- `internal/server/database/queries.go:1725` - `Setting`; `scanSetting`
+  (`:1740`), `Tx.Setting` (`:1758`), `Tx.Settings` (`:1769`), `Tx.SetSetting`
+  (`:1790`, upsert), `Tx.DeleteSetting` (`:1811`). The `DB` wrappers used by
+  the read path are `SettingValue` (`:1820`), `SettingNames` (`:1830`) and
+  `SetSettingValue` (`:1847`); each opens its own transaction because the
+  database layer had no DB-level query methods.
+- `internal/server/settings/settings.go` - `settingDefaults` built from
+  `adminSettings` in `init` (`:20-35`), the `Source` interface (`:39`) with
+  `GetString`, `GetUint16`, `GetBool`, `GetInt`, `Names`, and the env
+  implementations (`envSource.GetInt` `:102`, `envSource.Names` `:115`).
+- `internal/server/settings/store.go` (new) - `Storage` (`:18`, implemented
+  structurally by `database.DB`), `Layered` (`:39`), `NewLayered` (`:45`),
+  `newLayered` test seam (`:51`), `raw` resolution (`:56`), the typed getters
+  (`:75-104`), `Names` (`:107`), `MutableSource` (`:132`), `Set` (`:139`),
+  `SetAs` (`:146`), `DisplayString` (`:162`), `IsSecret` (`:176`),
+  `restartRequiredSettings` (`:186`), `RestartRequired` (`:206`),
+  `validateValue` (`:213`), `defaultString` (`:253`).
+- `internal/server/main/main.go:19-26` - `Main` now opens the DB first, builds
+  `settings.NewLayered(db)`, and passes it to `ConfigFromSettings`.
+- `internal/server/main/server.go:71` - `server.settings settings.Source`;
+  `newServer` fills it at `:126`.
+
+Tests added:
+
+- `internal/server/settings/store_test.go`: `TestEnvOverridesDB`,
+  `TestDBOverridesDefault`, `TestEmptyDBValueIsNotUnset`,
+  `TestSecretReadRedacted`, `TestRestartRequiredSetting`,
+  `TestNamesIncludesDefaultsAndDB`, `TestSetRejectsUnknownAndBadType`,
+  `TestGetIntParsesTextSetting`.
+- `internal/server/database/settings_test.go`: `TestSettingRoundTrip`,
+  `TestEmptySettingValueIsStored`, `TestSettingNamesAndDelete`,
+  `TestSettingStorageWrappers` (on-disk DB, because the `DB` wrappers open
+  their own connections).
+
+Deviations and decisions:
+
+1. **Redaction is on `DisplayString`, not `GetString`.** `Main` now feeds the
+   layered source to `ConfigFromSettings`, which reads `SMTP_PASSWORD` to send
+   mail. Redacting `GetString` would break delivery. R5 is enforced at the
+   display boundary: the admin page and any JSON it returns must call
+   `DisplayString` (secrets -> `<set>` / `""`), never `GetString`. `M3-07c`
+   should do exactly that; it is the only intended reader of the redacted
+   view.
+2. **Startup config changed.** Step 4 said "leave startup config
+   unchanged"; that cannot be reconciled with R6's restart semantics, because
+   a stored `BASE_URL`/port/cert value would never be read. `Main` now builds
+   the layered source after `database.Open()` and passes it to
+   `ConfigFromSettings`. `ConfigFromSettings` itself is unchanged, startup-only
+   settings are still read once, and env still wins.
+3. `Source` gained `GetInt` and `Names` (R2; `GetBool` already existed).
+   `GetUint16` is kept (no production callers) to avoid touching the interface
+   for no reason. `GetInt` accepts decimal text settings too, so
+   `GetInt("HTTP_PORT")` works even though ports are text in the schema.
+   `envSource` and `main/config_test.go`'s `fakeSource` implement the new
+   methods.
+4. There is no cache: each read queries SQLite. That is fine for the handful
+   of live-editable settings; if `M3-07c` polls the admin page, add a cache
+   there rather than making `Source` stateful.
+5. Restart-required settings include the ACME trio because certificates are
+   acquired at startup. The schema spells the provider variable
+   `ACME_DNS_PROIVDER`; `internal/server/acme` looks up
+   `ACME_DNS_PROVIDER`. The list follows the schema (so the admin page can
+   show it), and the mismatch is noted for `M5-06`.
+6. Secret detection is suffix-based: `_PASSWORD`, `_SECRET`, `_KEY`. Note that
+   `HTTPS_KEY_FILE` ends in `_FILE`, not `_KEY`, so the path is shown while the
+   key material is never in this table.
+7. `updatedBy` is nullable; `Set` writes a headless row and `SetAs` records an
+   account id. `M3-07c` must use `SetAs` with the acting admin so the column is
+   meaningful.
+
+Verification: `./scripts/run-tests.sh` and `make build` pass on 2026-12-12.
+
+Legacy import parity: no mapping is needed. Settings are deployment
+configuration, not user data, and the `settings` row in `M7-05a` already records
+"not imported, accepted (M3-07a)". No `import_test.go` case is required.
