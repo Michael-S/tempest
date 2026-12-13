@@ -59,6 +59,7 @@ over the Context section, which describes the tree *before* the step.
 | `M2-01` | implemented |
 | `M2-02` | implemented |
 | `M2-03` | implemented |
+| `M2-04` | implemented |
 | `M3-01` | implemented |
 | `M3-02` | implemented |
 | `M3-03` | implemented |
@@ -316,12 +317,13 @@ Notes on ordering that differ from the plan's numbering:
   admin forms must echo, and `UserSession.findAccounts @4`
   (`database.FindAccounts`, privacy per `M2-04` R6). Admin mutation logic lives
   in `internal/server/main/admin.go` and `internal/server/database/admin.go`.
-  **`M2-04` is now unblocked and is the next step in plan order.** Later
+  `M2-04` has since added its `grants` rows to `database.DeleteAccount` (both
+  the grantor and grantee directions). Later
   admin-mutating steps (`M3-07c`, `M4-07`, `M6-03a`) must audit through
   `writeAudit`, and any new account-deleting code must extend
   `database.DeleteAccount` (it deletes credentials, sessions, keyring entries
   and userkeyring sturdyRefs, NULLs `invites.createdBy`/`usedBy`, and refuses
-  while grains remain; `M2-04` must add its `grants` rows). Deleting a user's
+  while grains remain). Deleting a user's
   grains in the "delete" mode runs `purgeGrain` per grain before the account
   transaction, because `purgeGrain` stops/waits the container and removes the
   directory in its own transaction. `findAccounts` matches an exact email or
@@ -330,6 +332,19 @@ Notes on ordering that differ from the plan's numbering:
   `M3-09` R4's proposal to make `UserSession.findAccounts` exact-only; that
   requirement was corrected because it would remove `M2-04`'s autocomplete for
   normal users. See `M3-07b`'s Implementation notes.
+- `M2-04` (named account grants) is implemented. It adds the `grants` table
+  (one row per grain/grantee/grantor, with provenance and note) and
+  `UiView.Controller` `addGrant @10`, `listGrants @11`, `removeGrant @12`
+  (ordinals 0-9 were taken, ending at `updateApp @9`). Permission resolution
+  `UNION ALL`s `keyringEntries` and `grants`; `AllUiViews` merges both sources,
+  de-dupes by grain id, and unions the bits. `removeGrant` deletes only the
+  caller's own row, so two grantors revoke independently. Legacy import reads
+  Sandstorm's `apiTokens` collection (named grants only; webkey links remain
+  the accepted gap) because the `grains.users` array named in the step does not
+  exist in modern exports; a legacy `users` array is still accepted when
+  present. **`M2-05` is the next step in plan order** (`M2-03` and `M2-04` are
+  both merged); `M3-07c`, `M3-09` and the M4/M5/M7 steps remain. See `M2-04`'s
+  Implementation notes.
 - `M1-10` appended `external.Package.appId @2` (ordinals 0-2 of `Package` are
   taken; the next field is `@3`) and set it in `ListPackages` and
   `installPackage`, so the shell can group installed versions by app id. The

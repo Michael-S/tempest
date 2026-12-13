@@ -44,7 +44,7 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | app updates for imported grains | `UpdatableGrains` skips grains whose package `appId` is empty, so two unknown packages never match each other | done | M1-08 |
 | grains (id, package, title, owner) | `grains` | done | baseline |
 | grain trash state | not imported (dropped by export) | accepted | M1-02a |
-| grain sharing (users/roles) | `grants` | **todo** | M2-04 |
+| grain sharing (`apiTokens` named shares; legacy `grains.users` array when present) | `grants` (grantee = `owner.user.accountId`, grantor = `accountId` or owner, permissions from `roleAssignment` resolved against `cachedViewInfo`) | done; shares whose permissions cannot be resolved are skipped | M2-04 |
 | grain sharing tokens | `sturdyRefs` (hash-only, token unrecoverable) | accepted gap | M2-04 |
 | share token creation time | `sturdyRefs.createdAt` | not imported; new rows get a timestamp, imported/legacy rows stay NULL ("unknown") | M0-04 |
 | saved capabilities | not importable | accepted gap | M4-03a |
@@ -81,7 +81,8 @@ func Import(sqlitePath, snapshotDir string, opts Options) (Summary, error) {
     // 1. InitDB (migration is M7-05b)
     // 2. importUsers (accounts, then credentials by type)
     // 3. importPackages (with appId from the mongo doc)
-    // 4. importGrains (with grants from the users array)
+    // 4. importGrains (records cachedViewInfo dimensions; maps a legacy users array)
+    //    + importApiTokens (named grants from apiTokens)
     // 5. importInvites
     // 6. Summary
 }

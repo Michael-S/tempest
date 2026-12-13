@@ -202,9 +202,9 @@ Deviations and choices:
    `invites.createdBy` (both reference `accounts(id)`); transferred grains are
    attached to the acting admin's keyring with `AttachGrain` (ownership alone
    resolves permissions, but `AllUiViews` lists keyring entries). `DeleteAccount`
-   refuses while grains remain (`ErrAccountHasGrains`). `grants` does not exist
-   yet; `M2-04` must delete the account's grant rows in `DeleteAccount` (noted
-   in the code).
+   refuses while grains remain (`ErrAccountHasGrains`). `grants` did not exist
+   at that time; `M2-04` has since added deletion of the account's grant rows
+   (grantor and grantee directions) to `DeleteAccount`.
 6. **findAccounts privacy.** Exact email and exact handle always match; prefix
    on display name/handle is capped at 10 and only for role user or higher.
    Emails are returned only to admins or for the exact address searched, per
