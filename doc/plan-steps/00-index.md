@@ -68,6 +68,7 @@ over the Context section, which describes the tree *before* the step.
 | `M3-05` | implemented |
 | `M3-07b` | implemented |
 | `M2-05` | implemented |
+| `M3-07c` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -346,9 +347,9 @@ Notes on ordering that differ from the plan's numbering:
   Sandstorm's `apiTokens` collection (named grants only; webkey links remain
   the accepted gap) because the `grains.users` array named in the step does not
   exist in modern exports; a legacy `users` array is still accepted when
-  present. **`M3-07c` is the next step in plan order** (`M2-05` is merged;
-  `M2-03`, `M2-04` and the rest are done); `M3-09` and the M4/M5/M7 steps
-  remain. See `M2-04`'s Implementation notes.
+  present. `M3-07c` is implemented; **`M3-08` is the next step in plan order**
+  (`M2-05` is merged; `M2-03`, `M2-04` and the rest are done). `M3-09` and the
+  M4/M5/M7 steps remain. See `M2-04`'s Implementation notes.
 - `M1-10` appended `external.Package.appId @2` (ordinals 0-2 of `Package` are
   taken; the next field is `@3`) and set it in `ListPackages` and
   `installPackage`, so the shell can group installed versions by app id. The
@@ -379,6 +380,22 @@ Notes on ordering that differ from the plan's numbering:
   shell and its websocket are same-site and the grain iframe uses its own
   cookie. No schema change, so no importer mapping was needed. See its
   Implementation notes.
+- `M3-07c` (admin apps, settings UI, SMTP test) is implemented. `/admin/apps`
+  lists every package (global included) with grain counts and uninstall;
+  `/admin/settings` shows effective value, type, default, source
+  (`env`/`db`/`default`) and the restart flag, keeps secrets write-only, saves
+  all changed fields in one transaction with one `setting.update` audit row per
+  name, and rejects a changed restart-required setting with 400;
+  `/admin/smtp-test` reads SMTP from the live settings source, returns the
+  relay's error verbatim and is limited to one message per admin per minute.
+  The M1-09 uninstall decision now lives in `server.uninstallPackage`
+  (`internal/server/main/uninstall.go`), shared by the capnp method and the
+  admin page. Deviations: the save uses `Tx.SetSetting` + `settings.Validate`
+  (not `MutableSource.SetAs`) to keep the whole form in one transaction;
+  handlers/templates live in `internal/server/main/admin_apps.go` rather than
+  `admin.go`; `emailInvite` now reads SMTP live, so an admin fix applies to
+  invites without a restart. No schema change, so no importer mapping was
+  needed. **`M3-08` is next in plan order.** See its Implementation notes.
 
 ## Step file template
 
