@@ -36,7 +36,7 @@ const adminSettings: List(Setting) = [
   ),
   ( # DNS provider to use for acme; see https://go-acme.github.io/lego/dns/
     # for a list of valid providers.
-    name = "ACME_DNS_PROIVDER",
+    name = "ACME_DNS_PROVIDER",
     type = (text = void),
   ),
   ( # Email address to use for acme protocol.

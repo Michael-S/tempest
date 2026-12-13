@@ -14,11 +14,12 @@ DNS-01 (`ConfigFromSettings`, `ToLego`, `ToClient`, DNS provider lookup) but is
 
 Two bugs block wiring it:
 
-1. `acme.go:18` reads `ACME_DNS_PROVIDER`, while `capnp/settings.capnp:39`
-   declares `ACME_DNS_PROIVDER` (typo in the schema). One of them must change;
-   changing the schema breaks deployments that copied the typo, so accept both.
-2. There is no certificate store, no renewal loop, and `main.go` only uses
+1. There is no certificate store, no renewal loop, and `main.go` only uses
    `HTTPS_CERT_FILE`/`HTTPS_KEY_FILE`.
+
+(The schema typo that made `acme.go` and `capnp/settings.capnp` disagree on
+`ACME_DNS_PROVIDER`/`ACME_DNS_PROIVDER` was fixed in `M3-07a` by renaming the
+schema field; there is no alias to maintain.)
 
 Wildcard certificates are mandatory here: grain UIs are served from
 `ui-<grainID>.<root>`, which DNS-01 covers (`*.example.com` + `example.com`)
@@ -44,10 +45,9 @@ R2. ACME flow (at startup and every 12h):
 R3. `tls.Config.GetCertificate` returns the current cert from an atomic pointer;
    reload needs no restart (`M5-01` R6).
 R4. Settings: `ACME_EMAIL`, `ACME_DIRECTORY_URL` (default
-   `https://acme-v02.api.letsencrypt.org/directory`), `ACME_DNS_PROVIDER`
-   (accept the misspelled `ACME_DNS_PROIVDER` as an alias), plus the provider's
-   own env vars (lego reads them directly - document that they must be in the
-   process environment, not the DB).
+   `https://acme-v02.api.letsencrypt.org/directory`), `ACME_DNS_PROVIDER`,
+   plus the provider's own env vars (lego reads them directly - document that
+   they must be in the process environment, not the DB).
 R5. Failure handling: if ACME fails and a valid cert exists, keep serving it and
    log an error; if none exists, fall back to HTTP-only and log loudly. Never
    crash the server because Let's Encrypt is down.
@@ -74,8 +74,8 @@ func (m *certManager) Ensure(ctx context.Context) error
 
 ## Steps
 
-1. `internal/server/acme`: fix the setting alias, add account key persistence,
-   expose `Obtain(ctx, domains) (certPEM, keyPEM, error)`.
+1. `internal/server/acme`: add account key persistence, expose
+   `Obtain(ctx, domains) (certPEM, keyPEM, error)`.
 2. `internal/server/tls/certmanager.go` (new): store, atomic pointer, renewal
    loop.
 3. `main.go`: construct the manager when ACME is configured; use it in
@@ -85,7 +85,6 @@ func (m *certManager) Ensure(ctx context.Context) error
 
 ## Tests
 
-- `TestSettingAliasAccepted` (both spellings).
 - `TestCertStoreRoundTrip`.
 - `TestRenewalSkippedWhenValid`: 60-day cert -> no ACME call.
 - `TestRenewalTriggeredWhenExpiring`: 10-day cert -> obtain called.

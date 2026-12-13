@@ -119,8 +119,11 @@ imported; `M5-08` documents the mapping table".
 
 ## Implementation notes
 
-Status: implemented on 2026-12-12; merged to `main` (`d01051a`, with the
-`ACME_DNS_PROIVDER` spelling fix in `2f78985`).
+Status: implemented on 2026-12-12; merged to `main` (`d01051a`). Follow-up
+`2f78985` made the settings store follow the schema's spelling of the ACME
+provider setting; the schema itself was still misspelled there. The schema was
+renamed to `ACME_DNS_PROVIDER` afterwards, so the store, the schema and
+`internal/server/acme` now agree.
 
 Post-step line map:
 
@@ -188,10 +191,12 @@ Deviations and decisions:
    of live-editable settings; if `M3-07c` polls the admin page, add a cache
    there rather than making `Source` stateful.
 5. Restart-required settings include the ACME trio because certificates are
-   acquired at startup. The schema spells the provider variable
-   `ACME_DNS_PROIVDER`; `internal/server/acme` looks up
-   `ACME_DNS_PROVIDER`. The list follows the schema (so the admin page can
-   show it), and the mismatch is noted for `M5-06`.
+   acquired at startup. The schema originally spelled the provider variable
+   `ACME_DNS_PROIVDER` while `internal/server/acme` looked up
+   `ACME_DNS_PROVIDER`; `2f78985` made this list follow the schema (typo
+   included) and left the mismatch for `M5-06`. The schema has since been
+   renamed to `ACME_DNS_PROVIDER`, so the list and the acme lookup agree and
+   `M5-06` no longer needs an alias.
 6. Secret detection is suffix-based: `_PASSWORD`, `_SECRET`, `_KEY`. Note that
    `HTTPS_KEY_FILE` ends in `_FILE`, not `_KEY`, so the path is shown while the
    key material is never in this table.
