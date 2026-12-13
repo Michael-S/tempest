@@ -192,8 +192,13 @@ var restartRequiredSettings = map[string]bool{
 	"HTTPS_KEY_FILE":  true,
 	// ACME config feeds certificate acquisition, which happens at startup.
 	"ACME_DIRECTORY_URL": true,
-	"ACME_DNS_PROVIDER":  true,
-	"ACME_EMAIL":         true,
+	// TODO(M5-06): the schema spells this ACME_DNS_PROIVDER, while
+	// internal/server/acme reads ACME_DNS_PROVIDER. Keep the schema
+	// spelling here so Names()/the admin page agree with the declared
+	// setting; the acme lookup is a pre-existing bug to fix with the TLS
+	// step.
+	"ACME_DNS_PROIVDER": true,
+	"ACME_EMAIL":        true,
 }
 
 // RestartRequired reports whether a change to name only takes effect after a
