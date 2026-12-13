@@ -33,6 +33,16 @@ type sessionCtxImpl struct {
 	// now is the injected clock for the tied-permission cache (see
 	// tied.go). nil means time.Now.
 	now func() time.Time
+
+	// opened remembers the non-root keyring entries this session created with
+	// openView, so close can remove them (viewregistry.go). nil means the
+	// session tracks nothing, which is only the case in unit tests.
+	opened *openedViews
+
+	// subs owns this session's getSharedPermissions subscriptions, so the end
+	// of the session stops their pollers (permwatch.go). nil means the session
+	// has no observer registry, again only in unit tests.
+	subs *sessionWatch
 }
 
 func (c sessionCtxImpl) GetSharedPermissions(ctx context.Context, p grain.SessionContext_getSharedPermissions) error {
@@ -41,7 +51,14 @@ func (c sessionCtxImpl) GetSharedPermissions(ctx context.Context, p grain.Sessio
 		return err
 	}
 	perms := append([]bool(nil), c.perms...)
-	return res.SetVar(utilcp.Getter_ServerToClient(permsGetter{perms: perms}))
+	return res.SetVar(utilcp.Getter_ServerToClient(permsGetter{perms: perms, subs: c.subs}))
+}
+
+// Shutdown releases the session's permission subscriptions. The session
+// context is dropped when the app's session ends, and a poller that outlived
+// it would leak a goroutine and a setter capability (R4).
+func (c sessionCtxImpl) Shutdown() {
+	c.subs.close()
 }
 
 func (c sessionCtxImpl) TieToUser(ctx context.Context, p grain.SessionContext_tieToUser) error {
@@ -122,24 +139,21 @@ func (sessionCtxImpl) FulfillRequest(context.Context, grain.SessionContext_fulfi
 	return exc.New(exc.Unimplemented, "sessionCtxImpl", "TODO")
 }
 
-func (sessionCtxImpl) Close(context.Context, grain.SessionContext_close) error {
-	return exc.New(exc.Unimplemented, "sessionCtxImpl", "TODO")
-}
-
-func (sessionCtxImpl) OpenView(context.Context, grain.SessionContext_openView) error {
-	return exc.New(exc.Unimplemented, "sessionCtxImpl", "TODO")
-}
-
 func (sessionCtxImpl) Activity(context.Context, grain.SessionContext_activity) error {
 	return exc.New(exc.Unimplemented, "sessionCtxImpl", "TODO")
 }
 
-// permsGetter is the read-only Util.Getter(Identity.PermissionSet) handed to
-// the app by SessionContext.getSharedPermissions. The value is fixed for the
-// session's lifetime, so subscribe() reports Unimplemented rather than
-// installing a subscriber that would never fire.
+// permsGetter is the Util.Getter(Identity.PermissionSet) handed to the app by
+// SessionContext.getSharedPermissions. get() reports the session's permission
+// snapshot; subscribe() (M4-02b) watches the live grant through a poller, so an
+// app that lost its access learns about it without polling itself.
 type permsGetter struct {
 	perms []bool
+
+	// subs is the session's subscription group. nil means this session has no
+	// observer (a bare unit-test context), and subscribe says so instead of
+	// installing a subscriber that could never fire.
+	subs *sessionWatch
 }
 
 func (g permsGetter) Get(ctx context.Context, p utilcp.Getter_get) error {
@@ -160,12 +174,49 @@ func (g permsGetter) Get(ctx context.Context, p utilcp.Getter_get) error {
 	return res.SetValue(lst.ToPtr())
 }
 
-func (permsGetter) Subscribe(context.Context, utilcp.Getter_subscribe) error {
-	return exc.New(
-		exc.Unimplemented,
-		"SessionContext.getSharedPermissions.subscribe",
-		"live permission updates are not implemented yet; poll get() instead",
-	)
+// Subscribe implements Util.Getter.subscribe: the app's setter is called with
+// the current value (from the poller, so it never re-enters the app inside
+// this call) and again whenever the account's permissions on the grain change.
+// Dropping the returned handle stops it.
+func (g permsGetter) Subscribe(ctx context.Context, p utilcp.Getter_subscribe) error {
+	if g.subs == nil {
+		return exc.New(
+			exc.Failed,
+			"SessionContext.getSharedPermissions.subscribe",
+			"this session context cannot observe permissions; poll get() instead",
+		)
+	}
+	if !p.Args().HasSetter() {
+		return exc.New(
+			exc.Failed,
+			"SessionContext.getSharedPermissions.subscribe",
+			"no setter capability to call",
+		)
+	}
+	// AddRef: the params message owns its cap table entry only until the call
+	// returns; the subscription needs a reference of its own.
+	setter := p.Args().Setter().AddRef()
+
+	sub, err := g.subs.subscribe(setter)
+	if err != nil {
+		setter.Release()
+		return err
+	}
+	handle := utilcp.Handle_ServerToClient(permWatchHandle{sub: sub})
+	res, err := p.AllocResults()
+	if err != nil {
+		handle.Release()
+		sub.remove()
+		return err
+	}
+	if err := res.SetHandle(handle); err != nil {
+		handle.Release()
+		sub.remove()
+		return err
+	}
+	// SetHandle hands the reference to the results message's cap table, which
+	// releases it when the message is released. Do not release it here too.
+	return nil
 }
 
 func (permsGetter) Shutdown() {}

@@ -3,8 +3,10 @@ package database
 // This file contains wrappers for SQL queries
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math"
@@ -1040,6 +1042,235 @@ func (kr Keyring) AttachGrain(grainID types.GrainID, permissions []bool) error {
 			appPermissions = excluded.appPermissions
 	`, grainID, kr.id, hash[:], fmtPermissions(permissions))
 	return err
+}
+
+// ErrCannotRemoveRootView is returned by Keyring.RemoveView when the entry
+// names the grain's root view. Removing that entry would detach the whole
+// grain from the account's list; that is what the trash is for (M1-02a), and
+// SessionContext.close must not be a back door to it.
+var ErrCannotRemoveRootView = errors.New("cannot remove a grain's root view from the keyring")
+
+// viewEntryID derives the keyring entry id for a non-root view. It is a
+// function of (account, grain, object id) so that opening the same view twice
+// lands on the same row instead of growing the keyring. 22 base64url
+// characters is the width the schema uses for keyring ids.
+func viewEntryID(accountID types.AccountID, grainID types.GrainID, objectID []byte) types.ViewID {
+	sum := sha256.Sum256(viewEntryToken(accountID, grainID, objectID))
+	return types.ViewID(base64.RawURLEncoding.EncodeToString(sum[:])[:22])
+}
+
+// viewEntryToken derives the sturdyRef token for a non-root view. Like the
+// entry id it is stable for a given (account, grain, object); unlike a grain
+// grant it is never presented by anyone, because userkeyring refs are reached
+// through keyringEntries and not by token. So a derived value is enough, and
+// SaveSturdyRef still stores only its sha256.
+func viewEntryToken(accountID types.AccountID, grainID types.GrainID, objectID []byte) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("tempest:openView\x00")
+	buf.WriteString(string(accountID))
+	buf.WriteByte(0)
+	buf.WriteString(string(grainID))
+	buf.WriteByte(0)
+	buf.Write(objectID)
+	return buf.Bytes()
+}
+
+// AddView attaches a non-root view to the account's keyring: a capability the
+// grain saved with AppPersistent.save (M4-03a), named by its canonical object
+// id. This is the "open this document in a new tab" entry behind
+// SessionContext.openView (M4-02b); the returned id is what
+// Keyring.RemoveView deletes.
+//
+// It is idempotent. The entry id and the sturdyRef token are derived from
+// (account, grain, objectId), so a second open of the same view reuses the
+// existing row (and ref) and unions the permission bits, exactly as
+// AttachGrain does for a grain.
+func (kr Keyring) AddView(
+	grainID types.GrainID,
+	objectID capnp.Struct,
+	permissions []bool,
+) (types.ViewID, error) {
+	if !objectID.IsValid() {
+		return "", errors.New("AddView: invalid object id")
+	}
+	oid, err := encodeCapnp(objectID)
+	if err != nil {
+		return "", exc.WrapError("AddView", err)
+	}
+	token := viewEntryToken(kr.id, grainID, oid)
+	id := viewEntryID(kr.id, grainID, oid)
+	sum := sha256.Sum256(token)
+
+	// Does the ref already exist? A repeated openView must not mint a second
+	// sturdyRef, and SaveSturdyRef would fail on the primary key anyway.
+	var (
+		hash     [sha256.Size]byte
+		existing []byte
+	)
+	err = kr.tx.sqlTx.QueryRow(
+		`SELECT sha256 FROM sturdyRefs WHERE sha256 = ?`, sum[:],
+	).Scan(&existing)
+	switch {
+	case err == sql.ErrNoRows:
+		var saved [sha256.Size]byte
+		saved, err = kr.tx.SaveSturdyRef(
+			SturdyRefKey{
+				Token:     token,
+				OwnerType: "userkeyring",
+				Owner:     kr.id,
+			},
+			SturdyRefValue{
+				Expires:  time.Unix(math.MaxInt64, 0), // never
+				GrainID:  grainID,
+				ObjectID: objectID,
+			},
+		)
+		if err != nil {
+			return "", err
+		}
+		hash = saved
+	case err != nil:
+		return "", exc.WrapError("AddView: finding sturdyRef", err)
+	default:
+		if len(existing) != len(hash) {
+			return "", fmt.Errorf("AddView: bad sha256 length %d", len(existing))
+		}
+		copy(hash[:], existing)
+	}
+
+	// Union with any permission set a previous open of the same view stored,
+	// so re-opening after the app gained permissions never narrows the row.
+	var oldPerm string
+	err = kr.tx.sqlTx.QueryRow(
+		`SELECT appPermissions FROM keyringEntries WHERE id = ? AND accountId = ?`,
+		id, kr.id,
+	).Scan(&oldPerm)
+	switch {
+	case err == nil:
+		old, perr := parsePermissions(oldPerm)
+		if perr != nil {
+			return "", perr
+		}
+		permissions = unionPermissions(old, permissions)
+	case !errors.Is(err, sql.ErrNoRows):
+		return "", exc.WrapError("AddView: reading existing entry", err)
+	}
+
+	_, err = kr.tx.sqlTx.Exec(
+		`INSERT INTO keyringEntries
+			(id, accountId, sha256, appPermissions)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(id, accountId) DO UPDATE SET
+			sha256 = excluded.sha256,
+			appPermissions = excluded.appPermissions
+	`, id, kr.id, hash[:], fmtPermissions(permissions))
+	if err != nil {
+		return "", exc.WrapError("AddView: inserting entry", err)
+	}
+	return id, nil
+}
+
+// RemoveView deletes a non-root view from the account's keyring and the
+// sturdyRef that existed only for it. It is idempotent: removing a view that
+// is already gone is not an error.
+//
+// The grain's root view cannot be removed this way (ErrCannotRemoveRootView):
+// it is the grain's presence in the list, and trashing is how it goes away.
+func (kr Keyring) RemoveView(id types.ViewID) error {
+	var (
+		hash []byte
+		oid  []byte
+	)
+	err := kr.tx.sqlTx.QueryRow(
+		`SELECT keyringEntries.sha256, sturdyRefs.objectId
+		FROM keyringEntries
+			JOIN sturdyRefs ON sturdyRefs.sha256 = keyringEntries.sha256
+		WHERE keyringEntries.id = ? AND keyringEntries.accountId = ?`,
+		id, kr.id,
+	).Scan(&hash, &oid)
+	switch {
+	case err == sql.ErrNoRows:
+		return nil
+	case err != nil:
+		return exc.WrapError("RemoveView", err)
+	}
+	if len(oid) == 0 {
+		return ErrCannotRemoveRootView
+	}
+	if _, err := kr.tx.sqlTx.Exec(
+		`DELETE FROM keyringEntries WHERE id = ? AND accountId = ?`,
+		id, kr.id,
+	); err != nil {
+		return exc.WrapError("RemoveView: keyringEntries", err)
+	}
+	if _, err := kr.tx.sqlTx.Exec(
+		`DELETE FROM sturdyRefs
+		WHERE sha256 = ? AND ownerType = 'userkeyring' AND owner = ?`,
+		hash, kr.id,
+	); err != nil {
+		return exc.WrapError("RemoveView: sturdyRefs", err)
+	}
+	return nil
+}
+
+// KeyringView is one non-root view in an account's keyring: a saved object the
+// account opened, as opposed to the grain's root view (which is keyed by the
+// grain id and listed by AllUiViews).
+type KeyringView struct {
+	ID          types.ViewID
+	GrainID     types.GrainID
+	ObjectID    capnp.Struct
+	Permissions []bool
+}
+
+// Views returns the account's non-root keyring entries, in no particular
+// order. It is the listing counterpart of AddView, used by tests today and by
+// the shell once it can render per-view rows; a grain's root view is not
+// included (AllUiViews reports those).
+func (kr Keyring) Views() ([]KeyringView, error) {
+	rows, err := kr.tx.sqlTx.Query(
+		`SELECT keyringEntries.id, sturdyRefs.grainId, sturdyRefs.objectId,
+			keyringEntries.appPermissions
+		FROM keyringEntries
+			JOIN sturdyRefs ON sturdyRefs.sha256 = keyringEntries.sha256
+		WHERE keyringEntries.accountId = ?
+			AND sturdyRefs.ownerType = 'userkeyring'
+			AND sturdyRefs.grainId IS NOT NULL
+			AND sturdyRefs.objectId IS NOT NULL`,
+		kr.id,
+	)
+	if err != nil {
+		return nil, exc.WrapError("Views", err)
+	}
+	defer rows.Close()
+	var ret []KeyringView
+	for rows.Next() {
+		var (
+			id, grainID string
+			oid         []byte
+			perm        string
+		)
+		if err := rows.Scan(&id, &grainID, &oid, &perm); err != nil {
+			return nil, exc.WrapError("Views", err)
+		}
+		bits, err := parsePermissions(perm)
+		if err != nil {
+			return nil, err
+		}
+		view := KeyringView{
+			ID:          types.ViewID(id),
+			GrainID:     types.GrainID(grainID),
+			Permissions: bits,
+		}
+		if len(oid) > 0 {
+			view.ObjectID, err = decodeCapnp[capnp.Struct](oid)
+			if err != nil {
+				return nil, exc.WrapError("Views", err)
+			}
+		}
+		ret = append(ret, view)
+	}
+	return ret, exc.WrapError("Views", rows.Err())
 }
 
 // ErrNoGrant is returned when an account holds no (live) grant on a grain.

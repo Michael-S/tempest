@@ -63,7 +63,10 @@ func TestGetSharedPermissionsEmpty(t *testing.T) {
 	assert.Equal(t, []bool{}, getSharedPermissions(t, nil))
 }
 
-func TestGetSharedPermissionsSubscribeUnimplemented(t *testing.T) {
+func TestGetSharedPermissionsBareContextHasNoObserver(t *testing.T) {
+	// A permsGetter built without a session (unit tests only) refuses to
+	// subscribe; the real getter always has the session's watcher, see
+	// TestSubscribeSendsCurrentValue.
 	t.Parallel()
 	ctx := context.Background()
 
@@ -84,5 +87,5 @@ func TestGetSharedPermissionsSubscribeUnimplemented(t *testing.T) {
 	defer handleRel()
 	_, err = handleFut.Struct()
 	require.Error(t, err)
-	assert.Equal(t, exc.Unimplemented, exc.TypeOf(err))
+	assert.Equal(t, exc.Failed, exc.TypeOf(err))
 }

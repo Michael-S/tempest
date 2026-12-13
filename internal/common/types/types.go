@@ -20,6 +20,15 @@ type Account struct {
 // AcccountID is an alias for ID[Account]
 type AccountID = ID[Account]
 
+// Phantom type for use with ID.
+type View struct{}
+
+// ViewID identifies a keyring entry. A grain's root view is keyed by its
+// GrainID; a non-root view opened with SessionContext.openView gets a derived
+// ViewID (see database.Keyring.AddView). Keeping the types distinct stops a
+// view id from being passed where a grain id is expected.
+type ViewID = ID[View]
+
 // A Credential is something that Tempest can authenticate a user as. Examples
 // (not necessarily all implemented) owner of an email address, SSO account.
 type Credential struct {

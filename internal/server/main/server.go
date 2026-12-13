@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 
 	"capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/pogs"
@@ -113,6 +114,12 @@ type server struct {
 	// that is in flight before closing the database.
 	purgeCancel context.CancelFunc
 	purgeDone   chan struct{}
+
+	// watchMu guards the lazy creation of watches, the registry behind
+	// getSharedPermissions().subscribe (permwatch.go). It is created on first
+	// use so a server built in a unit test does not need to know about it.
+	watchMu sync.Mutex
+	watches *permWatchRegistry
 }
 
 // Server state that requires synchronization when accessed by multiple goroutines;
@@ -733,6 +740,8 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 				accountID: accountID,
 				grainID:   sess.GrainID,
 				server:    s,
+				opened:    &openedViews{},
+				subs:      newSessionWatch(s, accountID, sess.GrainID, len(permissions)),
 			})
 
 			newSessionFut, rel := mainView.NewSession(
