@@ -5,6 +5,7 @@ Plan item: M4.1
 Depends on: M0-02, M0-06, M3-03
 Blocks: M4-02a, M4-03a, M4-04a, M4-06a
 Size: 2-3 days
+Status: implemented
 
 ## Context
 
@@ -127,3 +128,81 @@ Note `identityId` is `Data`, so it is `[]byte(accountID)`.
 - If test-app's `/whoami` shows no `X-Sandstorm-*` headers, the app bundle is not
   using the bridge (check `cmd/test-app/sandstorm-pkgdef.capnp`). That is an app
   bug, not a platform bug - do not add header injection to compensate.
+
+## Implementation notes
+
+Implemented 2026-12-13. R2, R3 and R5 were already in place: `M3-03` had filled
+`displayName`/`preferredHandle`/`pronouns`/`pictureUrl` through
+`applyProfileToUserInfo` and set `sessionType`, and `M0-02`/`M0-03` supplied the
+permission slice. The code change in this step is therefore `identityId`; the
+rest is tests and the app endpoint.
+
+**R1 (the one real deviation).** `UserInfo.identityId` must be exactly 32
+bytes: `sandstorm-http-bridge` asserts that (`textIdentityId()` in
+`sandstorm-http-bridge.c++`) and hex-encodes the first 16 bytes into
+`X-Sandstorm-User-Id`. Tempest account ids are 22-character base64url strings
+(`tokenutil.Gen128Base64`), so the step's literal "identityId = the account id"
+would abort the bridge for every app session. The id is instead
+
+- `identityIDForAccount` (`internal/server/main/identity.go:29`):
+  `sha256(accountID)` as 32 bytes, stable for the life of the account and a
+  one-way function of it;
+- used by both `UserInfo` (`server.go:739`) and `SandstormApi.getIdentityId`
+  (`sandstorm-api.go:70`), so apps that compare the two stay consistent.
+
+`TestGetIdentityIdRoundTrip` (`profile_test.go:256`) now asserts the digest and
+its length instead of the account id. The bridge's `X-Sandstorm-User-Id` is
+therefore `hex(sha256(accountID)[:16])`, not the account id.
+
+**R4/R5.** The tab id reaches `newSession` unchanged, and the permissions slice
+is passed to both `UserInfo` and `sessionCtxImpl` as before.
+
+**R6.** `TestClientCannotSpoofIdentityHeaders` (`pkg/exp/websession/handler_test.go:86`)
+drives `placeContext` with a fresh `websession.Context` and a request carrying
+`X-Sandstorm-User-Id`, `-Username`, `-Permissions`, `-Tab-Id`, `-User-Picture`,
+`-User-Pronouns` and `-Session-Id`: none may appear in
+`Context.additionalHeaders`. The whitelisted `X-Sandstorm-App-Custom` control
+header must survive, so the test fails if the filter is over-restrictive.
+
+**R7.** `cmd/test-app/main.go:128` adds `GET /whoami` (registered at `:162`):
+JSON object of the request's `X-Sandstorm-*` headers. It reports what the
+bridge injected; the app sets none of them.
+
+**R8.** `TestWhoAmIShowsBridgeHeaders`
+(`internal/server/main/identity_headers_e2e_test.go:25`) reuses `startSandbox`
+and asserts `X-Sandstorm-User-Id == hex(digest[:16])`,
+`X-Sandstorm-Permissions == "editor"` (test-app's only permission, held by the
+owner) and a non-empty `X-Sandstorm-Tab-Id`. Like the rest of the sandbox
+suite it is gated on `TEMPEST_PRIVILEGED_TESTS=1` plus `make install`, so it
+skips on an uninstalled tree. It was **not run here** (no installed launcher on
+this machine), and the manual `/whoami` DoD check was not run for the same
+reason. Everything it asserts is also covered at the capnp level by
+`TestUserInfoMatchesProfile` (identity id, tab id and permissions) and
+`TestIdentityIdStable`.
+
+**R9 (recorded decision): the app keeps the title it was created with.** The
+grain title is not passed to the app. Upstream Sandstorm has the same open TODO
+(`capnp/grain.capnp:41` in Tempest's copy, inherited from Sandstorm), no
+`UserInfo`/`SessionContext` field carries it, and inventing an app-facing
+`GrainInfo` capability here would be a new API mid-step. A rename is visible in
+the shell and in the grain list, which is where users expect it. `GrainInfo`
+(backup metadata, `capnp/grain.capnp:711`) remains the only place the title is
+exported. If a later step needs it app-side (M4-04's powerbox work is the
+natural place), it can add a field to `SessionContext` with a new ordinal.
+
+**Tests.** `TestUserInfoMatchesProfile` (`profile_test.go:157`) already covered
+the profile fields, so it was extended with `identityId` (digest + 32 bytes),
+a non-empty tab id and the owner's permission bits, rather than adding the
+near-duplicate `TestUserInfoPopulated` the step's test list proposed.
+`TestIdentityIdStable` (`session_identity_test.go:15`) opens two sessions in
+different tabs and asserts the id is identical, 32 bytes, and not the account
+id text.
+
+Post-step line map: `identity.go:29` (`identityIDForAccount`),
+`server.go:739` (`SetIdentityId`), `sandstorm-api.go:70` (`getIdentityId`),
+`profile.go:292` (`applyProfileToUserInfo`, unchanged from M3-03).
+
+No `.capnp` change, so no schema or importer work. `UserInfo.identity @7`
+stays unset: the bridge only consults it for request sessions and
+`saveIdentityCaps`, which is powerbox territory (`M4-04`). `make test-app` and
+`./scripts/run-tests.sh` pass.

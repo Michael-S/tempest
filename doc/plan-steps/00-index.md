@@ -71,6 +71,7 @@ over the Context section, which describes the tree *before* the step.
 | `M3-07c` | implemented |
 | `M3-08` | implemented |
 | `M3-09` | implemented |
+| `M4-01` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -441,6 +442,25 @@ Notes on ordering that differ from the plan's numbering:
   keeps its prefix search (R4's exact-only proposal stays corrected). No
   schema column changed, so no importer mapping was needed.
   **`M4-01` is next in plan order.** See `M3-09`'s Implementation notes.
+- `M4-01` (session identity) is implemented. `M3-03` had already filled
+  displayName/handle/pronouns/pictureUrl, so the change is `identityId`:
+  **`sha256(accountID)` as 32 bytes**, not the account id. `sandstorm-http-bridge`
+  asserts the id is exactly 32 bytes (`textIdentityId()` in its source) and
+  hex-encodes the first 16 into `X-Sandstorm-User-Id`; Tempest account ids are
+  22-character base64url strings, so sending the raw id aborts the bridge for
+  every app session. `identityIDForAccount` (`internal/server/main/identity.go`)
+  is the one helper, used by both `UserInfo` and
+  `SandstormApi.getIdentityId`, so apps that compare the two agree. R9 is a
+  recorded decision: **a renamed grain's title is still not visible to the
+  app** (matching upstream Sandstorm, which has the same TODO); nothing was
+  invented here. Adds `GET /whoami` to `cmd/test-app` (JSON of the received
+  `X-Sandstorm-*` headers), `TestClientCannotSpoofIdentityHeaders` (identity
+  headers are not in `Context_headerWhitelist`; `x-sandstorm-app-*` still
+  passes), `TestIdentityIdStable`, and the privileged
+  `TestWhoAmIShowsBridgeHeaders`, which was **not run** here (needs an
+  installed launcher; the manual `/whoami` check was skipped for the same
+  reason). No schema change, so no importer mapping.
+  **`M4-02a` is next in plan order.** See `M4-01`'s Implementation notes.
 
 ## Step file template
 

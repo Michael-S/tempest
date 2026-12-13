@@ -174,9 +174,11 @@ Deviations:
    is owned by the result message.
 3. **`Profile.picture` is omitted when no avatar file exists.** The public
    route would 404; an invalid/404 URL in an app is worse than no picture.
-4. `UserInfo.identityId` and `UserInfo.identity` are still unset. R7 lists only
-   displayName/preferredHandle/pronouns/pictureUrl; the identity capability
-   wiring is `M4-01`'s job.
+4. `UserInfo.identityId` and `UserInfo.identity` were unset here. R7 lists only
+   displayName/preferredHandle/pronouns/pictureUrl; `M4-01` later set
+   `identityId` to a 32-byte digest of the account id (the bridge requires that
+   length). The `identity` capability is still unset; M4-04's powerbox work is
+   its natural home.
 5. `POST /account/profile` accepts partial JSON (any subset of the three
    fields), so the shell can save one control without resending all of them.
 
