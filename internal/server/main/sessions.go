@@ -133,6 +133,21 @@ func (s *server) startSession(req *http.Request, cred types.Credential) (session
 	if disabled {
 		return session.UserSession{}, errAccountDisabled
 	}
+	// M3-08 R2: a login derives organization membership from the account's
+	// verified email credentials. This covers the email magic-link path and
+	// every later login; provider logins add their verified address in
+	// finishLogin. Guest identities have no email credential, so they never
+	// join an org.
+	emails, err := tx.AccountLoginEmails(accountID)
+	if err != nil {
+		s.log.Warn("login: reading email credentials for org membership", "error", err)
+	} else {
+		for _, addr := range emails {
+			if _, err := tx.SyncOrgMembership(accountID, addr, now); err != nil {
+				s.log.Warn("login: syncing organization membership", "error", err)
+			}
+		}
+	}
 	err = tx.CreateSession(database.Session{
 		ID:         session.IDKey(sess.SessionID),
 		AccountID:  accountID,

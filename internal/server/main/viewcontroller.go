@@ -141,8 +141,7 @@ func makeSharingToken(
 
 		// R6: a visitor may redeem links but must not mint them, even for
 		// permissions it holds. Re-sharing by visitors would let a link
-		// cascade beyond what the owner intended; M3-08's organizations
-		// setting is where an "outside collaboration" policy lands.
+		// cascade beyond what the owner intended.
 		if !isOwner {
 			role, err := tx.AccountRole(accountID)
 			throw(err)
@@ -150,6 +149,13 @@ func makeSharingToken(
 				throw(ErrVisitorCannotShare)
 			}
 		}
+
+		// M3-08: a grain owned by a member of an org that disallows outside
+		// collaboration cannot be shared by link at all. Redemption checks
+		// membership too, for links minted before the policy was enabled.
+		owner, err := tx.GrainOwner(grainID)
+		throw(err)
+		throw(canCreateSharingLink(tx, owner))
 
 		n := len(want)
 		if len(held) > n {
@@ -610,6 +616,12 @@ func (c uiViewControllerImpl) AddGrant(ctx context.Context, p external.UiView_Co
 			}
 			throw(err)
 		}
+		// M3-08: the grain owner's organization may disallow sharing with
+		// anyone outside it. This applies to admins too: the policy belongs to
+		// the grain, not to the caller.
+		owner, err := tx.GrainOwner(c.GrainID)
+		throw(err)
+		throw(canCollaborate(tx, owner, granteeID))
 		throw(tx.AddGrant(database.Grant{
 			GrainID:     c.GrainID,
 			GranteeID:   granteeID,

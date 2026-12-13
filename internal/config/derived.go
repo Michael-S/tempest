@@ -16,6 +16,11 @@ const (
 	// account with a 64.png and a 256.png (M3-03).
 	AvatarsDir = Localstatedir + "/sandstorm/avatars"
 
+	// OrgsDir holds organization branding, one directory per org with the
+	// uploaded logo and splash images (M3-08). orgs.logoPath/splashPath are
+	// relative to this directory.
+	OrgsDir = Localstatedir + "/sandstorm/orgs"
+
 	// ChrootMnt is where tempest-sandbox-launcher bind-mounts a grain's image
 	// before pivot_root (CHROOT_MNT in c/sandbox-launcher.c). It must exist;
 	// `make install` creates it.

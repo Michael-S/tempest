@@ -335,22 +335,16 @@ func (s *server) Handler() http.Handler {
 			}
 		})
 
+	// The dev login page is plain HTML so it works without the shell bundle.
+	// An `org` hint (id or domain) shows that organization's branding, which
+	// is how an org member is expected to arrive at the login page.
 	r.Host(s.cfg.HTTP.RootDomain).Path("/login/dev").Methods("GET").
 		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			w.Write([]byte(`<!doctype html>
-			<html>
-			<head>
-			<meta charset="utf-8" />
-			<title>Login dev account</title>
-			</head>
-			<body>
-			<form action="/login/dev" method="post">
-				<input name="name">
-				<button type="submit">Submit</button>
-			</form>
-			</body>
-			</html>
-			`))
+			var branding *orgBranding
+			if org, ok := s.resolveOrgHint(req.URL.Query().Get("org")); ok {
+				branding = s.brandingForOrg(org)
+			}
+			renderHTML(w, http.StatusOK, loginDevTmpl, loginDevData{Branding: branding})
 		})
 
 	r.Host(s.cfg.HTTP.RootDomain).Path("/login/dev").Methods("POST").
@@ -591,6 +585,30 @@ func (s *server) Handler() http.Handler {
 		HandlerFunc(s.handleAdminSettingsSave)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/smtp-test").Methods("POST").
 		HandlerFunc(s.handleAdminSMTPTest)
+
+	// Organizations (M3-08). Admin pages are server-rendered like the rest of
+	// /admin; the branding routes are public because the signup and login
+	// pages that display them are unauthenticated.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs").Methods("GET").
+		HandlerFunc(s.handleAdminOrgs)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs").Methods("POST").
+		HandlerFunc(s.handleAdminCreateOrg)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs/{id}").Methods("GET").
+		HandlerFunc(s.handleAdminOrg)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs/{id}").Methods("POST").
+		HandlerFunc(s.handleAdminUpdateOrg)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs/{id}/logo").Methods("POST").
+		HandlerFunc(s.handleAdminOrgBranding("logo"))
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs/{id}/splash").Methods("POST").
+		HandlerFunc(s.handleAdminOrgBranding("splash"))
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs/{id}/members/{accountId}/remove").Methods("POST").
+		HandlerFunc(s.handleAdminRemoveOrgMember)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs/{id}/delete").Methods("POST").
+		HandlerFunc(s.handleAdminDeleteOrg)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/org/logo").Methods("GET").
+		HandlerFunc(s.handleOrgLogo)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/org/splash").Methods("GET").
+		HandlerFunc(s.handleOrgSplash)
 
 	r.Host(s.cfg.HTTP.RootDomain).Handler(http.FileServer(http.FS(embed.Content)))
 

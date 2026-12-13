@@ -132,10 +132,21 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 				accountID, err := tx.CredentialAccount(api.userSession.Credential)
 				throw(err)
 
-				// TODO(M3-08): when organizations land, refuse redemption
-				// here if the deployment disables outside collaboration and
-				// the grain belongs to a different account. Sandstorm's
-				// default allows it, so visitors may redeem today.
+				// M3-08: a link is a bearer credential, so the policy is
+				// enforced here, on the server, not only in the UI. The grain
+				// owner's organization disallows outside collaboration and the
+				// redeemer is not one of its members -> refuse. A guest
+				// identity is never a member; it gets an explicit "log in to
+				// continue" message so the prompt is actionable.
+				grainOwner, err := tx.GrainOwner(types.GrainID(id))
+				throw(err)
+				if err := canCollaborate(tx, grainOwner, accountID); err != nil {
+					var outside *OutsideCollaborationError
+					if api.userSession.IsAnonymous() && errors.As(err, &outside) {
+						outside.LoginRequired = true
+					}
+					throw(err)
+				}
 
 				// Attach-on-redeem: the recipient's grant is the token's
 				// permission set. The upsert unions with any grant they

@@ -14,4 +14,5 @@ func initStorage() {
 	util.Chkfatal(os.MkdirAll(config.GrainsDir, 0700))
 	util.Chkfatal(os.MkdirAll(config.BackupsDir, 0700))
 	util.Chkfatal(os.MkdirAll(config.AvatarsDir, 0700))
+	util.Chkfatal(os.MkdirAll(config.OrgsDir, 0700))
 }

@@ -138,6 +138,41 @@ type loginError struct {
 
 func (e *loginError) Error() string { return e.msg }
 
+// finishLogin records the session for a completed provider login and, first,
+// applies the provider's verified email to organization membership (M3-08 R2).
+// A provider such as Google may report an address that is not stored as an
+// email credential, so this is the only place that address is available; the
+// email-credential path is also synced inside startSession.
+//
+// Membership is derived state: a sync failure is logged and does not fail the
+// login, because the next login or the startup backfill recomputes it.
+func (s *server) finishLogin(req *http.Request, res auth.Result) (session.UserSession, error) {
+	if res.Email != "" {
+		if err := s.recordOrgMembership(res.Credential, res.Email); err != nil {
+			s.log.Warn("login: syncing organization membership", "error", err)
+		}
+	}
+	return s.startSession(req, res.Credential)
+}
+
+// recordOrgMembership adds the account behind cred to every organization whose
+// domain matches email, if it is not already a member (and was never removed).
+func (s *server) recordOrgMembership(cred types.Credential, email string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	accountID, err := tx.CredentialAccountID(cred)
+	if err != nil || accountID == "" {
+		return err
+	}
+	if _, err := tx.SyncOrgMembership(accountID, email, time.Now()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // completeLogin resolves the account for a validated provider result:
 //
 //   - an existing (type, scopedId) credential logs in to its account;
@@ -169,7 +204,7 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 		if err := tx.Rollback(); err != nil {
 			return session.UserSession{}, err
 		}
-		return s.startSession(req, res.Credential)
+		return s.finishLogin(req, res)
 	}
 
 	if inviteToken != "" {
@@ -196,7 +231,7 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 				if err := tx.Rollback(); err != nil {
 					return session.UserSession{}, err
 				}
-				return s.startSession(req, res.Credential)
+				return s.finishLogin(req, res)
 			}
 			if err != nil {
 				return session.UserSession{}, err
@@ -209,7 +244,7 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 			if err := tx.Commit(); err != nil {
 				return session.UserSession{}, err
 			}
-			return s.startSession(req, res.Credential)
+			return s.finishLogin(req, res)
 		default:
 			return session.UserSession{}, &loginError{
 				status: http.StatusConflict,
@@ -232,7 +267,7 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 		if err := tx.Rollback(); err != nil {
 			return session.UserSession{}, err
 		}
-		return s.startSession(req, res.Credential)
+		return s.finishLogin(req, res)
 	}
 	if err != nil {
 		return session.UserSession{}, err
@@ -240,7 +275,7 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 	if err := tx.Commit(); err != nil {
 		return session.UserSession{}, err
 	}
-	return s.startSession(req, res.Credential)
+	return s.finishLogin(req, res)
 }
 
 // loginWithInvite creates the account described by an invite, links the
@@ -270,7 +305,7 @@ func (s *server) loginWithInvite(
 		if err := tx.Rollback(); err != nil {
 			return session.UserSession{}, err
 		}
-		return s.startSession(req, res.Credential)
+		return s.finishLogin(req, res)
 	}
 	if err != nil {
 		return session.UserSession{}, err
@@ -294,7 +329,7 @@ func (s *server) loginWithInvite(
 	if err := tx.Commit(); err != nil {
 		return session.UserSession{}, err
 	}
-	return s.startSession(req, res.Credential)
+	return s.finishLogin(req, res)
 }
 
 // isUniqueCredentialError reports the race where a credential was inserted

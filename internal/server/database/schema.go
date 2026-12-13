@@ -259,6 +259,46 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 		_, err = tx.Exec(
 			`CREATE INDEX IF NOT EXISTS grants_grantee ON grants(granteeId)`)
 		throw(err)
+		// Organizations (M3-08). One organization per email domain: a user whose
+		// *verified* email matches orgs.domain is a member automatically. Multiple
+		// domains per org are a follow-up (an orgDomains table); release 1 has one
+		// domain each, which is the UNIQUE constraint below.
+		//
+		// The domain is stored lower-case; matching is exact (a@sub.example.com
+		// does not join an org for example.com) and case-insensitive.
+		//
+		// logoPath/splashPath are paths relative to config.OrgsDir, so moving the
+		// state directory keeps the rows valid; NULL means no branding uploaded.
+		_, err = tx.Exec(
+			`CREATE TABLE IF NOT EXISTS orgs (
+				id TEXT PRIMARY KEY NOT NULL,
+				name TEXT NOT NULL,
+				domain TEXT NOT NULL UNIQUE,
+				logoPath TEXT,
+				splashPath TEXT,
+				tosUrl TEXT,
+				privacyUrl TEXT,
+				disallowOutsideCollaboration INTEGER NOT NULL DEFAULT 0,
+				createdAt INTEGER NOT NULL
+			)`)
+		throw(err)
+		// Membership is derived from email domains, never granted by hand. A row
+		// with removedAt set is a member an admin removed: it is kept so the next
+		// login does not re-add them (SyncOrgMembership inserts only when no row
+		// exists). Membership affects sharing only; removing a member leaves their
+		// grains and grants intact.
+		_, err = tx.Exec(
+			`CREATE TABLE IF NOT EXISTS orgMembers (
+				orgId TEXT NOT NULL REFERENCES orgs(id),
+				accountId TEXT NOT NULL REFERENCES accounts(id),
+				joinedAt INTEGER NOT NULL,
+				removedAt INTEGER,
+				PRIMARY KEY (orgId, accountId)
+			)`)
+		throw(err)
+		_, err = tx.Exec(
+			`CREATE INDEX IF NOT EXISTS orgMembers_account ON orgMembers(accountId)`)
+		throw(err)
 		// Signup invites. Only the sha256 of the token is stored, matching the
 		// sturdyRefs convention: a database leak must not reveal a usable
 		// invite link. The role lives here, never in the URL.

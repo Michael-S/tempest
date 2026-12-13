@@ -319,6 +319,9 @@ func (tx Tx) DeleteAccount(accountID types.AccountID) error {
 		{`UPDATE invites SET usedBy = NULL WHERE usedBy = ?`, []any{accountID}},
 		{`DELETE FROM grants WHERE grantorId = ?`, []any{accountID}},
 		{`DELETE FROM grants WHERE granteeId = ?`, []any{accountID}},
+		// M3-08: drop every membership row for the account (both current and
+		// removed markers). The org itself stays.
+		{`DELETE FROM orgMembers WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM keyringEntries WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM sturdyRefs WHERE ownerType = 'userkeyring' AND owner = ?`, []any{accountID}},
 		{`DELETE FROM credentials WHERE accountId = ?`, []any{accountID}},

@@ -549,3 +549,66 @@ func TestImportSignupKeysRedeem(t *testing.T) {
 	assert.ErrorIs(t, err, database.ErrInviteUsed,
 		"a used Sandstorm key must not be redeemable")
 }
+
+// TestImportOrganization covers the M3-08 mapping: an Oasis-style snapshot
+// carries one `organization` document, which lands in orgs with its name,
+// domain, policy and terms links. Membership is not imported (it is derived
+// from verified email domains and is recreated by the startup backfill), and
+// branding assets remain an accepted gap.
+func TestImportOrganization(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id":     "acc1",
+		"type":    "account",
+		"profile": bson.M{"name": "Alice", "handle": "alice"},
+	})
+	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "grains")
+	writeCollection(t, snapshotDir, "organization", bson.M{
+		"_id":                          "oasisOrg",
+		"name":                         "Oasis Inc",
+		"domain":                       "Oasis.Example",
+		"disallowOutsideCollaboration": true,
+		"tosUrl":                       "https://oasis.example/tos",
+		"privacyUrl":                   "https://oasis.example/privacy",
+	})
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	db, err := database.InitDB(sqlDB)
+	require.NoError(t, err)
+	defer db.Close()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+
+	org, err := tx.OrgByID("oasisOrg")
+	require.NoError(t, err)
+	assert.Equal(t, "Oasis Inc", org.Name)
+	assert.Equal(t, "oasis.example", org.Domain, "the domain is normalised")
+	assert.True(t, org.DisallowOutsideCollaboration)
+	assert.Equal(t, "https://oasis.example/tos", org.TOSURL)
+	assert.Equal(t, "https://oasis.example/privacy", org.PrivacyURL)
+	assert.Empty(t, org.LogoPath, "branding assets are an accepted gap")
+
+	members, err := tx.OrgMembers("oasisOrg")
+	require.NoError(t, err)
+	assert.Empty(t, members, "membership is recomputed by the startup backfill")
+}
+
+// TestImportWithoutOrganization covers the self-hosted shape: there is no
+// organization collection, and the import must not require one.
+func TestImportWithoutOrganization(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users")
+	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "grains")
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+}

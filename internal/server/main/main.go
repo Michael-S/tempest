@@ -33,6 +33,14 @@ func Main() {
 		// database-level failure worth reporting but not worth exiting.
 		lg.Error("backfilling package metadata", "error", err)
 	}
+	// Organization membership is derived from verified email domains; this
+	// pass covers accounts that existed before an organization was defined
+	// (M3-08 R2). It is idempotent and a failure is retried next start.
+	if n, err := backfillOrgMembership(db); err != nil {
+		lg.Error("backfilling organization membership", "error", err)
+	} else if n > 0 {
+		lg.Info("organization membership backfilled", "added", n)
+	}
 	sessionStore := session.NewStore(util.Must(session.GetKeys()))
 	srv := newServer(cfg, lg, db, sessionStore)
 	defer srv.Release()

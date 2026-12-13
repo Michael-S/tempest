@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"capnproto.org/go/capnp/v3"
@@ -51,6 +52,7 @@ func Import(sqlitePath, snapshotDir string) error {
 		throw(err)
 		defer tx.Rollback()
 		throw(importUsers(snapshotDir, tx))
+		throw(importOrgs(snapshotDir, tx))
 		throw(importPackages(snapshotDir, tx))
 		viewInfos, err := importGrains(snapshotDir, tx)
 		throw(err)
@@ -331,6 +333,89 @@ func importUsers(snapshotDir string, tx database.Tx) error {
 				return
 			}
 			throw(tx.AddCredential(entry))
+		}))
+	})
+}
+
+// organizationDoc is the subset of Sandstorm's optional `organization`
+// collection (present in Oasis-style exports; self-hosted snapshots do not
+// have it) that Tempest maps to an orgs row.
+type organizationDoc struct {
+	ID                           string
+	Name                         string
+	Domain                       string
+	DisallowOutsideCollaboration bool
+	TOSURL                       string
+	PrivacyURL                   string
+}
+
+func decodeOrganization(raw bson.Raw) (organizationDoc, error) {
+	return exn.Try(func(throw exn.Thrower) (ret organizationDoc) {
+		elts, err := raw.Elements()
+		throw(err)
+		for _, e := range elts {
+			switch e.Key() {
+			case "_id":
+				ret.ID = bsonIDString(e.Value())
+			case "name":
+				ret.Name = e.Value().StringValue()
+			// Sandstorm's settings documents call it emailDomain; an
+			// organization document uses domain. Accept either.
+			case "domain", "emailDomain":
+				if ret.Domain == "" {
+					ret.Domain = e.Value().StringValue()
+				}
+			case "disallowOutsideCollaboration", "disallowCollaboration":
+				if e.Value().Type == bsontype.Boolean {
+					ret.DisallowOutsideCollaboration = e.Value().Boolean()
+				}
+			case "tosUrl", "termsOfServiceUrl":
+				ret.TOSURL = e.Value().StringValue()
+			case "privacyUrl", "privacyPolicyUrl":
+				ret.PrivacyURL = e.Value().StringValue()
+			}
+		}
+		return ret
+	})
+}
+
+// importOrgs maps Sandstorm's optional organization document. Membership is
+// deliberately not imported: it is derived from verified email domains, and
+// the startup backfill (M3-08 R2) recreates it from the imported email
+// credentials. Branding assets live in Sandstorm's StaticAssets/GridFS and stay
+// an accepted gap.
+func importOrgs(snapshotDir string, tx database.Tx) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		if _, err := os.Stat(filepath.Join(snapshotDir, "organization")); err != nil {
+			if os.IsNotExist(err) {
+				return
+			}
+			throw(err)
+		}
+		throw(eachEntry(snapshotDir, "organization", tx, func(raw bson.Raw) {
+			doc, err := decodeOrganization(raw)
+			throw(err)
+			domain := strings.ToLower(strings.TrimSpace(doc.Domain))
+			if doc.ID == "" || doc.Name == "" || !strings.Contains(domain, ".") ||
+				strings.ContainsAny(domain, " @") {
+				// An organization is optional and a partial row would
+				// misidentify a domain, so skip what cannot be mapped.
+				return
+			}
+			err = tx.CreateOrg(database.Org{
+				ID:                           doc.ID,
+				Name:                         doc.Name,
+				Domain:                       domain,
+				TOSURL:                       doc.TOSURL,
+				PrivacyURL:                   doc.PrivacyURL,
+				DisallowOutsideCollaboration: doc.DisallowOutsideCollaboration,
+			})
+			if err == database.ErrOrgDomainTaken {
+				// One domain identifies one org; a duplicate document is
+				// ignored rather than failing the whole import.
+				return
+			}
+			throw(err)
 		}))
 	})
 }

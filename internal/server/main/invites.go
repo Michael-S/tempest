@@ -128,6 +128,7 @@ func (s *server) handleSignupForm(w http.ResponseWriter, req *http.Request) {
 		Role:      string(inv.Role),
 		Email:     inv.Email,
 		Providers: s.signupProviders(),
+		Branding:  s.signupBranding(tx, req, inv.Email),
 	})
 }
 
@@ -184,22 +185,25 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, msg, status)
 		return
 	}
+	branding := s.signupBranding(tx, req, inv.Email)
 
 	if name == "" {
 		renderHTML(w, http.StatusBadRequest, signupTmpl, signupPageData{
-			Token: token,
-			Role:  string(inv.Role),
-			Email: inv.Email,
-			Error: "choose a name for your account",
+			Token:    token,
+			Role:     string(inv.Role),
+			Email:    inv.Email,
+			Error:    "choose a name for your account",
+			Branding: branding,
 		})
 		return
 	}
 	if len(name) > 128 {
 		renderHTML(w, http.StatusBadRequest, signupTmpl, signupPageData{
-			Token: token,
-			Role:  string(inv.Role),
-			Email: inv.Email,
-			Error: "that name is too long",
+			Token:    token,
+			Role:     string(inv.Role),
+			Email:    inv.Email,
+			Error:    "that name is too long",
+			Branding: branding,
 		})
 		return
 	}
@@ -213,10 +217,11 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 	}
 	if existing != "" {
 		renderHTML(w, http.StatusBadRequest, signupTmpl, signupPageData{
-			Token: token,
-			Role:  string(inv.Role),
-			Email: inv.Email,
-			Error: "you already have an account; log in instead",
+			Token:    token,
+			Role:     string(inv.Role),
+			Email:    inv.Email,
+			Error:    "you already have an account; log in instead",
+			Branding: branding,
 		})
 		return
 	}
@@ -241,10 +246,11 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 		// Any other failure is a real database error.
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			renderHTML(w, http.StatusBadRequest, signupTmpl, signupPageData{
-				Token: token,
-				Role:  string(inv.Role),
-				Email: inv.Email,
-				Error: "you already have an account; log in instead",
+				Token:    token,
+				Role:     string(inv.Role),
+				Email:    inv.Email,
+				Error:    "you already have an account; log in instead",
+				Branding: branding,
 			})
 			return
 		}
@@ -338,6 +344,7 @@ type signupPageData struct {
 	Email     string
 	Error     string
 	Providers []signupProvider
+	Branding  *orgBranding
 }
 
 // handleListInvites implements GET /admin/invites.
@@ -632,6 +639,19 @@ var signupTmpl = template.Must(template.New("signup").Parse(`<!doctype html>
 <title>Create your account</title>
 </head>
 <body>
+{{if .Branding}}
+<div>
+  {{if .Branding.LogoURL}}<p><img src="{{.Branding.LogoURL}}" alt="{{.Branding.Name}} logo" style="height:64px" /></p>{{end}}
+  <p>You are joining <strong>{{.Branding.Name}}</strong>.</p>
+  {{if .Branding.SplashURL}}<p><img src="{{.Branding.SplashURL}}" alt="" style="max-width:100%" /></p>{{end}}
+  {{if or .Branding.TOSURL .Branding.PrivacyURL}}
+  <p>
+    {{if .Branding.TOSURL}}<a href="{{.Branding.TOSURL}}">Terms of service</a>{{end}}
+    {{if .Branding.PrivacyURL}}<a href="{{.Branding.PrivacyURL}}">Privacy policy</a>{{end}}
+  </p>
+  {{end}}
+</div>
+{{end}}
 <h1>Create your account</h1>
 {{if .Error}}<p role="alert"><strong>{{.Error}}</strong></p>{{end}}
 <p>This invite grants the <strong>{{.Role}}</strong> role.</p>
