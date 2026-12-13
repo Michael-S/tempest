@@ -111,6 +111,9 @@ func TestRestartRequiredSetting(t *testing.T) {
 	for _, name := range []string{
 		"BASE_URL", "BIND_ADDRESS", "HTTP_PORT", "HTTPS_PORT",
 		"HTTPS_CERT_FILE", "HTTPS_KEY_FILE",
+		// M3-05: providers are built at startup.
+		"GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
+		"GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "OAUTH_REDIRECT_BASE",
 	} {
 		if !RestartRequired(name) {
 			t.Errorf("RestartRequired(%q) = false, want true", name)

@@ -8,14 +8,14 @@ import (
 	"testing"
 )
 
-func TestIsSecretName(t *testing.T) {
+func TestIsSecret(t *testing.T) {
 	for _, name := range []string{
 		"GITHUB_CLIENT_SECRET",
 		"SMTP_PASSWORD",
 		"GOOGLE_CLIENT_SECRET",
 		"github_client_secret",
 	} {
-		if !IsSecretName(name) {
+		if !IsSecret(name) {
 			t.Errorf("%s must be treated as a secret", name)
 		}
 	}
@@ -25,7 +25,7 @@ func TestIsSecretName(t *testing.T) {
 		"HTTPS_CERT_FILE",
 		"SECRETARY",
 	} {
-		if IsSecretName(name) {
+		if IsSecret(name) {
 			t.Errorf("%s must not be treated as a secret", name)
 		}
 	}

@@ -15,9 +15,9 @@ const redacted = "[REDACTED]"
 // call site remembering to wrap the value.
 var secretSuffixes = []string{"_SECRET", "_PASSWORD", "_KEY"}
 
-// IsSecretName reports whether name looks like a credential setting, i.e. it
+// IsSecret reports whether name looks like a credential setting, i.e. it
 // ends in _SECRET, _PASSWORD or _KEY (case-insensitive).
-func IsSecretName(name string) bool {
+func IsSecret(name string) bool {
 	upper := strings.ToUpper(name)
 	for _, suffix := range secretSuffixes {
 		if strings.HasSuffix(upper, suffix) {
@@ -32,7 +32,7 @@ func IsSecretName(name string) bool {
 // original spelling; only the value is hidden, so operators still see which
 // setting was involved.
 func RedactAttr(_ []string, a slog.Attr) slog.Attr {
-	if IsSecretName(a.Key) {
+	if IsSecret(a.Key) {
 		return slog.String(a.Key, redacted)
 	}
 	return a

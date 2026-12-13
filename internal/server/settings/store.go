@@ -9,6 +9,7 @@ import (
 
 	"capnproto.org/go/capnp/v3/std/capnp/schema"
 	"zenhack.net/go/tempest/capnp/settings"
+	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/util"
 )
 
@@ -172,12 +173,10 @@ func (l *Layered) DisplayString(name string) string {
 
 // IsSecret reports whether the setting is write-only: reading it through a
 // display path must never reveal the value. The naming convention is the
-// contract; SMTP_PASSWORD is the first such setting.
+// contract; logging owns the rule because the same predicate decides which
+// log attributes are redacted.
 func IsSecret(name string) bool {
-	name = strings.ToUpper(name)
-	return strings.HasSuffix(name, "_PASSWORD") ||
-		strings.HasSuffix(name, "_SECRET") ||
-		strings.HasSuffix(name, "_KEY")
+	return logging.IsSecret(name)
 }
 
 // restartRequiredSettings are read once at startup (listeners, TLS, the
@@ -194,6 +193,13 @@ var restartRequiredSettings = map[string]bool{
 	"ACME_DIRECTORY_URL": true,
 	"ACME_DNS_PROVIDER":  true,
 	"ACME_EMAIL":         true,
+	// OAuth client settings are read when the login providers are built at
+	// startup (M3-05), and OAUTH_REDIRECT_BASE feeds those redirect URLs.
+	"GOOGLE_CLIENT_ID":     true,
+	"GOOGLE_CLIENT_SECRET": true,
+	"GITHUB_CLIENT_ID":     true,
+	"GITHUB_CLIENT_SECRET": true,
+	"OAUTH_REDIRECT_BASE":  true,
 }
 
 // RestartRequired reports whether a change to name only takes effect after a
