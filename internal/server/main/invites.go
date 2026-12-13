@@ -194,7 +194,7 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 	if err := tx.AddAccount(database.NewAccount{
 		ID:      accountID,
 		Role:    inv.Role,
-		Profile: devProfile(name),
+		Profile: profileWithName(name),
 	}); err != nil {
 		s.log.Error("signup: creating account", "error", err)
 		http.Error(w, "could not create your account", http.StatusInternalServerError)
@@ -253,10 +253,10 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 	http.Redirect(w, req, "/", http.StatusSeeOther)
 }
 
-// devProfile returns the profile for a freshly signed-up dev account. Only
-// the display name is set; handles are claimed later, and a dev name is not
-// a unique handle.
-func devProfile(name string) identity.Profile {
+// profileWithName returns a minimal profile carrying only a display name.
+// Signup and provider-created accounts both use it; handles are claimed
+// later, so the name is not treated as unique.
+func profileWithName(name string) identity.Profile {
 	_, seg := capnp.NewSingleSegmentMessage(nil)
 	profile, err := identity.NewRootProfile(seg)
 	if err != nil {

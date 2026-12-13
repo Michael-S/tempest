@@ -1308,6 +1308,38 @@ func (tx Tx) CredentialAccountID(cred types.Credential) (types.AccountID, error)
 	return accountID, exc.WrapError("CredentialAccountID", err)
 }
 
+// AccountIDsForEmail returns the accounts that can log in with addr. A
+// credential row of type "email" with login = TRUE exists only after control
+// of the address was proven (the magic-link handler) or for imported legacy
+// accounts whose email identity Sandstorm had verified.
+//
+// credentials is keyed by (type, scopedId), so today at most one account can
+// hold an email credential for a given address. The slice keeps the callers'
+// "refuse to pick one" rule explicit: a later step that also matches emails
+// from profile data must not silently choose an account.
+func (tx Tx) AccountIDsForEmail(addr string) ([]types.AccountID, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT accountId FROM credentials
+		WHERE type = ? AND scopedId = ? AND login = TRUE
+		ORDER BY accountId`,
+		types.EmailCredential,
+		addr,
+	)
+	if err != nil {
+		return nil, exc.WrapError("AccountIDsForEmail", err)
+	}
+	defer rows.Close()
+	var ret []types.AccountID
+	for rows.Next() {
+		var accountID types.AccountID
+		if err := rows.Scan(&accountID); err != nil {
+			return nil, exc.WrapError("AccountIDsForEmail", err)
+		}
+		ret = append(ret, accountID)
+	}
+	return ret, exc.WrapError("AccountIDsForEmail", rows.Err())
+}
+
 // GrainKeyringAccountIDs returns the accounts that hold a live keyring entry
 // for the grain's root view, ordered by account id. The owner's entry is
 // created together with the grain (AddGrain), so the owner is always included.

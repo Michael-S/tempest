@@ -1,0 +1,326 @@
+package servermain
+
+import (
+	"errors"
+	"html/template"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gorilla/mux"
+
+	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/server/auth"
+	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/session"
+	"zenhack.net/go/tempest/internal/server/tokenutil"
+)
+
+// installAuthRoutes installs /login/{type} and /login/{type}/callback for
+// every registered provider. Registration happens once at startup, so adding
+// a provider adds routes and nothing else.
+func installAuthRoutes(r *mux.Router, root string, reg *auth.Registry, s *server) {
+	for _, p := range reg.All() {
+		t := p.Type()
+		r.Host(root).Path("/login/" + t).Methods("GET").
+			HandlerFunc(s.beginAuth(p))
+		r.Host(root).Path("/login/" + t + "/callback").Methods("GET").
+			HandlerFunc(s.finishAuth(p))
+	}
+}
+
+// beginAuth starts a login: it mints state, stores it in the provider's
+// short-lived cookie, and redirects to the provider.
+func (s *server) beginAuth(p auth.Provider) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		// An invite link may start a provider flow (/login/google?invite=...).
+		// The token rides in the sealed state cookie, never in an
+		// attacker-readable query parameter on the callback.
+		inviteToken := req.URL.Query().Get("invite")
+
+		st, err := auth.NewState(inviteToken)
+		if err != nil {
+			s.log.Error("auth: generating login state", "provider", p.Type(), "error", err)
+			authErrorPage(w, http.StatusInternalServerError, "could not start login")
+			return
+		}
+		target, err := p.LoginURL(st)
+		if err != nil {
+			s.log.Error("auth: building provider URL", "provider", p.Type(), "error", err)
+			authErrorPage(w, http.StatusInternalServerError, "could not start login")
+			return
+		}
+		if err := auth.WriteStateCookie(
+			s.sessionStore, w, p.Type(), st, time.Now(), s.cfg.HTTP.isHTTPS(req),
+		); err != nil {
+			s.log.Error("auth: writing state cookie", "provider", p.Type(), "error", err)
+			authErrorPage(w, http.StatusInternalServerError, "could not start login")
+			return
+		}
+		http.Redirect(w, req, target, http.StatusFound)
+	}
+}
+
+// finishAuth completes a login: it verifies state, asks the provider to
+// validate the callback, resolves the account, and starts a session.
+func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		t := p.Type()
+		now := time.Now()
+		isHTTPS := s.cfg.HTTP.isHTTPS(req)
+
+		st, issuedAt, err := auth.ReadStateCookie(s.sessionStore, req, t)
+		if err != nil {
+			s.log.Debug("auth: callback without state cookie", "provider", t, "error", err)
+			authErrorPage(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		auth.ClearStateCookie(w, t, isHTTPS)
+		if err := auth.CheckState(st, issuedAt, req.URL.Query().Get("state"), now); err != nil {
+			s.log.Debug("auth: state check failed", "provider", t, "error", err)
+			authErrorPage(w, http.StatusBadRequest, err.Error())
+			return
+		}
+
+		res, err := p.HandleCallback(req, st)
+		if err != nil {
+			// The provider's error text is user-facing (denied consent,
+			// bad code); log the detail at debug and show a plain page.
+			s.log.Debug("auth: provider rejected callback", "provider", t, "error", err)
+			authErrorPage(w, http.StatusUnauthorized, "login failed: "+err.Error())
+			return
+		}
+		if string(res.Credential.Type) != t || res.Credential.ScopedID == "" {
+			s.log.Error("auth: provider returned a malformed credential",
+				"provider", t,
+				"credentialType", res.Credential.Type,
+				"hasScopedId", res.Credential.ScopedID != "",
+			)
+			authErrorPage(w, http.StatusInternalServerError, "login failed")
+			return
+		}
+
+		sess, err := s.completeLogin(req, res, st.InviteToken)
+		if err != nil {
+			var le *loginError
+			if errors.As(err, &le) {
+				s.log.Debug("auth: login refused", "provider", t, "error", le.msg)
+				authErrorPage(w, le.status, le.msg)
+				return
+			}
+			s.log.Error("auth: recording login", "provider", t, "error", err)
+			authErrorPage(w, http.StatusInternalServerError, "could not complete login")
+			return
+		}
+		if err := session.WriteCookie(s.sessionStore, w, sess, isHTTPS); err != nil {
+			s.log.Error("auth: writing session cookie", "provider", t, "error", err)
+			authErrorPage(w, http.StatusInternalServerError, "could not complete login")
+			return
+		}
+		http.Redirect(w, req, "/", http.StatusSeeOther)
+	}
+}
+
+// loginError is a refusal that maps to a specific HTTP status and a
+// user-facing message (an expired invite, an ambiguous email match).
+type loginError struct {
+	status int
+	msg    string
+}
+
+func (e *loginError) Error() string { return e.msg }
+
+// completeLogin resolves the account for a validated provider result:
+//
+//   - an existing (type, scopedId) credential logs in to its account;
+//   - an invite creates a new account with the invite's role and redeems it;
+//   - a verified email matching exactly one account links the credential to
+//     that account (login = true);
+//   - otherwise a visitor account is created, as CredentialAccount always did.
+//
+// A user-role account is never created from a bare provider login: that would
+// bypass invites. The account-creating transaction commits before
+// startSession, because startSession's credential lookup cannot see an
+// uncommitted row and would create a second account.
+func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken string) (session.UserSession, error) {
+	now := time.Now()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return session.UserSession{}, err
+	}
+	defer tx.Rollback()
+
+	existing, err := tx.CredentialAccountID(res.Credential)
+	if err != nil {
+		return session.UserSession{}, err
+	}
+	if existing != "" {
+		// Read-only so far; release the transaction before startSession
+		// writes.
+		if err := tx.Rollback(); err != nil {
+			return session.UserSession{}, err
+		}
+		return s.startSession(req, res.Credential)
+	}
+
+	if inviteToken != "" {
+		return s.loginWithInvite(tx, req, res, inviteToken, now)
+	}
+
+	if res.Email != "" {
+		accountIDs, err := tx.AccountIDsForEmail(res.Email)
+		if err != nil {
+			return session.UserSession{}, err
+		}
+		switch len(accountIDs) {
+		case 0:
+			// fall through to the visitor path
+		case 1:
+			err := tx.AddCredential(database.NewCredential{
+				AccountID:  accountIDs[0],
+				Login:      true,
+				Credential: res.Credential,
+			})
+			if isUniqueCredentialError(err) {
+				// A concurrent callback linked it first; log in to
+				// that account instead.
+				if err := tx.Rollback(); err != nil {
+					return session.UserSession{}, err
+				}
+				return s.startSession(req, res.Credential)
+			}
+			if err != nil {
+				return session.UserSession{}, err
+			}
+			if err := tx.Commit(); err != nil {
+				return session.UserSession{}, err
+			}
+			return s.startSession(req, res.Credential)
+		default:
+			return session.UserSession{}, &loginError{
+				status: http.StatusConflict,
+				msg:    "an account with this email already exists; log in with email and link this provider from account settings",
+			}
+		}
+	}
+
+	// No credential, no invite, no unique email match. startSession's
+	// CredentialAccount creates a visitor account, which is the behaviour
+	// every login path has had.
+	if err := tx.Rollback(); err != nil {
+		return session.UserSession{}, err
+	}
+	return s.startSession(req, res.Credential)
+}
+
+// loginWithInvite creates the account described by an invite, links the
+// provider credential to it, and redeems the invite in one transaction. The
+// caller's transaction has already established that the credential is new.
+func (s *server) loginWithInvite(
+	tx database.Tx,
+	req *http.Request,
+	res auth.Result,
+	inviteToken string,
+	now time.Time,
+) (session.UserSession, error) {
+	tokenHash := inviteTokenHash(inviteToken)
+	inv, status, msg := lookupInvite(tx, tokenHash, now)
+	if status != http.StatusOK {
+		return session.UserSession{}, &loginError{status: status, msg: msg}
+	}
+
+	accountID := types.AccountID(tokenutil.Gen128Base64())
+	if err := tx.AddAccount(database.NewAccount{
+		ID:      accountID,
+		Role:    inv.Role,
+		Profile: profileWithName(res.DisplayName),
+	}); err != nil {
+		return session.UserSession{}, err
+	}
+	err := tx.AddCredential(database.NewCredential{
+		AccountID:  accountID,
+		Login:      true,
+		Credential: res.Credential,
+	})
+	if isUniqueCredentialError(err) {
+		// Another request linked this credential between our check and
+		// insert; its account wins and the invite stays unused.
+		if err := tx.Rollback(); err != nil {
+			return session.UserSession{}, err
+		}
+		return s.startSession(req, res.Credential)
+	}
+	if err != nil {
+		return session.UserSession{}, err
+	}
+	if _, err := tx.RedeemInvite(tokenHash, accountID, now); err != nil {
+		switch {
+		case errors.Is(err, database.ErrInviteUsed):
+			return session.UserSession{}, &loginError{
+				status: http.StatusGone,
+				msg:    "this invite has already been used",
+			}
+		case errors.Is(err, database.ErrInviteExpired):
+			return session.UserSession{}, &loginError{
+				status: http.StatusGone,
+				msg:    "this invite has expired",
+			}
+		default:
+			return session.UserSession{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return session.UserSession{}, err
+	}
+	return s.startSession(req, res.Credential)
+}
+
+// isUniqueCredentialError reports the race where a credential was inserted
+// between the pre-check and the insert. It is the same string test the signup
+// handler uses; the driver does not expose a portable constraint type.
+func isUniqueCredentialError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
+// authErrorPage renders the plain-HTML failure page for a login. It carries a
+// link back to / and never a stack trace.
+func authErrorPage(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = loginErrorTmpl.Execute(w, msg)
+}
+
+var loginErrorTmpl = template.Must(template.New("login-error").Parse(`<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Login failed</title>
+</head>
+<body>
+<h1>Login failed</h1>
+<p role="alert">{{.}}</p>
+<p><a href="/">Back to Tempest</a></p>
+</body>
+</html>
+`))
+
+// loginWithCredential records a session for cred and sets the cookie. It is
+// the shared tail of the dev and email login handlers, which have no provider
+// redirect but must still go through startSession (M3-01).
+func (s *server) loginWithCredential(w http.ResponseWriter, req *http.Request, cred types.Credential) bool {
+	sess, err := s.startSession(req, cred)
+	if err != nil {
+		s.log.Error("login: recording session", "error", err, "type", cred.Type)
+		http.Error(w, "could not log you in", http.StatusInternalServerError)
+		return false
+	}
+	if err := session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req)); err != nil {
+		s.log.Error("login: writing session cookie", "error", err, "type", cred.Type)
+		http.Error(w, "could not log you in", http.StatusInternalServerError)
+		return false
+	}
+	return true
+}

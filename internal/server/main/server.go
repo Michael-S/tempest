@@ -20,6 +20,7 @@ import (
 	websession "zenhack.net/go/tempest/capnp/web-session"
 	"zenhack.net/go/tempest/internal/capnp/system"
 	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/server/auth"
 	"zenhack.net/go/tempest/internal/server/container"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/embed"
@@ -77,6 +78,11 @@ type server struct {
 	// request. Its database fallback is lookupSession (sessions.go).
 	sessionValidator *session.Validator
 
+	// authRegistry holds the login providers whose routes are installed
+	// (M3-04). It is normally populated once at startup; empty means only
+	// the dev and email login paths exist.
+	authRegistry *auth.Registry
+
 	// purgeCancel stops the trash-purge goroutine (purge.go). purgeDone is
 	// closed when the goroutine has exited, so Release can wait for a purge
 	// that is in flight before closing the database.
@@ -125,6 +131,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 		db:           db,
 		sessionStore: sessionStore,
 		settings:     settings.NewLayered(db),
+		authRegistry: auth.NewRegistry(),
 		state: mutex.New[serverState](serverState{
 			containers: ContainerSet{
 				containersByGrainID: make(map[types.GrainID]container.Container),
@@ -325,13 +332,9 @@ func (s *server) Handler() http.Handler {
 				Type:     "dev",
 				ScopedID: req.FormValue("name"),
 			}
-			sess, err := s.startSession(req, cred)
-			if err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				s.log.Error("dev login: recording session", "error", err)
+			if !s.loginWithCredential(w, req, cred) {
 				return
 			}
-			session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req))
 			http.Redirect(w, req, "/", http.StatusSeeOther)
 			// TODO:
 			// - Check if the credential is already linked to
@@ -391,18 +394,16 @@ func (s *server) Handler() http.Handler {
 				return
 			}
 
-			sess, err := s.startSession(req, types.Credential{
+			if !s.loginWithCredential(w, req, types.Credential{
 				Type:     types.EmailCredential,
 				ScopedID: addr,
-			})
-			if err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				s.log.Error("email login: recording session", "error", err)
+			}) {
 				return
 			}
-			session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req))
 			http.Redirect(w, req, "/", http.StatusSeeOther)
 		})
+
+	installAuthRoutes(r, s.cfg.HTTP.RootDomain, s.authRegistry, s)
 
 	r.Host(s.cfg.HTTP.RootDomain).Path("/_capnp-api").
 		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

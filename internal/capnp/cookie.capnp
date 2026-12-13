@@ -46,3 +46,26 @@ struct GrainSession {
   # Cookies minted before this field existed unseal with an empty
   # string; the server replaces it with a fresh id.
 }
+
+struct AuthState {
+  # Short-lived state cookie for a login-provider redirect (OAuth and
+  # friends). Stored in "tempest-auth-state-<providerType>", scoped to
+  # /login/<providerType> so it is never sent to any other route.
+
+  providerType @0 :Text;
+  # The provider whose /login/<type> route wrote this cookie.
+
+  state @1 :Text;
+  # Random value echoed back in the callback's ?state= parameter.
+
+  pkceVerifier @2 :Text;
+  # PKCE code verifier; its S256 challenge went to the provider.
+
+  inviteToken @3 :Text;
+  # Invite token carried through the provider flow, empty when the login
+  # did not start from an invite link.
+
+  issuedAt @4 :Int64;
+  # Unix seconds at which the cookie was written. The server checks the
+  # five-minute window itself; the cookie's Max-Age is only a hint.
+}
