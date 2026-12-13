@@ -198,15 +198,17 @@ Notes on ordering that differ from the plan's numbering:
   require one re-login. Dropping capabilities held by an already-open capnp
   connection is `M4-03b`'s job. See its Implementation notes.
 - `M3-07a` (settings store) was implemented before `M3-02` because the next
-  two steps in plan order are mutually dependent: `M3-02` names `M3-07b` as a
+  two steps in plan order were mutually dependent: `M3-02` named `M3-07b` as a
   dependency "for the admin UI to issue invites", while `M3-07b` names `M3-02`
-  (its audit log covers invite mutations). `M3-07a` depends only on `M0-04`, so
-  it is the unblocked member of the chain and unblocks `M3-07b`. Resolution for
-  the cycle: land `M3-02` next with its CLI (`tempest-make-invite`, its own
-  step 4) and root routes; the bootstrap path does not need `M3-07b`'s admin
-  page, and `M3-07b` can then add invite management to `/admin` without
-  changing the invite model. `M3-07a` also changed startup config: `Main`
-  builds the layered source after opening the DB and passes it to
+  (its audit log covers invite mutations, and its user deletion clears
+  `invites.createdBy`). `M3-07a` depends only on `M0-04`, so it is the
+  unblocked member of the chain and unblocks `M3-07b`. The cycle is **resolved
+  in the step headers**: `M3-02` now depends only on `M3-01` and `M0-05`, ships
+  its own plain-HTML invite page plus the `tempest-make-invite` CLI, and
+  `M3-07b` (which still lists `M3-02`) re-hosts that page under `/admin`
+  without changing the invite model. The order is therefore
+  `M3-01 -> M3-02 -> M3-07b -> M3-07c`. `M3-07a` also changed startup config:
+  `Main` builds the layered source after opening the DB and passes it to
   `ConfigFromSettings`, so a stored `BASE_URL`/port/cert value applies on the
   next start, while env still wins. See its Implementation notes.
 - `M2-01`'s header lists `M2-03` as a dependency "for the redemption path";

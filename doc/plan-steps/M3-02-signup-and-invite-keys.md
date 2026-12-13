@@ -2,8 +2,8 @@
 
 Milestone: M3 - Accounts, auth providers, admin
 Plan item: M3.2
-Depends on: M3-01, M3-07b (admin UI to issue invites), M0-05
-Blocks: M3-08
+Depends on: M3-01, M0-05
+Blocks: M3-08, M3-07b (moves the invite page under `/admin`)
 Size: 3-4 days
 
 ## Context
@@ -64,10 +64,12 @@ R6. Expiry: default 7 days; the admin may choose never. An expired invite
 R7. Existing accounts: if the signup credential already maps to an account,
    reject with "you already have an account; log in instead" rather than
    creating a duplicate (respect `credentials` PK).
-R8. Shell: admin invite management page (part of `M3-07`'s admin panel) and a
-   signup page that does not require the shell bundle (plain HTML like
-   `/login/dev` at `server.go:196-212` as of M0-02; `:181-197` before it) is
-   acceptable for release 1).
+R8. Shell: invite management is a server-rendered plain-HTML page shipping in
+   this step, under the admin-only routes from R2; the signup page likewise
+   does not require the shell bundle (plain HTML like `/login/dev` at
+   `server.go:196-212` as of M0-02; `:181-197` before it). `M3-07b` later
+   re-hosts the same page inside its `/admin` shell; it does not gate this
+   step.
 
 ## Design
 
@@ -83,7 +85,8 @@ Hash with `sha256.Sum256([]byte(token))`, store `hash[:]`.
 4. `cmd/tempest-make-user` or a new `tempest-make-invite` CLI for headless
    deployments: prints the URL (no admin UI needed). Do this - it is the only
    way to bootstrap an admin on a fresh install.
-5. Shell: invite page.
+5. Server-rendered invite page (plain HTML, admin-only; `M3-07b` moves it
+   under `/admin`).
 6. `make build`.
 
 ## Tests
