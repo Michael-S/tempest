@@ -165,16 +165,10 @@ func structsMatch(query, candidate capnp.Struct) bool {
 }
 
 // listsMatch compares two lists. Lists of structs are sets: every query
-// element must match some candidate element. Lists of anything else match
-// exactly, element for element, in order.
+// element must match some candidate element, and the lengths may differ
+// (the query set is a subset of the candidate set). Lists of anything else
+// match exactly, element for element, in order.
 func listsMatch(query, candidate capnp.List) bool {
-	if query.Len() != candidate.Len() {
-		return false
-	}
-	if query.Len() == 0 {
-		return true
-	}
-
 	// Cap'n Proto encodes the element kind in the list pointer, and a struct
 	// (composite) list is the only kind the schema treats as a set. The
 	// canonical encoding preserves the element kind, and List does not expose
@@ -187,14 +181,13 @@ func listsMatch(query, candidate capnp.List) bool {
 	if err != nil {
 		return false
 	}
-	if len(queryBytes) != len(candidateBytes) {
-		return false
-	}
 	if structList(queryBytes) != structList(candidateBytes) {
 		return false
 	}
 
 	if structList(queryBytes) {
+		// Set semantics: no length comparison and no ordering. An empty
+		// query list is a subset of anything.
 		for i := 0; i < query.Len(); i++ {
 			matched := false
 			for j := 0; j < candidate.Len(); j++ {
@@ -211,7 +204,12 @@ func listsMatch(query, candidate capnp.List) bool {
 	}
 
 	// Primitive or pointer lists: exact contents. The canonical encoding
-	// includes the element type, length and padding-normalised contents.
+	// includes the element type, length and padding-normalised contents, but
+	// compare the lengths explicitly so the rule reads the way the schema
+	// states it.
+	if query.Len() != candidate.Len() {
+		return false
+	}
 	for i := range queryBytes {
 		if queryBytes[i] != candidateBytes[i] {
 			return false

@@ -262,9 +262,15 @@ func TestDescriptorMatches(t *testing.T) {
 			want:      false,
 		},
 		{
-			name:      "struct list length must match",
+			name:      "struct list candidate may have extra elements",
 			query:     []tagSpec{{id: 9, value: tagStructListValue(1)}},
 			candidate: []tagSpec{{id: 9, value: tagStructListValue(1, 2)}},
+			want:      true,
+		},
+		{
+			name:      "struct list candidate may not omit a query element",
+			query:     []tagSpec{{id: 9, value: tagStructListValue(1, 2)}},
+			candidate: []tagSpec{{id: 9, value: tagStructListValue(1)}},
 			want:      false,
 		},
 		{

@@ -55,7 +55,9 @@ interface ExternalApi {
   # keyring id in `viewId`; "save" persists the capability and returns an empty
   # id; "dismiss" releases it. The token is bound to the offering session's
   # account, grain and session, so a token presented by anyone else is
-  # refused. Every outcome releases the registration.
+  # refused. A refusal for the wrong binding leaves the registration intact,
+  # so a guessed token cannot cancel the offer its owner is still looking at;
+  # any accepted or dismissed outcome releases the registration.
 
   beginPowerboxRequest @5 (cap :Capability, descriptor :Powerbox.PowerboxDescriptor,
                            grainId :Text) -> (token :Text);

@@ -190,7 +190,7 @@ Deviations and the choices behind them:
 
 Tests added:
 
-- `internal/common/powerbox/match_test.go`: `TestDescriptorMatches` (26
+- `internal/common/powerbox/match_test.go`: `TestDescriptorMatches` (27
   table-driven cases: wildcard, conjunction, set semantics, struct fields,
   primitive list order, element types), `TestDescriptorMatchesIgnoresQuality`,
   `TestDescriptorMatchesNullDescriptor`, `TestDescriptorListMatches`.
@@ -205,4 +205,24 @@ DoD: `./scripts/run-tests.sh` and `make build` pass. Manual checks do not
 apply: this part has no user-visible behaviour.
 
 Legacy import: no schema change, so no importer mapping was needed.
+
+Corrections (review pass, same day):
+
+- `listsMatch` required equal lengths before the struct-list set rule, so a
+  query struct list could never be a subset of a longer provision list: it
+  contradicted `capnp/powerbox.capnp:127` ("every element in the query list
+  matches at least one element in the provider list") and the case table. The
+  kind check now runs first; struct lists match as sets with any lengths, and
+  only non-struct lists compare length and contents exactly. The
+  "struct list length must match" case became
+  "struct list candidate may have extra elements" (`true`), plus a new case
+  for a candidate that omits a query element (`false`).
+- `takeOffer`/`takeRequest`/`acceptOffer` comments said a wrong-binding lookup
+  consumes the entry; the code (and the binding test) leave it in place on
+  purpose, so a guessed token cannot cancel the owner's offer. Comments and
+  `doc/powerbox.md` now state that rule.
+- `doc/powerbox.md` showed an `offerEntry` with a `token` field, which the type
+  does not have (the token is the map key), and `copyDescriptor`'s comment
+  claimed a null descriptor matches an empty query, which `DescriptorMatches`
+  contradicts (it refuses invalid descriptors). Both corrected.
 

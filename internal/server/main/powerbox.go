@@ -159,8 +159,10 @@ func (r *powerboxRegistries) addOffer(
 }
 
 // takeOffer removes an offer and hands it to the caller, who takes ownership of
-// its capability. The entry is consumed whether or not the caller can use it:
-// offer tokens are single use.
+// its capability. A token whose bindings do not match is refused without
+// consuming the entry: the token is a bearer secret, and letting a wrong
+// session spend it would hand anyone who guesses a token a denial of service
+// against the offer's owner. For the rightful session the offer is single use.
 func (r *powerboxRegistries) takeOffer(token string, b powerboxBindings) (*offerEntry, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -205,9 +207,12 @@ func (r *powerboxRegistries) addRequest(
 	return token, nil
 }
 
-// takeRequest exchanges a request token for its capability. It is single use:
-// the entry is removed even when the caller's later work fails, so a leaked
-// token cannot be replayed. The caller takes ownership of the capability.
+// takeRequest exchanges a request token for its capability. For the bound
+// session it is single use: the entry is removed even when the caller's later
+// work fails, so a leaked token cannot be replayed. A token presented with
+// different bindings is refused and left in place, so guessing a token does not
+// destroy the rightful session's request. The caller takes ownership of the
+// capability.
 func (r *powerboxRegistries) takeRequest(token string, b powerboxBindings) (*requestEntry, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -275,7 +280,9 @@ func (r *powerboxRegistries) sweepLoop(ctx context.Context) {
 
 // copyDescriptor duplicates a descriptor into a message the registry owns.
 // The zero value (a null descriptor) is not an error: a caller may register a
-// capability with no descriptor, which then matches only an empty query.
+// capability with no descriptor. Such an entry matches no query at all, because
+// DescriptorMatches refuses an invalid descriptor rather than reading it as an
+// empty tag list.
 func copyDescriptor(src pb.PowerboxDescriptor) (pb.PowerboxDescriptor, error) {
 	if !src.IsValid() {
 		return pb.PowerboxDescriptor{}, nil

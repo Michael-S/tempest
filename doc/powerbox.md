@@ -43,9 +43,12 @@ They are URL-safe by construction, so the app can pass a request token through
   request. When a later part persists a powerbox grant, it stores
   `tokenutil.HashToken` output, never the token.
 - Ten-minute lifetime for both kinds. Request tokens are single use; offer
-  tokens are single use too (accept or dismiss removes the entry). Expiry is
-  checked both on access and by a sweeper, so an abandoned entry releases its
-  capability within a minute of expiry even if nobody touches it again.
+  tokens are single use too (accept or dismiss removes the entry). A lookup
+  whose bindings do not match is refused without consuming the entry, so a
+  guessed token cannot cancel the offer or request its owner is still using;
+  only expiry removes an entry nobody was entitled to. Expiry is checked both
+  on access and by a sweeper, so an abandoned entry releases its capability
+  within a minute of expiry even if nobody touches it again.
 
 ## Registries
 
@@ -53,11 +56,8 @@ They are URL-safe by construction, so the app can pass a request token through
 
 ```go
 type offerEntry struct {
-    token     string
-    accountID types.AccountID
-    grainID   types.GrainID
-    sessionID string       // session.IDKey of the grain session that offered
-    perms     []bool       // requiredPermissions from that session
+    bindings   powerboxBindings  // {accountID, grainID, sessionID}
+    perms      []bool            // requiredPermissions from the offering session
     descriptor powerbox.PowerboxDescriptor (copied into its own message)
     display    powerbox.PowerboxDisplayInfo (copied)
     cap        capnp.Client
@@ -65,10 +65,11 @@ type offerEntry struct {
 }
 ```
 
-`requestEntry` is the same shape minus display info, with the capability to be
-delivered and the query the shell is matching. Entries are looked up by token
-under one mutex; the binding check is `(accountID, grainID, sessionID)` and all
-three must match the claiming session.
+The token is not a field: it is the map key, so a lookup never has to scan
+entries. `requestEntry` is the same shape minus display info and permissions,
+with the capability to be delivered and the query the shell matched. Entries are
+looked up by token under one mutex; the binding check is `(accountID, grainID,
+sessionID)` and all three must match the claiming session.
 
 Cap'n Proto structs point into the message that delivered them, so an entry
 stores a *copy* of its descriptor and display info in a message the registry
@@ -76,9 +77,10 @@ owns. Holding the caller's message would be a use-after-free.
 
 Every removal path (claim, accept, dismiss, expiry, server shutdown) takes the
 entry out of the map and calls `cap.Release()`. A forgotten release keeps the
-capability's container alive. `registry.sweep(now)` is the single expiry
-implementation; a goroutine calls it once a minute, and lookups call it first so
-tests and single-threaded users see expiry immediately.
+capability's container alive. `sweepLocked(now)` is the single expiry
+implementation: lookups call it before reading, and a goroutine calls it once a
+minute through `sweep()`, so tests and single-threaded users see expiry
+immediately.
 
 ## Cap'n Proto surface
 
@@ -201,8 +203,8 @@ removes a candidate that matches.
 - Guest identities may receive capabilities through links, but may not mint
   sharing links (`M2-05`); powerbox paths apply the same account rules as the
   rest of the platform.
-- Registry full or token collision: 128 bits make collision negligible; if a
-  duplicate ever appears, mint again rather than overwrite.
+- Token collision: 128 bits make one negligible; if a duplicate ever appears,
+  mint again rather than overwrite.
 
 ## Non-goals for M4-04a
 

@@ -537,9 +537,11 @@ Notes on ordering that differ from the plan's numbering:
   `M4-04c`'s wasm shell needs it). The new `ExternalApi` methods are
   `Unimplemented` stubs naming parts b/c; `SessionContext.offer`/`request`/
   `claimRequest` are unchanged, so there is no user-visible behaviour yet.
-  `ExternalApi` ordinal 3 is taken (`events`); `Sessions` ordinals are
-  untouched. Request tokens are claimable on the grain's connection because a
-  `GrainSession` carries the same user-session id as the shell's.
+  `ExternalApi` ordinals @3-@5 are taken (`events`, `acceptOffer`,
+  `beginPowerboxRequest`), so `M4-04b`'s pending-offers method would be @6;
+  `Sessions` ordinals are untouched. Request tokens are claimable on the
+  grain's connection because a `GrainSession` carries the same user-session id
+  as the shell's.
   **`M4-04b` is next in plan order** (the offer path, which `M4-04a` blocks).
   See `M4-04a`'s Implementation notes.
 
