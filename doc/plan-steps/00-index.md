@@ -83,6 +83,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-05` | implemented |
 | `M4-06b` | implemented |
 | `M4-07` | implemented |
+| `M4-08` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -638,7 +639,8 @@ Notes on ordering that differ from the plan's numbering:
   implicit in the critical path and is now also on `M4-05`'s `Depends on` line.
   `M4-06a` (below) closed the last of `M4-05`'s dependencies. `M4-05` has since
   been implemented (see its bullet below), and so has `M4-06b`; `M4-07` has
-  since been implemented too (below), so **`M4-08` is now next in plan order.**
+  since been implemented too (below), and `M4-08` closed the M4 WebDAV gap
+  (below), so **`M4-09a` is now next in plan order.**
   See `M4-03b`'s Implementation notes.
 - `M4-06a` (activity feed) is implemented and was next in plan order once
   `M4-03b` merged. It adds the `activity` table (one row per recipient, because
@@ -731,8 +733,8 @@ Notes on ordering that differ from the plan's numbering:
   schema *meaning* changed for imported data, so `import.go` only gained the
   explanatory comment. The manual SMTP/test-app DoD was not run (needs an
   installed launcher and a relay) and is covered by the tests above; the shell
-  strip was verified by reading. `M4-07` (below) is implemented; **`M4-08` is now
-  next in plan order.**
+  strip was verified by reading. `M4-07` (below) is implemented, and `M4-08`
+  followed it (below); **`M4-09a` is next in plan order.**
 - `M4-07` (email from apps) is implemented. Apps get `EmailSendPort` by
   downcasting the `SessionContext` they receive in `UiView.newSession()` to
   `hack-session.capnp`'s `HackSessionContext`, which every web session is now
@@ -770,6 +772,37 @@ Notes on ordering that differ from the plan's numbering:
   manual MailHog/ttrss check was not run (needs an installed launcher and a
   relay) and is covered by the fake-SMTP tests. See `M4-07`'s Implementation
   notes.
+- `M4-08` (WebDAV LOCK, UNLOCK, ACL, OPTIONS) is implemented and was next in
+  plan order once `M4-07` merged. It closes the last handler gap:
+  `pkg/exp/websession` now routes every method in `web-session.capnp`, so no
+  HTTP method returns 405 any more except one the schema does not define.
+  `LOCK` forwards the XML body and maps `Depth` onto `shallow` (0 = shallow;
+  1/infinity/absent = not shallow; anything else 400); the platform keeps no
+  lock state. `UNLOCK` forwards the `Lock-Token` header **verbatim, brackets
+  included** (R2 said to strip them; the reference bridge preserves them and
+  `x/net/webdav`/SabreDAV strip them themselves - deviation 1). `ACL` passes
+  body and response through untouched. `OPTIONS` answers with `DAV` built from
+  the app's `davClass1/2/3` plus **every** `davExtensions` token verbatim
+  (`DAV: 1, 2, extended-mkcol`; the step's test expected the extensions
+  dropped - deviation 2), `Allow` as the fixed list of routed methods (which
+  ones an app "refuses" is unobservable - deviation 4), and
+  `MS-Author-Via: DAV`; an app that reports `options()` as
+  `capnp.Unimplemented` still gets 200, `Allow`, no `DAV`. The `Timeout` header
+  is ignored because `lock @12` has no field for it (deviation 3). LOCK/UNLOCK/
+  ACL share `callResponseMethod`; LOCK/ACL answer 413 for an oversize body via
+  the new `errBodyTooLarge` sentinel (PROPFIND/PROPPATCH keep their 500 -
+  deviation 5). `capnp/web-session.capnp` appends `"lock-token"` to
+  `Response.headerWhitelist`; without it the token never reaches the client.
+  No database schema change, so no importer mapping. Tests: the nine named in
+  the step (`TestLockForwardsBodyAndDepth`, `TestLockTokenHeaderForwarded`,
+  `TestUnlockForwardsLockToken`, `TestAclPassThrough`,
+  `TestOptionsAdvertisesDavClasses`, `TestOptionsNoExtensions`,
+  `TestOptionsUnimplemented`, `TestBadDepthRejected`,
+  `TestOversizeLockBodyRejected`); the whitelist one was proven RED by
+  regenerating the schema without the entry. `./scripts/run-tests.sh` and
+  `make build` pass; the manual Davros/cadaver check was not run (no installed
+  launcher). See `M4-08`'s Implementation notes. **`M4-09a` is next in plan
+  order.**
 
 ## Step file template
 

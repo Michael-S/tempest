@@ -243,5 +243,5 @@ covers the `OfferInfo` copy.
 
 `M4-04c` is now implemented (it filled the existing `beginPowerboxRequest @5`,
 so the next free `ExternalApi` method ordinal is still @7), and `M4-03b`
-(`drop`/`deleted`/revocation) followed it. The next step in plan order is
-`M4-06a` (activity feed): `M4-05` also needs it.
+(`drop`/`deleted`/revocation) followed it. `M4-06a` (activity feed) came next,
+since `M4-05` also needed it.
