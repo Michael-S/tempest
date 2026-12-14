@@ -80,6 +80,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-04c` | implemented |
 | `M4-03b` | implemented |
 | `M4-06a` | implemented |
+| `M4-05` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -633,8 +634,9 @@ Notes on ordering that differ from the plan's numbering:
   pass; the manual two-capability DoD was not run (needs an installed launcher)
   and is covered by the new tests. `M4-03b`'s `Blocks: M4-05` edge was already
   implicit in the critical path and is now also on `M4-05`'s `Depends on` line.
-  `M4-06a` (below) closed the last of `M4-05`'s dependencies, so **`M4-05` is
-  next in plan order**. See `M4-03b`'s Implementation notes.
+  `M4-06a` (below) closed the last of `M4-05`'s dependencies. `M4-05` has since
+  been implemented (see its bullet below), so **`M4-06b` is next in plan
+  order**. See `M4-03b`'s Implementation notes.
 - `M4-06a` (activity feed) is implemented and was next in plan order once
   `M4-03b` merged. It adds the `activity` table (one row per recipient, because
   read state is per account), the `ActivityForAccount` newest-first cursor
@@ -661,7 +663,31 @@ Notes on ordering that differ from the plan's numbering:
   something hands an app an `Identity` capability, which nothing does today
   (the owner and `backgroundActivity` paths work); see its Implementation
   notes. No importable source, so `import.go` is unchanged and the `M7-05a`
-  row now says the feed restarts empty. **`M4-05` is next in plan order.**
+  row now says the feed restarts empty. `M4-05` has since been implemented
+  (below), so **`M4-06b` is next in plan order.**
+- `M4-05` (shareCap, shareView, stayAwake, schedule) is implemented. `shareView`
+  mints an ordinary sharing token (the app's view permissions minus
+  `deniedPermissions`, subject to M3-08's org link policy), returns the same
+  `UiView` capability and an in-memory `ViewSharingLink` whose `Shutdown`
+  revokes the token; `shareCap` returns the documented `Unimplemented` and is
+  written up in `doc/powerbox.md`. `stayAwake` holds a per-grain keepalive
+  (`ContainerSet.Acquire`/`ReleaseKeepalive`, R3's `Release` name was taken by
+  the container shutdown) and registers the app's `OngoingNotification` in an
+  **in-memory** registry (`internal/server/main/stayawake.go`) with a 24 h
+  safety expiry: M4-06b still owns the `ongoingNotifications` table, the
+  dismiss route and the shell strip, and its register/dismiss methods are
+  `stayAwakeRegistry.register`/`cancel`. `schedule` adds the `scheduledJobs`
+  table, saves the callback through `save()` (the shared
+  `savePersistentCap`), and runs due jobs from a 30 s loop that starts the
+  grain lazily, restores the object and calls `run()`; one-shot jobs delete
+  themselves, periodic jobs re-arm, `DISCONNECTED` backs off, five real
+  failures write one owner-only activity row (M4-06b can turn this into an
+  ongoing notification) and drop the job, and the job's saved callback is
+  forgotten when no job refers to it any more. No importable source for the new
+  table: the `M7-05a` parity row now says the schedule restarts empty.
+  `backgroundActivity` was verified, not rebuilt. The manual Wekan/test-app DoD
+  was not run (needs an installed launcher); the step seam is test-covered.
+  See `M4-05`'s Implementation notes.
 
 ## Step file template
 

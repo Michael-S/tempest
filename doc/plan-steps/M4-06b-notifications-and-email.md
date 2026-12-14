@@ -10,8 +10,14 @@ Size: 2-3 days
 
 `M4-06a` stores activity and shows the feed. This part adds the two push-like
 surfaces: batched email for mentions, and ongoing notifications (e.g.
-"recording") that stay visible until dismissed. `M4-05` will register ongoing
-notifications from `stayAwake`; build the API, not the caller.
+"recording") that stay visible until dismissed. `M4-05` has landed and already
+registers `stayAwake` notifications in an in-memory `stayAwakeRegistry`
+(`internal/server/main/stayawake.go`: `register`, `cancel`, `release`,
+`notifications`, 24 h safety expiry, no database row). This part owns the
+persistent surface: move that registration into the `ongoingNotifications`
+table, add the dismiss route, and make the shell strip call it. The seam is
+`stayAwakeRegistry.register`/`cancel`; keep the keepalive release in one place
+(`cancel` calls `OngoingNotification.cancel` and then drops the keepalive).
 
 Post-`M4-06a` shape to build on: the `activity` table has
 `grainId, accountId (recipient), path, threadPath, typeId, title, body,
@@ -49,8 +55,11 @@ CREATE TABLE IF NOT EXISTS ongoingNotifications (
 );
 ```
 
-   Register via a server method that `M4-05`'s `stayAwake` will call; it returns
-   an id/handle whose release removes the row.
+   Register via a server method that `stayAwake` calls (today
+   `stayAwakeRegistry.register`); it returns an id/handle whose release removes
+   the row and the keepalive. `M4-05` already counts the keepalive per grain
+   (`ContainerSet.Acquire`/`ReleaseKeepalive`), so this part adds the row and
+   the dismissal, not a second counter.
 R5. Shell: show ongoing notifications with a dismiss button that calls
    `ExternalApi.dismissNotification(id)`, which removes the row and releases the
    stay-awake handle.
