@@ -181,10 +181,12 @@ narrowed to the first answer, IPv6 sort disabled, second resolve added to
    anything else is handed to `LookupIPAddr`. A single-label name like
    `localhost` is syntactically accepted and then refused by the address
    check.
-6. **`pkg/exp/ip` needed no helper in this part.** Its existing `ConnectTCP`
-   adapts an `IpPort` capability to `io.ReadWriteCloser`; nothing in the
-   policy/dialer path touches it. The byte-stream adapter over a `net.Conn` is
-   M4-09b's to add (step 2 of this file had no content here).
+6. **`pkg/exp/ip` needed no helper in this part, and `M4-09b` added none.**
+   Its existing `ConnectTCP` adapts an `IpPort` capability to
+   `io.ReadWriteCloser`; nothing in the policy/dialer path touches it.
+   `M4-09b` reuses `pkg/exp/util/bytestream.FromWriteCloser` for the write
+   direction and pumps the read direction itself (it must count bytes for its
+   audit row), so no `net.Conn` adapter was needed anywhere.
 7. **Self-address refusal is best-effort.** `localAddresses()` reads
    `net.InterfaceAddrs()` once at construction and ignores an error; the
    loopback/private denylist still applies if it fails. A policy built as a

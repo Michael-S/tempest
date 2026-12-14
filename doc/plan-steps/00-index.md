@@ -85,6 +85,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-07` | implemented |
 | `M4-08` | implemented |
 | `M4-09a` | implemented |
+| `M4-09b` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -641,9 +642,8 @@ Notes on ordering that differ from the plan's numbering:
   `M4-06a` (below) closed the last of `M4-05`'s dependencies. `M4-05` has since
   been implemented (see its bullet below), and so has `M4-06b`; `M4-07` has
   since been implemented too (below), and `M4-08` closed the M4 WebDAV gap
-  (below), and `M4-09a` closed the M4 IP-policy part (below), so **`M4-09b` is
-  now next in plan order** (its `Depends on` are `M4-09a` and `M4-04c`, both
-  merged).
+  (below), and `M4-09a` closed the M4 IP-policy part (below), and `M4-09b`
+  (below) closed the capability itself, which was the last M4 step.
   See `M4-03b`'s Implementation notes.
 - `M4-06a` (activity feed) is implemented and was next in plan order once
   `M4-03b` merged. It adds the `activity` table (one row per recipient, because
@@ -737,8 +737,7 @@ Notes on ordering that differ from the plan's numbering:
   explanatory comment. The manual SMTP/test-app DoD was not run (needs an
   installed launcher and a relay) and is covered by the tests above; the shell
   strip was verified by reading. `M4-07` (below) is implemented, `M4-08`
-  followed it (below), and `M4-09a` after that (below); **`M4-09b` is next in
-  plan order.**
+  followed it (below), `M4-09a` after that (below) and `M4-09b` last of M4.
 - `M4-07` (email from apps) is implemented. Apps get `EmailSendPort` by
   downcasting the `SessionContext` they receive in `UiView.newSession()` to
   `hack-session.capnp`'s `HackSessionContext`, which every web session is now
@@ -827,8 +826,34 @@ Notes on ordering that differ from the plan's numbering:
   the nine named in the step plus `TestDenylistServerOwnAddresses` and
   `TestDialFallsBackFromIPv6ToIPv4` in `ipnet_test.go`; RED proven by eight
   mutations. `./scripts/run-tests.sh` and `make build` pass; the manual DoD is
-  covered by `TestResolvePrefersIPv6` and `TestDenylistLoopback`.
-  **`M4-09b` is next in plan order.** See `M4-09a`'s Implementation notes.
+  covered by `TestResolvePrefersIPv6` and `TestDenylistLoopback`. Its
+  capability half is `M4-09b` (below). See `M4-09a`'s Implementation notes.
+- `M4-09b` (IP network capability) is implemented and was the last M4 step.
+  `internal/server/main/ipnetwork.go` serves `ip.IpNetwork` /
+  `IpRemoteHost` / `TcpPort` over `M4-09a`'s policy and dialer: every call
+  re-runs the policy (R7), the capability reaches only the hosts the user
+  approved, `TcpPort.connect` enforces R4's 100/minute and 20-concurrent limits
+  per grain, and every attempt writes one `network.connect` audit row (the
+  error on failure; resolved address plus up/down bytes on close, including at
+  shutdown). `IpInterface` is inbound-only in the schema and is not served;
+  `getUdpPort` reports `Unimplemented`. Granting needed new public surface:
+  `beginPowerboxRequest` carries the picked capability, and the shell never
+  holds a host-implemented `IpNetwork`, so
+  `ExternalApi.beginNetworkCapabilityRequest @8` takes the requesting grain id
+  and the approved host list, and the server registers an `ipNetworkImpl` as the claimable request; the shell's
+  picker offers a platform "network access" candidate with a host field. The
+  two design questions (this path; who may approve) were put to the user and
+  the call timed out, so the recommended options were taken: the picker source
+  plus the new method, and any logged-in user may approve hosts for a grain
+  they can reach, with the M4-09a policy still refusing loopback/private/self.
+  Deviations: the step's R1/R2 named a schema shape that does not exist, UDP is
+  not proxied, no `net.Conn` adapter was added to `pkg/exp/ip` (the existing
+  `bytestream.FromWriteCloser` plus a counting pump covers it), and the step's
+  `TestRateLimit` is `TestIPNetworkRateLimit` because M4-07 owns that name. No
+  database schema change, so no importer mapping. The manual ttrss DoD was not
+  run (needs an installed launcher); the byte-stream, policy, limit and audit
+  seams are test-covered. **`M5-01` is next in plan order** (`Depends on:
+  nothing`; the rest of M4 is merged). See `M4-09b`'s Implementation notes.
 
 ## Step file template
 

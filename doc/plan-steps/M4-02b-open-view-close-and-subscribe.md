@@ -120,7 +120,8 @@ Implemented in `ecbc6eb`. Post-step line numbers:
 - `internal/server/main/session-context.go`: `sessionCtxImpl` gained `opened`
   and `subs` (`:14-56`), `Shutdown` (`:60`), `permsGetter.subs` (`:150`) and
   the real `Subscribe` (`:181`). `Close`/`OpenView` stubs are gone.
-- `internal/server/main/server.go:738-745`: the session context is built with
+- `internal/server/main/server.go:845` (`:738-745` when this step merged; later
+  steps inserted lines above it): the session context is built with
   `opened: &openedViews{}` and `subs: newSessionWatch(s, accountID,
   sess.GrainID, len(permissions))`.
 - `internal/server/database/queries.go`: `ErrCannotRemoveRootView` (`:1051`),

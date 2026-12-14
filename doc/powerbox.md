@@ -1,9 +1,8 @@
 # Powerbox design
 
-Status: implemented foundation (M4-04a) and offer path (M4-04b). Part c
-(request) builds on the registries and matcher described here; its user-visible
-behaviour is not part of this note's scope, so the request sections below
-describe intent, not shipped code.
+Status: implemented foundation (M4-04a), offer path (M4-04b), request path
+(M4-04c) and the platform's own `IpNetwork` source (M4-09b, below). The request
+sections describe shipped code.
 
 The powerbox is the platform's capability-introduction service. An app either
 *offers* a capability to the user ("here is a document, do something with it")
@@ -189,10 +188,13 @@ In order:
 1. The user's keyring: every grain and view they hold, filtered by
    `DescriptorMatches`. A pick attaches the offered view to the keyring for the
    requesting grain (the same `AddView` path `openView` uses).
-2. Identity capabilities (e.g. "my email address"), when `Identity` exposes
+2. The platform's own `IpNetwork` (M4-09b, below): offered when the query asks
+   for that interface, with a host allowlist the user types. The server serves
+   the capability, so the pick names a host list rather than a capability.
+3. Identity capabilities (e.g. "my email address"), when `Identity` exposes
    them. Not implemented for release 1; the picker reports that no identity
    capabilities are available.
-3. "Create new" options: installed packages whose app can satisfy the query.
+4. "Create new" options: installed packages whose app can satisfy the query.
    A grain advertises what it can satisfy in `UiView.ViewInfo.matchRequests`,
    which filters these options; a grain with no `matchRequests` cannot fulfil
    anything.
@@ -331,6 +333,57 @@ this server".
 `obsolete*` methods answer `Unimplemented` with the step that owns them; they
 exist only because the session context must implement the whole
 `HackSessionContext` interface.
+
+## IP network from the picker (M4-09b)
+
+An app that needs the internet asks for an `IpNetwork`
+(`capnp/ip.capnp`) the same way it asks for anything else: a `postMessage` query
+whose descriptor has a tag whose id is `IpNetwork`'s interface id
+(`0xa982576b7a2a2040`). Sandboxes have no route off the box, so this is the only
+way out.
+
+The picker answers it from a source that is not a grain. For a query that asks
+for `IpNetwork` (every tag in the descriptor names that interface;
+`powerbox.WantsIpNetwork`), the shell adds one candidate, "this server's
+network", with a host field. The user types the hosts the app may reach (one
+name or IP literal per entry, separated by commas or spaces) and presses Grant;
+the Grant button is disabled while the field is empty. There is no prefill: the
+`IpNetwork.PowerboxTag` value has an `encryption` field only, so a query cannot
+carry its own host list.
+
+Granting cannot use `beginPowerboxRequest`: that method carries the capability
+the user picked, and the shell never holds a host-implemented `IpNetwork` to
+pass. So `ExternalApi.beginNetworkCapabilityRequest @8 (grainId, hosts) ->
+(token)` names the requesting grain and the approved hosts, and the server
+serves the capability itself. The token is an ordinary request token: bound to
+the caller's account, grain and session, ten minutes, single use, exchanged with
+`SessionContext.claimRequest`, and wrapped in M4-02a's tie membrane so losing
+the grain grant revokes it.
+
+At approval time the server refuses an empty host list, more than 32 entries, a
+syntactically invalid entry, a caller who no longer holds the grain, and any
+host M4-09a's policy denies — loopback, link-local, multicast, the server's own
+addresses, and private ranges unless `ALLOW_PRIVATE_NETWORK` is on. Names are
+resolved at approval so an unusable host fails there rather than on every later
+call. The capability then re-runs the policy on **every** call, because DNS can
+change between approval and use:
+
+- `getRemoteHostByName(name)` — the name must be one the user approved;
+- `getRemoteHost(IpAddress)` — the literal must itself be approved (an address
+  cannot be mapped back to a name, so a name grant does not imply its
+  addresses);
+- `IpRemoteHost.getTcpPort(port)` — port 0 is refused; `getUdpPort` answers
+  `Unimplemented` (release 1 proxies TCP only);
+- `TcpPort.connect(downstream)` — dials one policy-checked address, never the
+  hostname, and wires the socket to the app's byte-stream pair. 100 connections
+  a minute and 20 open at once per grain; exceeding either returns `Failed`.
+
+Every attempt writes one `network.connect` audit row against the grain: the
+reason on failure (including a limit refusal, which never dials), and on close
+the resolved address, up/down byte counts and duration. A connection that never
+closes is finished at server shutdown so its row is written. The capability is
+not persistable (no `AppPersistent`), and `IpInterface` — inbound listeners — is
+not served at all.
 
 ## Non-goals for M4-04a
 
