@@ -10,4 +10,5 @@ go test $@ \
 	./internal/common/... \
 	./internal/make/... \
 	./pkg/... \
+	./cmd/tempest/... \
 	./cmd/tempest-make-invite/...

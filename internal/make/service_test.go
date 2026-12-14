@@ -1,0 +1,270 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func testConfig(t *testing.T) Config {
+	t.Helper()
+	t.Setenv("DESTDIR", "")
+	root := t.TempDir()
+	c := Config{
+		User:   "sandstorm",
+		Group:  "sandstorm",
+		Prefix: filepath.Join(root, "usr/local"),
+	}
+	c.Normalize()
+	// Keep every install path inside the test's temp tree.
+	c.SystemdDir = filepath.Join(root, "etc/systemd/system")
+	c.SysvinitDir = filepath.Join(root, "etc/init.d")
+	c.EnvDir = filepath.Join(root, "etc/tempest")
+	return c
+}
+
+// TestUnitFileContainsUserAndExecStart generates the unit into a temp dir and
+// parses its [Service] section.
+func TestUnitFileContainsUserAndExecStart(t *testing.T) {
+	c := testConfig(t)
+	wrote, err := installUnit(c, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !wrote {
+		t.Fatal("installUnit did not write a new unit")
+	}
+	data, err := os.ReadFile(filepath.Join(c.SystemdDir, "tempest.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	service := make(map[string]string)
+	inService := false
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "[Service]" {
+			inService = true
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			inService = false
+			continue
+		}
+		if !inService || line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if ok {
+			service[k] = v
+		}
+	}
+
+	want := map[string]string{
+		"User":                 "sandstorm",
+		"Group":                "sandstorm",
+		"Type":                 "simple",
+		"ExecStart":            c.Bindir + "/tempest",
+		"EnvironmentFile":      "-" + c.EnvDir + "/env",
+		"ProtectHome":          "yes",
+		"ProtectSystem":        "strict",
+		"PrivateTmp":           "no", // sandbox pivot_root mounts need this off
+		"ProtectControlGroups": "no", // sandbox needs a cgroup namespace
+	}
+	for k, v := range want {
+		if service[k] != v {
+			t.Errorf("[Service] %s = %q, want %q", k, service[k], v)
+		}
+	}
+	rw := service["ReadWritePaths"]
+	if !strings.Contains(rw, c.Localstatedir+"/sandstorm") {
+		t.Errorf("ReadWritePaths %q does not include the sandstorm data dir", rw)
+	}
+	if !strings.Contains(rw, c.Localstatedir+"/tmp/tempest") {
+		t.Errorf("ReadWritePaths %q does not include the server temp dir", rw)
+	}
+	if !strings.Contains(string(data), "WantedBy=multi-user.target") {
+		t.Errorf("unit missing [Install] WantedBy")
+	}
+}
+
+// TestUnitNotOverwritten checks that local edits survive an install unless
+// --force is passed.
+func TestUnitNotOverwritten(t *testing.T) {
+	c := testConfig(t)
+	if wrote, err := installUnit(c, false); err != nil || !wrote {
+		t.Fatalf("first installUnit = (%v, %v), want (true, nil)", wrote, err)
+	}
+	path := filepath.Join(c.SystemdDir, "tempest.service")
+	const localEdit = "# local edit\n"
+	if err := os.WriteFile(path, []byte(localEdit), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if wrote, err := installUnit(c, false); err != nil || wrote {
+		t.Fatalf("second installUnit = (%v, %v), want (false, nil)", wrote, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != localEdit {
+		t.Fatalf("unit was overwritten without --force: %q", data)
+	}
+
+	if wrote, err := installUnit(c, true); err != nil || !wrote {
+		t.Fatalf("forced installUnit = (%v, %v), want (true, nil)", wrote, err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) == localEdit || !strings.Contains(string(data), "[Service]") {
+		t.Fatalf("forced install did not replace the unit")
+	}
+}
+
+// TestUninstallKeepsDataByDefault proves uninstall removes program/service
+// files, reports where the data is, and leaves the data tree alone until
+// --purge.
+func TestUninstallKeepsDataByDefault(t *testing.T) {
+	c := testConfig(t)
+	dataFile := filepath.Join(c.Localstatedir, "sandstorm/grains/g1/data")
+	if err := os.MkdirAll(filepath.Dir(dataFile), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dataFile, []byte("data"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	touched := []string{
+		filepath.Join(c.Bindir, "tempest"),
+		filepath.Join(c.Libexecdir, "tempest/tempest-sandbox-launcher"),
+		filepath.Join(c.Libexecdir, "tempest/tempest-grain-agent"),
+		filepath.Join(c.SystemdDir, "tempest.service"),
+		filepath.Join(c.SysvinitDir, "tempest"),
+		filepath.Join(c.EnvDir, "env.example"),
+	}
+	for _, p := range touched {
+		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var out bytes.Buffer
+	if err := uninstall(c, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range touched {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s still exists after uninstall", p)
+		}
+	}
+	if _, err := os.Stat(dataFile); err != nil {
+		t.Fatalf("data file was removed without --purge: %v", err)
+	}
+	if !strings.Contains(out.String(), filepath.Join(c.Localstatedir, "sandstorm")) {
+		t.Errorf("uninstall output %q does not say where the data is", out.String())
+	}
+
+	out.Reset()
+	if err := uninstall(c, true, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(c.Localstatedir, "sandstorm")); !os.IsNotExist(err) {
+		t.Errorf("data dir still exists after --purge")
+	}
+}
+
+// TestEnvExampleIsSystemdSyntaxAndEnvIsPreserved checks R2: the example comes
+// from env.sh.example without shell "export" lines, and an operator's env
+// file is never overwritten.
+func TestEnvExampleIsSystemdSyntaxAndEnvIsPreserved(t *testing.T) {
+	c := testConfig(t)
+	if err := os.MkdirAll(c.EnvDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	envPath := filepath.Join(c.EnvDir, "env")
+	if err := os.WriteFile(envPath, []byte("SMTP_PASSWORD=keep-me\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	src := "# example\nexport ACME_DIRECTORY_URL='https://example.test/dir'\nexport BIND_ADDRESS=''\n"
+	if err := installEnvExample(c, []byte(src)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(c.EnvDir, "env.example"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if strings.Contains(got, "export ") {
+		t.Errorf("env.example still contains shell 'export':\n%s", got)
+	}
+	if !strings.Contains(got, "ACME_DIRECTORY_URL='https://example.test/dir'") {
+		t.Errorf("env.example lost a setting:\n%s", got)
+	}
+	if !strings.Contains(got, "EnvironmentFile") || !strings.Contains(got, "NOT a shell script") {
+		t.Errorf("env.example does not document systemd syntax:\n%s", got)
+	}
+	env, err := os.ReadFile(envPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(env) != "SMTP_PASSWORD=keep-me\n" {
+		t.Errorf("existing env file was modified: %q", env)
+	}
+}
+
+func TestProtectHomeWarning(t *testing.T) {
+	c := testConfig(t)
+	c.Localstatedir = "/opt/tempest/var/lib"
+	if w := protectHomeWarning(c); w != "" {
+		t.Errorf("unexpected warning for /opt path: %s", w)
+	}
+	c.Localstatedir = "/home/operator/var/lib"
+	if w := protectHomeWarning(c); !strings.Contains(w, "ProtectHome") {
+		t.Errorf("expected ProtectHome warning, got %q", w)
+	}
+	c.Localstatedir = "/root/var/lib"
+	if w := protectHomeWarning(c); w == "" {
+		t.Errorf("expected warning for /root localstatedir")
+	}
+}
+
+// TestSysvinitScript checks the optional LSB script is generated with the
+// configured user and start-stop-daemon.
+func TestSysvinitScript(t *testing.T) {
+	c := testConfig(t)
+	script := sysvinitScript(c)
+	for _, want := range []string{
+		"### BEGIN INIT INFO",
+		"start-stop-daemon",
+		"USER=sandstorm",
+		"GROUP=sandstorm",
+		"DAEMON=" + c.Bindir + "/tempest",
+		"ENVFILE=" + c.EnvDir + "/env",
+		"serve",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("sysvinit script missing %q", want)
+		}
+	}
+
+	wrote, err := installSysvinit(c, false)
+	if err != nil || !wrote {
+		t.Fatalf("installSysvinit = (%v, %v), want (true, nil)", wrote, err)
+	}
+	fi, err := os.Stat(filepath.Join(c.SysvinitDir, "tempest"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&0111 == 0 {
+		t.Errorf("sysvinit script is not executable: mode %v", fi.Mode())
+	}
+}

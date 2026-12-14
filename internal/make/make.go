@@ -26,6 +26,14 @@ type Config struct {
 	Libexecdir    string
 	Localstatedir string
 
+	// Install locations for service integration and environment
+	// configuration. SystemdDir defaults to ${PREFIX}/lib/systemd/system;
+	// SysvinitDir and EnvDir default to /etc/init.d and /etc/tempest.
+	SystemdDir   string
+	SysvinitDir  string
+	EnvDir       string
+	WithSysvinit bool
+
 	WithGoCapnp    string
 	WithWasmExecJs string
 
@@ -57,6 +65,14 @@ func (c *Config) ParseFlags(args []string, name string, errorHandling flag.Error
 		`path for helper commands (default "${PREFIX}/libexec")`)
 	fs.StringVar(&c.Localstatedir, "localstatedir", "",
 		`path to store run-time data (default "${PREFIX}/var/lib")`)
+	fs.StringVar(&c.SystemdDir, "systemd-dir", "",
+		`path for the systemd unit (default "${PREFIX}/lib/systemd/system")`)
+	fs.StringVar(&c.SysvinitDir, "sysvinit-dir", "",
+		`path for the sysvinit script (default "/etc/init.d")`)
+	fs.StringVar(&c.EnvDir, "env-dir", "",
+		`path for the environment file and example (default "/etc/tempest")`)
+	fs.BoolVar(&c.WithSysvinit, "with-sysvinit", false,
+		"also install a sysvinit script")
 
 	fs.StringVar(&c.WithGoCapnp, "with-go-capnp", "", "path to go-capnp source")
 	fs.StringVar(&c.WithWasmExecJs, "with-wasm_exec.js", "", "path to wasm_exec.js")
@@ -82,7 +98,12 @@ func (c *Config) ParseFlags(args []string, name string, errorHandling flag.Error
 	fs.String("psdir", "", "unused")
 
 	fs.Parse(args[1:])
+	c.Normalize()
+}
 
+// Normalize fills in the derived install paths. It is also applied when
+// reading config.json so a config written before a field existed still works.
+func (c *Config) Normalize() {
 	if c.ExecPrefix == "" {
 		c.ExecPrefix = c.Prefix
 	}
@@ -94,6 +115,15 @@ func (c *Config) ParseFlags(args []string, name string, errorHandling flag.Error
 	}
 	if c.Localstatedir == "" {
 		c.Localstatedir = c.Prefix + "/var/lib"
+	}
+	if c.SystemdDir == "" {
+		c.SystemdDir = c.Prefix + "/lib/systemd/system"
+	}
+	if c.SysvinitDir == "" {
+		c.SysvinitDir = "/etc/init.d"
+	}
+	if c.EnvDir == "" {
+		c.EnvDir = "/etc/tempest"
 	}
 }
 
@@ -478,13 +508,72 @@ func run(args ...string) {
 			jsonData,
 			0600))
 	case "install":
+		var opts installFlags
+		fs := flag.NewFlagSet("install", flag.ExitOnError)
+		fs.BoolVar(&opts.force, "force", false, "overwrite an existing unit or init script")
+		fs.StringVar(&opts.systemdDir, "systemd-dir", "", "override the systemd unit directory")
+		fs.StringVar(&opts.sysvinitDir, "sysvinit-dir", "", "override the sysvinit script directory")
+		fs.StringVar(&opts.envDir, "env-dir", "", "override the environment directory")
+		var withSysvinit bool
+		fs.BoolVar(&withSysvinit, "with-sysvinit", false, "also install a sysvinit script")
+		chkfatal(fs.Parse(args[1:]))
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "with-sysvinit" {
+				opts.withSysvinit = &withSysvinit
+			}
+		})
+
 		run("build")
 		c := readConfig()
+		if opts.systemdDir != "" {
+			c.SystemdDir = opts.systemdDir
+		}
+		if opts.sysvinitDir != "" {
+			c.SysvinitDir = opts.sysvinitDir
+		}
+		if opts.envDir != "" {
+			c.EnvDir = opts.envDir
+		}
+		if opts.withSysvinit != nil {
+			c.WithSysvinit = *opts.withSysvinit
+		}
 		installExe(c, "tempest", c.Bindir, "cap_net_bind_service+ep")
 		installExe(c, "tempest-sandbox-launcher", c.Libexecdir+"/tempest",
 			"cap_sys_admin,cap_net_admin,cap_mknod+ep")
 		installExe(c, "tempest-grain-agent", c.Libexecdir+"/tempest", "")
-		chkfatal(os.MkdirAll(c.Localstatedir+"/sandstorm/mnt", 0755))
+		chkfatal(os.MkdirAll(stagedPath(c.Localstatedir+"/sandstorm/mnt"), 0755))
+
+		if warn := protectHomeWarning(c); warn != "" {
+			log.Println(warn)
+		}
+		envSrc, err := os.ReadFile("env.sh.example")
+		chkfatal(err)
+		chkfatal(installEnvExample(c, envSrc))
+		wroteUnit, err := installUnit(c, opts.force)
+		chkfatal(err)
+		if wroteUnit {
+			log.Printf("installed systemd unit %s/tempest.service", c.SystemdDir)
+		} else {
+			log.Printf("preserved existing %s/tempest.service (use --force to overwrite)", c.SystemdDir)
+		}
+		if c.WithSysvinit {
+			wroteInit, err := installSysvinit(c, opts.force)
+			chkfatal(err)
+			if wroteInit {
+				log.Printf("installed sysvinit script %s/tempest", c.SysvinitDir)
+			} else {
+				log.Printf("preserved existing %s/tempest (use --force to overwrite)", c.SysvinitDir)
+			}
+		}
+		log.Printf("run 'systemctl daemon-reload && systemctl enable --now tempest' to start the service")
+	case "uninstall":
+		maybeConfigure()
+		fs := flag.NewFlagSet("uninstall", flag.ExitOnError)
+		var purge bool
+		fs.BoolVar(&purge, "purge", false, "also remove the data directory")
+		chkfatal(fs.Parse(args[1:]))
+		c := readConfig()
+		chkfatal(uninstall(c, purge, os.Stdout))
 	case "dev":
 		run("install")
 		c := readConfig()
@@ -509,6 +598,7 @@ func readConfig() Config {
 	data, err := os.ReadFile("config.json")
 	chkfatal(err)
 	chkfatal(json.Unmarshal(data, &c))
+	c.Normalize()
 	return c
 }
 

@@ -1,7 +1,7 @@
 all: build
-build install dev test-app export-import:
+build install uninstall dev test-app export-import:
 	@# Just shell out to make.go.
-	go run internal/make/make.go $@
+	go run ./internal/make $@ $(ARGS)
 update-deps:
 	# Update the versions of the direct dependencies in go.mod.
 	go get capnproto.org/go/capnp/v3@latest
@@ -38,4 +38,4 @@ check: all test-app
 nuke: clean
 	rm -f config.json
 
-.PHONY: all configure build run check clean nuke install
+.PHONY: all configure build run check clean nuke install uninstall

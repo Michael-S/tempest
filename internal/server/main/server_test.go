@@ -288,6 +288,7 @@ func newTestServerWithHTTP(t *testing.T, db database.DB, httpCfg HTTPConfig) (*s
 		db,
 		store,
 	)
+	t.Cleanup(srv.Release)
 	return srv, store
 }
 
