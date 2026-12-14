@@ -9,9 +9,20 @@ Size: 3 days
 ## Context
 
 `capnp/ip.capnp` defines `IpNetwork`, `IpInterface`, `IpRemoteHost` (read the
-file for exact methods). `pkg/exp/ip/` has a helper but no capability server.
-`M4-09a` provides the policy, resolver, and dialer; this part exposes them to
-apps and enforces consent, limits, and audit.
+file for exact methods). `pkg/exp/ip/` has a helper (`ConnectTCP`, an
+`IpPort` -> `io.ReadWriteCloser` adapter) but no capability server and no
+`net.Conn` -> `Util.ByteStream` adapter; adding that adapter is part of this
+step. `M4-09a` provides the policy, resolver, and dialer in
+`internal/server/main/ipnet.go`: `newNetworkPolicy(src settings.Source)`
+(with `Check(host)`, `CheckAddr(addr)` and `resolve(ctx, host)`, all
+reading `ALLOW_PRIVATE_NETWORK` live) and
+`newPolicyDialer(policy).DialContext(ctx, host, port uint16)
+(net.Conn, netip.Addr, error)`, which resolves, re-checks and dials the
+checked addresses IPv6-first within a 30s bound and returns the address it
+actually dialed (use it for R5's `resolved IP` column). One denied DNS answer
+refuses the whole name, and the policy already refuses loopback, link-local,
+multicast, unspecified, `255.255.255.255` and the server's own addresses. This
+part exposes them to apps and enforces consent, limits, and audit.
 
 ttrss is the compatibility driver: without this it cannot fetch feeds.
 

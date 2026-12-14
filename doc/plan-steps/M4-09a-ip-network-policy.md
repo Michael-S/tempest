@@ -5,6 +5,7 @@ Plan item: M4.9 (part a of two; part b is `M4-09b`)
 Depends on: M0-07
 Blocks: M4-09b
 Size: 2-3 days
+Status: implemented
 
 ## Context
 
@@ -95,3 +96,96 @@ address so a future caller cannot skip it.
 - The sandbox has no DNS; resolution happens platform-side, which is a privacy
   consideration - audit it in `M4-09b`.
 - `IpRemoteHost` capabilities are not persistent; do not try to save them.
+
+## Implementation notes
+
+Status: implemented on `step/M4-09a-ip-network-policy`, merged to `main`.
+`./scripts/run-tests.sh` and `make build` pass. The manual DoD check is covered
+by `TestResolvePrefersIPv6` (a dual-stack name yields the AAAA address first)
+and `TestDenylistLoopback` (loopback is refused); no privileged run was needed.
+
+### What exists now
+
+`internal/server/main/ipnet.go` (330 lines):
+
+- `networkPolicy` (58-62) holds the settings source, an `addrResolver` (for
+  tests) and the server's own interface addresses. `newNetworkPolicy(src
+  settings.Source)` (66-78) builds it from the live settings source and
+  `localAddresses()` (79-101).
+- `allowPrivate` (102-113) reads `ALLOW_PRIVATE_NETWORK` on every check, so
+  flipping the setting applies to the next connection without a restart (the
+  setting is **not** in `restartRequiredSettings`).
+- `Check(host)` (114-121) is R1's gate: an IP literal is parsed and checked
+  directly; a name is resolved and every answer is checked.
+  `CheckAddr(addr)` (122-127) is the per-address gate (capitalized so M4-09b
+  and the dial path can re-check a selected address). `checkAddr` (128-159)
+  does the work: `Unmap().WithZone("")` first, then refuse unspecified,
+  loopback, link-local unicast/multicast, interface-local multicast, multicast
+  and `255.255.255.255`; refuse `IsPrivate()` unless `allowPrivate`; refuse any
+  address in `selfAddrs`.
+- `resolve(ctx, host)` (160-208) is R3: literal -> check -> return; otherwise
+  validate the name (`validHostName`, 225-279), `LookupIPAddr`, dedupe,
+  **check every answer** (one denied answer refuses the whole name), then
+  stable-sort IPv6 first. `parseHostLiteral` (209-224) accepts the bracketed
+  `[::1]` form.
+- `policyDialer` (272-276, `newPolicyDialer` 281-299) and its `DialContext(ctx,
+  host, port uint16) (net.Conn, netip.Addr, error)` (300-330): `resolve`, then
+  for each checked address re-check with `CheckAddr`, dial
+  `net.JoinHostPort(addr.String(), port)` with a `net.Dialer{Timeout: 30s,
+  KeepAlive: 30s}` and the same 30s bound on the whole call. It returns the
+  address actually dialed (M4-09b's audit row needs it).
+- The TLS/plaintext documentation is the package comment at the top of the
+  file (R6).
+
+`capnp/settings.capnp`: `ALLOW_PRIVATE_NETWORK` (bool, default false) appended to
+`adminSettings`; `env.sh.example` documents it. No database schema change, so
+no legacy-import mapping.
+
+Tests in `internal/server/main/ipnet_test.go` (386 lines): the nine named
+tests plus `TestDenylistServerOwnAddresses` and
+`TestDialFallsBackFromIPv6ToIPv4`. `internal/server/settings/settings_test.go`
+asserts the new setting's false default. RED was proven by mutation of
+`ipnet.go`: loopback case removed, private case disabled, all-answers check
+narrowed to the first answer, IPv6 sort disabled, second resolve added to
+`DialContext`, per-dial timeout removed, IPv4 fallback removed, and
+`allowPrivate` forced false — each failed its named test.
+
+### Deviations
+
+1. **R2's Unmap is defence in depth, not the fix it was when written.** On Go
+   1.27 the `netip` predicates already unmap IPv4-mapped addresses (`IsLoopback`
+   and `IsPrivate` on `::ffff:127.0.0.1` / `::ffff:10.0.0.1` return true
+   without it; probed). `checkAddr` still calls `Unmap().WithZone("")` first so
+   the behaviour does not depend on that property of the stdlib, and the tests
+   assert the observable result (`::ffff:127.0.0.1` refused,
+   `::ffff:169.254.1.1` refused, `::ffff:10.0.0.1` allowed only with the
+   setting on). Removing the `Unmap` call alone is therefore not a RED for
+   these tests; the loopback test's RED is removing the loopback case.
+2. **`Check(host string) error` keeps R1's signature; the resolved addresses
+   come from `resolve(ctx, host)` (R3).** The Design sketch had `Check` resolve
+   internally; that returns no addresses, so the dialer uses `resolve` directly
+   and `Check` is the thin "may I talk to this host at all" gate M4-09b's
+   `getRemoteHost` calls. The check-every-answer and IPv6-first rules live in
+   `resolve` so both paths share them.
+3. **One denied answer refuses the whole hostname.** R3 did not say whether a
+   name resolving to `[public, 127.0.0.1]` should skip the denied address or
+   fail. Failing is the rebinding-safe choice and is what
+   `TestResolveRejectsDeniedAddress` asserts.
+4. **`ALLOW_PRIVATE_NETWORK` opens RFC 1918 and `fc00::/7` only.** Loopback,
+   link-local, multicast, unspecified, `255.255.255.255` and the server's own
+   addresses stay refused when it is on (R1 lists them separately from private
+   ranges).
+5. **Host validation is a small local rule, not the resolver.** `validHostName`
+   rejects empty strings, `host:port`, URLs, whitespace, labels over 63 bytes,
+   names over 253 bytes, and a numeric last label (a malformed IPv4 literal);
+   anything else is handed to `LookupIPAddr`. A single-label name like
+   `localhost` is syntactically accepted and then refused by the address
+   check.
+6. **`pkg/exp/ip` needed no helper in this part.** Its existing `ConnectTCP`
+   adapts an `IpPort` capability to `io.ReadWriteCloser`; nothing in the
+   policy/dialer path touches it. The byte-stream adapter over a `net.Conn` is
+   M4-09b's to add (step 2 of this file had no content here).
+7. **Self-address refusal is best-effort.** `localAddresses()` reads
+   `net.InterfaceAddrs()` once at construction and ignores an error; the
+   loopback/private denylist still applies if it fails. A policy built as a
+   zero value (tests) has none.

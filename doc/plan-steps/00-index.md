@@ -84,6 +84,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-06b` | implemented |
 | `M4-07` | implemented |
 | `M4-08` | implemented |
+| `M4-09a` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -610,8 +611,8 @@ Notes on ordering that differ from the plan's numbering:
   idempotent union. No database schema change, so no importer mapping. The
   manual Davros DoD was not run (no installed launcher); mint, claim, clamp,
   tie, replay, wrong grain/user and no-logging paths are test-covered.
-  **`M4-03b` is next in plan order** (`drop`/`deleted`/revocation; it is the
-  lowest-numbered step whose dependencies are all merged).
+  **`M4-03b` followed it** (`drop`/`deleted`/revocation; it was the
+  lowest-numbered step whose dependencies were all merged; implemented below).
   See `M4-04c`'s Implementation notes.
 - `M4-03b` (drop, `deleted`, revocation data) is implemented, and was next in
   plan order once `M4-04c` merged. `SandstormApi.drop` deletes the grain's own
@@ -640,7 +641,9 @@ Notes on ordering that differ from the plan's numbering:
   `M4-06a` (below) closed the last of `M4-05`'s dependencies. `M4-05` has since
   been implemented (see its bullet below), and so has `M4-06b`; `M4-07` has
   since been implemented too (below), and `M4-08` closed the M4 WebDAV gap
-  (below), so **`M4-09a` is now next in plan order.**
+  (below), and `M4-09a` closed the M4 IP-policy part (below), so **`M4-09b` is
+  now next in plan order** (its `Depends on` are `M4-09a` and `M4-04c`, both
+  merged).
   See `M4-03b`'s Implementation notes.
 - `M4-06a` (activity feed) is implemented and was next in plan order once
   `M4-03b` merged. It adds the `activity` table (one row per recipient, because
@@ -733,8 +736,9 @@ Notes on ordering that differ from the plan's numbering:
   schema *meaning* changed for imported data, so `import.go` only gained the
   explanatory comment. The manual SMTP/test-app DoD was not run (needs an
   installed launcher and a relay) and is covered by the tests above; the shell
-  strip was verified by reading. `M4-07` (below) is implemented, and `M4-08`
-  followed it (below); **`M4-09a` is next in plan order.**
+  strip was verified by reading. `M4-07` (below) is implemented, `M4-08`
+  followed it (below), and `M4-09a` after that (below); **`M4-09b` is next in
+  plan order.**
 - `M4-07` (email from apps) is implemented. Apps get `EmailSendPort` by
   downcasting the `SessionContext` they receive in `UiView.newSession()` to
   `hack-session.capnp`'s `HackSessionContext`, which every web session is now
@@ -801,8 +805,30 @@ Notes on ordering that differ from the plan's numbering:
   `TestOversizeLockBodyRejected`); the whitelist one was proven RED by
   regenerating the schema without the entry. `./scripts/run-tests.sh` and
   `make build` pass; the manual Davros/cadaver check was not run (no installed
-  launcher). See `M4-08`'s Implementation notes. **`M4-09a` is next in plan
-  order.**
+  launcher). See `M4-08`'s Implementation notes.
+- `M4-09a` (IP network policy and dialer) is implemented and was next in plan
+  order once `M4-08` merged. `internal/server/main/ipnet.go` holds the
+  security core `M4-09b`'s capability will use: `networkPolicy` with
+  `Check(host)` / `CheckAddr(addr)` / `resolve(ctx, host)` (every DNS answer is
+  checked, one denied answer refuses the name, IPv6 first; loopback,
+  link-local, multicast, unspecified, `255.255.255.255` and the server's own
+  interface addresses always refused; RFC 1918/`fc00::/7` only when the new
+  `ALLOW_PRIVATE_NETWORK` setting is on) and `policyDialer.DialContext(ctx,
+  host, port) (net.Conn, netip.Addr, error)`, which dials only the checked
+  addresses (never the hostname) with a 30s bound and returns the address it
+  actually dialed. `ALLOW_PRIVATE_NETWORK` (bool, default false) is appended to
+  `adminSettings` and read per check, so it is live-editable (not in
+  `restartRequiredSettings`). No database schema change, so no importer
+  mapping; `pkg/exp/ip` was untouched (the byte-stream adapter is `M4-09b`'s).
+  Deviations (all in its Implementation notes): R2's `Unmap()` is defence in
+  depth on Go 1.27 (the `netip` predicates already unmap; proven by probe),
+  `Check` keeps R1's no-result signature while `resolve` returns the checked
+  addresses, and a name with any denied answer is refused whole. Tests:
+  the nine named in the step plus `TestDenylistServerOwnAddresses` and
+  `TestDialFallsBackFromIPv6ToIPv4` in `ipnet_test.go`; RED proven by eight
+  mutations. `./scripts/run-tests.sh` and `make build` pass; the manual DoD is
+  covered by `TestResolvePrefersIPv6` and `TestDenylistLoopback`.
+  **`M4-09b` is next in plan order.** See `M4-09a`'s Implementation notes.
 
 ## Step file template
 
