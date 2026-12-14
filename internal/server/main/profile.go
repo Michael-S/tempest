@@ -113,11 +113,15 @@ type accountProfileJSON struct {
 	Handle      string `json:"handle"`
 	Pronouns    string `json:"pronouns"`
 	AvatarURL   string `json:"avatarUrl"`
+	// EmailNotifications is the account's email digest opt-out (M4-06b R2).
+	// It is a separate column from the profile message, so the profile
+	// handlers read and write it alongside.
+	EmailNotifications bool `json:"emailNotifications"`
 }
 
 // profileJSON converts a stored profile to its JSON form. avatarUrl is empty
 // until an avatar has been uploaded; the route would 404 otherwise.
-func (s *server) profileJSON(accountID types.AccountID, profile identity.Profile) (accountProfileJSON, error) {
+func (s *server) profileJSON(accountID types.AccountID, profile identity.Profile, emailNotifications bool) (accountProfileJSON, error) {
 	displayNameStruct, err := profile.DisplayName()
 	if err != nil {
 		return accountProfileJSON{}, err
@@ -131,10 +135,11 @@ func (s *server) profileJSON(accountID types.AccountID, profile identity.Profile
 		return accountProfileJSON{}, err
 	}
 	out := accountProfileJSON{
-		AccountID:   string(accountID),
-		DisplayName: displayName,
-		Handle:      handle,
-		Pronouns:    profile.Pronouns().String(),
+		AccountID:          string(accountID),
+		DisplayName:        displayName,
+		Handle:             handle,
+		Pronouns:           profile.Pronouns().String(),
+		EmailNotifications: emailNotifications,
 	}
 	if s.avatarExists(accountID) {
 		out.AvatarURL = s.avatarURL(accountID, avatarSize64)
@@ -165,12 +170,20 @@ func (s *server) handleGetProfile(w http.ResponseWriter, req *http.Request) {
 		s.writeJSONError(w, http.StatusInternalServerError, "could not read your profile")
 		return
 	}
-	out, err := s.profileJSON(accountID, profile)
+	out, err := s.profileJSON(accountID, profile, false)
 	if err != nil {
 		s.log.Error("get profile: decoding profile", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not read your profile")
 		return
 	}
+	// A NULL column means yes (imported rows); the getter says so.
+	wants, err := tx.AccountWantsEmailNotifications(accountID)
+	if err != nil {
+		s.log.Error("get profile: reading email preference", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not read your profile")
+		return
+	}
+	out.EmailNotifications = wants
 	s.writeJSON(w, http.StatusOK, out)
 }
 
@@ -180,6 +193,10 @@ type profileUpdate struct {
 	DisplayName *string `json:"displayName"`
 	Handle      *string `json:"handle"`
 	Pronouns    *string `json:"pronouns"`
+	// EmailNotifications is the digest opt-out (M4-06b). It lives in
+	// accounts, not the profile blob, but rides the same form so the page has
+	// one Save button and one request.
+	EmailNotifications *bool `json:"emailNotifications"`
 }
 
 // handleUpdateProfile implements POST /account/profile. The whole profile is
@@ -197,7 +214,8 @@ func (s *server) handleUpdateProfile(w http.ResponseWriter, req *http.Request) {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid profile request")
 		return
 	}
-	if update.DisplayName == nil && update.Handle == nil && update.Pronouns == nil {
+	if update.DisplayName == nil && update.Handle == nil && update.Pronouns == nil &&
+		update.EmailNotifications == nil {
 		s.writeJSONError(w, http.StatusBadRequest, "no profile fields to update")
 		return
 	}
@@ -251,6 +269,17 @@ func (s *server) handleUpdateProfile(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
+	// The email digest flag lives in accounts, not the profile blob; read the
+	// current value so the response is correct whether or not it changed.
+	wantsEmail, err := tx.AccountWantsEmailNotifications(accountID)
+	if err != nil {
+		s.log.Error("update profile: reading email preference", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not save your profile")
+		return
+	}
+	if update.EmailNotifications != nil {
+		wantsEmail = *update.EmailNotifications
+	}
 	if msg := validateDisplayName(displayName); msg != "" {
 		s.writeJSONError(w, http.StatusBadRequest, msg)
 		return
@@ -271,13 +300,20 @@ func (s *server) handleUpdateProfile(w http.ResponseWriter, req *http.Request) {
 		s.writeJSONError(w, http.StatusInternalServerError, "could not save your profile")
 		return
 	}
+	if update.EmailNotifications != nil {
+		if err := tx.SetAccountEmailNotifications(accountID, *update.EmailNotifications); err != nil {
+			s.log.Error("update profile: writing email preference", "error", err)
+			s.writeJSONError(w, http.StatusInternalServerError, "could not save your profile")
+			return
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		s.log.Error("update profile: commit", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not save your profile")
 		return
 	}
 
-	out, err := s.profileJSON(accountID, profile)
+	out, err := s.profileJSON(accountID, profile, wantsEmail)
 	if err != nil {
 		s.log.Error("update profile: formatting response", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not save your profile")

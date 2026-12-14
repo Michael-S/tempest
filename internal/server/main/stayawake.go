@@ -9,6 +9,7 @@ import (
 
 	"zenhack.net/go/tempest/capnp/activity"
 	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/server/database"
 )
 
 // stayAwakeSafetyExpiry bounds how long a grain can be kept awake without the
@@ -90,44 +91,52 @@ type stayAwakeEntry struct {
 	createdAt    time.Time
 }
 
-// stayAwakeRegistry holds the live stayAwake notifications in memory.
+// stayAwakeRegistry holds the live stayAwake notifications in memory and
+// mirrors them into the ongoingNotifications table (M4-06b).
 //
-// It is deliberately not a database table: M4-06b owns the persistent
-// ongoingNotifications table, the dismiss route and the shell strip, and
-// grain.capnp says the stayAwake notification and handle need not be
-// persistent. M4-06b's "register an ongoing notification" method is
-// stayAwakeRegistry.register, and its dismiss path calls cancel.
+// The memory copy is what makes dismissal possible: the app-provided
+// notification capability cannot live in a database, so the row stores only
+// the id and caption, and the live capability is looked up here (R6). The row
+// is what the shell lists and dismisses; it is cleared at startup, because
+// the capability behind it died with the previous process.
 type stayAwakeRegistry struct {
 	mu   sync.Mutex
 	log  *slog.Logger
 	ka   *keepaliveRegistry
+	db   database.DB
 	byID map[string]*stayAwakeEntry
 	now  func() time.Time
 	seq  uint64
 }
 
-func newStayAwakeRegistry(lg *slog.Logger, ka *keepaliveRegistry) *stayAwakeRegistry {
+func newStayAwakeRegistry(lg *slog.Logger, ka *keepaliveRegistry, db database.DB) *stayAwakeRegistry {
 	return &stayAwakeRegistry{
 		log:  lg,
 		ka:   ka,
+		db:   db,
 		byID: make(map[string]*stayAwakeEntry),
 		now:  time.Now,
 	}
 }
 
-// register acquires a keepalive for grainID and records the app's notification
-// callback. It takes ownership of notification (the caller must have AddRef'd
-// it); the reference is released when the entry is removed.
-func (r *stayAwakeRegistry) register(grainID types.GrainID, caption string, notification activity.OngoingNotification) (string, error) {
+// register acquires a keepalive for grainID, records the app's notification
+// callback and inserts the ongoingNotifications row. It takes ownership of
+// notification (the caller must have AddRef'd it); the reference is released
+// when the entry is removed.
+//
+// accountID is who may dismiss the notification later. SandstormApi.stayAwake
+// passes the grain owner: the call carries no user session, so the owner is
+// the only account the platform can attribute it to (M4-06b's Implementation
+// notes, decision 2).
+func (r *stayAwakeRegistry) register(grainID types.GrainID, accountID types.AccountID, caption string, notification activity.OngoingNotification) (string, error) {
 	keepaliveID, err := r.ka.acquire(grainID)
 	if err != nil {
 		return "", err
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.seq++
 	id := fmt.Sprintf("notification-%d", r.seq)
-	r.byID[id] = &stayAwakeEntry{
+	entry := &stayAwakeEntry{
 		id:           id,
 		keepaliveID:  keepaliveID,
 		grainID:      grainID,
@@ -135,7 +144,58 @@ func (r *stayAwakeRegistry) register(grainID types.GrainID, caption string, noti
 		notification: notification,
 		createdAt:    r.now(),
 	}
+	r.mu.Unlock()
+
+	if err := r.insertRow(database.OngoingNotification{
+		ID:        id,
+		AccountID: accountID,
+		GrainID:   grainID,
+		Caption:   caption,
+		CreatedAt: entry.createdAt,
+	}); err != nil {
+		r.ka.release(keepaliveID)
+		return "", err
+	}
+
+	r.mu.Lock()
+	r.byID[id] = entry
+	r.mu.Unlock()
 	return id, nil
+}
+
+// insertRow writes the notification's database row. A failure to record it
+// fails the registration: a notification the shell cannot list is one the
+// owner can never dismiss, and the keepalive would leak.
+func (r *stayAwakeRegistry) insertRow(n database.OngoingNotification) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := tx.InsertOngoingNotification(n); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// deleteRow removes the notification's database row. Removal paths are
+// idempotent, so a missing row or a database error is logged, not returned:
+// the in-memory entry is already gone and the shell's next poll stops listing
+// the notification either way.
+func (r *stayAwakeRegistry) deleteRow(id string) {
+	tx, err := r.db.Begin()
+	if err == nil {
+		err = tx.DeleteOngoingNotificationByID(id)
+		if err == nil {
+			err = tx.Commit()
+			if err != nil {
+				r.log.Error("stayAwake: committing notification deletion", "error", err, "notificationId", id)
+			}
+			return
+		}
+		tx.Rollback()
+	}
+	r.log.Error("stayAwake: deleting notification row", "error", err, "notificationId", id)
 }
 
 // release ends a stay-awake entry because the app dropped its handle. The
@@ -177,6 +237,10 @@ func (r *stayAwakeRegistry) remove(id string) *stayAwakeEntry {
 		return nil
 	}
 	r.ka.release(e.keepaliveID)
+	// Every removal path ends the row: the app cancelled, dropped its handle,
+	// the safety expiry fired, or the owner dismissed it. The shell stops
+	// listing the notification in all four cases (M4-06b R4/R5).
+	r.deleteRow(id)
 	return e
 }
 

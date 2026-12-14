@@ -274,6 +274,10 @@ func importUsers(snapshotDir string, tx database.Tx) error {
 			// stores; an unknown value falls back to neutral (the
 			// schema's default) rather than failing the migration.
 			profile.SetPronouns(identity.Profile_PronounsFromString(u.Profile.Pronouns))
+			// M4-06b's accounts.emailNotifications is not imported: a
+			// Sandstorm export records no per-user email-notification
+			// preference, so every migrated account keeps the column
+			// default (1 = on) and can opt out afterwards.
 			throw(tx.AddAccount(database.NewAccount{
 				ID:      types.AccountID(u.ID),
 				Role:    u.Role,

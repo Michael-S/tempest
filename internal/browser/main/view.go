@@ -149,6 +149,11 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 		contentNodes = append(contentNodes, viewGuestBanner())
 	}
 	contentNodes = append(contentNodes, content)
+	// Ongoing notifications (M4-06b) sit above the page: the app is still
+	// running (e.g. recording) and the user needs one control to stop it.
+	if strip, ok := m.viewOngoingNotifications(ms); ok {
+		contentNodes = append([]vdom.VNode{strip}, contentNodes...)
+	}
 	contentNodes = append(contentNodes, iframes...)
 
 	mainUiNodes := []vdom.VNode{
@@ -1796,6 +1801,45 @@ func viewGrainIframe(m Model, id types.GrainID) vdom.VNode {
 		"src":   grainUrl.String(),
 		"class": class,
 	}, nil)
+}
+
+// viewOngoingNotifications renders the strip of live ongoing notifications
+// (M4-06b R5): the app's caption, the grain it belongs to, and a dismiss
+// button. ok is false when there is nothing to show, so an ordinary page has
+// no empty strip. Nothing autofocuses: the grain iframe owns the focus.
+func (m Model) viewOngoingNotifications(ms tea.MessageSender[Model]) (vdom.VNode, bool) {
+	if len(m.OngoingNotifications) == 0 {
+		return dummyNode, false
+	}
+	items := make([]vdom.VNode, 0, len(m.OngoingNotifications))
+	for _, n := range m.OngoingNotifications {
+		n := n
+		onDismiss := func(vdom.Event) any {
+			ms.Send(DismissNotification{ID: n.ID})
+			return nil
+		}
+		label := n.Caption
+		if label == "" {
+			label = "Ongoing"
+		}
+		items = append(items,
+			h("li", a{"class": "ongoing-notification"}, nil,
+				h("a", a{"href": "#/grain/" + string(n.GrainID)}, nil,
+					builder.T(n.GrainTitle),
+				),
+				builder.T(" - "+label),
+				h("button", a{
+					"type":  "button",
+					"class": "ongoing-notification__dismiss",
+				}, e{"click": &onDismiss},
+					t(m.L10N, "Dismiss"),
+				),
+			),
+		)
+	}
+	return h("div", a{"class": "ongoing-notifications", "role": "status"}, nil,
+		h("ul", a{"class": "ongoing-notifications__list"}, nil, items...),
+	), true
 }
 
 // viewActivity renders the activity feed (M4-06a), grouped by grain in the

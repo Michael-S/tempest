@@ -107,6 +107,41 @@ func TestImportLeavesAccountsEnabled(t *testing.T) {
 	assert.False(t, disabled, "imported accounts must be able to log in")
 }
 
+// TestImportAccountsWantEmailNotifications covers M4-06b's parity note: a
+// Sandstorm export records no per-user email-notification preference, so the
+// importer leaves accounts.emailNotifications at its default and the migrated
+// account receives digests until it opts out.
+func TestImportAccountsWantEmailNotifications(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id":  "acc1",
+		"type": "account",
+		"profile": bson.M{
+			"name":   "Alice Smith",
+			"handle": "alice_smith",
+		},
+	})
+	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "grains")
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	db, err := database.InitDB(sqlDB)
+	require.NoError(t, err)
+	defer db.Close()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	wants, err := tx.AccountWantsEmailNotifications("acc1")
+	require.NoError(t, err)
+	assert.True(t, wants, "an imported account keeps the column default (on)")
+}
+
 // writeCollection writes a Sandstorm-style BSON collection file: a sequence
 // of little-endian uint32 length prefixes followed by that many bytes of
 // BSON document.

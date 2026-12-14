@@ -326,10 +326,17 @@ func (c sessionCtxImpl) Activity(ctx context.Context, p grain.SessionContext_act
 	}
 	// The acting account comes from the session, not from the event: the
 	// event lists users it concerns, not who triggered it.
-	if err := recordActivity(tx, c.server.log, c.grainID, owner, ev, false); err != nil {
+	mentions, err := recordActivity(tx, c.server.log, c.grainID, owner, c.accountID, ev, false)
+	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// Queue the digest after the rows are committed: the notifier reads them
+	// back, so it must not race this transaction (M4-06b R3).
+	c.server.notifier.enqueueAll(mentions)
+	return nil
 }
 
 // permsGetter is the Util.Getter(Identity.PermissionSet) handed to the app by

@@ -138,8 +138,16 @@ type server struct {
 
 	// stayAwakes holds the in-memory stayAwake notifications (M4-05); the
 	// keepalive counts live in the ContainerSet, which the registry writes
-	// through.
+	// through. M4-06b persists a row per notification so the shell can list
+	// and dismiss them.
 	stayAwakes *stayAwakeRegistry
+
+	// notifier batches mention emails (M4-06b). notifyCancel stops its loop
+	// and notifyDone is closed when it exits, so Release can wait before
+	// closing the database.
+	notifier     *notifier
+	notifyCancel context.CancelFunc
+	notifyDone   chan struct{}
 }
 
 // Server state that requires synchronization when accessed by multiple goroutines;
@@ -178,7 +186,7 @@ type containerStarter func(
 
 func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session.Store) *server {
 	keepalive := newKeepaliveRegistry()
-	stayAwakes := newStayAwakeRegistry(lg, keepalive)
+	stayAwakes := newStayAwakeRegistry(lg, keepalive, db)
 	s := &server{
 		cfg:          cfg,
 		log:          lg,
@@ -206,9 +214,35 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.purgeCancel = cancel
+	// The notifier shares the purge loop's context: both are background
+	// readers that must stop before the database closes.
+	s.notifyCancel = cancel
 	s.sessionValidator = session.NewValidator(sessionValidationTTL, s.lookupSession)
 	s.anonLimiter = newRateLimiter(anonymousAccountLimit, anonymousAccountWindow)
 	s.smtpLimiter = newRateLimiter(adminSMTPTestLimit, adminSMTPTestWindow)
+	// M4-06b: the email notifier reads SMTP from the live settings source, so
+	// it takes s.settings rather than the startup Config.
+	s.notifier = newNotifier(lg, db, s.settings, func() string {
+		return s.cfg.HTTP.BaseURL()
+	})
+	s.notifyDone = make(chan struct{})
+	go func() {
+		defer close(s.notifyDone)
+		s.notifier.run(ctx)
+	}()
+	// Ongoing notifications do not survive a restart (R6): the app
+	// capabilities they refer to died with the previous process, so every
+	// row is stale and the app re-registers by calling stayAwake again.
+	if tx, err := db.Begin(); err != nil {
+		lg.Error("clearing stale ongoing notifications: beginning transaction", "error", err)
+	} else {
+		if err := tx.DeleteAllOngoingNotifications(); err != nil {
+			lg.Error("clearing stale ongoing notifications", "error", err)
+		}
+		if err := tx.Commit(); err != nil {
+			lg.Error("clearing stale ongoing notifications: commit", "error", err)
+		}
+	}
 	go s.purgeLoop(ctx)
 	go s.powerbox.sweepLoop(ctx)
 	scheduleCtx, scheduleCancel := context.WithCancel(context.Background())
@@ -979,6 +1013,13 @@ func (s *server) Release() {
 		s.scheduleCancel()
 		<-s.scheduleDone
 		s.scheduleCancel = nil
+	}
+	// Same for the email notifier: a flush reads the database and may write
+	// the last-sent map.
+	if s.notifyCancel != nil {
+		s.notifyCancel()
+		<-s.notifyDone
+		s.notifyCancel = nil
 	}
 	s.stayAwakes.close()
 	s.powerbox.releaseAll()

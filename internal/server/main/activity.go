@@ -32,11 +32,17 @@ const (
 //     owner, because there is no acting user to attribute the event to.
 //   - For a normal event, the grain owner is added when the app's
 //     ActivityTypeDef sets notifySubscribers or autoSubscribeToGrain, which is
-//     the only subscription state release 1 has (M4-06b adds persisted
-//     subscriptions).
+//     the only subscription state release 1 has.
 //   - `canView` is the app's claim, never trusted alone: every non-owner
 //     recipient is re-checked against the real grant model, so a revoked user
 //     gets no row and the event's existence does not leak (R2, Pitfalls).
+//   - The actor is the account whose SessionContext posted the event
+//     (activity.capnp), and is stored so the email digest can name them
+//     (M4-06b R1). It is empty for backgroundActivity.
+//
+// The returned ids are the recipients the app explicitly mentioned, minus the
+// actor: those are the ones eligible for the email digest (M4-06b). The caller
+// commits the transaction, then hands them to notifier.enqueue.
 //
 // The call runs in the caller's transaction; the caller commits.
 func recordActivity(
@@ -44,28 +50,33 @@ func recordActivity(
 	log *slog.Logger,
 	grainID types.GrainID,
 	owner types.AccountID,
+	actor types.AccountID,
 	ev activity.ActivityEvent,
 	onlyOwner bool,
-) error {
+) ([]types.AccountID, error) {
 	typeDef, hasType := activityTypeDef(tx, grainID, ev.Type())
 	title := activityTitle(ev, typeDef, hasType)
 
-	var recipients []types.AccountID
+	type recipient struct {
+		id        types.AccountID
+		mentioned bool
+	}
+	var recipients []recipient
 	if onlyOwner {
-		recipients = []types.AccountID{owner}
+		recipients = []recipient{{id: owner}}
 	} else {
 		seen := make(map[types.AccountID]bool, 4)
-		add := func(id types.AccountID) {
+		add := func(id types.AccountID, mentioned bool) {
 			if id == "" || seen[id] {
 				return
 			}
 			seen[id] = true
-			recipients = append(recipients, id)
+			recipients = append(recipients, recipient{id: id, mentioned: mentioned})
 		}
 
 		users, err := ev.Users()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for i := 0; i < users.Len(); i++ {
 			u := users.At(i)
@@ -76,11 +87,11 @@ func recordActivity(
 				continue
 			}
 			if acct, ok := accountIDForIdentity(u.Identity()); ok {
-				add(acct)
+				add(acct, u.Mentioned())
 			}
 		}
 		if hasType && (typeDef.NotifySubscribers() || typeDef.AutoSubscribeToGrain()) {
-			add(owner)
+			add(owner, false)
 		}
 	}
 
@@ -96,44 +107,52 @@ func recordActivity(
 
 	path, err := ev.Path()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var threadPath string
 	if ev.HasThread() {
 		thread, err := ev.Thread()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		threadPath, err = thread.Path()
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	now := time.Now()
-	for _, acct := range recipients {
-		if acct != owner {
+	var mentionable []types.AccountID
+	for _, r := range recipients {
+		if r.id != owner {
 			// lookupPermissions returns ErrNoAccess when the account holds
 			// nothing on the grain. Any database error skips the recipient
 			// too: a fan-out failure must not notify on a guess.
-			if _, _, err := lookupPermissions(tx, acct, grainID); err != nil {
+			if _, _, err := lookupPermissions(tx, r.id, grainID); err != nil {
 				continue
 			}
 		}
 		err := tx.InsertActivity(database.NewActivity{
 			GrainID:    grainID,
-			AccountID:  acct,
+			AccountID:  r.id,
+			ActorID:    actor,
 			Path:       path,
 			ThreadPath: threadPath,
 			TypeID:     ev.Type(),
 			Title:      title,
+			Mentioned:  r.mentioned,
 			CreatedAt:  now,
 		})
 		if err != nil {
-			return err
+			return nil, err
+		}
+		// Nobody wants an email about their own action, even when an app
+		// mentions the actor in the event they posted.
+		if r.mentioned && r.id != actor {
+			mentionable = append(mentionable, r.id)
 		}
 	}
-	return nil
+	return mentionable, nil
 }
 
 // accountIDForIdentity maps an Identity capability back to its account. It

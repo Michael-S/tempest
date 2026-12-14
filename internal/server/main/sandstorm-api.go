@@ -398,8 +398,25 @@ func (api sandstormApiImpl) StayAwake(_ context.Context, p grain.SandstormApi_st
 	if api.stayAwakes == nil {
 		return exc.New(exc.Failed, "SandstormApi.stayAwake", "no stay-awake registry")
 	}
+	// The notification row is scoped to the grain owner. stayAwake is a
+	// per-grain call with no user session attached (the capability is served
+	// once per container), so the owner is the only account the platform can
+	// attribute it to; a collaborator does not see another user's ongoing
+	// notification (M4-06b's Implementation notes, decision 2).
+	var owner types.AccountID
+	if api.db != (database.DB{}) {
+		tx, err := api.db.Begin()
+		if err != nil {
+			return exc.WrapError("SandstormApi.stayAwake: beginning transaction", err)
+		}
+		owner, err = tx.GrainOwner(api.grainID)
+		tx.Rollback()
+		if err != nil {
+			return exc.WrapError("SandstormApi.stayAwake: grain owner", err)
+		}
+	}
 	notif := activity.OngoingNotification(notification.AddRef())
-	id, err := api.stayAwakes.register(api.grainID, caption, notif)
+	id, err := api.stayAwakes.register(api.grainID, owner, caption, notif)
 	if err != nil {
 		notif.Release()
 		return exc.WrapError("SandstormApi.stayAwake", err)
@@ -431,7 +448,7 @@ func (api sandstormApiImpl) BackgroundActivity(_ context.Context, p grain.Sandst
 	if err != nil {
 		return err
 	}
-	if err := recordActivity(tx, api.log, api.grainID, owner, ev, true); err != nil {
+	if _, err := recordActivity(tx, api.log, api.grainID, owner, "", ev, true); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -877,6 +877,14 @@ func (tx Tx) PermanentlyDeleteGrain(grainID types.GrainID) error {
 	); err != nil {
 		return exc.WrapError("PermanentlyDeleteGrain: activity", err)
 	}
+	// Ongoing notifications name the grain and an app capability that died
+	// with it; the shell must not list a notification it can no longer
+	// dismiss (M4-06b).
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM ongoingNotifications WHERE grainId = ?`, grainID,
+	); err != nil {
+		return exc.WrapError("PermanentlyDeleteGrain: ongoingNotifications", err)
+	}
 	// Scheduled jobs point at app objects that die with the grain's data
 	// directory; a row left behind would restore into a dead object id
 	// (M4-05).
@@ -2919,14 +2927,21 @@ type ActivityEntry struct {
 // ThreadPath is empty when the event is not part of a thread; the column is
 // NULL then, so "no thread" is distinguishable from "thread at the grain
 // root" only by the caller passing "".
+//
+// ActorID is the account whose SessionContext posted the event, or empty for
+// backgroundActivity (no acting user). Mentioned is true when the app listed
+// this recipient with ActivityEvent.User.mentioned; it is what allows the
+// email digest to send (M4-06b).
 type NewActivity struct {
 	GrainID    types.GrainID
 	AccountID  types.AccountID
+	ActorID    types.AccountID
 	Path       string
 	ThreadPath string
 	TypeID     uint16
 	Title      string
 	Body       string
+	Mentioned  bool
 	CreatedAt  time.Time
 }
 
@@ -2938,17 +2953,24 @@ func (tx Tx) InsertActivity(a NewActivity) error {
 	if a.ThreadPath != "" {
 		threadPath = a.ThreadPath
 	}
+	var actorID any
+	if a.ActorID != "" {
+		actorID = a.ActorID
+	}
 	_, err := tx.sqlTx.Exec(
 		`INSERT INTO activity
-			(grainId, accountId, path, threadPath, typeId, title, body, createdAt)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			(grainId, accountId, actorId, path, threadPath, typeId, title, body,
+			 mentioned, createdAt)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.GrainID,
 		a.AccountID,
+		actorID,
 		a.Path,
 		threadPath,
 		a.TypeID,
 		a.Title,
 		a.Body,
+		a.Mentioned,
 		a.CreatedAt.Unix(),
 	)
 	if err != nil {
@@ -3102,4 +3124,204 @@ func (tx Tx) DeleteActivityBefore(cutoff time.Time) (int, error) {
 		return 0, exc.WrapError("DeleteActivityBefore: rows affected", err)
 	}
 	return int(n), nil
+}
+
+// ActivityDigestEntry is one row of the email digest (M4-06b): the feed fields
+// plus the acting account, because R1 wants the actor's display name in the
+// message and ActivityEntry does not carry it.
+type ActivityDigestEntry struct {
+	ActivityEntry
+	ActorID types.AccountID
+}
+
+// UnreadMentionsForAccount lists the account's unread mentions, newest first,
+// up to limit, for the email digest. It applies the same read-side visibility
+// filter as ActivityForAccount: a mention whose grain was trashed or whose
+// grant was revoked is not emailed, because the email must never carry
+// something the recipient cannot currently view (M4-06b R7 / Pitfalls).
+func (tx Tx) UnreadMentionsForAccount(accountID types.AccountID, limit int) ([]ActivityDigestEntry, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT
+			activity.id, activity.grainId, grains.title, activity.path,
+			activity.threadPath, activity.typeId, activity.title, activity.body,
+			activity.actorId, activity.createdAt, activity.readAt
+		FROM activity
+		JOIN grains ON grains.id = activity.grainId
+		WHERE activity.accountId = ? AND activity.mentioned = 1
+		  AND activity.readAt IS NULL AND grains.deletedAt IS NULL`+
+			activityVisibleTo+
+			` ORDER BY activity.id ASC LIMIT ?`,
+		accountID,
+		time.Now().Unix(),
+		limit,
+	)
+	if err != nil {
+		return nil, exc.WrapError("UnreadMentionsForAccount", err)
+	}
+	defer rows.Close()
+
+	var out []ActivityDigestEntry
+	for rows.Next() {
+		var (
+			e          ActivityDigestEntry
+			actorID    sql.NullString
+			threadPath sql.NullString
+			readAt     sql.NullInt64
+			createdAt  int64
+		)
+		if err := rows.Scan(
+			&e.ID, &e.GrainID, &e.GrainTitle, &e.Path, &threadPath,
+			&e.TypeID, &e.Title, &e.Body, &actorID, &createdAt, &readAt,
+		); err != nil {
+			return nil, exc.WrapError("UnreadMentionsForAccount: scan", err)
+		}
+		e.ActorID = types.AccountID(actorID.String)
+		e.ThreadPath = threadPath.String
+		e.CreatedAt = time.Unix(createdAt, 0)
+		if readAt.Valid {
+			e.ReadAt = time.Unix(readAt.Int64, 0)
+		}
+		out = append(out, e)
+	}
+	return out, exc.WrapError("UnreadMentionsForAccount: rows", rows.Err())
+}
+
+// OngoingNotification is one row of the ongoingNotifications table (M4-06b):
+// a notification an app registered through stayAwake, plus the grain title so
+// the shell can label it without a keyring sync.
+type OngoingNotification struct {
+	ID string
+	// AccountID is who may dismiss the notification (the grain owner; see
+	// M4-06b's Implementation notes). It is filled on insert and left empty
+	// by the listing, which is already scoped to one account.
+	AccountID  types.AccountID
+	GrainID    types.GrainID
+	GrainTitle string
+	Caption    string
+	CreatedAt  time.Time
+}
+
+// InsertOngoingNotification records one registered stayAwake notification. The
+// row is keyed by the stay-awake registry's handle id, which is what
+// ExternalApi.dismissNotification takes.
+func (tx Tx) InsertOngoingNotification(n OngoingNotification) error {
+	_, err := tx.sqlTx.Exec(
+		`INSERT INTO ongoingNotifications (id, grainId, accountId, caption, createdAt)
+		VALUES (?, ?, ?, ?, ?)`,
+		n.ID,
+		n.GrainID,
+		n.AccountID,
+		n.Caption,
+		n.CreatedAt.Unix(),
+	)
+	if err != nil {
+		return exc.WrapError("InsertOngoingNotification", err)
+	}
+	return nil
+}
+
+// OngoingNotificationsForAccount lists the account's live notifications,
+// oldest first, with the grain title. A notification whose grain was deleted
+// cannot join and is omitted, so the shell never offers a dead dismiss.
+func (tx Tx) OngoingNotificationsForAccount(accountID types.AccountID) ([]OngoingNotification, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT n.id, n.grainId, grains.title, n.caption, n.createdAt
+		FROM ongoingNotifications n
+		JOIN grains ON grains.id = n.grainId
+		WHERE n.accountId = ? AND grains.deletedAt IS NULL
+		ORDER BY n.createdAt ASC, n.id ASC`,
+		accountID,
+	)
+	if err != nil {
+		return nil, exc.WrapError("OngoingNotificationsForAccount", err)
+	}
+	defer rows.Close()
+	var out []OngoingNotification
+	for rows.Next() {
+		var (
+			n         OngoingNotification
+			createdAt int64
+		)
+		if err := rows.Scan(&n.ID, &n.GrainID, &n.GrainTitle, &n.Caption, &createdAt); err != nil {
+			return nil, exc.WrapError("OngoingNotificationsForAccount: scan", err)
+		}
+		n.CreatedAt = time.Unix(createdAt, 0)
+		out = append(out, n)
+	}
+	return out, exc.WrapError("OngoingNotificationsForAccount: rows", rows.Err())
+}
+
+// DeleteOngoingNotification removes one notification owned by accountID and
+// reports whether a row went. Scoping by account makes a guessed id another
+// account's notification a no-op rather than a dismissal.
+func (tx Tx) DeleteOngoingNotification(accountID types.AccountID, id string) (bool, error) {
+	res, err := tx.sqlTx.Exec(
+		`DELETE FROM ongoingNotifications WHERE id = ? AND accountId = ?`,
+		id, accountID,
+	)
+	if err != nil {
+		return false, exc.WrapError("DeleteOngoingNotification", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, exc.WrapError("DeleteOngoingNotification: rows affected", err)
+	}
+	return n > 0, nil
+}
+
+// DeleteOngoingNotificationByID removes a notification without an owner check.
+// The stay-awake registry calls it when the app cancels, drops its handle, or
+// the safety expiry fires: those paths already know the row is gone from the
+// live registry, so there is nothing to authorize.
+func (tx Tx) DeleteOngoingNotificationByID(id string) error {
+	_, err := tx.sqlTx.Exec(`DELETE FROM ongoingNotifications WHERE id = ?`, id)
+	return exc.WrapError("DeleteOngoingNotificationByID", err)
+}
+
+// DeleteAllOngoingNotifications clears the table. The server calls it at
+// startup: the app capabilities these rows refer to died with the previous
+// process, so a notification must not reappear until the app calls stayAwake
+// again (M4-06b R6).
+func (tx Tx) DeleteAllOngoingNotifications() error {
+	_, err := tx.sqlTx.Exec(`DELETE FROM ongoingNotifications`)
+	return exc.WrapError("DeleteAllOngoingNotifications", err)
+}
+
+// AccountWantsEmailNotifications reports the account's email opt-out flag. A
+// NULL column means yes: imported accounts and rows written before the column
+// existed have no stored preference.
+func (tx Tx) AccountWantsEmailNotifications(accountID types.AccountID) (bool, error) {
+	var v sql.NullInt64
+	err := tx.sqlTx.QueryRow(
+		`SELECT emailNotifications FROM accounts WHERE id = ?`, accountID,
+	).Scan(&v)
+	if err == sql.ErrNoRows {
+		return false, ErrNoSuchAccount
+	}
+	if err != nil {
+		return false, exc.WrapError("AccountWantsEmailNotifications", err)
+	}
+	return !v.Valid || v.Int64 != 0, nil
+}
+
+// SetAccountEmailNotifications writes the account's email opt-out flag.
+func (tx Tx) SetAccountEmailNotifications(accountID types.AccountID, enabled bool) error {
+	v := 0
+	if enabled {
+		v = 1
+	}
+	res, err := tx.sqlTx.Exec(
+		`UPDATE accounts SET emailNotifications = ? WHERE id = ?`, v, accountID,
+	)
+	if err != nil {
+		return exc.WrapError("SetAccountEmailNotifications", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return exc.WrapError("SetAccountEmailNotifications: rows affected", err)
+	}
+	if n == 0 {
+		return ErrNoSuchAccount
+	}
+	return nil
 }

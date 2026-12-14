@@ -144,6 +144,21 @@ type Model struct {
 	ActivityLoaded bool
 	ActivityNext   uint64
 	UnreadActivity int
+	// OngoingNotifications is the strip's contents (M4-06b), refreshed by the
+	// same poll as the activity feed. The server owns the list; the model
+	// only drops an entry when a dismiss succeeds.
+	OngoingNotifications []OngoingNotification
+}
+
+// OngoingNotification is a plain-Go copy of external.OngoingNotificationInfo.
+// It carries no capability: the app-provided notification stays on the
+// server, and dismissing it is one call by id.
+type OngoingNotification struct {
+	ID         string
+	GrainID    types.GrainID
+	GrainTitle string
+	Caption    string
+	Created    time.Time
 }
 
 // ActivityEntry is a plain-Go copy of external.ActivityInfo. Capnp structs are

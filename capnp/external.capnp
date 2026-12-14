@@ -83,6 +83,15 @@ interface ExternalApi {
   # not replayed, and the registration lives on the server for ten minutes, so
   # this is the only way to catch up. Only offers bound to the caller's
   # account and user session are listed; another tab's offers are not.
+
+  dismissNotification @7 (id :Text);
+  # Dismiss an ongoing notification the user was shown (M4-06b): the row is
+  # removed and the grain's stay-awake handle released, so the app is told to
+  # prepare for shutdown (grain.capnp puts the cancel before the release).
+  # `id` comes from UserSession.ongoingNotifications. Ids belonging to another
+  # account, or notifications that already ended, are ignored rather than
+  # rejected: a stale id from a poll that crossed the app cancelling must not
+  # turn a click into an error.
 }
 
 interface ServerEvents {
@@ -310,6 +319,37 @@ interface UserSession {
   # the id of the item the user opened, and a stale id must not turn a click
   # into an error. `unread` is the caller's remaining unread count, so the
   # badge updates without a second call.
+
+  ongoingNotifications @8 () -> (notifications :List(OngoingNotificationInfo));
+  # The caller's live ongoing notifications (M4-06b), oldest first: what the
+  # shell's notification strip shows. An ongoing notification is what an app
+  # registered through stayAwake (e.g. "recording"); it stays listed until the
+  # owner dismisses it with ExternalApi.dismissNotification, the app cancels
+  # it, the app drops its handle, or the 24-hour safety expiry fires. Rows do
+  # not survive a server restart: the app re-registers by calling stayAwake
+  # again. The shell polls this alongside activity(); a notification whose
+  # grain was trashed or deleted is omitted.
+}
+
+struct OngoingNotificationInfo {
+  # One live ongoing notification, as returned by
+  # UserSession.ongoingNotifications (M4-06b). Everything here is plain data:
+  # the capability the app handed to stayAwake stays on the server, because a
+  # notification is not persistent by design (R6).
+
+  id @0 :Text;
+  # The dismiss handle ExternalApi.dismissNotification takes.
+
+  grainId @1 :Text;
+  # The grain whose app registered the notification; the shell links to it.
+
+  grainTitle @2 :Text;
+
+  caption @3 :Text;
+  # The app-provided plain-text caption (e.g. "recording").
+
+  created @4 :UInt64;
+  # Unix timestamp (seconds) at which the notification was registered.
 }
 
 struct AccountInfo {

@@ -21,14 +21,18 @@ type AccountProfile struct {
 	Handle      string
 	Pronouns    string
 	AvatarURL   string
+	// EmailNotifications is the email digest opt-out (M4-06b). The server
+	// enforces it; the page only shows the current value.
+	EmailNotifications bool
 }
 
 // accountProfilePayload mirrors the server's JSON body.
 type accountProfilePayload struct {
-	DisplayName string `json:"displayName"`
-	Handle      string `json:"handle"`
-	Pronouns    string `json:"pronouns"`
-	AvatarURL   string `json:"avatarUrl"`
+	DisplayName        string `json:"displayName"`
+	Handle             string `json:"handle"`
+	Pronouns           string `json:"pronouns"`
+	AvatarURL          string `json:"avatarUrl"`
+	EmailNotifications bool   `json:"emailNotifications"`
 }
 
 // LoadAccountProfile fetches GET /account/profile when the page opens.
@@ -139,10 +143,11 @@ func fetchProfileEndpoint(
 // accountProfileFromPayload converts the wire shape to the model shape.
 func accountProfileFromPayload(p accountProfilePayload) AccountProfile {
 	return AccountProfile{
-		DisplayName: p.DisplayName,
-		Handle:      p.Handle,
-		Pronouns:    p.Pronouns,
-		AvatarURL:   p.AvatarURL,
+		DisplayName:        p.DisplayName,
+		Handle:             p.Handle,
+		Pronouns:           p.Pronouns,
+		AvatarURL:          p.AvatarURL,
+		EmailNotifications: p.EmailNotifications,
 	}
 }
 
@@ -177,6 +182,8 @@ func (msg EditAccountProfileField) Update(m *Model) Cmd {
 		m.AccountProfile.Handle = msg.Value
 	case "pronouns":
 		m.AccountProfile.Pronouns = msg.Value
+	case "emailNotifications":
+		m.AccountProfile.EmailNotifications = msg.Value == "true"
 	}
 	m.AccountProfileSaved = false
 	m.AccountProfileError = ""
@@ -187,10 +194,11 @@ func (msg SaveAccountProfile) Update(m *Model) Cmd {
 	if !m.AccountProfileLoaded {
 		return nil
 	}
-	body, err := json.Marshal(map[string]string{
-		"displayName": m.AccountProfile.DisplayName,
-		"handle":      m.AccountProfile.Handle,
-		"pronouns":    m.AccountProfile.Pronouns,
+	body, err := json.Marshal(map[string]any{
+		"displayName":        m.AccountProfile.DisplayName,
+		"handle":             m.AccountProfile.Handle,
+		"pronouns":           m.AccountProfile.Pronouns,
+		"emailNotifications": m.AccountProfile.EmailNotifications,
 	})
 	if err != nil {
 		m.AccountProfileError = "could not save your profile"
@@ -326,6 +334,29 @@ func (m Model) viewAccountProfile(ms tea.MessageSender[Model]) vdom.VNode {
 				pronounOption("female", m.AccountProfile.Pronouns),
 				pronounOption("robot", m.AccountProfile.Pronouns),
 			),
+		),
+	)
+
+	onEmailChange := func(e vdom.Event) any {
+		checked := e.Value.Get("target").Get("checked").Bool()
+		value := "false"
+		if checked {
+			value = "true"
+		}
+		ms.Send(EditAccountProfileField{Field: "emailNotifications", Value: value})
+		return nil
+	}
+	emailAttrs := a{"id": "profile-email-notifications", "name": "emailNotifications", "type": "checkbox"}
+	if m.AccountProfile.EmailNotifications {
+		emailAttrs["checked"] = ""
+	}
+	nodes = append(nodes,
+		h("div", a{"class": "account-profile__field"}, nil,
+			h("label", a{"for": "profile-email-notifications"}, nil,
+				t(m.L10N, "Email me when someone mentions me")),
+			h("input", emailAttrs, e{"change": &onEmailChange}),
+			h("p", a{"class": "account-profile__help"}, nil,
+				t(m.L10N, "At most one digest per hour; only to a verified email address.")),
 		),
 	)
 

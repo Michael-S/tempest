@@ -115,10 +115,16 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 				-- means the account may log in. Disabling revokes the
 				-- account's sessions (M3-07b). Nullable to match what
 				-- addColumnIfMissing can add to pre-existing databases.
-				disabledAt INTEGER
+				disabledAt INTEGER,
+
+				-- Whether the account wants email notifications (M4-06b).
+				-- 1 means yes; NULL is treated as 1, which covers imported
+				-- accounts and rows written before the column existed.
+				emailNotifications INTEGER DEFAULT 1
 			)`)
 		throw(err)
 		throw(addColumnIfMissing(tx, "accounts", "disabledAt", "INTEGER"))
+		throw(addColumnIfMissing(tx, "accounts", "emailNotifications", "INTEGER DEFAULT 1"))
 		_, err = tx.Exec(
 			// TODO: research SSO support libraries for Go.
 			`CREATE TABLE IF NOT EXISTS credentials (
@@ -433,6 +439,13 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 		// Rows are never updated except to set readAt, and are deleted by
 		// the 90-day retention purge, by PermanentlyDeleteGrain, and by
 		// DeleteAccount (there is no foreign key to rely on).
+		//
+		// actorId is the account whose SessionContext posted the event
+		// (activity.capnp: "the activity is attributed to the user whose
+		// SessionContext was used"). It is NULL for backgroundActivity,
+		// where there is no acting user. mentioned is 1 when the app
+		// marked this recipient with ActivityEvent.User.mentioned; it is
+		// what the email digest (M4-06b) is allowed to send.
 		_, err = tx.Exec(
 			`CREATE TABLE IF NOT EXISTS activity (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -440,20 +453,48 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 				grainId VARCHAR(22) NOT NULL,
 				-- The recipient. One row per recipient.
 				accountId VARCHAR NOT NULL REFERENCES accounts(id),
+				-- The acting account; NULL when nobody acted.
+				actorId VARCHAR,
 				path TEXT NOT NULL DEFAULT '',
 				threadPath TEXT,
 				typeId INTEGER NOT NULL,
 				title TEXT NOT NULL,
 				body TEXT NOT NULL DEFAULT '',
+				mentioned INTEGER NOT NULL DEFAULT 0,
 				createdAt INTEGER NOT NULL,
 				readAt INTEGER
 			)`)
 		throw(err)
+		throw(addColumnIfMissing(tx, "activity", "actorId", "VARCHAR"))
+		throw(addColumnIfMissing(tx, "activity", "mentioned", "INTEGER NOT NULL DEFAULT 0"))
 		_, err = tx.Exec(
 			`CREATE INDEX IF NOT EXISTS activity_account ON activity(accountId, id)`)
 		throw(err)
 		_, err = tx.Exec(
 			`CREATE INDEX IF NOT EXISTS activity_createdAt ON activity(createdAt)`)
+		throw(err)
+		// Ongoing notifications an app registered through stayAwake (M4-06b).
+		// One row per notification, scoped to the grain and to the account
+		// that may dismiss it. The row is deliberately not persistent in the
+		// sense R6 means: it exists so the shell can list what to dismiss,
+		// but it is cleared at startup (the capability it refers to died with
+		// the old process) and disappears when the app cancels, drops its
+		// handle, the safety expiry fires, or the owner dismisses it.
+		//
+		// id is the stay-awake registry's handle id, which is what
+		// ExternalApi.dismissNotification takes. caption is app-provided
+		// plain text.
+		_, err = tx.Exec(
+			`CREATE TABLE IF NOT EXISTS ongoingNotifications (
+				id TEXT PRIMARY KEY NOT NULL,
+				grainId VARCHAR(22) NOT NULL,
+				accountId VARCHAR NOT NULL REFERENCES accounts(id),
+				caption TEXT NOT NULL,
+				createdAt INTEGER NOT NULL
+			)`)
+		throw(err)
+		_, err = tx.Exec(
+			`CREATE INDEX IF NOT EXISTS ongoingNotifications_account ON ongoingNotifications(accountId)`)
 		throw(err)
 		// Admin settings that were changed from the environment default.
 		// The schema of each setting (type and default) is the adminSettings

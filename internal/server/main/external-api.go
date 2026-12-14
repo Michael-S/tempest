@@ -748,6 +748,67 @@ func (s userSessionImpl) MarkActivityRead(ctx context.Context, p external.UserSe
 	})
 }
 
+// OngoingNotifications lists the caller's live ongoing notifications (M4-06b).
+// The rows are all the shell needs: scheduling, expiry and cancellation live on
+// the server, and the app capability is never handed out.
+func (s userSessionImpl) OngoingNotifications(ctx context.Context, p external.UserSession_ongoingNotifications) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		results, err := p.AllocResults()
+		throw(err)
+		tx, err := s.visitor.server.db.Begin()
+		throw(err)
+		defer tx.Rollback()
+		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
+		exn.WrapThrow(throw, "getting account id", err)
+		rows, err := tx.OngoingNotificationsForAccount(accountID)
+		throw(err)
+		list, err := results.NewNotifications(int32(len(rows)))
+		throw(err)
+		for i, n := range rows {
+			item := list.At(i)
+			throw(item.SetId(n.ID))
+			throw(item.SetGrainId(string(n.GrainID)))
+			throw(item.SetGrainTitle(n.GrainTitle))
+			throw(item.SetCaption(n.Caption))
+			if !n.CreatedAt.IsZero() {
+				item.SetCreated(uint64(n.CreatedAt.Unix()))
+			}
+		}
+		throw(tx.Commit())
+	})
+}
+
+// DismissNotification removes one ongoing notification and releases the
+// grain's stay-awake handle (M4-06b R4/R5). The row is deleted with the
+// caller's account in the predicate, so another account's id is a silent
+// no-op; a dismissed or already-ended id is too, because the shell may click
+// a notification the app cancelled between polls.
+func (api externalApiImpl) DismissNotification(_ context.Context, p external.ExternalApi_dismissNotification) error {
+	if api.userSession.Credential.Type == "" {
+		return ErrNotLoggedIn
+	}
+	return exn.Try0(func(throw exn.Thrower) {
+		id, err := p.Args().Id()
+		throw(err)
+		tx, err := api.server.db.Begin()
+		throw(err)
+		defer tx.Rollback()
+		accountID, err := tx.CredentialAccount(api.userSession.Credential)
+		exn.WrapThrow(throw, "getting account id", err)
+		owned, err := tx.DeleteOngoingNotification(accountID, id)
+		throw(err)
+		throw(tx.Commit())
+		if !owned {
+			// Unknown, another account's, or already ended: nothing to
+			// release here.
+			return
+		}
+		// cancel tells the app first (grain.capnp: prepare for shutdown) and
+		// then drops the keepalive; its own row deletion is a no-op now.
+		api.server.stayAwakes.cancel(id)
+	})
+}
+
 // setSharingTokenInfo copies one listed token into a capnp result struct. It
 // is shared by the per-grain and cross-grain listings so both report the same
 // fields. A zero creation time stays 0 (the shell renders "unknown").

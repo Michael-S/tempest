@@ -346,10 +346,12 @@ func TestStayAwakeCancelViaNotification(t *testing.T) {
 }
 
 func TestStayAwakeSafetyExpiry(t *testing.T) {
+	db := openTestDB(t)
+	seedGrain(t, db, "id_alice")
 	ka := newKeepaliveRegistry()
-	reg := newStayAwakeRegistry(testLogger(), ka)
+	reg := newStayAwakeRegistry(testLogger(), ka, db)
 	notif := activity.OngoingNotification_ServerToClient(&fakeOngoingNotification{})
-	_, err := reg.register("grain123", "recording", notif)
+	_, err := reg.register("grain123", "id_alice", "recording", notif)
 	require.NoError(t, err)
 	require.Equal(t, 1, reg.count("grain123"))
 

@@ -104,6 +104,37 @@ func TestSetProfileRoundTrip(t *testing.T) {
 	assert.Equal(t, identity.Profile_Pronouns_robot, profile.Pronouns())
 }
 
+// TestProfileEmailNotificationsOptOut asserts R2's flag round-trips through the
+// profile endpoint: the getter defaults to true (a NULL column means yes), a
+// save turns it off, and the next GET reports the stored value.
+func TestProfileEmailNotificationsOptOut(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+	cookie := accountWithProfile(t, srv, db, "id_alice", "Alice", "alice", identity.Profile_Pronouns_neutral)
+
+	get := withCookie(t, srv, "GET", "/account/profile", cookie)
+	require.Equal(t, http.StatusOK, get.Code, get.Body.String())
+	assert.True(t, decodeProfile(t, get.Body.Bytes()).EmailNotifications,
+		"a new account gets email notifications by default")
+
+	rec := postJSON(t, srv, "/account/profile", cookie, `{"emailNotifications":false}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.False(t, decodeProfile(t, rec.Body.Bytes()).EmailNotifications)
+
+	get = withCookie(t, srv, "GET", "/account/profile", cookie)
+	require.Equal(t, http.StatusOK, get.Code, get.Body.String())
+	assert.False(t, decodeProfile(t, get.Body.Bytes()).EmailNotifications,
+		"the opt-out is stored, not only echoed")
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	wants, err := tx.AccountWantsEmailNotifications("id_alice")
+	require.NoError(t, err)
+	assert.False(t, wants)
+}
+
 // TestHandleValidation covers the format rules from identity.capnp. Each case
 // must be a 400 with a specific message, not a silent clamp.
 func TestHandleValidation(t *testing.T) {

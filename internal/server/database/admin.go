@@ -327,6 +327,10 @@ func (tx Tx) DeleteAccount(accountID types.AccountID) error {
 		// it. Activity rows never outlive the account (titles would otherwise
 		// linger in the database after the account is gone).
 		{`DELETE FROM activity WHERE accountId = ?`, []any{accountID}},
+		// M4-06b: ongoing notifications belong to the account that may
+		// dismiss them. A row for a deleted account would be undeletable
+		// and its caption would linger.
+		{`DELETE FROM ongoingNotifications WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM sturdyRefs WHERE ownerType = 'userkeyring' AND owner = ?`, []any{accountID}},
 		{`DELETE FROM credentials WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM sessions WHERE accountId = ?`, []any{accountID}},

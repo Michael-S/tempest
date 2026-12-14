@@ -255,6 +255,24 @@ type ActivityResult struct {
 	Events []ActivityEntry
 	Next   uint64
 	Unread int
+	// Notifications is the ongoing-notification strip's contents (M4-06b),
+	// fetched by the same poll so one tick refreshes both surfaces.
+	// NotificationsFetched is false when the call failed: the strip then keeps
+	// what it had instead of claiming every notification ended.
+	Notifications        []OngoingNotification
+	NotificationsFetched bool
+}
+
+// DismissNotification asks the server to dismiss an ongoing notification
+// (M4-06b R5). The reply removes it from the strip; a failure leaves it, so a
+// dead server never hides a notification the user still has.
+type DismissNotification struct {
+	ID string
+}
+
+// NotificationDismissed records a successful dismissal.
+type NotificationDismissed struct {
+	ID string
 }
 
 // MarkActivityRead is sent when the user opens a feed item. The server owns
@@ -2276,13 +2294,95 @@ func (msg LoadActivity) Update(m *Model) Cmd {
 			unread = int(countRes.Count())
 		}
 
+		// The ongoing-notification strip (M4-06b) rides the same poll: one
+		// tick refreshes both, and a failed call leaves the previous strip
+		// rather than claiming the notifications ended.
+		var notifications []OngoingNotification
+		fetched := false
+		notifFut, notifRel := user.OngoingNotifications(ctx, nil)
+		notifRes, err := notifFut.Struct()
+		notifRel()
+		if err == nil {
+			list, err := notifRes.Notifications()
+			if err == nil {
+				fetched = true
+				notifications = make([]OngoingNotification, 0, list.Len())
+				for i := 0; i < list.Len(); i++ {
+					item, err := ongoingNotificationFrom(list.At(i))
+					if err != nil {
+						sendMsg(NewError{Err: err})
+						return
+					}
+					notifications = append(notifications, item)
+				}
+			}
+		}
+
 		sendMsg(ActivityResult{
-			Since:  since,
-			Events: events,
-			Next:   result.Next(),
-			Unread: unread,
+			Since:                since,
+			Events:               events,
+			Next:                 result.Next(),
+			Unread:               unread,
+			Notifications:        notifications,
+			NotificationsFetched: fetched,
 		})
 	}
+}
+
+// ongoingNotificationFrom copies one external.OngoingNotificationInfo out of
+// its message; the model never keeps the capnp struct.
+func ongoingNotificationFrom(info external.OngoingNotificationInfo) (OngoingNotification, error) {
+	var n OngoingNotification
+	var err error
+	if n.ID, err = info.Id(); err != nil {
+		return OngoingNotification{}, err
+	}
+	grainID, err := info.GrainId()
+	if err != nil {
+		return OngoingNotification{}, err
+	}
+	n.GrainID = types.GrainID(grainID)
+	if n.GrainTitle, err = info.GrainTitle(); err != nil {
+		return OngoingNotification{}, err
+	}
+	if n.Caption, err = info.Caption(); err != nil {
+		return OngoingNotification{}, err
+	}
+	if created := info.Created(); created != 0 {
+		n.Created = time.Unix(int64(created), 0)
+	}
+	return n, nil
+}
+
+// DismissNotification calls ExternalApi.dismissNotification (M4-06b R5). The
+// server deletes the row and releases the grain's stay-awake handle; the
+// shell only drops the strip entry once that returned.
+func (msg DismissNotification) Update(m *Model) Cmd {
+	api := m.API
+	id := msg.ID
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		fut, rel := api.DismissNotification(ctx, func(p external.ExternalApi_dismissNotification_Params) error {
+			return p.SetId(id)
+		})
+		defer rel()
+		if _, err := fut.Struct(); err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		sendMsg(NotificationDismissed{ID: id})
+	}
+}
+
+// NotificationDismissed removes one notification from the strip.
+func (msg NotificationDismissed) Update(m *Model) Cmd {
+	kept := m.OngoingNotifications[:0]
+	for _, n := range m.OngoingNotifications {
+		if n.ID != msg.ID {
+			kept = append(kept, n)
+		}
+	}
+	m.OngoingNotifications = kept
+	return nil
 }
 
 // activityEntryFrom copies one external.ActivityInfo out of its message.
@@ -2347,6 +2447,9 @@ func (msg ActivityResult) Update(m *Model) Cmd {
 	m.ActivityNext = msg.Next
 	if msg.Unread >= 0 {
 		m.UnreadActivity = msg.Unread
+	}
+	if msg.NotificationsFetched {
+		m.OngoingNotifications = msg.Notifications
 	}
 
 	next := m.ActivityNext
