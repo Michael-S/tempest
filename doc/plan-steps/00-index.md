@@ -87,6 +87,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-09a` | implemented |
 | `M4-09b` | implemented |
 | `M5-01` | implemented |
+| `M5-02` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -119,8 +120,8 @@ lettered parts: `M3-07a`, `M3-07b`, `M3-07c`. Rules:
   `internal/browser`, which is `GOOS=js` only, see `M0-01` Pitfalls); under
   `GOOS=js GOARCH=wasm` it fails on `pkg/exp/spk` (uses `unix.Mmap`).
 - `scripts/run-tests.sh` runs `go test` over `./internal/server/...`,
-  `./internal/common/...`, `./internal/make/...`, `./pkg/...`, and
-  `./cmd/tempest-make-invite/...`. It deliberately skips `internal/browser/...`
+  `./internal/common/...`, `./internal/make/...`, `./pkg/...`, `./cmd/tempest/...`
+  and `./cmd/tempest-make-invite/...`. It deliberately skips `internal/browser/...`
   because that package only builds for `GOOS=js`. Changes under
   `internal/browser/` are type-checked by `make build` (tinygo/wasm), not by
   the test script.
@@ -872,6 +873,33 @@ Notes on ordering that differ from the plan's numbering:
   give it the cert manager and point `GetCertificate` at it.
   **`M5-02` is next in plan order** (`Depends on: M5-01`; `M5-03` also has all
   its dependencies merged, so either order is valid after this one).
+- `M5-02` (systemd unit and the tempest CLI) is implemented. `internal/make`
+  now generates `tempest.service` and `<envdir>/env.example` at install time,
+  supports `--force`, `--systemd-dir`, `--sysvinit-dir`, `--env-dir` and
+  `--with-sysvinit` (also configure flags, stored in config.json and
+  defaulted by `Normalize` for old configs), and has `make uninstall`
+  (`--purge` removes the data and temp directories; the default preserves
+  them and prints the path). `Makefile`/`configure` now invoke
+  `go run ./internal/make` instead of the single `make.go` file because the
+  install logic lives in `internal/make/service.go`; `make ... ARGS=...`
+  forwards flags. `cmd/tempest` dispatches `serve` (default),
+  `start|stop|restart|status` (systemctl passthrough with a clear error when
+  systemd is missing/not running), `logs [-f]`, `version` (Go build info),
+  `help`, and named stubs for `migrate|backup|restore|check-update|update`
+  that report "not implemented yet" until M5-03/04/05. Unknown subcommands
+  print usage on stderr and exit 2. Deviations: the unit's `ReadWritePaths`
+  lists both `<localstatedir>/sandstorm` and `<localstatedir>/tmp/tempest`
+  (the server's package-unpack temp dir is outside sandstorm); install
+  writes `env.example` converted from `env.sh.example` (no shell `export`)
+  and never creates or overwrites `env`; `sysvinitScript` is generated only
+  with `--with-sysvinit`; `./cmd/tempest/...` was added to
+  `scripts/run-tests.sh`; `internal/server/main/server_test.go`'s
+  `newTestServerWithHTTP` now releases servers through `t.Cleanup` (a
+  pre-existing leaked-notifier flake that panicked once the suite took
+  >60 s). The manual clean-container/systemd DoD was not run (needs sudo and
+  a systemd PID 1); the unit passed `systemd-analyze verify` for syntax and
+  the CLI was run manually (`version`, `help`, unknown exit 2, `status`).
+  **`M5-03` is next in plan order** (`M5-03`'s dependencies are all merged).
 
 ## Step file template
 

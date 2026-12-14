@@ -5,6 +5,7 @@ Plan item: M5.2
 Depends on: M5-01
 Blocks: M5-05a, M5-08
 Size: 3-4 days
+Status: implemented (2026-12-14, commit `b3af500`)
 
 ## Context
 
@@ -134,3 +135,91 @@ CLI dispatch in `cmd/tempest/main.go` before `servermain.Main()`.
   explicitly assumes an unprivileged uid (`M0-08`).
 - `ProtectHome=yes` may break `--localstatedir` under `/home`; validate the
   configured path and emit a warning at install time.
+
+## Implementation notes
+
+Implemented 2026-12-14 (commit `b3af500`). The install logic lives in
+`internal/make/service.go`; `internal/make/make.go` gained the Config fields
+and flag parsing, `Normalize` for defaults/old `config.json`, and the
+`install`/`uninstall` cases (`make.go:510` and `:569`). Because `make.go` is
+now one file of the package, `Makefile` and `configure` invoke
+`go run ./internal/make` rather than `make.go`; `Makefile` also grew the
+`uninstall` target and forwards `ARGS` (`make install ARGS=--force`).
+
+What exists now:
+
+- `Config` (`make.go:21`) has `SystemdDir`, `SysvinitDir`, `EnvDir` and
+  `WithSysvinit`; `Normalize` (`make.go:106`) defaults them to
+  `${PREFIX}/lib/systemd/system`, `/etc/init.d`, `/etc/tempest` and false.
+  Configure accepts `--systemd-dir`, `--sysvinit-dir`, `--env-dir` and
+  `--with-sysvinit`; `install` accepts `--force` and the same path switches
+  as one-off overrides.
+- `systemdUnit` (`service.go:23`) renders the unit with the configured
+  user/group, `ExecStart=<bindir>/tempest`,
+  `EnvironmentFile=-<envdir>/env`, and the R1 hardening set (permissive on
+  `PrivateTmp=no`, `ProtectControlGroups=no`). `ReadWritePaths` lists both
+  `<localstatedir>/sandstorm` and `<localstatedir>/tmp/tempest` so the
+  package-unpack temp dir is writable under `ProtectSystem=strict`.
+- `installUnit`/`installSysvinit` (`service.go:182`, `:193`) use
+  `writeFileIfAbsent`, so existing files are preserved unless `--force`;
+  `installEnvExample` (`service.go:204`) converts `env.sh.example` to
+  systemd `KEY=VALUE` syntax (strips `export`, documents that systemd does
+  not interpolate) and writes only `env.example` — it never creates or
+  touches `env`. `protectHomeWarning` (`service.go:212`) warns at install
+  time when the data dir is under `/home` or `/root`.
+- `uninstall` (`service.go:226`) removes the binary, the two libexec
+  helpers, the unit, the sysvinit script and `env.example`; without
+  `--purge` it leaves `<localstatedir>/sandstorm` and
+  `<localstatedir>/tmp/tempest` and prints where the data is; with `--purge`
+  it removes both. Writes and removals honour `DESTDIR` through
+  `stagedPath`.
+- `cmd/tempest/main.go` dispatches in `runCLI` (`:70`) with injectable
+  `cliDeps` (`:17`): empty args and `serve` run `servermain.Main`;
+  `start|stop|restart|status` call `systemctl <verb> tempest` and report a
+  clear error when `systemctl` is missing or `/run/systemd/system` does not
+  exist; `logs [-f]` calls `journalctl -u tempest [-f]`; `version` prints
+  `tempest <module version> (<vcs.revision>)`; `help` prints usage; the
+  reserved M5 commands (`migrate`, `backup`, `restore`, `check-update`,
+  `update`) exit 1 with "not implemented yet"; unknown commands print usage
+  on stderr and exit 2. Child exit codes (e.g. `systemctl status` 3/some
+  distributions 4) are preserved.
+- The unit passed `systemd-analyze verify` for syntax (only the expected
+  missing `/usr/local/bin/tempest` error on a dev tree).
+
+Deviations:
+
+1. `ReadWritePaths` includes `<localstatedir>/tmp/tempest` in addition to R1's
+   `<localstatedir>/sandstorm`: the server creates `config.TempDir` there,
+   and `ProtectSystem=strict` would otherwise make it read-only.
+2. No `env` file is created (R2 only requires not overwriting an existing
+   one); the unit's `EnvironmentFile=-` makes it optional.
+3. `sysvinitScript` uses `/run/tempest.pid`, sources `<envdir>/env` directly
+   (KEY=VALUE assignments work in sh), and is generated only when
+   `--with-sysvinit` is set (configure or install).
+4. `cmd/tempest` was added to `scripts/run-tests.sh` so the CLI tests run.
+5. `internal/server/main/server_test.go`'s `newTestServerWithHTTP` now
+   registers `t.Cleanup(srv.Release)`. This is a pre-existing test leak
+   (notifier tickers outliving a test's DB) that panicked once the package
+   suite crossed 60 s; it is outside M5-02's requirements and is called out
+   in the commit message.
+
+Tests added:
+
+- `internal/make/service_test.go`: `TestUnitFileContainsUserAndExecStart`,
+  `TestUnitNotOverwritten`, `TestUninstallKeepsDataByDefault`,
+  `TestEnvExampleIsSystemdSyntaxAndEnvIsPreserved`,
+  `TestProtectHomeWarning`, `TestSysvinitScript`.
+- `cmd/tempest/main_test.go`: `TestCLINoArgsServes`,
+  `TestCLIServeSubcommandServes`, `TestCLIUnknownSubcommandExits2`,
+  `TestCLIStatusInvokesSystemctl`, `TestCLIStartFailsWithoutSystemd`,
+  `TestCLIStartFailsWhenSystemdNotRunning`, `TestCLILogsFollowUsesJournalctl`,
+  `TestCLIVersionPrintsVersion`,
+  `TestCLIReservedSubcommandsReportNotImplemented`,
+  `TestCLIPropagatesSystemctlExitCode`.
+
+`./scripts/run-tests.sh` and `make build` pass. The clean-container DoD
+(`./configure && make && sudo make install`, `systemctl start tempest`,
+`sudo make uninstall`) was not run here: sudo needs a password and a
+container has no systemd PID 1. The pure install/uninstall seams, the unit
+syntax, and the CLI (`version`, `help`, unknown exit 2, `status` passthrough)
+were exercised locally.
