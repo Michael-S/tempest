@@ -135,4 +135,15 @@ const adminSettings: List(Setting) = [
     type = (bool = void),
     default = (bool = false),
   ),
+
+  ( # Allow apps holding a network capability to reach private addresses
+    # (RFC 1918 and IPv6 unique-local, fc00::/7), e.g. a NAS or an intranet
+    # host on the server's own LAN. Off by default: on a shared server those
+    # ranges are other tenants' services, not the user's network. Loopback,
+    # link-local, multicast, unspecified, the limited broadcast address and
+    # the server's own interface addresses are always refused.
+    name = "ALLOW_PRIVATE_NETWORK",
+    type = (bool = void),
+    default = (bool = false),
+  ),
 ];

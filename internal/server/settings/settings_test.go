@@ -8,6 +8,10 @@ func TestGetBool(t *testing.T) {
 	if Environ.GetBool("TRUST_PROXY") {
 		t.Fatal("TRUST_PROXY default should be false")
 	}
+	// ALLOW_PRIVATE_NETWORK is the same shape: off unless set.
+	if Environ.GetBool("ALLOW_PRIVATE_NETWORK") {
+		t.Fatal("ALLOW_PRIVATE_NETWORK default should be false")
+	}
 
 	for _, tc := range []struct {
 		val  string
