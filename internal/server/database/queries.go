@@ -2149,6 +2149,166 @@ func (tx Tx) DeleteSturdyRef(k SturdyRefKey) error {
 	return err
 }
 
+// DeleteGrainRefByToken deletes one sturdyRef a grain saved, named by its
+// token, and returns the deleted row so the caller can decide whether that was
+// the last reference to its object (M4-03b).
+//
+// The delete is scoped to ownerType='grain' and this grain: a token saved by
+// another grain, or held by an account's keyring, can never be dropped through
+// this path even if it leaked. A token that names no row is not an error --
+// SandstormApi.drop is idempotent by contract (grain.capnp) -- so the caller
+// distinguishes "nothing was there" (found == false) from a failure.
+func (tx Tx) DeleteGrainRefByToken(grainID types.GrainID, token []byte) (SturdyRefValue, bool, error) {
+	hash := sha256.Sum256(token)
+	var (
+		oid   []byte
+		label sql.NullString
+		ret   SturdyRefValue
+	)
+	err := tx.sqlTx.QueryRow(
+		`SELECT objectId, label FROM sturdyRefs
+		WHERE ownerType = 'grain' AND owner = ? AND sha256 = ?`,
+		grainID,
+		hash[:],
+	).Scan(&oid, &label)
+	if err == sql.ErrNoRows {
+		return ret, false, nil
+	}
+	if err != nil {
+		return ret, false, exc.WrapError("DeleteGrainRefByToken", err)
+	}
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM sturdyRefs
+		WHERE ownerType = 'grain' AND owner = ? AND sha256 = ?`,
+		grainID,
+		hash[:],
+	); err != nil {
+		return ret, false, exc.WrapError("DeleteGrainRefByToken", err)
+	}
+	ret.GrainID = grainID
+	if label.Valid {
+		ret.Label = label.String
+	}
+	if len(oid) > 0 {
+		ret.ObjectID, err = decodeCapnp[capnp.Struct](oid)
+		if err != nil {
+			return SturdyRefValue{}, false, err
+		}
+	}
+	return ret, true, nil
+}
+
+// CountRefsToObject counts every persistent reference to one of a grain's
+// objects: the tokens the grain saved (ownerType='grain') and the open views in
+// users' keyrings (ownerType='userkeyring' rows carry the same grainId and
+// objectId, see Keyring.AddView). MainView.drop may only fire once this reaches
+// zero -- an object a user still has open somewhere is in use, and telling the
+// app to free it would delete data under that view.
+func (tx Tx) CountRefsToObject(grainID types.GrainID, objectID capnp.Struct) (int, error) {
+	oid, err := encodeCapnp(objectID)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	err = tx.sqlTx.QueryRow(
+		`SELECT COUNT(*) FROM sturdyRefs WHERE grainId = ? AND objectId = ?`,
+		grainID,
+		oid,
+	).Scan(&n)
+	return n, exc.WrapError("CountRefsToObject", err)
+}
+
+// DeleteRefsToObject removes the grain-saved references to one object and
+// reports how many rows went away. Keyring views are deliberately left alone:
+// a user's keyring entry is theirs, not the grain's to delete, and the shell's
+// grain list does not show per-view rows. Callers that need to know whether
+// anything still refers to the object use CountRefsToObject.
+func (tx Tx) DeleteRefsToObject(grainID types.GrainID, objectID capnp.Struct) (int, error) {
+	oid, err := encodeCapnp(objectID)
+	if err != nil {
+		return 0, err
+	}
+	res, err := tx.sqlTx.Exec(
+		`DELETE FROM sturdyRefs
+		WHERE ownerType = 'grain' AND grainId = ? AND objectId = ?`,
+		grainID,
+		oid,
+	)
+	if err != nil {
+		return 0, exc.WrapError("DeleteRefsToObject", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, exc.WrapError("DeleteRefsToObject", err)
+	}
+	return int(n), nil
+}
+
+// SavedCapability is one entry in the grain owner's list of the capabilities
+// the grain has saved (SandstormApi.save). It carries no token: the token is a
+// bearer secret, and the listing exists so the owner can recognize and revoke a
+// saved capability, not restore it.
+type SavedCapability struct {
+	// TokenHashPrefix is the first 8 bytes of the token's sha256. It
+	// identifies the row (and can be echoed back by a revoke request)
+	// without being usable as a token.
+	TokenHashPrefix []byte
+	Label           string
+	ObjectID        capnp.Struct
+	// CreatedAt is zero for rows that predate the column (imported data and
+	// databases from before M4-03a).
+	CreatedAt time.Time
+}
+
+// GrainSavedCapabilities lists the capabilities the grain has saved, newest
+// first. This is the query behind the owner's revocation UI (R6 of M4-03b);
+// there is no UI yet.
+func (tx Tx) GrainSavedCapabilities(grainID types.GrainID) ([]SavedCapability, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT sha256, label, objectId, createdAt
+		FROM sturdyRefs
+		WHERE ownerType = 'grain' AND grainId = ?
+		ORDER BY createdAt DESC, sha256`,
+		grainID,
+	)
+	if err != nil {
+		return nil, exc.WrapError("GrainSavedCapabilities", err)
+	}
+	defer rows.Close()
+	var ret []SavedCapability
+	for rows.Next() {
+		var (
+			hash      []byte
+			label     sql.NullString
+			oid       []byte
+			createdAt sql.NullInt64
+			entry     SavedCapability
+		)
+		if err := rows.Scan(&hash, &label, &oid, &createdAt); err != nil {
+			return nil, exc.WrapError("GrainSavedCapabilities", err)
+		}
+		const prefixLen = 8
+		if len(hash) > prefixLen {
+			hash = hash[:prefixLen]
+		}
+		entry.TokenHashPrefix = append([]byte(nil), hash...)
+		if label.Valid {
+			entry.Label = label.String
+		}
+		if len(oid) > 0 {
+			entry.ObjectID, err = decodeCapnp[capnp.Struct](oid)
+			if err != nil {
+				return nil, exc.WrapError("GrainSavedCapabilities", err)
+			}
+		}
+		if createdAt.Valid {
+			entry.CreatedAt = time.Unix(createdAt.Int64, 0)
+		}
+		ret = append(ret, entry)
+	}
+	return ret, exc.WrapError("GrainSavedCapabilities", rows.Err())
+}
+
 // CredentialRole gets the role corresponding to the credential. Returns RoleVisitor for unknown
 // credentials.
 func (tx Tx) CredentialRole(cred types.Credential) (role types.Role, err error) {

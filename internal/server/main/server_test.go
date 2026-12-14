@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"capnproto.org/go/capnp/v3"
@@ -46,6 +47,17 @@ type fakeMainView struct {
 	// is only valid during the call, so it is passed through rather than
 	// stored.
 	restoreFunc func(objectID capnp.Struct) (capnp.Client, error)
+	// dropMu guards gotDroppedIDs, which records the object ids
+	// MainView.drop was called with (in call order).
+	dropMu        sync.Mutex
+	gotDroppedIDs []uint64
+}
+
+// droppedIDs returns the object ids MainView.drop was called with.
+func (v *fakeMainView) droppedIDs() []uint64 {
+	v.dropMu.Lock()
+	defer v.dropMu.Unlock()
+	return append([]uint64(nil), v.gotDroppedIDs...)
 }
 
 func (v *fakeMainView) Restore(_ context.Context, p grain.MainView_restore) error {
@@ -67,8 +79,16 @@ func (v *fakeMainView) Restore(_ context.Context, p grain.MainView_restore) erro
 	return results.SetCap(client)
 }
 
-func (v *fakeMainView) Drop(context.Context, grain.MainView_drop) error {
-	return errors.New("unimplemented")
+func (v *fakeMainView) Drop(_ context.Context, p grain.MainView_drop) error {
+	oid, err := p.Args().ObjectId()
+	if err != nil {
+		return err
+	}
+	v.dropMu.Lock()
+	v.gotDroppedIDs = append(v.gotDroppedIDs, oid.Struct().Uint64(0))
+	v.dropMu.Unlock()
+	_, err = p.AllocResults()
+	return err
 }
 
 func (v *fakeMainView) GetViewInfo(ctx context.Context, p grain.UiView_getViewInfo) error {
