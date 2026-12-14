@@ -162,8 +162,8 @@ Post-step line map (all files under `internal/` unless noted):
   30-day cookie), `newAnonymousCredential` 40, `anonymousDisplayName` 50,
   `remoteIP` 62, `mintAnonymousSession` 79.
 - `server/main/ratelimit.go`: reusable `rateLimiter` (sliding window,
-  `Allow` 47, `SetClock` 98). M4-07 should reuse it rather than add a second
-  limiter.
+  `Allow` 47, `SetClock` 98). M4-07 reuses it rather than adding a second
+  limiter (`server.emailMinuteLimiter`/`emailHourlyLimiter`).
 - `server/main/server.go`: `anonLimiter` field 83 and construction 151; the
   `/_capnp-api` handler mints in the "no live session" branch at 436-451 and
   answers 429 for a rate-limited address.

@@ -295,6 +295,43 @@ deletes the `sturdyRefs` row. The link is not persistent, and a server restart
 leaves any token already handed out in place (the owner's sharing UI lists and
 revokes tokens).
 
+## Email from apps (M4-07)
+
+An app that wants to send mail does **not** go through the powerbox in release
+1. `capnp/hack-session.capnp` defines `HackSessionContext`, which extends
+`Grain.SessionContext` and `Email.EmailSendPort`; every web session's
+`SessionContext` is served as that interface (`server.getWebSession`), so an app
+downcasts the context it was handed and calls `send()`:
+
+```
+sessionContext.castAs(EmailSendPort).send(message)
+```
+
+This is deliberate, not an oversight. The powerbox's manifest route cannot
+express "this app wants an `EmailSendPort`": `capnp/package.capnp`'s
+`PowerboxApi` describes an HTTP API the app *exports* to other apps, and a
+`PowerboxDescriptor` query is answered by the user's keyring and identity
+sources, not by a platform-provided mail port. Upstream Sandstorm does the same
+thing (the interface is marked "pre-deprecated ... once the Powerbox is
+available"), and it is the shape real apps were built against. If a later step
+adds an email port to the picker as a capability source, it can layer on top of
+this without changing `sessionCtxImpl.Send`.
+
+The limits are enforced at the port, because there is no per-grain grant:
+`From` is always the server's `SMTP_USERNAME` (the app's requested name becomes
+its display name and its requested address only a `Reply-To`), volume is capped
+at 20 messages per minute and 100 per hour per grain with in-memory counters,
+every delivered message writes one `email.send` audit row (grain, account,
+recipient count, truncated subject, never the body), and the message shape is
+restricted (no CR/LF in any app-supplied header value, 5 MiB per attachment,
+10 MiB per message). An unconfigured relay answers "email is not configured on
+this server".
+
+`hintAddress` is accepted and discarded, and `getPublicId`/the schema's
+`obsolete*` methods answer `Unimplemented` with the step that owns them; they
+exist only because the session context must implement the whole
+`HackSessionContext` interface.
+
 ## Non-goals for M4-04a
 
 No delivery to the shell, no `SessionContext` methods, no picker UI, no

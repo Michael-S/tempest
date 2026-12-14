@@ -82,6 +82,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-06a` | implemented |
 | `M4-05` | implemented |
 | `M4-06b` | implemented |
+| `M4-07` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -636,8 +637,9 @@ Notes on ordering that differ from the plan's numbering:
   and is covered by the new tests. `M4-03b`'s `Blocks: M4-05` edge was already
   implicit in the critical path and is now also on `M4-05`'s `Depends on` line.
   `M4-06a` (below) closed the last of `M4-05`'s dependencies. `M4-05` has since
-  been implemented (see its bullet below), and so has `M4-06b`; **`M4-07` is
-  now next in plan order.** See `M4-03b`'s Implementation notes.
+  been implemented (see its bullet below), and so has `M4-06b`; `M4-07` has
+  since been implemented too (below), so **`M4-08` is now next in plan order.**
+  See `M4-03b`'s Implementation notes.
 - `M4-06a` (activity feed) is implemented and was next in plan order once
   `M4-03b` merged. It adds the `activity` table (one row per recipient, because
   read state is per account), the `ActivityForAccount` newest-first cursor
@@ -729,7 +731,45 @@ Notes on ordering that differ from the plan's numbering:
   schema *meaning* changed for imported data, so `import.go` only gained the
   explanatory comment. The manual SMTP/test-app DoD was not run (needs an
   installed launcher and a relay) and is covered by the tests above; the shell
-  strip was verified by reading. **`M4-07` is next in plan order.**
+  strip was verified by reading. `M4-07` (below) is implemented; **`M4-08` is now
+  next in plan order.**
+- `M4-07` (email from apps) is implemented. Apps get `EmailSendPort` by
+  downcasting the `SessionContext` they receive in `UiView.newSession()` to
+  `hack-session.capnp`'s `HackSessionContext`, which every web session is now
+  served as (`internal/server/main/server.go`, `getWebSession`); that is
+  upstream Sandstorm's pre-powerbox route and what apps actually call. The
+  step's R3 named a manifest `powerboxApis` entry, which cannot express
+  "this app requests an EmailSendPort" (it describes HTTP APIs an app
+  exports), so the route was changed (deviation 1 in its Implementation
+  notes). `internal/server/main/email.go` implements
+  `emailSendPortImpl{server, grain, account}`: `send` refuses CR/LF in any
+  app-supplied address, display name, subject, content type, disposition,
+  content id or message-id (R8); enforces 5 MiB per attachment and 10 MiB per
+  message before rendering (R7); renders `From` as the configured
+  `SMTP_USERNAME` with the app's requested `from.name` as its display name
+  and the requested `from.address` as `Reply-To` (R2), so an app cannot forge
+  a sender; keeps Bcc in the envelope only; RFC 2047-encodes a non-ASCII
+  subject; and nests `text`+`html` as `multipart/alternative` inside
+  `multipart/mixed` with base64 attachments. Delivery is rate-limited per
+  grain (20/minute, 100/hour, reusing `M2-05`'s `rateLimiter`, in memory, R4),
+  audited as `email.send` with the grain as target and
+  `recipients=N subject=...` (folded and truncated, never the body, R5), and
+  refused with "email is not configured on this server" when SMTP is not set
+  (R6). `SMTPConfig` gained `Configured()` and `SendMailContext` (30 s
+  deadline; `SendMail` now uses it, so a hung relay no longer blocks an app
+  RPC or a digest). `hintAddress` is accepted and discarded;
+  `getUserAddress` returns the grain owner's primary verified email and
+  display name; `getPublicId` remains `Unimplemented` for `M6-02`, and the
+  schema's `obsolete*` methods report their removal. No schema change and no
+  new ordinals, so no importer mapping. Tests:
+  `internal/server/main/email_test.go` (`TestSendBuildsMime`,
+  `TestBccNotInHeaders`, `TestFromCannotBeForged`,
+  `TestHeaderInjectionRejected`, `TestRateLimit`, `TestNotConfiguredError`,
+  `TestAuditRowWritten`, `TestOversizeRejected`,
+  `TestSessionContextImplementsEmailSendPort`), RED proven by mutation. The
+  manual MailHog/ttrss check was not run (needs an installed launcher and a
+  relay) and is covered by the fake-SMTP tests. See `M4-07`'s Implementation
+  notes.
 
 ## Step file template
 

@@ -8,8 +8,12 @@ Size: 1-2 weeks
 
 ## Context
 
-`capnp/api-session.capnp` and `capnp/hack-session.capnp` exist; nothing
-implements them. Sandstorm's WebKeys let a user mint a bearer token that gives
+`capnp/api-session.capnp` exists and nothing implements it. `capnp/hack-session.capnp`
+is implemented to the extent `M4-07` needed: every web session's
+`SessionContext` is served as `HackSessionContext`, whose `send` is live and
+whose token methods (`obsoleteGenerateApiToken`/`ListApiTokens`/
+`RevokeApiToken`) are `Unimplemented` stubs naming this step.
+Sandstorm's WebKeys let a user mint a bearer token that gives
 an external program access to a specific grain over HTTP. This part adds the
 data model and management UI; serving requests with the token is `M6-03b`.
 

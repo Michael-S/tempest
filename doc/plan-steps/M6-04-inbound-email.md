@@ -10,7 +10,12 @@ Size: 6-8 weeks (only if required)
 
 Sandstorm can route inbound mail to grains (an app gets a mailbox address and
 receives messages as activity/notifications). Tempest has `capnp/email.capnp`
-for sending only; no SMTP listener, no mailboxes, no storage.
+and, since `M4-07`, sending: an app downcasts its session context to
+`HackSessionContext`/`EmailSendPort` and calls `send`. There is still no SMTP
+listener, no mailboxes, no storage. `capnp/hack-session.capnp` also defines
+`HackEmailSession` (`extends Grain.UiSession, Email.EmailSendPort`), the
+upstream shape for an app that *receives* mail; a receive implementation should
+grow there or in a designed interface rather than inventing a port.
 
 This is a large feature with a large abuse surface. The plan says "only if
 required". Do not start it speculatively.
@@ -35,11 +40,12 @@ R3. Table `mailboxes(id TEXT PRIMARY KEY, grainId TEXT, createdAt, revokedAt)`
 R4. Storage: raw message at
    `<localstatedir>/sandstorm/mail/<grainID>/<id>/<timestamp>.eml`, with a
    `mailboxes` index; cap 1000 messages / 500 MiB per grain, oldest evicted.
-R5. Delivery to the app: an `EmailReceivePort`-style capability is **not** in the
-   schema; use the existing activity mechanism (`M4-06`) with a
+R5. Delivery to the app: use the existing activity mechanism (`M4-06`) with a
    `notification` pointing at the message path, plus an HTTP endpoint
    `GET /grain/<id>/mail/<messageId>` available to the grain's session so the
-   app can fetch it. Do not invent a new capnp interface without a design
+   app can fetch it. `HackEmailSession` in `capnp/hack-session.capnp` is the
+   schema's receive shape, but it needs a session of its own and a mail source;
+   do not reinvent it, and do not add a new capnp interface without a design
    review.
 R6. Spam/abuse: require SPF/DKIM validation (or document that the upstream MTA
    must do it), reject mail from the server's own domain, and rate-limit per
