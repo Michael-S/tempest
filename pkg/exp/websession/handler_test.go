@@ -138,6 +138,10 @@ func TestClientCannotSpoofIdentityHeaders(t *testing.T) {
 }
 
 func doRequest(t testWebSessionImpl, req *http.Request) *httptest.ResponseRecorder {
+	return doRequestWithServer(t, req)
+}
+
+func doRequestWithServer(t websession.WebSession_Server, req *http.Request) *httptest.ResponseRecorder {
 	client := websession.WebSession_ServerToClient(t)
 	defer client.Release()
 	h := Handler{Session: client}
@@ -258,3 +262,255 @@ func (testWebSessionImpl) Options(context.Context, websession.WebSession_options
 }
 
 var errUnimplemented = errors.New("Unimplemented")
+
+// fakeDAVSession records the arguments of the WebDAV methods M4-08 routes and
+// answers with a canned Response. Everything else stays unimplemented.
+type fakeDAVSession struct {
+	testWebSessionImpl
+
+	lockXML     string
+	lockShallow bool
+	unlockToken string
+	aclXML      string
+
+	// options is what the app declares it supports.
+	options davOptions
+
+	// lockTokenHeader, when non-empty, is returned as a Lock-Token response
+	// header on LOCK, the way a real WebDAV server hands a token to the client.
+	lockTokenHeader string
+}
+
+type davOptions struct {
+	class1, class2, class3 bool
+	extensions             []string
+}
+
+func (f *fakeDAVSession) Lock(ctx context.Context, p websession.WebSession_lock) error {
+	args := p.Args()
+	xml, err := args.XmlContent()
+	util.Chkfatal(err)
+	f.lockXML = xml
+	f.lockShallow = args.Shallow()
+	return f.replyEmptyContent(p.AllocResults)
+}
+
+func (f *fakeDAVSession) Unlock(ctx context.Context, p websession.WebSession_unlock) error {
+	args := p.Args()
+	token, err := args.LockToken()
+	util.Chkfatal(err)
+	f.unlockToken = token
+	return f.replyEmptyContent(p.AllocResults)
+}
+
+func (f *fakeDAVSession) Acl(ctx context.Context, p websession.WebSession_acl) error {
+	args := p.Args()
+	xml, err := args.XmlContent()
+	util.Chkfatal(err)
+	f.aclXML = xml
+	return f.replyEmptyContent(p.AllocResults)
+}
+
+func (f *fakeDAVSession) Options(ctx context.Context, p websession.WebSession_options) error {
+	res, err := p.AllocResults()
+	util.Chkfatal(err)
+	res.SetDavClass1(f.options.class1)
+	res.SetDavClass2(f.options.class2)
+	res.SetDavClass3(f.options.class3)
+	exts, err := res.NewDavExtensions(int32(len(f.options.extensions)))
+	util.Chkfatal(err)
+	for i, e := range f.options.extensions {
+		exts.Set(i, e)
+	}
+	return nil
+}
+
+// replyEmptyContent answers with 200 and an empty body, plus the Lock-Token
+// header when the test asked for one.
+func (f *fakeDAVSession) replyEmptyContent(
+	alloc func() (websession.Response, error),
+) error {
+	res, err := alloc()
+	util.Chkfatal(err)
+	res.SetContent()
+	content := res.Content()
+	content.SetStatusCode(websession.SuccessCode_ok)
+	content.Body().SetBytes([]byte{})
+	if f.lockTokenHeader != "" {
+		headers, err := res.NewAdditionalHeaders(1)
+		util.Chkfatal(err)
+		h := headers.At(0)
+		key, err := capnp.NewText(h.Segment(), "Lock-Token")
+		util.Chkfatal(err)
+		h.SetKey(key.ToPtr())
+		val, err := capnp.NewText(h.Segment(), f.lockTokenHeader)
+		util.Chkfatal(err)
+		h.SetValue(val.ToPtr())
+	}
+	return nil
+}
+
+// TestLockForwardsBodyAndDepth is M4-08 R1: the XML lockinfo body, and Depth
+// mapped onto `shallow` ("infinity" is not shallow).
+func TestLockForwardsBodyAndDepth(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		depth       string
+		wantShallow bool
+	}{
+		{"infinity", false},
+		{"0", true},
+		{"", false},
+	}
+	for _, c := range cases {
+		t.Run("depth="+c.depth, func(t *testing.T) {
+			body := `<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope></D:lockinfo>`
+			req := httptest.NewRequest("LOCK", "/dir/file.txt", strings.NewReader(body))
+			req.Header.Set("Content-Length", strconv.Itoa(len(body)))
+			if c.depth != "" {
+				req.Header.Set("Depth", c.depth)
+			}
+			srv := &fakeDAVSession{}
+			rec := doRequestWithServer(srv, req)
+
+			assert.Equal(t, http.StatusOK, rec.Code)
+			assert.Equal(t, body, srv.lockXML)
+			assert.Equal(t, c.wantShallow, srv.lockShallow)
+		})
+	}
+}
+
+// TestLockTokenHeaderForwarded is M4-08 R1's second half: the token the app
+// returns in `additionalHeaders` must survive Response_headerWhitelist, or the
+// client can never UNLOCK.
+func TestLockTokenHeaderForwarded(t *testing.T) {
+	t.Parallel()
+
+	token := "<opaquelocktoken:3f8a1c9e-0000-4000-8000-000000000001>"
+	srv := &fakeDAVSession{lockTokenHeader: token}
+	req := httptest.NewRequest("LOCK", "/dir/file.txt", strings.NewReader(""))
+	req.Header.Set("Content-Length", "0")
+	rec := doRequestWithServer(srv, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, token, rec.Result().Header.Get("Lock-Token"))
+}
+
+// TestUnlockForwardsLockToken is M4-08 R2: the Lock-Token header reaches
+// Session.unlock(). The header value is forwarded verbatim, angle brackets
+// included, which is what the reference bridge does and what a WebDAV server's
+// own socket would receive.
+func TestUnlockForwardsLockToken(t *testing.T) {
+	t.Parallel()
+
+	token := "<opaquelocktoken:3f8a1c9e-0000-4000-8000-000000000001>"
+	srv := &fakeDAVSession{}
+	req := httptest.NewRequest("UNLOCK", "/dir/file.txt", nil)
+	req.Header.Set("Lock-Token", token)
+	rec := doRequestWithServer(srv, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, token, srv.unlockToken)
+}
+
+// TestAclPassThrough is M4-08 R3: the ACL body is forwarded and the app's
+// response is returned without interpretation.
+func TestAclPassThrough(t *testing.T) {
+	t.Parallel()
+
+	body := `<D:acl xmlns:D="DAV:"></D:acl>`
+	srv := &fakeDAVSession{}
+	req := httptest.NewRequest("ACL", "/dir/file.txt", strings.NewReader(body))
+	req.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	rec := doRequestWithServer(srv, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, body, srv.aclXML)
+}
+
+// TestOptionsAdvertisesDavClasses is M4-08 R4: the DAV header is built from
+// what the app declares, and Allow names the methods this handler implements.
+func TestOptionsAdvertisesDavClasses(t *testing.T) {
+	t.Parallel()
+
+	srv := &fakeDAVSession{options: davOptions{
+		class1:     true,
+		class2:     true,
+		extensions: []string{"extended-mkcol"},
+	}}
+	rec := doRequestWithServer(srv, httptest.NewRequest("OPTIONS", "/dir/", nil))
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	hdr := rec.Result().Header
+	assert.Equal(t, "1, 2, extended-mkcol", hdr.Get("DAV"))
+	assert.Equal(t, "DAV", hdr.Get("Access-Control-Expose-Headers"))
+	assert.Equal(t, "DAV", hdr.Get("MS-Author-Via"))
+	for _, method := range []string{"MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK", "ACL", "PROPFIND"} {
+		assert.Contains(t, hdr.Get("Allow"), method)
+	}
+	assert.Contains(t, hdr.Get("Allow"), "OPTIONS")
+}
+
+// TestOptionsNoExtensions is M4-08 R4: an app that declares nothing gets no
+// invented capabilities -- but still an Allow list.
+func TestOptionsNoExtensions(t *testing.T) {
+	t.Parallel()
+
+	srv := &fakeDAVSession{options: davOptions{class1: true}}
+	rec := doRequestWithServer(srv, httptest.NewRequest("OPTIONS", "/", nil))
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "1", rec.Result().Header.Get("DAV"))
+	assert.Contains(t, rec.Result().Header.Get("Allow"), "PROPFIND")
+}
+
+// TestOptionsUnimplemented: an app that signals options() as unimplemented must
+// still get a usable 200, so clients can discover the methods the platform
+// routes (the reference bridge does the same).
+func TestOptionsUnimplemented(t *testing.T) {
+	t.Parallel()
+
+	rec := doRequestWithServer(&noOptionsSession{}, httptest.NewRequest("OPTIONS", "/", nil))
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "", rec.Result().Header.Get("DAV"))
+	assert.Contains(t, rec.Result().Header.Get("Allow"), "LOCK")
+}
+
+// noOptionsSession answers options() with the capnp "unimplemented" exception,
+// the signal a WebSession without OPTIONS support sends.
+type noOptionsSession struct {
+	testWebSessionImpl
+}
+
+func (noOptionsSession) Options(context.Context, websession.WebSession_options) error {
+	return capnp.Unimplemented("options not implemented by this app")
+}
+
+// TestBadDepthRejected is M4-08 R7: only 0, 1 and infinity are valid.
+func TestBadDepthRejected(t *testing.T) {
+	t.Parallel()
+
+	srv := &fakeDAVSession{}
+	req := httptest.NewRequest("LOCK", "/dir/file.txt", nil)
+	req.Header.Set("Depth", "2")
+	rec := doRequestWithServer(srv, req)
+
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, "", srv.lockXML)
+}
+
+// TestOversizeLockBodyRejected is M4-08 R6: a body over the non-streaming limit
+// is refused with 413, not read into memory.
+func TestOversizeLockBodyRejected(t *testing.T) {
+	t.Parallel()
+
+	srv := &fakeDAVSession{}
+	req := httptest.NewRequest("LOCK", "/dir/file.txt", strings.NewReader("x"))
+	req.Header.Set("Content-Length", strconv.Itoa(maxNonStreamingBodySize+1))
+	rec := doRequestWithServer(srv, req)
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	assert.Equal(t, "", srv.lockXML)
+}

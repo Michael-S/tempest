@@ -450,6 +450,10 @@ struct Response @0x8193ac6cb5429c83 {
     "x-sandstorm-app-*",     # For new headers introduced by Sandstorm apps.
 
     "x-oc-mtime",            # Owncloud protocol
+
+    "lock-token",            # WebDAV: a LOCK response must carry the token the
+                             # client later sends back in UNLOCK. Required for
+                             # locks to be usable at all.
   ];
 
 }

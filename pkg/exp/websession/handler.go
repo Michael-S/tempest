@@ -2,6 +2,7 @@ package websession
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -20,9 +21,9 @@ import (
 	"zenhack.net/go/tempest/pkg/exp/websession/websocket"
 )
 
-// A Handler implements http.Handler on top of a WebSession. NOTE: this is work in progress;
-// some of the methods documented in web-session.capnp are not implemented and will return
-// HTTP 405 "Method Not Allowed" responses.
+// A Handler implements http.Handler on top of a WebSession. Every method defined
+// by web-session.capnp is routed; an HTTP method the WebSession schema does not
+// define gets a 405 "Method Not Allowed" response.
 type Handler struct {
 	Session websession.WebSession
 }
@@ -31,6 +32,15 @@ type Handler struct {
 // will read into memory; anything larger than this must be serviced with one of
 // the streaing methods.
 const maxNonStreamingBodySize = 1 << 16
+
+// errBodyTooLarge is wrapped by readNonStreamingBody when a request body exceeds
+// maxNonStreamingBodySize, so callers can answer 413 instead of 500.
+var errBodyTooLarge = errors.New("request body too big")
+
+// allowedMethods is the value of the Allow header for OPTIONS. It lists the
+// HTTP methods this handler implements, i.e. every method in web-session.capnp.
+const allowedMethods = "GET, HEAD, POST, PUT, PATCH, DELETE, PROPFIND, " +
+	"PROPPATCH, MKCOL, COPY, MOVE, REPORT, LOCK, UNLOCK, ACL, OPTIONS"
 
 // ServeHTTP implements http.Handler.ServeHTTP
 func (h Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -62,11 +72,14 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		h.doMove(w, req)
 	case "COPY":
 		h.doCopy(w, req)
-	// TODO:
-	// - lock
-	// - unlock
-	// - acl
-	// - options
+	case "LOCK":
+		h.doLock(w, req)
+	case "UNLOCK":
+		h.doUnlock(w, req)
+	case "ACL":
+		h.doAcl(w, req)
+	case "OPTIONS":
+		h.doOptions(w, req)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		fmt.Fprintf(w, "WebSession does not support HTTP method %q", req.Method)
@@ -266,6 +279,189 @@ func (h Handler) doCopy(w http.ResponseWriter, req *http.Request) {
 	relayResponse(w, req, fut, srv)
 }
 
+// doLock makes a request using the WebSession.lock() method. The body is the
+// XML lockinfo; it is empty for a lock refresh. The platform owns no lock state:
+// the app does, and this only forwards.
+func (h Handler) doLock(w http.ResponseWriter, req *http.Request) {
+	shallow, ok := davShallow(w, req)
+	if !ok {
+		return
+	}
+	body, ok := readBodyOrFail(w, req)
+	if !ok {
+		return
+	}
+	callResponseMethod(h.Session.Lock, w, req, func(p websession.WebSession_lock_Params) error {
+		// TODO: perf: avoid copy from string cast somehow
+		if err := p.SetXmlContent(string(body)); err != nil {
+			return err
+		}
+		p.SetShallow(shallow)
+		return nil
+	})
+}
+
+// doUnlock makes a request using the WebSession.unlock() method. The Lock-Token
+// header is forwarded verbatim (angle brackets included), which is what the
+// reference bridge does and what the sockets of real WebDAV servers receive.
+func (h Handler) doUnlock(w http.ResponseWriter, req *http.Request) {
+	token := req.Header.Get("Lock-Token")
+	callResponseMethod(h.Session.Unlock, w, req, func(p websession.WebSession_unlock_Params) error {
+		return p.SetLockToken(token)
+	})
+}
+
+// doAcl makes a request using the WebSession.acl() method. The ACL body and the
+// app's response are opaque to the platform: ACLs are interpreted by the app.
+func (h Handler) doAcl(w http.ResponseWriter, req *http.Request) {
+	body, ok := readBodyOrFail(w, req)
+	if !ok {
+		return
+	}
+	callResponseMethod(h.Session.Acl, w, req, func(p websession.WebSession_acl_Params) error {
+		// TODO: perf: avoid copy from string cast somehow
+		return p.SetXmlContent(string(body))
+	})
+}
+
+// doOptions answers an OPTIONS request using the WebSession.options() method.
+// The response is generated here, not relayed: OPTIONS has no body, and the
+// client is asking which WebDAV capabilities the *platform* plus app support.
+func (h Handler) doOptions(w http.ResponseWriter, req *http.Request) {
+	// OPTIONS carries no response body, so pass no response stream (the same
+	// thing Sandstorm's bridge does with a no-streaming ByteStream).
+	fut, rel := h.Session.Options(req.Context(), func(p websession.WebSession_options_Params) error {
+		return placePathContext(p, req, util.ByteStream{})
+	})
+	defer rel()
+
+	opts, err := fut.Struct()
+	if err != nil {
+		// An app that does not implement options() still gets a useful answer:
+		// 200 with the methods this handler implements, and no DAV classes.
+		if !capnp.IsUnimplemented(err) {
+			replyErr(w, err)
+			return
+		}
+	}
+
+	// Read the compliance classes and extensions the app declared. Nothing is
+	// invented here: an app that declares nothing gets no DAV header.
+	var classes []string
+	var extensions []string
+	if err == nil {
+		if opts.DavClass1() {
+			classes = append(classes, "1")
+		}
+		if opts.DavClass2() {
+			classes = append(classes, "2")
+		}
+		if opts.DavClass3() {
+			classes = append(classes, "3")
+		}
+		exts, err := opts.DavExtensions()
+		if err != nil {
+			replyErr(w, err)
+			return
+		}
+		for i := 0; i < exts.Len(); i++ {
+			ext, err := exts.At(i)
+			if err != nil {
+				replyErr(w, err)
+				return
+			}
+			extensions = append(extensions, ext)
+		}
+	}
+
+	hdr := w.Header()
+	if dav := davHeader(classes, extensions); dav != "" {
+		hdr.Set("DAV", dav)
+		hdr.Set("Access-Control-Expose-Headers", "DAV")
+	}
+	hdr.Set("Allow", allowedMethods)
+	// Windows clients only treat a WebDAV server as one when told so.
+	hdr.Set("MS-Author-Via", "DAV")
+	hdr.Set("Content-Length", "0")
+	w.WriteHeader(http.StatusOK)
+}
+
+// davHeader builds the value of the DAV response header from the app's
+// compliance classes and extensions, e.g. "1, 2, extended-mkcol". Extensions are
+// emitted verbatim and duplicates of the class tokens are dropped. An empty
+// result means "no DAV header", which is what an app that declares nothing gets.
+func davHeader(classes, extensions []string) string {
+	var tokens []string
+	seen := make(map[string]struct{})
+	add := func(tok string) {
+		if _, dup := seen[tok]; dup {
+			return
+		}
+		seen[tok] = struct{}{}
+		tokens = append(tokens, tok)
+	}
+	for _, c := range classes {
+		add(c)
+	}
+	for _, e := range extensions {
+		add(e)
+	}
+	return strings.Join(tokens, ", ")
+}
+
+// davShallow maps the Depth header onto WebSession's `shallow` flag: "Depth: 0"
+// means shallow (non-recursive), and the WebDAV default for LOCK, "infinity",
+// means not shallow. Anything else is a client error, answered with 400 here.
+// The returned bool reports whether the request may proceed.
+func davShallow(w http.ResponseWriter, req *http.Request) (bool, bool) {
+	depth := req.Header.Get("Depth")
+	switch depth {
+	case "0":
+		return true, true
+	case "", "1", "infinity":
+		return false, true
+	default:
+		http.Error(w, fmt.Sprintf("invalid Depth header %q", depth), http.StatusBadRequest)
+		return false, false
+	}
+}
+
+// callResponseMethod invokes a WebSession method that returns a Response, with
+// fill setting the method-specific parameters. It is the shared body of LOCK,
+// UNLOCK and ACL.
+func callResponseMethod[Params hasPathContext](
+	call func(context.Context, func(Params) error) (websession.Response_Future, capnp.ReleaseFunc),
+	w http.ResponseWriter,
+	req *http.Request,
+	fill func(Params) error,
+) {
+	srv, client := makeResponseStream(w)
+	fut, rel := call(req.Context(), func(p Params) error {
+		if err := fill(p); err != nil {
+			return err
+		}
+		return placePathContext(p, req, client)
+	})
+	defer rel()
+	relayResponse(w, req, fut, srv)
+}
+
+// readBodyOrFail reads a non-streaming request body, answering the request with
+// 413 for an oversize body and 500 for any other read error. The bool reports
+// whether the caller may proceed.
+func readBodyOrFail(w http.ResponseWriter, req *http.Request) ([]byte, bool) {
+	body, err := readNonStreamingBody(w, req)
+	if err == nil {
+		return body, true
+	}
+	if errors.Is(err, errBodyTooLarge) {
+		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+		return nil, false
+	}
+	replyErr(w, fmt.Errorf("reading request body: %w", err))
+	return nil, false
+}
+
 // placePathContext fills in the path and context fields of p based on the other arguments.
 func placePathContext(p hasPathContext, req *http.Request, responseStream util.ByteStream) error {
 	if !strings.HasPrefix(req.RequestURI, "/") {
@@ -360,7 +556,8 @@ func readNonStreamingBody(w http.ResponseWriter, req *http.Request) ([]byte, err
 		}
 		if length < 0 || length > maxNonStreamingBodySize {
 			return nil, fmt.Errorf(
-				"request body too big (%v bytes, max %v)",
+				"%w (%v bytes, max %v)",
+				errBodyTooLarge,
 				length,
 				maxNonStreamingBodySize)
 		}
