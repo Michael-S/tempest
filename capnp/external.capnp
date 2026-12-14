@@ -92,6 +92,27 @@ interface ExternalApi {
   # account, or notifications that already ended, are ignored rather than
   # rejected: a stale id from a poll that crossed the app cancelling must not
   # turn a click into an error.
+
+  beginNetworkCapabilityRequest @8 (grainId :Text, hosts :List(Text)) -> (token :Text);
+  # Mint a single-use request token for an `IpNetwork` capability (M4-09b).
+  #
+  # The powerbox request path cannot deliver this capability the ordinary way:
+  # `beginPowerboxRequest` carries the picked capability from the caller, and
+  # the shell never holds a host-implemented `IpNetwork` to pass. The shell
+  # therefore names the requesting grain and the hosts the user approved, and
+  # the server serves the capability itself.
+  #
+  # `hosts` is the user-approved allowlist: DNS names and/or IP literals the
+  # granted capability may reach. Every entry is checked against the server's
+  # network policy (loopback, link-local, private ranges unless
+  # ALLOW_PRIVATE_NETWORK is on, and the server's own addresses are refused),
+  # so a user cannot approve a destination the policy forbids. An empty list is
+  # refused: an unrestricted IpNetwork is never handed out.
+  #
+  # The token is bound to the caller's account, `grainId` and the caller's
+  # session, expires after ten minutes, and may be exchanged exactly once with
+  # SessionContext.claimRequest on that grain's connection, like any other
+  # powerbox request token. The capability is not persistable.
 }
 
 interface ServerEvents {

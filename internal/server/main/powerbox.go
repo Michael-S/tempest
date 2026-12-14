@@ -14,6 +14,7 @@ import (
 	cpserver "capnproto.org/go/capnp/v3/server"
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/capnp/grain"
+	"zenhack.net/go/tempest/capnp/ip"
 	pb "zenhack.net/go/tempest/capnp/powerbox"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/container"
@@ -835,6 +836,97 @@ func (api externalApiImpl) BeginPowerboxRequest(ctx context.Context, p external.
 		if err != nil {
 			// addRequest did not take ownership on failure.
 			view.Release()
+			throw(err)
+		}
+
+		results, err := p.AllocResults()
+		throw(err)
+		throw(results.SetToken(token))
+	})
+}
+
+// BeginNetworkCapabilityRequest implements
+// ExternalApi.beginNetworkCapabilityRequest (M4-09b). An `IpNetwork` cannot
+// travel the beginPowerboxRequest path: the shell has no host-implemented
+// capability to pass, and the picker's candidates are the user's grains. So the
+// shell names the requesting grain and the hosts the user approved, and the
+// server registers an ipNetworkImpl as the capability the app will claim.
+//
+// Everything the user approved is checked here, once, at approval time: the
+// syntax of each entry, the caller's access to the grain, and M4-09a's policy
+// (so loopback, private ranges and the server's own addresses can never be
+// approved). The capability re-checks the policy on every call (R7), so this
+// check is not the only one.
+func (api externalApiImpl) BeginNetworkCapabilityRequest(ctx context.Context, p external.ExternalApi_beginNetworkCapabilityRequest) error {
+	if api.userSession.Credential.Type == "" {
+		return ErrNotLoggedIn
+	}
+	return exn.Try0(func(throw exn.Thrower) {
+		args := p.Args()
+		grainIDText, err := args.GrainId()
+		throw(err)
+		grainID := types.GrainID(grainIDText)
+		if grainID == "" {
+			throw(exc.New(exc.Failed, "ExternalApi.beginNetworkCapabilityRequest",
+				"no requesting grain was named"))
+		}
+		hostList, err := args.Hosts()
+		throw(err)
+		hosts := make([]string, 0, hostList.Len())
+		for i := 0; i < hostList.Len(); i++ {
+			host, err := hostList.At(i)
+			throw(err)
+			hosts = append(hosts, host)
+		}
+		allowlist, err := newIPHostAllowlist(hosts)
+		if err != nil {
+			throw(exc.New(exc.Failed, "ExternalApi.beginNetworkCapabilityRequest", err.Error()))
+		}
+
+		accountID, err := api.accountID()
+		throw(err)
+
+		// The grant is made against the grain the app asked from, so the
+		// caller must still hold it.
+		tx, err := api.server.db.Begin()
+		throw(err)
+		_, _, permErr := lookupPermissions(tx, accountID, grainID)
+		tx.Rollback()
+		if permErr != nil {
+			throw(exc.New(exc.Failed, "ExternalApi.beginNetworkCapabilityRequest",
+				"you no longer have access to the requesting grain"))
+		}
+
+		// Bound the check: a name is resolved here, and a hung resolver must
+		// not hang the RPC. The same bound the dialer uses.
+		checkCtx, cancel := context.WithTimeout(ctx, dialTimeout)
+		err = allowlist.checkWithPolicy(checkCtx, api.server.ipNet)
+		cancel()
+		if err != nil {
+			throw(exc.New(exc.Failed, "ExternalApi.beginNetworkCapabilityRequest", err.Error()))
+		}
+
+		impl := ipNetworkImpl{
+			server:    api.server,
+			grainID:   grainID,
+			accountID: accountID,
+			hosts:     allowlist,
+		}
+		client := capnp.Client(ip.IpNetwork_ServerToClient(impl))
+		token, err := api.server.powerbox.addRequest(
+			powerboxBindings{
+				accountID: accountID,
+				grainID:   grainID,
+				sessionID: session.IDKey(api.userSession.SessionID),
+			},
+			// No query descriptor: the approval is the host list, and nothing
+			// reads a descriptor for a platform-served capability.
+			nil,
+			client,
+		)
+		if err != nil {
+			// addRequest did not take ownership on failure.
+			client.Release()
 			throw(err)
 		}
 

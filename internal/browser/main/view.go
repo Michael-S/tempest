@@ -14,6 +14,7 @@ import (
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/internal/browser/intl"
 	"zenhack.net/go/tempest/internal/common/appinfo"
+	"zenhack.net/go/tempest/internal/common/powerbox"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/util/maps"
 	"zenhack.net/go/util/slices"
@@ -238,6 +239,10 @@ func (m Model) viewPowerboxRequestDialog(ms tea.MessageSender[Model]) (vdom.VNod
 	default:
 		var rows []vdom.VNode
 		for _, candidate := range req.Candidates {
+			if candidate.Network {
+				rows = append(rows, m.viewNetworkCandidate(ms, candidate))
+				continue
+			}
 			grainID := candidate.GrainID
 			label := candidate.Title
 			if label == "" {
@@ -270,6 +275,45 @@ func (m Model) viewPowerboxRequestDialog(ms tea.MessageSender[Model]) (vdom.VNod
 		t(m.L10N, "cancel request"),
 	)
 	return viewModal(content, closeBtn), true
+}
+
+// viewNetworkCandidate renders the platform's IP network candidate (M4-09b):
+// the host allowlist field and its Grant button. The button stays disabled
+// while the field is empty, because an unrestricted grant is never offered
+// (R3); the server would refuse it too.
+func (m Model) viewNetworkCandidate(ms tea.MessageSender[Model], candidate PowerboxCandidate) vdom.VNode {
+	req := m.PowerboxRequest
+	if req == nil {
+		return dummyNode
+	}
+	hosts := req.Hosts
+	grantAttrs := a{"type": "button", "class": "powerbox-request__grant"}
+	if len(powerbox.ParseHostList(hosts)) == 0 {
+		grantAttrs["disabled"] = "disabled"
+	}
+	onGrant := func(vdom.Event) any {
+		ms.Send(PowerboxGrantNetworkRequest{})
+		return nil
+	}
+	return h("li", a{"class": "powerbox-request__candidate powerbox-request__candidate--network"}, nil,
+		h("p", a{"class": "powerbox-request__network-title"}, nil,
+			t(m.L10N, "this server's network")),
+		h("p", a{"class": "powerbox-request__network-explain"}, nil,
+			t(m.L10N, "The app will be able to open TCP connections to the hosts you list, and to nothing else. Separate hosts with commas or spaces.")),
+		h("input", a{
+			"type":        "text",
+			"class":       "powerbox-request__hosts",
+			"name":        "hosts",
+			"value":       hosts,
+			"placeholder": m.L10N.Fmt("e.g. example.com, 2001:db8::1"),
+		}, e{
+			"input": events.OnInput(func(value string) {
+				ms.Send(EditPowerboxHosts{NewValue: value})
+			}),
+		}),
+		h("button", grantAttrs, e{"click": &onGrant},
+			t(m.L10N, "Grant network access")),
+	)
 }
 
 // viewOfferDialog renders the powerbox offer dialog (M4-04b): the oldest

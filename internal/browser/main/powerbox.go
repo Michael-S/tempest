@@ -44,20 +44,35 @@ type PowerboxRequestState struct {
 
 	// Candidates are the keyring grains that can fulfil the query, sorted by
 	// title. Empty means nothing the user holds matches; the dialog then
-	// explains that and offers only Cancel.
+	// explains that and offers only Cancel. A candidate with Network set is
+	// the platform's own IP network capability (M4-09b), not a grain.
 	Candidates []PowerboxCandidate
+
+	// Hosts is what the user has typed into the network candidate's host
+	// field: the destinations the grant will allow. It is empty until the user
+	// types, and is only used when a Network candidate is offered.
+	Hosts string
 
 	// Error is a user-facing explanation shown in the dialog instead of the
 	// candidate list (e.g. a malformed query).
 	Error string
 }
 
-// PowerboxCandidate is one grain that can answer the request, with the index
+// PowerboxCandidate is one thing that can answer the request, with the index
 // of the query descriptor it matched. That descriptor is what the server
 // records as the "query the pick matched".
 type PowerboxCandidate struct {
-	GrainID    types.GrainID
-	Title      string
+	// GrainID is the keyring grain that can answer the request. Empty when
+	// Network is set: the platform serves that capability itself.
+	GrainID types.GrainID
+
+	Title string
+
+	// Network marks the platform's own `IpNetwork` capability (M4-09b). It is
+	// the only candidate source that is not a grain, and the only one that
+	// asks the user for a host allowlist.
+	Network bool
+
 	QueryIndex int
 }
 
@@ -107,6 +122,17 @@ type PowerboxSelectRequest struct {
 // PowerboxCancelRequest dismisses the picker without picking anything; the
 // requesting app gets an error reply so it is not left waiting.
 type PowerboxCancelRequest struct{}
+
+// EditPowerboxHosts records what the user typed into the network candidate's
+// host field (M4-09b). The value is validated by the server, not here.
+type EditPowerboxHosts struct {
+	NewValue string
+}
+
+// PowerboxGrantNetworkRequest is the user approving the typed host list for the
+// platform's IP network capability. The server mints the token the app claims;
+// the grant reaches only the hosts in that list.
+type PowerboxGrantNetworkRequest struct{}
 
 // PowerboxRequestSent reports the outcome of beginPowerboxRequest. The
 // registration itself is what the app redeems, so a success needs nothing on
@@ -230,12 +256,34 @@ func (msg PowerboxRequestReceived) Update(m *Model) Cmd {
 	return nil
 }
 
-// matchPowerboxCandidates lists the keyring grains whose ViewInfo.matchRequests
-// can fulfil one of the posted query descriptors. A grain with no matchRequests
-// cannot fulfil anything; identity requests have no candidate source in
-// release 1, so an app asking for one sees the "nothing matches" message.
+// matchPowerboxCandidates lists what can fulfil one of the posted query
+// descriptors, from two sources (M4-04c, M4-09b):
+//
+//  1. the platform's own IP network capability, when the app asked for an
+//     `IpNetwork` (the one candidate source that is not a grain, and the only
+//     way an app can get outbound network access);
+//  2. the keyring grains whose ViewInfo.matchRequests can fulfil the query. A
+//     grain with no matchRequests cannot fulfil anything; identity requests
+//     have no candidate source in release 1, so an app asking for one sees the
+//     "nothing matches" message.
 func (m Model) matchPowerboxCandidates(query [][]byte) []PowerboxCandidate {
 	var out []PowerboxCandidate
+
+	// One network candidate is enough even if several query entries asked for
+	// it: the grant is a single approval of a single host list.
+	for i := range query {
+		desc, err := powerbox.DecodeDescriptor(query[i])
+		if err != nil {
+			continue
+		}
+		if powerbox.WantsIpNetwork(desc) {
+			// No Title: the dialog names it with a localized string, since
+			// it is the platform's capability rather than a user-named grain.
+			out = append(out, PowerboxCandidate{Network: true, QueryIndex: i})
+			break
+		}
+	}
+
 	for id, grain := range m.Grains {
 		if len(grain.ViewInfo.MatchRequests) == 0 {
 			continue
@@ -272,6 +320,11 @@ func (msg PowerboxSelectRequest) Update(m *Model) Cmd {
 	}
 	var candidate *PowerboxCandidate
 	for i := range req.Candidates {
+		if req.Candidates[i].Network {
+			// The network candidate is granted with
+			// PowerboxGrantNetworkRequest, not by picking a grain.
+			continue
+		}
 		if req.Candidates[i].GrainID == msg.GrainID {
 			candidate = &req.Candidates[i]
 			break
@@ -313,6 +366,73 @@ func (msg PowerboxSelectRequest) Update(m *Model) Cmd {
 				return err
 			}
 			return p.SetGrainId(string(requestingGrain))
+		})
+		defer rel()
+		res, err := fut.Struct()
+		if err != nil {
+			postPowerboxError(source, origin, rpcID, err.Error())
+			sendMsg(PowerboxRequestSent{Err: err})
+			return
+		}
+		token, err := res.Token()
+		if err != nil {
+			postPowerboxError(source, origin, rpcID, "internal error minting the request token")
+			sendMsg(PowerboxRequestSent{Err: err})
+			return
+		}
+		postPowerboxToken(source, origin, rpcID, token)
+		sendMsg(PowerboxRequestSent{})
+	}
+}
+
+// Update records the host field of the network candidate (M4-09b).
+func (msg EditPowerboxHosts) Update(m *Model) Cmd {
+	if m.PowerboxRequest == nil {
+		return nil
+	}
+	m.PowerboxRequest.Hosts = msg.NewValue
+	return nil
+}
+
+// Update sends the approved host list to the server, which mints the token the
+// app claims. Nothing is sent when the field is empty: an unrestricted network
+// capability is never granted, and the dialog says so rather than calling the
+// server to be refused.
+func (msg PowerboxGrantNetworkRequest) Update(m *Model) Cmd {
+	req := m.PowerboxRequest
+	if req == nil {
+		return nil
+	}
+	hosts := powerbox.ParseHostList(req.Hosts)
+	if len(hosts) == 0 {
+		m.Errors = append(m.Errors, errPowerboxNoHosts)
+		return nil
+	}
+
+	// Take everything the async call needs off the model now: the model may
+	// change while the RPC is in flight.
+	api := m.API.AddRef()
+	requestingGrain := req.GrainID
+	source, origin, rpcID := req.Source, req.Origin, req.RpcID
+	m.PowerboxRequest = nil
+
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer api.Release()
+
+		fut, rel := api.BeginNetworkCapabilityRequest(ctx, func(p external.ExternalApi_beginNetworkCapabilityRequest_Params) error {
+			if err := p.SetGrainId(string(requestingGrain)); err != nil {
+				return err
+			}
+			list, err := p.NewHosts(int32(len(hosts)))
+			if err != nil {
+				return err
+			}
+			for i, host := range hosts {
+				if err := list.Set(i, host); err != nil {
+					return err
+				}
+			}
+			return nil
 		})
 		defer rel()
 		res, err := fut.Struct()
@@ -376,4 +496,11 @@ func postPowerboxError(source js.Value, origin string, rpcID js.Value, message s
 // release 1 (R2), which is the common reason an app sees this.
 var errPowerboxNoCandidates = errors.New(
 	"no capability of yours matches this request; identity requests are not supported yet",
+)
+
+// errPowerboxNoHosts is shown when the user presses Grant without naming a
+// host. An unrestricted IpNetwork is never granted (M4-09b R3), so there is
+// nothing to send.
+var errPowerboxNoHosts = errors.New(
+	"type at least one host (separated by commas or spaces) before granting network access",
 )

@@ -156,6 +156,17 @@ type server struct {
 	notifier     *notifier
 	notifyCancel context.CancelFunc
 	notifyDone   chan struct{}
+
+	// ipNet, ipDialer, ipLimits and ipConns back the IP network capability
+	// (M4-09b, ipnetwork.go). ipNet is M4-09a's policy built over the live
+	// settings source, so ALLOW_PRIVATE_NETWORK takes effect without a
+	// restart; ipDialer is the policy-checked dialer; ipLimits holds R4's
+	// per-grain counters; and ipConns tracks open connections so shutdown can
+	// write the audit rows for connections that never closed.
+	ipNet    networkPolicy
+	ipDialer ipDialer
+	ipLimits *ipLimits
+	ipConns  *ipConnSet
 }
 
 // Server state that requires synchronization when accessed by multiple goroutines;
@@ -225,6 +236,13 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	// The notifier shares the purge loop's context: both are background
 	// readers that must stop before the database closes.
 	s.notifyCancel = cancel
+	// M4-09b: the IP network capability dials through M4-09a's policy. The
+	// policy reads the settings source on every check, so an admin flipping
+	// ALLOW_PRIVATE_NETWORK applies to the next connection.
+	s.ipNet = newNetworkPolicy(s.settings)
+	s.ipDialer = newPolicyDialer(s.ipNet)
+	s.ipLimits = newIPLimits()
+	s.ipConns = newIPConnSet()
 	s.sessionValidator = session.NewValidator(sessionValidationTTL, s.lookupSession)
 	s.anonLimiter = newRateLimiter(anonymousAccountLimit, anonymousAccountWindow)
 	s.smtpLimiter = newRateLimiter(adminSMTPTestLimit, adminSMTPTestWindow)
@@ -1039,6 +1057,12 @@ func (s *server) Release() {
 	}
 	s.stayAwakes.close()
 	s.powerbox.releaseAll()
+	// Connections still open at shutdown get their audit row now, while the
+	// database is open (M4-09b: a connection that never closes must not leak
+	// its "open" state forever).
+	if s.ipConns != nil {
+		s.ipConns.closeAll()
+	}
 	s.db.Close()
 	s.state.With(func(state *serverState) {
 		state.containers.Release()
