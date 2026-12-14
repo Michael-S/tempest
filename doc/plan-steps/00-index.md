@@ -81,6 +81,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-03b` | implemented |
 | `M4-06a` | implemented |
 | `M4-05` | implemented |
+| `M4-06b` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -635,8 +636,8 @@ Notes on ordering that differ from the plan's numbering:
   and is covered by the new tests. `M4-03b`'s `Blocks: M4-05` edge was already
   implicit in the critical path and is now also on `M4-05`'s `Depends on` line.
   `M4-06a` (below) closed the last of `M4-05`'s dependencies. `M4-05` has since
-  been implemented (see its bullet below), so **`M4-06b` is next in plan
-  order**. See `M4-03b`'s Implementation notes.
+  been implemented (see its bullet below), and so has `M4-06b`; **`M4-07` is
+  now next in plan order.** See `M4-03b`'s Implementation notes.
 - `M4-06a` (activity feed) is implemented and was next in plan order once
   `M4-03b` merged. It adds the `activity` table (one row per recipient, because
   read state is per account), the `ActivityForAccount` newest-first cursor
@@ -664,7 +665,8 @@ Notes on ordering that differ from the plan's numbering:
   (the owner and `backgroundActivity` paths work); see its Implementation
   notes. No importable source, so `import.go` is unchanged and the `M7-05a`
   row now says the feed restarts empty. `M4-05` has since been implemented
-  (below), so **`M4-06b` is next in plan order.**
+  (below), and `M4-06b` (also below) finished the pair: the email digest reads
+  the `mentioned`/`actorId` columns it appends.
 - `M4-05` (shareCap, shareView, stayAwake, schedule) is implemented. `shareView`
   mints an ordinary sharing token (the app's view permissions minus
   `deniedPermissions`, subject to M3-08's org link policy), returns the same
@@ -673,21 +675,61 @@ Notes on ordering that differ from the plan's numbering:
   written up in `doc/powerbox.md`. `stayAwake` holds a per-grain keepalive
   (`ContainerSet.Acquire`/`ReleaseKeepalive`, R3's `Release` name was taken by
   the container shutdown) and registers the app's `OngoingNotification` in an
-  **in-memory** registry (`internal/server/main/stayawake.go`) with a 24 h
-  safety expiry: M4-06b still owns the `ongoingNotifications` table, the
-  dismiss route and the shell strip, and its register/dismiss methods are
-  `stayAwakeRegistry.register`/`cancel`. `schedule` adds the `scheduledJobs`
+  registry (`internal/server/main/stayawake.go`) with a 24 h safety expiry:
+  `M4-06b` has since made it mirror each notification into the
+  `ongoingNotifications` table and added the dismiss route and the shell strip,
+  so `stayAwakeRegistry.register`/`cancel` are now the register/dismiss pair
+  the step named. `schedule` adds the `scheduledJobs`
   table, saves the callback through `save()` (the shared
   `savePersistentCap`), and runs due jobs from a 30 s loop that starts the
   grain lazily, restores the object and calls `run()`; one-shot jobs delete
   themselves, periodic jobs re-arm, `DISCONNECTED` backs off, five real
-  failures write one owner-only activity row (M4-06b can turn this into an
-  ongoing notification) and drop the job, and the job's saved callback is
+  failures write one owner-only activity row (M4-06b kept that as an activity
+  row: an ongoing notification is what an app registers through `stayAwake`,
+  and the scheduler is platform code, not the app) and drop the job, and the
+  job's saved callback is
   forgotten when no job refers to it any more. No importable source for the new
   table: the `M7-05a` parity row now says the schedule restarts empty.
   `backgroundActivity` was verified, not rebuilt. The manual Wekan/test-app DoD
   was not run (needs an installed launcher); the step seam is test-covered.
   See `M4-05`'s Implementation notes.
+- `M4-06b` (email digest and ongoing notifications) is implemented, and was
+  next in plan order once `M4-05` merged. It appends `activity.actorId` and
+  `activity.mentioned` (the columns `M4-06a` handed off), adds
+  `accounts.emailNotifications` (NULL = on, so imported accounts keep
+  receiving digests) and the `ongoingNotifications` table, and adds
+  `internal/server/main/notify.go`: `SessionContext.activity` enqueues the
+  explicit mentions after its commit, and a one-minute ticker sends at most
+  one plain-text digest per account per hour (`emailMinInterval`), reading
+  SMTP live from the settings source and sending one goroutine per account so
+  a slow recipient cannot block another. The digest only goes to a verified
+  `email` login credential, honours the account's opt-out (a checkbox on
+  `/account/profile`), lists unread mentions whose grain the recipient can
+  still see, and folds every app-provided value to one line so a grain title
+  cannot forge a mail header. `stayAwakeRegistry` now mirrors each
+  registration into `ongoingNotifications` and drops the row on every removal
+  path; `SandstormApi.stayAwake` resolves the **grain owner** as the row's
+  account (the call carries no user session), so a non-owner collaborator does
+  not see another user's notification. `ExternalApi.dismissNotification @7`
+  deletes the row (account-scoped, silent for unknown/foreign ids) and calls
+  `stayAwakeRegistry.cancel`, which tells the app first and then releases the
+  keepalive; `UserSession.ongoingNotifications @8` is the shell's getter,
+  polled by the existing 30 s activity chain. Rows are **not** persistent:
+  `newServer` clears the table at startup, so an app must call `stayAwake`
+  again after a restart. Ordinals: `ExternalApi` @0-@7 and `UserSession`
+  @0-@8 are taken; the next free ones are **@8 and @9**. Deviations (all in
+  its Implementation notes): one-hour window with in-memory `lastSent`, a
+  goroutine per recipient, self-mentions never emailed, failed sends logged
+  and dropped, startup-time clear, and the importer maps nothing (no Sandstorm
+  source) with an `M7-05a` row saying so. Tests:
+  `internal/server/main/notify_test.go` (batching, opt-out, no-email-account,
+  failure isolation, plain-text/header folding, dismiss, foreign-id no-op,
+  app-cancel, restart, listing), `TestProfileEmailNotificationsOptOut`,
+  `TestImportAccountsWantEmailNotifications`; RED proven by mutation. No
+  schema *meaning* changed for imported data, so `import.go` only gained the
+  explanatory comment. The manual SMTP/test-app DoD was not run (needs an
+  installed launcher and a relay) and is covered by the tests above; the shell
+  strip was verified by reading. **`M4-07` is next in plan order.**
 
 ## Step file template
 

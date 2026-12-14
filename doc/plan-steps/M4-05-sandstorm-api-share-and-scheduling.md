@@ -210,15 +210,19 @@ one-shot-delete behaviours by no-op'ing each and watching its test fail.
 
 ### Deviations (numbered)
 
-1. **The stay-awake notification is in memory, not in `ongoingNotifications`.**
+1. **The stay-awake notification was in memory only; `M4-06b` closed this.**
    R3 asks `stayAwake` to register the `OngoingNotification` "in the activity
-   feed (M4-06b)", but M4-06b is unimplemented and owns that table, the
-   `dismissNotification` route and the shell strip. `stayAwakeRegistry` keeps
+   feed (M4-06b)", but M4-06b was unimplemented here and owned that table, the
+   `dismissNotification` route and the shell strip. This step's
+   `stayAwakeRegistry` keeps
    `id -> {grain, caption, notification capability}` with a 24 h safety expiry
-   (the step's Pitfalls), and exposes `register`, `cancel`, `release`,
-   `notifications()`; M4-06b's register method is `register` and its dismiss
-   path calls `cancel`, which calls `OngoingNotification.cancel` before
-   dropping the keepalive. Not persistent, per grain.capnp.
+   (the step's Pitfalls) and exposes `register`, `cancel`, `release`,
+   `notifications()`. **`M4-06b` has since** made `register` take an account
+   and write the `ongoingNotifications` row, made every removal path (including
+   `cancel`) delete it, and added `ExternalApi.dismissNotification` and
+   `UserSession.ongoingNotifications` plus the shell strip; the registry now
+   also holds a `database.DB`. Still not persistent: the table is cleared at
+   startup, per grain.capnp.
 2. **Dropping the `ViewSharingLink` revokes the token.** grain.capnp says the
    share "is automatically revoked if `link` is discarded"; the link's
    `Shutdown` deletes the `sturdyRefs` row. The step only required the two
@@ -226,8 +230,10 @@ one-shot-delete behaviours by no-op'ing each and watching its test fail.
 3. **After five failed runs the owner is told through the activity table, not
    an ongoing notification.** `notifyJobDropped` writes one owner-only
    `activity` row (M4-06a's table) naming the job and the error, then the job
-   is deleted. M4-06b can replace this with an ongoing notification later; the
-   user-facing effect today is an entry in the bell.
+   is deleted. `M4-06b` kept it that way: an ongoing notification is what an
+   app registers through `stayAwake`, and the scheduler is platform code with
+   no `OngoingNotification` capability to hand it. The user-facing effect is
+   an entry in the bell.
 4. **`ContainerSet.Release` is `ReleaseKeepalive`.** R3 named
    `Acquire(grainID)`/`Release(handleID)` on `ContainerSet`, but `Release()`
    already shuts down every container. The methods are `Acquire`,

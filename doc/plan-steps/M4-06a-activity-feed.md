@@ -153,8 +153,10 @@ skipped ordinal ("Ordinals must be sequential with no holes"), so
 4. **Owner as recipient.** R2 lists the grain owner when the type sets
    `notifySubscribers` or `autoSubscribeToGrain`, and this is implemented
    literally: the owner is a recipient even when the owner is the actor. That
-   is the only subscription state release 1 has; `M4-06b` adds persisted
-   subscriptions, which should revisit whether the actor is excluded.
+   is the only subscription state release 1 has. `M4-06b` did **not** add
+   persisted subscriptions, so this is still the only source; it does exclude
+   the actor from the *email* digest, which is the one place the distinction
+   matters.
 5. **`canView` is not trusted.** The app's flag is ignored for access: every
    non-owner recipient is re-checked with `lookupPermissions` and skipped on
    `ErrNoAccess` (any database error also skips), so a mention cannot leak the
@@ -203,12 +205,11 @@ filter on ownership, a live keyring entry, or a grant, and skip trashed grains
 (`grains.deletedAt IS NULL`); a purged grain has no join row. Read state lives
 in the row, so a revoked recipient's rows simply stop being returned.
 
-Hand-off to `M4-06b`: the table stores the recipient, not the actor, and does
-not record whether a recipient was mentioned or merely subscribed (R1's
-columns only). The email digest that needs "the actor's display name" and
-"unread mentions" therefore has to append `activity.actorId` and
-`activity.mentioned` in part b (or digest all unread rows); this is noted in
-`M4-06b`'s Context.
+Hand-off to `M4-06b` (**now closed**): this part stored the recipient, not the
+actor, and did not record whether a recipient was mentioned or merely
+subscribed (R1's columns only). `M4-06b` appended `activity.actorId` and
+`activity.mentioned` (with `addColumnIfMissing`) and `recordActivity` now fills
+both; `UnreadMentionsForAccount` is the digest source that reads them.
 
 Tests added (`internal/server/main/activity_test.go`): the seven named tests
 (`TestActivityFanOutToMentioned`, `TestActivitySkipsUsersWithoutAccess`,
