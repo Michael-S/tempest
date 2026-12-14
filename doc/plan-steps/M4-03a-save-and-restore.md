@@ -146,8 +146,8 @@ startup; document any app that does not).
 
 ## Implementation notes
 
-Implemented 2026-12-13. `save`/`restore` work; `drop`/`deleted` remain
-`M4-03b`'s.
+Implemented 2026-12-13. `save`/`restore` work; `drop`/`deleted` were
+`M4-03b`'s and are now implemented there.
 
 Deviations and the choices behind them:
 
@@ -162,7 +162,7 @@ Deviations and the choices behind them:
    construction sites have what they need directly: `ContainerSet.Start` gets
    the DB and log per call, and `session.Store` is now a `ContainerSet` field
    set by `newServer`. There is no other use for the whole server here; `M4-03b`
-   can widen it if it needs one.
+   did not need one either.
 3. **The API is constructed in `ContainerSet.Start`, not `Get`, and the view is
    attached through a new `container.Command.OnBootstrap` hook.** The bootstrap
    client (`grain.MainView`) exists only after `Command.Start` has established

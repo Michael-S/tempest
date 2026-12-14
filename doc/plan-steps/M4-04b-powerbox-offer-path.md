@@ -242,6 +242,6 @@ covers the `OfferInfo` copy.
   tests above; the dialog itself was verified by reading `view.go`.
 
 `M4-04c` is now implemented (it filled the existing `beginPowerboxRequest @5`,
-so the next free `ExternalApi` method ordinal is still @7). The next step in
-plan order is `M4-03b` (`drop`/`deleted`/revocation), the lowest-numbered step
-whose dependencies are all merged.
+so the next free `ExternalApi` method ordinal is still @7), and `M4-03b`
+(`drop`/`deleted`/revocation) followed it. The next step in plan order is
+`M4-06a` (activity feed): `M4-05` also needs it.

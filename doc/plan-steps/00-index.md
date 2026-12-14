@@ -78,6 +78,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-04a` | implemented |
 | `M4-04b` | implemented |
 | `M4-04c` | implemented |
+| `M4-03b` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -213,8 +214,10 @@ Notes on ordering that differ from the plan's numbering:
   call `startSession`, any new authenticated route should use `requireSession`,
   and `M2-05`'s anonymous sessions get a row through `startSession` too.
   Every cookie minted before the step has no row and is rejected, so upgrades
-  require one re-login. Dropping capabilities held by an already-open capnp
-  connection is `M4-03b`'s job. See its Implementation notes.
+  require one re-login. `M4-03b` does **not** drop capabilities held by an
+  already-open capnp connection (it removes stored `sturdyRefs` rows); such a
+  connection keeps its capabilities until it closes, which remains an open gap.
+  See its Implementation notes.
 - `M3-07a` (settings store) was implemented before `M3-02` because the next
   two steps in plan order were mutually dependent: `M3-02` named `M3-07b` as a
   dependency "for the admin UI to issue invites", while `M3-07b` names `M3-02`
@@ -603,6 +606,32 @@ Notes on ordering that differ from the plan's numbering:
   **`M4-03b` is next in plan order** (`drop`/`deleted`/revocation; it is the
   lowest-numbered step whose dependencies are all merged).
   See `M4-04c`'s Implementation notes.
+- `M4-03b` (drop, `deleted`, revocation data) is implemented, and was next in
+  plan order once `M4-04c` merged. `SandstormApi.drop` deletes the grain's own
+  `sturdyRefs` row by token (idempotent, scoped to
+  `ownerType='grain' AND owner=grainId`) and `deleted(ref)` deletes the grain's
+  rows for one object id; both call `MainView.drop` exactly once, outside the
+  database transaction, only when no reference to the object remains. **"Last
+  reference" counts users' keyring open-views too**
+  (`ownerType='userkeyring'` rows with the same `grainId`+`objectId`, written by
+  `Keyring.AddView`), because two grain-held tokens for one object cannot
+  exist: `M4-03a`'s partial unique index `sturdyrefs_grain_object` forbids it,
+  so `M4-03b`'s original "two tokens" test premise was wrong (corrected, with
+  the user's agreement, in its Requirements/Tests). `deleted` leaves keyring
+  rows in place (not the grain's to delete; invisible in the shell because the
+  grain list joins `grains`) but counts them. R6's owner listing is the query
+  `database.GrainSavedCapabilities` (8-byte sha256 prefix, label, object id,
+  created time; no token); no UI. R2's "drop cached clients" had no target:
+  `restore` never caches a capability. New queries in
+  `internal/server/database/queries.go`: `DeleteGrainRefByToken`,
+  `CountRefsToObject`, `DeleteRefsToObject`, `GrainSavedCapabilities`. No schema
+  change, so no importer mapping. `./scripts/run-tests.sh -race` on
+  `internal/server/main` and `internal/server/database` plus `make build`
+  pass; the manual two-capability DoD was not run (needs an installed launcher)
+  and is covered by the new tests. **`M4-05` still waits on `M4-06a`** (its
+  declared dependency), so `M4-06a` is next in plan order; `M4-03b`'s `Blocks:
+  M4-05` edge was already implicit in the critical path and is now also on
+  `M4-05`'s `Depends on` line. See `M4-03b`'s Implementation notes.
 
 ## Step file template
 

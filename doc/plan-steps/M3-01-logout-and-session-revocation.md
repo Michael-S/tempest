@@ -234,8 +234,10 @@ Deviations and deferred work:
   from being a credential.
 - **R3 scope.** Enforcement is at the HTTP boundary and the websocket handshake.
   A capnp connection opened before a revoke keeps the capabilities it was given
-  (grain controllers included) until the page reloads; dropping held
-  capabilities is `M4-03b`'s job, not this step's. The `/_capnp-api` handler
+  (grain controllers included) until the page reloads. Dropping *stored*
+  saved-capability references is `M4-03b`; dropping capabilities an already-open
+  connection holds is neither step's work and remains an open gap (`M4-03b`'s
+  Implementation notes say so). The `/_capnp-api` handler
   treats a dead cookie as anonymous: it clears it (`M2-05` then mints a fresh
   guest identity), so a revoked shell reloads as a guest rather than replaying
   the revoked cookie.
