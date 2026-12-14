@@ -197,7 +197,9 @@ Deviations and choices:
   the requirement permits. There is no account conversion: a guest who later
   logs in keeps two separate accounts, and the grains the guest redeemed stay
   attached to the guest identity. `M5-08` now has a requirement to document
-  this. `UserSession` ordinal `@5` was never used and stays free.
+  this. `UserSession` ordinal `@5` was never used, but it could not stay free:
+  capnp rejects a hole, and `M4-06a` took `@5-@7` for the activity feed. A
+  later `convertAnonymous` must append after `@7`.
 - **R1 mints only on `/_capnp-api`, not `/_sandstorm-init`.** The latter is
   served on the `ui-*` grain host, where the root-host user-session cookie is
   never sent; the grain session already carries the account id. Minting there

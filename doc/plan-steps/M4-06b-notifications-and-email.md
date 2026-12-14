@@ -13,6 +13,15 @@ surfaces: batched email for mentions, and ongoing notifications (e.g.
 "recording") that stay visible until dismissed. `M4-05` will register ongoing
 notifications from `stayAwake`; build the API, not the caller.
 
+Post-`M4-06a` shape to build on: the `activity` table has
+`grainId, accountId (recipient), path, threadPath, typeId, title, body,
+createdAt, readAt`. It has **no actor and no mentioned/subscribed flag** —
+`M4-06a` deliberately kept R1's columns. So this part must either append
+`activity.actorId` and `activity.mentioned` (append-only `addColumnIfMissing`
+is enough; the legacy import parity rule does not apply to columns with no
+Sandstorm source) or send a digest for all unread rows. The schema comment on
+`UserSession.activity` is the read contract.
+
 ## Goal
 
 An optional email digest is sent when SMTP is configured, at most once per hour
@@ -24,7 +33,8 @@ release the associated stay-awake handle.
 R1. Email: if SMTP is configured (`settings` source, `M3-07a`) and the user has
    an `email` credential, send at most one email per hour per user, batching
    unread mentions. Template is plain text; include the grain title, the
-   actor's display name, and a link.
+   actor's display name (which requires the `activity.actorId` column this
+   part adds), and a link.
 R2. Opt-out flag on the account:
    `accounts.emailNotifications INTEGER DEFAULT 1` (nullable for imported
    accounts -> treat NULL as 1).

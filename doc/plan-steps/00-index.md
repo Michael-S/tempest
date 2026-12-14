@@ -79,6 +79,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-04b` | implemented |
 | `M4-04c` | implemented |
 | `M4-03b` | implemented |
+| `M4-06a` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -297,10 +298,11 @@ Notes on ordering that differ from the plan's numbering:
 - `M2-02` added `UserSession.listSharingTokens @3`, so ordinals 0-3 of
   `UserSession` are taken. It is the cross-grain, owner-only listing behind the
   single grouped `#/sharing` page (not a second per-grain surface; see its
-  Implementation notes). The planned `findAccounts @4` (`M3-07b`) and
-  `activity @6` (`M4-06a`) keep their ordinals. `M2-05`'s planned
-  `convertAnonymous @5` was **not** implemented (R5 was skipped for release
-  1), so ordinal 5 stays free.
+  Implementation notes). The planned `findAccounts @4` (`M3-07b`) keeps its
+  ordinal. `M2-05`'s planned `convertAnonymous @5` was **not** implemented (R5
+  was skipped for release 1), but capnp rejects a skipped ordinal, so `@5`
+  could not stay free: `M4-06a` took `@5-@7` for `activity`, `unreadCount` and
+  `markActivityRead`. If account conversion ever lands it appends after `@7`.
 - `M2-03` makes `ExternalApi.Restore` attach the token's permission bits to the
   caller's keyring before returning the `UiView`, so a redeemed link no longer
   403s in `getWebSession`. Its `ErrNotLoggedIn` guard refused every caller
@@ -386,8 +388,9 @@ Notes on ordering that differ from the plan's numbering:
   `ErrVisitorCannotShare`. The shell shows a guest banner, hides the
   account-only nav links, and hides the "Share access" menu item. **R5
   (`convertAnonymous`/`mergeAccounts`) was skipped**, so there is no account
-  conversion and ordinal `@5` of `UserSession` stays free; `M5-08` documents
-  the limitation. `/_sandstorm-init` does not mint (it is on the `ui-*` host,
+  conversion; `M5-08` documents the limitation. (Its planned `UserSession @5`
+  could not be reserved: capnp forbids a hole, and `M4-06a` took `@5-@7`; a
+  later conversion must append.) `/_sandstorm-init` does not mint (it is on the `ui-*` host,
   where the root-host cookie is never sent and the grain session already
   carries the account), and the cookie stays `SameSite=Strict` because the
   shell and its websocket are same-site and the grain iframe uses its own
@@ -628,10 +631,37 @@ Notes on ordering that differ from the plan's numbering:
   change, so no importer mapping. `./scripts/run-tests.sh -race` on
   `internal/server/main` and `internal/server/database` plus `make build`
   pass; the manual two-capability DoD was not run (needs an installed launcher)
-  and is covered by the new tests. **`M4-05` still waits on `M4-06a`** (its
-  declared dependency), so `M4-06a` is next in plan order; `M4-03b`'s `Blocks:
-  M4-05` edge was already implicit in the critical path and is now also on
-  `M4-05`'s `Depends on` line. See `M4-03b`'s Implementation notes.
+  and is covered by the new tests. `M4-03b`'s `Blocks: M4-05` edge was already
+  implicit in the critical path and is now also on `M4-05`'s `Depends on` line.
+  `M4-06a` (below) closed the last of `M4-05`'s dependencies, so **`M4-05` is
+  next in plan order**. See `M4-03b`'s Implementation notes.
+- `M4-06a` (activity feed) is implemented and was next in plan order once
+  `M4-03b` merged. It adds the `activity` table (one row per recipient, because
+  read state is per account), the `ActivityForAccount` newest-first cursor
+  listing with a read-side visibility filter (owner, live keyring entry or
+  grant; trashed grains skipped), `UnreadActivityCount`, `MarkActivityRead`,
+  `DeleteActivityBefore`, and a 90-day purge step in the existing loop.
+  `SessionContext.activity` and `SandstormApi.backgroundActivity` fan out to
+  the users the app marked mentioned/subscribed plus the grain owner when the
+  `ActivityTypeDef` sets `notifySubscribers`/`autoSubscribeToGrain`; every
+  non-owner is re-checked through `lookupPermissions` (`canView` is only the
+  app's claim), and the fan-out is capped at 100 recipients with a logged
+  truncation. Titles come from the notification caption, the thread title, or
+  the type's verb phrase in the cached `UiView.ViewInfo.eventTypes` (the
+  delivery path for type definitions), else a generic "Activity".
+  `UserSession.activity @5`, `unreadCount @6`, `markActivityRead @7`
+  (`ActivityInfo`, capnp/external.capnp:286-363): mark-read is a capnp method,
+  not an HTTP route. **Ordinal correction:** `UserSession @5` could not stay
+  reserved for `M2-05`'s deferred `convertAnonymous` (capnp rejects a hole), so
+  this step took `@5-@7`; a future conversion must append. The shell has an
+  `Activity (N)` nav-link bell (class `activity-bell`), a feed grouped by
+  grain, a 30 s poll chain started from `LoginSessionResult`, and click-through
+  to `grain/<id><path>` (the path is now part of the iframe URL,
+  `OpenGrain.Path`). App-driven `users[].identity` mentions only resolve once
+  something hands an app an `Identity` capability, which nothing does today
+  (the owner and `backgroundActivity` paths work); see its Implementation
+  notes. No importable source, so `import.go` is unchanged and the `M7-05a`
+  row now says the feed restarts empty. **`M4-05` is next in plan order.**
 
 ## Step file template
 

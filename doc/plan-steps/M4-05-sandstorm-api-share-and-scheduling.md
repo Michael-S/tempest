@@ -8,7 +8,9 @@ Size: 4-5 days
 
 ## Context
 
-Five methods in `capnp/grain.capnp` remain stubs after `M4-03`:
+Four methods in `capnp/grain.capnp` remain stubs after `M4-03`. (A fifth,
+`backgroundActivity @9`, was implemented by `M4-06a` and is listed only so this
+step does not re-implement it.)
 
 - `shareCap @2 (cap, displayInfo) -> (sharedCap, link)` - a revocable membrane
   around a capability plus a `SharingLink` the app can hand out itself.
@@ -25,10 +27,11 @@ error per method, so apps probing them do not see raw `Unimplemented`.
 
 ## Goal
 
-`shareView`, `stayAwake`, `backgroundActivity` and `schedule` work for the
+`shareView`, `stayAwake` and `schedule` work for the
 compatibility matrix; `shareCap` returns a documented `Unimplemented` with a
 message explaining the alternative (because almost no app uses it and a correct
-membrane is a large sub-project).
+membrane is a large sub-project). `backgroundActivity` already works
+(`M4-06a`); it is verified here, not rebuilt.
 
 ## Requirements
 
@@ -51,11 +54,14 @@ R3. **stayAwake**: implement a keepalive refcount in `ContainerSet`:
      added in `M6-05`/`M4-05` (today there is no idle shutdown, so the count is
      bookkeeping plus the notification)
    - return a `Util.Handle` whose release decrements; also register the
-     `OngoingNotification` in the activity feed (`M4-06`) so the owner can
-     cancel it, which calls `Release`
+     `OngoingNotification` in the activity feed (`M4-06b`, which owns ongoing
+     notifications) so the owner can cancel it, which calls `Release`
    - non-persistent (schema says so)
-R4. **backgroundActivity**: forward to the activity subsystem (`M4-06`) with
-   `actor = system`, `grainID`, and the event; no user attribution.
+R4. **backgroundActivity**: already implemented by `M4-06a` — it records the
+   event against the grain owner only (`sandstorm-api.go`, `recordActivity`
+   with `onlyOwner`), covered by `TestBackgroundActivityNotifiesOwner` in
+   `activity_test.go`. Do not re-implement or re-test it here; running the
+   existing test is enough.
 R5. **schedule**: persistent scheduler.
    - table `scheduledJobs(id INTEGER PRIMARY KEY, grainId TEXT, name TEXT,
      callbackObjectId BLOB, whenNs INTEGER, slackNs INTEGER, period TEXT,
@@ -67,7 +73,7 @@ R5. **schedule**: persistent scheduler.
      `MainView.restore(objectId)` then `Callback.run()`
    - `cancelFutureRuns = true` -> delete the row; a thrown "disconnected"
      exception -> retry with backoff; other exceptions -> increment `failures`,
-     after 5 notify the owner (`M4-06`) and stop
+     after 5 notify the owner (`M4-06b`'s ongoing notifications) and stop
    - `slack` semantics: honour `minimumSchedulingSlack` (5 min) and the
      "0 means 1/8 of the interval" rule from the schema
    - one-shot jobs delete themselves after running
@@ -118,7 +124,9 @@ for {
   `offer`).
 - `TestStayAwakeHandleKeepsCount` and `TestReleaseDecrements`.
 - `TestStayAwakeCancelViaNotification`.
-- `TestBackgroundActivityRecorded` (with `M4-06`).
+- `TestBackgroundActivityRecorded` — already satisfied by `M4-06a`'s
+  `TestBackgroundActivityNotifiesOwner` (activity_test.go); do not add a
+  second test over the same path.
 - `TestScheduleOneShotRunsAndDeletes`.
 - `TestSchedulePeriodicReschedules`.
 - `TestScheduleCancelFutureRuns`.

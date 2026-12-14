@@ -153,9 +153,11 @@ Post-step line map (post-M2-02 tree):
 - `capnp/external.capnp:128` `UserSession.listSharingTokens @3` (returns
   `List(GrainSharingLinks)`); `:139` `struct GrainSharingLinks { grainId @0,
   grainTitle @1, tokens @2 }`. Ordinals 0-3 of `UserSession` are now taken;
-  `M3-07b`'s planned `findAccounts @4` and `M4-06a`'s `activity @6` are
-  unchanged. `M2-05`'s `convertAnonymous @5` was not implemented (R5 was
-  skipped), so `@5` remains free.
+  `M3-07b`'s planned `findAccounts @4` is unchanged. `M2-05`'s
+  `convertAnonymous @5` was not implemented (R5 was skipped), but `@5` could
+  not stay free: capnp forbids a hole, and `M4-06a` later took `@5-@7` for
+  `activity`, `unreadCount` and `markActivityRead`. A future conversion must
+  append after `@7`.
 - `internal/server/main/external-api.go:522-583`
   `userSessionImpl.ListSharingTokens`; `:584` `setSharingTokenInfo`, shared
   with the per-grain listing so both report id/note/permissions/created the
