@@ -152,7 +152,8 @@ Post-step line map:
   account's verified `email` credentials on every login;
   `server.finishLogin` (`auth.go:142`) additionally applies a provider's
   verified address, which is not stored as a credential. Startup backfill:
-  `backfillOrgMembership` (`orgs.go:819`), called from `main.go:38`.
+  `backfillOrgMembership` (`orgs.go:819`), called from `main.go:37`
+  (`:38` when this step landed; `M5-01` removed two lines above it).
 - Admin and branding: `internal/server/main/orgs.go` — `/admin/orgs` CRUD
   (`handleAdminOrgs` :275, `handleAdminOrg` :409), policy/terms form,
   logo/splash upload (`handleAdminOrgBranding` :554), member removal, delete,

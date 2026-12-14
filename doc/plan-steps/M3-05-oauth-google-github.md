@@ -186,7 +186,8 @@ the tree before the step.
   `NewGitHubProvider` 53, `LoginURL` 68-82, `HandleCallback` 84-161,
   `verifiedPrimaryEmail` 163-183, `GitHubFactory` 185,
   `oauthClientConfig` 212-241 (shared client-pair + redirect-base logic).
-- `internal/server/main/main.go:44`: `srv.authRegistry.Load(srv.settings, lg,
+- `internal/server/main/main.go:50` (`:44` when this step landed, `:52` before
+  `M5-01` moved the listener block): `srv.authRegistry.Load(srv.settings, lg,
   auth.GoogleFactory(), auth.GitHubFactory())` after `newServer`; no route
   code was added.
 - `internal/server/main/auth.go`: `completeLogin` 148-238 (visitor path now

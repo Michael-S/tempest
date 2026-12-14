@@ -86,6 +86,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-08` | implemented |
 | `M4-09a` | implemented |
 | `M4-09b` | implemented |
+| `M5-01` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -854,6 +855,23 @@ Notes on ordering that differ from the plan's numbering:
   run (needs an installed launcher); the byte-stream, policy, limit and audit
   seams are test-covered. **`M5-01` is next in plan order** (`Depends on:
   nothing`; the rest of M4 is merged). See `M4-09b`'s Implementation notes.
+- `M5-01` (listener refactor) is implemented and was next in plan order once
+  `M4-09b` merged. `internal/server/main/listeners.go` now builds one
+  `http.Server` per `BIND_ADDRESS` entry (comma-separated, empty means all
+  interfaces) and per port, binds IPv6 wildcards dual-stack through
+  `IPV6_V6ONLY` unless both `0.0.0.0` and `::` are listed, sets the R4
+  timeouts, serves TLS from one `tls.Config` with `GetCertificate`, drains
+  in-flight requests for 30 s on SIGINT/SIGTERM (a second signal closes
+  immediately), closes hijacked websockets at the end of the drain, and
+  ignores SIGHUP with a "restart to apply" warning. The handler is no longer
+  registered on `http.DefaultServeMux`; the plain-HTTP redirect leaves
+  `/health` alone for `M5-05a`. Deviations (see its Implementation notes):
+  `listenerSpec` gained a `DualStack` field, SIGHUP does not reload, and the
+  manual `make dev` check was not run (needs sudo); `TestDualStackBinding`
+  does a real IPv4 and IPv6 request instead. `M5-06`'s seam is `tlsConfig`:
+  give it the cert manager and point `GetCertificate` at it.
+  **`M5-02` is next in plan order** (`Depends on: M5-01`; `M5-03` also has all
+  its dependencies merged, so either order is valid after this one).
 
 ## Step file template
 

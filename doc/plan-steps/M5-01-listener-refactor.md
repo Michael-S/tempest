@@ -5,6 +5,7 @@ Plan item: M5.1
 Depends on: nothing (M0-07 adds `externalRequest`)
 Blocks: M5-02, M5-06
 Size: 2 days
+Status: implemented (2026-12-14, commit `012f1da`)
 
 ## Context
 
@@ -68,7 +69,7 @@ R6. `TLSConfig`: minimum TLS 1.2, `NextProtos: ["h2","http/1.1"]`,
    `M5-06` can hot-reload ACME certs without a restart.
 R7. The redirect from HTTP to HTTPS (`server.go:111-118` as of M0-02;
    `:108-115` on `54663de`) must not redirect
-   `/health` if `M5-08` adds one, and must preserve the query string (it does).
+   `/health` (added by `M5-05a`), and must preserve the query string (it does).
 
 ## Design
 
@@ -121,3 +122,85 @@ lc := net.ListenConfig{Control: func(network, address string, c syscall.RawConn)
   explicitly, or shutdown will hang for the full deadline.
 - `monitorSignals` currently closes the server on SIGHUP; SIGHUP should mean
   "reload config" (at least re-read the DB settings, `M3-07`), not shutdown.
+
+## Implementation notes
+
+Implemented 2026-12-14 (commit `012f1da`). New `internal/server/main/listeners.go`
+holds everything; `internal/server/main/main.go` builds and runs the listeners,
+`internal/server/main/config.go` gained `HTTPConfig.BindAddresses()`,
+`internal/server/main/server.go` carved `/health` out of the redirect, and the
+`BIND_ADDRESS` comment in `capnp/settings.capnp`, `README.md` and
+`env.sh.example` describes the list.
+
+What exists now:
+
+- `listenerSpec{Network, Addr, TLS, DualStack}`. `listenerSpecs(cfg)` is the
+  pure builder (no server needed, so it is unit-tested directly) and
+  `(s *server) listeners()` is the R1 wrapper. One spec per `BIND_ADDRESS`
+  entry per port: entries are split on commas and trimmed, empty means all
+  interfaces (`":port"`), IPv6 literals may be bracketed, and an entry that
+  carries a port is refused because ports come from `HTTP_PORT`/`HTTPS_PORT`.
+  A duplicate plain/TLS address (the usual cause: equal `HTTP_PORT` and
+  `HTTPS_PORT`) is refused at startup rather than failing with EADDRINUSE.
+- `bindListener` opens one socket, clearing `IPV6_V6ONLY` through
+  `net.ListenConfig.Control` only for an unspecified IPv6 address that is not
+  paired with an explicit IPv4 wildcard. `serve` wraps the listener in TLS when
+  given a config and returns nil on `http.ErrServerClosed`. `tlsConfig` loads
+  the pair once, sets TLS 1.2 / `h2`+`http/1.1`, and serves the certificate
+  through `GetCertificate`.
+- `newHTTPServer` carries the R4 timeouts (10 s header, 120 s idle, unbounded
+  reads/writes, 1 MiB headers); `Main` builds one server per spec and passes
+  the same handler to each.
+- `awaitShutdown` drains on SIGINT/SIGTERM with one 30 s deadline shared by all
+  servers, then `Main` returns and `srv.Release()` runs. A second signal closes
+  the connections immediately. `hijackTracker` follows `ConnState` and closes
+  hijacked connections (the `/_capnp-api` websocket) at the end of the drain:
+  `http.Server.Shutdown` neither closes nor waits for them.
+
+Deviations (numbered, as the skill asks):
+
+1. `listenerSpec` gained a `DualStack` field. R1's `{Network, Addr, TLS}` cannot
+   express the per-socket `IPV6_V6ONLY` decision, and the `Control` callback
+   needs it at bind time.
+2. SIGHUP is ignored with a warning ("configuration is read at startup, so
+   restart to apply a stored setting") instead of reloading: the user was asked
+   whether to log, implement a reload, or keep shutting down; the question timed
+   out, so the recommended option (log) was taken. The admin settings page
+   already marks restart-required settings (`M3-07a`).
+3. R7's `/health` carve-out was implemented although the route arrives with
+   `M5-05a` (its R4). The redirect matcher skips `/health`, and
+   `TestHealthNotRedirected` asserts both that and that the query string is
+   preserved. `M5-05a` must serve `/health` on the plain-HTTP listener (the
+   redirect no longer swallows it).
+4. The step's `TestListenAddressIPv4`, `TestListenAddressIPv6Bracketed` and
+   `TestListenAddressHostname` already exist as one table-driven
+   `TestListenAddress` in `config_test.go`; it was extended rather than
+   duplicated.
+5. `Main` no longer registers the handler on `http.DefaultServeMux`
+   (`http.Handle` removed): every `http.Server` gets `Handler` directly.
+6. The manual `BIND_ADDRESS='::' make dev` check was not run: `make dev` needs
+   sudo and an installed layout, and sudo needs a password here.
+   `TestDualStackBinding` binds `[::]` for real and does one IPv4 and one IPv6
+   request; `TestGracefulShutdownDrains` asserts a slow in-flight response
+   completes after SIGTERM (the Ctrl-C check).
+
+Tests added, `internal/server/main/listeners_test.go`:
+`TestBindAddressListParsing`, `TestListenerSpecs`, `TestListenerSpecsErrors`,
+`TestDualStackBinding`, `TestTimeoutsSet`, `TestTLSConfig`,
+`TestTLSConfigAbsent`, `TestServeTLS`, `TestHijackTracker`,
+`TestGracefulShutdownDrains`, `TestSecondSignalClosesImmediately`,
+`TestShutdownSignalIgnoredForSIGHUP`, `TestHealthNotRedirected`. RED proven by
+mutation for the four guards that decide behaviour: `if false && spec.DualStack`
+(IPv4 dial refused), `s.Close()` before `Shutdown` (drain aborts the request),
+`&& false` on the second signal (the aborted request then completes), and
+dropping `req.URL.Path != "/health"` (301 again).
+
+Post-step line map for `internal/server/main/main.go` (old numbers are
+`66942bc`): the `httpAddr`/`httpsAddr` block (28-29) is gone; the listener
+region is `handler`/`specs`/`tlsConf` at 64-68, the bind loop at 74-103 and
+`awaitShutdown` at 105-107. `backfillOrgMembership` call 39 -> 37,
+`srv := newServer` 45 -> 43, `srv.authRegistry.Load` 52 -> 50.
+
+For `M5-06`: the single seam is `tlsConfig` in `listeners.go`. It should take
+the certificate manager and set `GetCertificate: mgr.GetCertificate` (the
+listeners share one `tls.Config` pointer, so a reload needs no rebind).
