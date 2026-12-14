@@ -1,11 +1,13 @@
 package servermain
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/smtp"
 	"net/url"
 	"strings"
+	"time"
 
 	"log/slog"
 	"zenhack.net/go/tempest/internal/server/logging"
@@ -109,14 +111,86 @@ func (c SMTPConfig) getAuth() smtp.Auth {
 	)
 }
 
+// Configured reports whether the relay has the three values a send needs:
+// host, port, and the sender address (SMTP_USERNAME is both the From header
+// and the envelope sender).
+func (c SMTPConfig) Configured() bool {
+	return c.Host != "" && c.Port != "" && c.Username != ""
+}
+
+// smtpSendTimeout bounds one SMTP conversation so a hung relay cannot block the
+// caller forever (M4-07's Pitfalls: an app RPC used to wait on it).
+const smtpSendTimeout = 30 * time.Second
+
+// SendMail delivers msg to the given envelope recipients through the
+// configured relay, giving the conversation smtpSendTimeout.
 func (c SMTPConfig) SendMail(to []string, msg []byte) error {
-	return smtp.SendMail(
-		net.JoinHostPort(c.Host, c.Port),
-		c.getAuth(),
-		c.Username,
-		to,
-		msg,
-	)
+	ctx, cancel := context.WithTimeout(context.Background(), smtpSendTimeout)
+	defer cancel()
+	return c.SendMailContext(ctx, to, msg)
+}
+
+// SendMailContext is SendMail with a caller-supplied deadline. net/smtp has no
+// context support, so the deadline is applied to the connection's read/write
+// deadlines and cancellation closes the connection. Like smtp.SendMail this
+// negotiates STARTTLS automatically but does not do implicit TLS on port 465;
+// a relay that only speaks SMTPS must be reached through a local relay that
+// speaks plain SMTP.
+func (c SMTPConfig) SendMailContext(ctx context.Context, to []string, msg []byte) error {
+	dialer := net.Dialer{}
+	if deadline, ok := ctx.Deadline(); ok {
+		dialer.Deadline = deadline
+	}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(c.Host, c.Port))
+	if err != nil {
+		return err
+	}
+	// Close the connection when the context ends: the conversation below is
+	// blocking and has no other way to observe cancellation.
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		select {
+		case <-ctx.Done():
+			conn.Close()
+		case <-stop:
+		}
+	}()
+	if deadline, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(deadline)
+	}
+
+	client, err := smtp.NewClient(conn, c.Host)
+	if err != nil {
+		conn.Close()
+		return err
+	}
+	defer client.Close()
+
+	if c.Username != "" {
+		if err := client.Auth(c.getAuth()); err != nil {
+			return err
+		}
+	}
+	if err := client.Mail(c.Username); err != nil {
+		return err
+	}
+	for _, rcpt := range to {
+		if err := client.Rcpt(rcpt); err != nil {
+			return err
+		}
+	}
+	w, err := client.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(msg); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return client.Quit()
 }
 
 func SMTPConfigFromSettings(src settings.Source) SMTPConfig {

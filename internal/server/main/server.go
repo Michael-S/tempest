@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/capnp/grain"
+	hacksession "zenhack.net/go/tempest/capnp/hack-session"
 	"zenhack.net/go/tempest/capnp/identity"
 	websession "zenhack.net/go/tempest/capnp/web-session"
 	"zenhack.net/go/tempest/internal/capnp/system"
@@ -101,9 +102,16 @@ type server struct {
 	// boundary, so losing it on restart is fine.
 	smtpLimiter *rateLimiter
 
-	// smtpSend is the seam for the SMTP test. nil means use the real
-	// SMTPConfig.SendMail; tests inject a fake so they do not need a relay.
+	// smtpSend is the seam for the SMTP test and for app-sent email (M4-07).
+	// nil means use the real SMTPConfig.SendMail; tests inject a fake so they
+	// do not need a relay.
 	smtpSend func(SMTPConfig, []string, []byte) error
+
+	// emailMinuteLimiter and emailHourlyLimiter bound how much mail one grain
+	// may send (M4-07 R4), keyed by grain id. In-memory like the limiters
+	// above: the limits are a spam speed bump, not accounting.
+	emailMinuteLimiter *rateLimiter
+	emailHourlyLimiter *rateLimiter
 
 	// authRegistry holds the login providers whose routes are installed
 	// (M3-04). It is normally populated once at startup; empty means only
@@ -220,6 +228,8 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	s.sessionValidator = session.NewValidator(sessionValidationTTL, s.lookupSession)
 	s.anonLimiter = newRateLimiter(anonymousAccountLimit, anonymousAccountWindow)
 	s.smtpLimiter = newRateLimiter(adminSMTPTestLimit, adminSMTPTestWindow)
+	s.emailMinuteLimiter = newRateLimiter(emailPerMinuteLimit, emailPerMinute)
+	s.emailHourlyLimiter = newRateLimiter(emailPerHourLimit, emailPerHour)
 	// M4-06b: the email notifier reads SMTP from the live settings source, so
 	// it takes s.settings rather than the startup Config.
 	s.notifier = newNotifier(lg, db, s.settings, func() string {
@@ -808,7 +818,13 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 			// One source of truth: the session context reports exactly the
 			// permissions this session was created with; tieToUser re-checks
 			// the live grant against the account and grain below.
-			sessionCtx := grain.SessionContext_ServerToClient(sessionCtxImpl{
+			//
+			// It is served as hack-session.capnp's HackSessionContext, which
+			// extends Grain.SessionContext with EmailSendPort (M4-07): an app
+			// downcasts the context it was handed and calls send(). The
+			// inherited SessionContext methods keep their interface id and
+			// ordinals, so nothing else changes.
+			sessionCtx := hacksession.HackSessionContext_ServerToClient(sessionCtxImpl{
 				perms:     permissions,
 				accountID: accountID,
 				grainID:   sess.GrainID,
@@ -844,7 +860,7 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 					}
 
 					p.SetSessionType(websession.WebSession_TypeID)
-					p.SetContext(sessionCtx)
+					p.SetContext(grain.SessionContext(sessionCtx))
 					p.SetTabId([]byte(sess.TabID))
 					params, err := websession.NewParams(p.Segment())
 					if err != nil {
