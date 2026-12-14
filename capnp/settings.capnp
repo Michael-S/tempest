@@ -50,9 +50,11 @@ const adminSettings: List(Setting) = [
     type = (text = void),
     default = (text = "http://local.sandstorm.io"),
   ),
-  ( # Address on which to listen for HTTP and HTTPS.  Empty means all
-    # interfaces (the default).  Examples: "127.0.0.1", "0.0.0.0", "::",
-    # "[::]", "2001:db8::1".  Hostnames are also accepted.
+  ( # Addresses on which to listen for HTTP and HTTPS.  Empty means all
+    # interfaces (the default).  A comma-separated list binds one listener per
+    # entry, e.g. "127.0.0.1,::1" or "0.0.0.0,::".  Examples: "127.0.0.1",
+    # "0.0.0.0", "::", "[::]", "2001:db8::1".  Hostnames are also accepted;
+    # the port comes from HTTP_PORT/HTTPS_PORT, never from this value.
     name = "BIND_ADDRESS",
     type = (text = void),
     default = (text = ""),

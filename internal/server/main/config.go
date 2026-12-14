@@ -56,6 +56,17 @@ func listenAddress(bind, port string) string {
 	return net.JoinHostPort(bind, port)
 }
 
+// BindAddresses splits BIND_ADDRESS on commas (M5-01). Each entry is trimmed
+// and may be empty, which means all interfaces; an IPv6 literal may be written
+// with or without brackets. BindAddress keeps the raw value for display.
+func (c HTTPConfig) BindAddresses() []string {
+	binds := strings.Split(c.BindAddress, ",")
+	for i := range binds {
+		binds[i] = strings.TrimSpace(binds[i])
+	}
+	return binds
+}
+
 // externalRequest returns the scheme and host the client used to reach the
 // server.  For a direct connection that is the TLS state and the Host header;
 // with TrustProxy set the first X-Forwarded-Proto / X-Forwarded-Host values

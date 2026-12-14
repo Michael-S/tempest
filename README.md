@@ -159,7 +159,10 @@ sudo --preserve-env -u sandstorm -g sandstorm ./_build/tempest
 
 Set `BIND_ADDRESS` to the address to listen on, for example
 `BIND_ADDRESS='::'` or `BIND_ADDRESS='[::]'`. An empty value (the default)
-listens on all interfaces.
+listens on all interfaces. A comma-separated list binds several addresses, one
+listener each (`BIND_ADDRESS='127.0.0.1,::1'`). A lone IPv6 wildcard `::` is
+bound dual-stack, so IPv4 clients reach it too; listing `0.0.0.0,::` instead
+keeps one socket per family.
 
 `BASE_URL` should be a DNS name with a wildcard `AAAA` record, because grain
 UIs are served from `ui-<id>.<BASE_URL host>`. An IPv6 literal is accepted for

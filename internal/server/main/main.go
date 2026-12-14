@@ -1,8 +1,8 @@
 package servermain
 
 import (
+	"context"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,8 +25,6 @@ func Main() {
 	// restart-required settings take effect on the next start.
 	settingsSource := settings.NewLayered(db)
 	cfg := ConfigFromSettings(lg, settingsSource)
-	httpAddr := listenAddress(cfg.HTTP.BindAddress, cfg.HTTP.Port)
-	httpsAddr := listenAddress(cfg.HTTP.BindAddress, cfg.HTTP.TLSPort)
 	if err := backfillPackageMetadata(db, lg); err != nil {
 		// One broken package directory must not keep the server from
 		// serving: the backfill already warns per-package, so this is a
@@ -63,48 +61,49 @@ func Main() {
 		}
 	}
 
-	http.Handle("/", srv.Handler())
-	lg.Info("Listening",
-		"root-domain", cfg.HTTP.RootDomain,
-		"http-addr", httpAddr,
-		"https-addr", httpsAddr,
-	)
-	httpSrv := &http.Server{Addr: httpAddr}
-	go monitorSignals(httpSrv)
+	handler := srv.Handler()
+	specs, err := srv.listeners()
+	util.Chkfatal(err)
+	tlsConf, err := tlsConfig(cfg.HTTP.CertFile, cfg.HTTP.KeyFile)
+	util.Chkfatal(err)
 
-	// We can't just use util.Chkfatal for the below, becasue
-	// they *always* return an error -- we have to check which
-	// error:
-	checkServerError := func(err error) {
-		if err != http.ErrServerClosed {
-			panic(err)
-		}
-	}
-
-	if cfg.HTTP.CertFile != "" && cfg.HTTP.KeyFile != "" {
-		l, err := net.Listen("tcp", httpsAddr)
+	// Cancelling ctx unbinds every listener; awaitShutdown cancels it after the
+	// drain.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hijacked := &hijackTracker{}
+	servers := make([]*http.Server, 0, len(specs))
+	for _, spec := range specs {
+		l, err := bindListener(ctx, spec)
 		util.Chkfatal(err)
+		httpSrv := newHTTPServer(handler)
+		httpSrv.ConnState = hijacked.connState
+		servers = append(servers, httpSrv)
+		lg.Info("Listening",
+			"root-domain", cfg.HTTP.RootDomain,
+			"addr", l.Addr().String(),
+			"network", spec.Network,
+			"tls", spec.TLS,
+		)
 		go func() {
-			checkServerError(httpSrv.ServeTLS(
-				l,
-				cfg.HTTP.CertFile,
-				cfg.HTTP.KeyFile,
-			))
+			tlsForListener := tlsConf
+			if !spec.TLS {
+				tlsForListener = nil
+			}
+			if err := serve(ctx, lg, httpSrv, l, tlsForListener); err != nil {
+				// A listener that dies for a reason other than shutdown is
+				// fatal: the process must not keep serving a subset of its
+				// addresses.
+				logging.Panic(lg, "HTTP listener failed",
+					"addr", l.Addr().String(),
+					"error", err,
+				)
+			}
 		}()
 	}
-	checkServerError(httpSrv.ListenAndServe())
-}
 
-func monitorSignals(srv *http.Server) {
-	defer srv.Close()
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs,
-		// Signals that would normally kill us. Instead, stop the server
-		// and let main() do shutdown.
-		syscall.SIGINT,
-		syscall.SIGTERM,
-		syscall.SIGHUP,
-	)
-	defer signal.Stop(sigs)
-	<-sigs
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	util.Chkfatal(awaitShutdown(lg, sigs, servers, hijacked))
+	signal.Stop(sigs)
 }

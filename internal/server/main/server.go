@@ -316,7 +316,10 @@ func (s *server) Handler() http.Handler {
 		// req.TLS and cannot see a proxy's X-Forwarded-Proto.
 		r.MatcherFunc(func(req *http.Request, _ *mux.RouteMatch) bool {
 			scheme, _ := s.cfg.HTTP.externalRequest(req)
-			return scheme == "http"
+			// /health is the one path a monitor may probe over plain http
+			// (M5-05a); redirecting it would make the check depend on a TLS
+			// handshake. The query string is preserved by RequestURI.
+			return scheme == "http" && req.URL.Path != "/health"
 		}).HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			_, host := s.cfg.HTTP.externalRequest(req)
 			http.Redirect(w, req,
