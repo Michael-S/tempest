@@ -135,8 +135,9 @@ Implemented. Line map is as of the implementing commit.
     `takeOfferForShell` (`:533`), `offerSnapshot` (`:554`), `setOfferInfo`
     (`:574`); `offerEntry` gained `created` so pending offers are listed
     oldest first (`:59-79`). `ExternalApi.events` (`:625`),
-    `pendingOffers` (`:642`), `acceptOffer` (`:680`) are implemented;
-    `beginPowerboxRequest` is still the M4-04c stub.
+    `pendingOffers` (`:642`), `acceptOffer` (`:680`) are implemented.
+    `beginPowerboxRequest` was still the M4-04c stub in this step; `M4-04c`
+    has since implemented it (`:770`).
   - `connSubs` (`powerbox.go:390-447`) is the per-`_capnp-api`-connection
     subscription tracker. `server.go` creates it next to the bootstrap and
     closes it when the connection ends; `releaseAll` also drops subscriptions
@@ -240,6 +241,7 @@ covers the `OfferInfo` copy.
   keyring attach, save, dismiss and wrong-session paths are covered by the
   tests above; the dialog itself was verified by reading `view.go`.
 
-Next step in plan order is `M4-04c`, which inherits `pendingOffers`' ordinal
-(@6 is taken; the next free `ExternalApi` method is @7, though `M4-04c` fills
-the existing `beginPowerboxRequest @5`).
+`M4-04c` is now implemented (it filled the existing `beginPowerboxRequest @5`,
+so the next free `ExternalApi` method ordinal is still @7). The next step in
+plan order is `M4-03b` (`drop`/`deleted`/revocation), the lowest-numbered step
+whose dependencies are all merged.

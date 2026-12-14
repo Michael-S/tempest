@@ -77,6 +77,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-02b` | implemented |
 | `M4-04a` | implemented |
 | `M4-04b` | implemented |
+| `M4-04c` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -543,7 +544,8 @@ Notes on ordering that differ from the plan's numbering:
   next free method ordinal is @7. `Sessions` ordinals are untouched. Request
   tokens are claimable on the grain's connection because a `GrainSession`
   carries the same user-session id as the shell's.
-  `M4-04b` is implemented (below); **`M4-04c` is next in plan order**.
+  `M4-04b` is implemented (below); `M4-04c` has since implemented the last two
+  (`beginPowerboxRequest`), so no `ExternalApi` stub remains.
   See `M4-04a`'s Implementation notes.
 - `M4-04b` (powerbox offer path) is implemented. `SessionContext.offer`
   registers the capability and pushes `ServerEvents.offer` to every shell
@@ -567,7 +569,40 @@ Notes on ordering that differ from the plan's numbering:
   ordinals @3-@6 are taken; the next free method is @7. No database schema
   change, so no importer mapping. The manual Davros DoD was not run (no
   installed launcher); the push, pending, attach, save, dismiss and
-  wrong-session paths are test-covered. **`M4-04c` is next in plan order.**
+  wrong-session paths are test-covered. `M4-04c` is implemented (below).
+- `M4-04c` (powerbox request path) is implemented. The shell's window `message`
+  listener forwards every event into the tea loop, and the model accepts a
+  `powerboxRequest` only when `event.origin` is exactly
+  `scheme://ui-<subdomain>.<root>` for a keyring grain
+  (`powerbox.OriginSubdomain`); it decodes the query
+  (`powerbox.DecodeQuery`, standard or URL-safe base64, packed or not), shows a
+  picker of the keyring grains whose `ViewInfo.matchRequests` match
+  (`viewPowerboxRequestDialog`, one request at a time), and replies
+  `{rpcId, token}` or `{rpcId, error}` to that exact origin — the flat shape
+  real apps listen for, not R4's nested one. The shell names the pick by its
+  `controller` capability (an `external.UiView` carries no `Grain.UiView`), and
+  `ExternalApi.beginPowerboxRequest` recovers the grain id through
+  `grainIDOfViewController`, starts the container lazily
+  (`server.currentGrainView`) and registers its MainView as the capability to
+  hand over. `SessionContext.claimRequest` is single-use, bound to
+  (account, requesting grain, session), refuses unless the app's
+  `requiredPermissions` are a subset of the user's live grant (re-resolved from
+  the database), and returns the capability wrapped in `M4-02a`'s tie membrane;
+  `SessionContext.request` stays `Unimplemented` and now names
+  `claimRequest`. Matching, descriptor/query codecs and origin parsing live in
+  `internal/common/powerbox` so the test script covers them; the wasm picker
+  was verified by reading. Deviations, all in its Implementation notes:
+  candidates are keyring grains only (identity answers with an explained empty
+  result; create-new needs manifest `powerboxApis` and the stubbed
+  `UiView.newRequestSession`); the claim does not attenuate a raw UiView's
+  `newSession` (no membrane exists) and mints no SturdyRef — apps persist with
+  `SandstormApi.save`, the documented upstream flow; R6's attach is an
+  idempotent union. No database schema change, so no importer mapping. The
+  manual Davros DoD was not run (no installed launcher); mint, claim, clamp,
+  tie, replay, wrong grain/user and no-logging paths are test-covered.
+  **`M4-03b` is next in plan order** (`drop`/`deleted`/revocation; it is the
+  lowest-numbered step whose dependencies are all merged).
+  See `M4-04c`'s Implementation notes.
 
 ## Step file template
 

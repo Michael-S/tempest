@@ -148,12 +148,17 @@ Corrections after `M4-04b`: `SessionContext.offer`, `ExternalApi.events`,
 the sentence above describes only `request`/`claimRequest` (M4-04c) now. The
 `events` signature changed as noted under R1.
 
+Corrections after `M4-04c`: `SessionContext.claimRequest` and
+`ExternalApi.beginPowerboxRequest` are implemented too, so only
+`SessionContext.request` (deliberately, as upstream) and `fulfillRequest`
+remain unimplemented. No `ExternalApi` stub is left.
+
 Deviations and the choices behind them:
 
 1. **The matcher lives in `internal/common/powerbox/match.go`, not
    `internal/server/main/powerbox_match.go` (R4).** `M4-04c`'s picker filters
-   "create new" candidates by `ViewInfo.matchRequests` inside the wasm shell,
-   which cannot import `internal/server/main`. The package is host- and
+   grain candidates by `ViewInfo.matchRequests` inside the wasm shell, which
+   cannot import `internal/server/main`. The package is host- and
    wasm-buildable and pure, and `./scripts/run-tests.sh` already covers
    `./internal/common/...`. `DescriptorMatches` and `DescriptorListMatches`
    are the exported surface; quality is ignored (see R4).
@@ -167,10 +172,12 @@ Deviations and the choices behind them:
    to `(account, grain, session)`; the grain's connection carries the same
    user-session id as the shell's, so a token minted on one is claimable on the
    other.
-4. **The new `ExternalApi` methods are unimplemented stubs.** The interface is
-   append-only and the generated server interface requires every method, so
-   they exist and return an `Unimplemented` exception naming `M4-04b`/`M4-04c`.
-   That is not delivery: no shell subscribes, no offer is pushed.
+4. **The new `ExternalApi` methods were unimplemented stubs in this step.** The
+   interface is append-only and the generated server interface requires every
+   method, so they exist and returned an `Unimplemented` exception naming
+   `M4-04b`/`M4-04c`. That was not delivery: no shell subscribed, no offer was
+   pushed. `M4-04b` has since implemented `events`/`acceptOffer`/`pendingOffers`
+   and `M4-04c` `beginPowerboxRequest`; no `ExternalApi` stub remains.
 5. **One `powerboxRegistries` holds both maps.** R2's "offerRegistry and
    requestRegistry" are the `offerEntry`/`requestEntry` types plus the `offers`
    and `requests` maps; one mutex and one sweeper cover both. Tokens are the
