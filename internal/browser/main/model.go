@@ -134,6 +134,31 @@ type Model struct {
 	// Only one request is on screen at a time; a second one is refused so the
 	// first app is not left waiting.
 	PowerboxRequest *PowerboxRequestState
+
+	// ActivityFeed is the caller's activity feed, newest first (M4-06a).
+	// ActivityNext is the cursor the next poll passes as `since`, and
+	// UnreadActivity is the bell's count, both from the server.
+	ActivityFeed []ActivityEntry
+	// ActivityLoaded is false until the first result arrives, so the page can
+	// say "Loading..." rather than claim there is no activity.
+	ActivityLoaded bool
+	ActivityNext   uint64
+	UnreadActivity int
+}
+
+// ActivityEntry is a plain-Go copy of external.ActivityInfo. Capnp structs are
+// only valid while their message is alive, so the model never stores them.
+type ActivityEntry struct {
+	ID         uint64
+	GrainID    types.GrainID
+	GrainTitle string
+	Path       string
+	ThreadPath string
+	TypeID     uint16
+	Title      string
+	Body       string
+	Created    time.Time
+	Read       bool
 }
 
 // AccountSession is a plain-Go copy of one entry from GET /account/sessions.
@@ -255,6 +280,7 @@ const (
 	FocusSharedLinks
 	FocusAccountSessions
 	FocusAccountProfile
+	FocusActivity
 
 	InitialFocus = FocusGrainList
 )
@@ -301,6 +327,13 @@ type Grain struct {
 type OpenGrain struct {
 	DomIndex      int
 	SharingTokens []SharingToken
+
+	// Path is the location within the grain the iframe should open, as
+	// reported by an activity event (no leading '/'). Empty means the grain
+	// root. It is part of the iframe URL, so changing it navigates the
+	// iframe, which is exactly what a feed item that links to a path wants
+	// (M4-06a).
+	Path string
 
 	// ReloadCount is bumped after a successful restart. It is part of the
 	// iframe's URL, so changing it navigates the iframe to the freshly

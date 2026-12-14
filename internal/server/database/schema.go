@@ -419,6 +419,42 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 		_, err = tx.Exec(
 			`CREATE INDEX IF NOT EXISTS auditLog_at ON auditLog(at)`)
 		throw(err)
+		// Activity feed (M4-06a). One row per recipient: read state is per
+		// user, so the fan-out happens on write; that is the only shape in
+		// which one account can mark an event read without affecting another.
+		//
+		// path/threadPath follow ActivityEvent exactly: no leading '/', and
+		// the empty string means the grain root. ActivityEvent carries no
+		// title, so `title` is derived when the row is written (notification
+		// caption, else thread title, else the app's ActivityTypeDef verb
+		// phrase) and kept so the feed renders without the grain running.
+		//
+		// createdAt/readAt are Unix seconds; a NULL readAt means unread.
+		// Rows are never updated except to set readAt, and are deleted by
+		// the 90-day retention purge, by PermanentlyDeleteGrain, and by
+		// DeleteAccount (there is no foreign key to rely on).
+		_, err = tx.Exec(
+			`CREATE TABLE IF NOT EXISTS activity (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				-- The grain the event belongs to.
+				grainId VARCHAR(22) NOT NULL,
+				-- The recipient. One row per recipient.
+				accountId VARCHAR NOT NULL REFERENCES accounts(id),
+				path TEXT NOT NULL DEFAULT '',
+				threadPath TEXT,
+				typeId INTEGER NOT NULL,
+				title TEXT NOT NULL,
+				body TEXT NOT NULL DEFAULT '',
+				createdAt INTEGER NOT NULL,
+				readAt INTEGER
+			)`)
+		throw(err)
+		_, err = tx.Exec(
+			`CREATE INDEX IF NOT EXISTS activity_account ON activity(accountId, id)`)
+		throw(err)
+		_, err = tx.Exec(
+			`CREATE INDEX IF NOT EXISTS activity_createdAt ON activity(createdAt)`)
+		throw(err)
 		// Admin settings that were changed from the environment default.
 		// The schema of each setting (type and default) is the adminSettings
 		// constant in capnp/settings.capnp; this table only stores overrides.

@@ -33,6 +33,7 @@ func (s *server) purgeLoop(ctx context.Context) {
 		case now := <-t.C:
 			s.purgeTrashedBefore(now.Add(-grainPurgeRetention))
 			s.purgeSessionsBefore(now.Add(-sessionPurgeRetention))
+			s.purgeActivityBefore(now.Add(-activityRetention))
 		}
 	}
 }
@@ -86,6 +87,31 @@ func (s *server) purgeSessionsBefore(cutoff time.Time) {
 	}
 	if n > 0 {
 		s.log.Info("Purged revoked sessions", "count", n)
+	}
+}
+
+// purgeActivityBefore deletes feed rows older than cutoff. Read state lives in
+// the row, so an old read or unread event is equally gone; the 90-day window is
+// the product limit (M4-06a R6), not a per-user preference. Errors are logged
+// and the loop continues.
+func (s *server) purgeActivityBefore(cutoff time.Time) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		s.log.Error("purging activity: beginning transaction", "err", err)
+		return
+	}
+	defer tx.Rollback()
+	n, err := tx.DeleteActivityBefore(cutoff)
+	if err != nil {
+		s.log.Error("purging activity", "err", err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		s.log.Error("purging activity: commit", "err", err)
+		return
+	}
+	if n > 0 {
+		s.log.Info("Purged old activity", "count", n)
 	}
 }
 

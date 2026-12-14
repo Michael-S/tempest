@@ -306,8 +306,30 @@ func (sessionCtxImpl) FulfillRequest(context.Context, grain.SessionContext_fulfi
 	return exc.New(exc.Unimplemented, "sessionCtxImpl", "TODO")
 }
 
-func (sessionCtxImpl) Activity(context.Context, grain.SessionContext_activity) error {
-	return exc.New(exc.Unimplemented, "sessionCtxImpl", "TODO")
+func (c sessionCtxImpl) Activity(ctx context.Context, p grain.SessionContext_activity) error {
+	if c.server == nil {
+		return exc.New(exc.Failed, "activity",
+			"session context has no server to record activity against")
+	}
+	ev, err := p.Args().Event()
+	if err != nil {
+		return err
+	}
+	tx, err := c.server.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	owner, err := tx.GrainOwner(c.grainID)
+	if err != nil {
+		return err
+	}
+	// The acting account comes from the session, not from the event: the
+	// event lists users it concerns, not who triggered it.
+	if err := recordActivity(tx, c.server.log, c.grainID, owner, ev, false); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // permsGetter is the Util.Getter(Identity.PermissionSet) handed to the app by

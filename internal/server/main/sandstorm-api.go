@@ -347,8 +347,28 @@ func (api sandstormApiImpl) notifyObjectDropped(ctx context.Context, objectID ca
 func (sandstormApiImpl) StayAwake(context.Context, grain.SandstormApi_stayAwake) error {
 	return exc.New(exc.Unimplemented, "SandstormApi", "TODO")
 }
-func (sandstormApiImpl) BackgroundActivity(context.Context, grain.SandstormApi_backgroundActivity) error {
-	return exc.New(exc.Unimplemented, "SandstormApi", "TODO")
+
+// BackgroundActivity posts an event with no acting user (grain.capnp):
+// the only recipient is the grain owner, because there is nobody else the
+// platform can say the event concerns.
+func (api sandstormApiImpl) BackgroundActivity(_ context.Context, p grain.SandstormApi_backgroundActivity) error {
+	ev, err := p.Args().Event()
+	if err != nil {
+		return err
+	}
+	tx, err := api.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	owner, err := tx.GrainOwner(api.grainID)
+	if err != nil {
+		return err
+	}
+	if err := recordActivity(tx, api.log, api.grainID, owner, ev, true); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 func (sandstormApiImpl) GetIdentityId(_ context.Context, p grain.SandstormApi_getIdentityId) error {
 	// The argument is a capability, not data: snapshot it and look at the

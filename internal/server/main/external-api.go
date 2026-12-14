@@ -663,6 +663,91 @@ func (s userSessionImpl) ListSharingTokens(ctx context.Context, p external.UserS
 	})
 }
 
+// activityPageLimit caps one activity() reply. The shell asks for everything
+// newer than its cursor; a burst larger than this is truncated to the newest
+// events, and the badge (unreadCount) stays exact.
+const activityPageLimit = 200
+
+// Activity lists the caller's feed (M4-06a). See the schema comment for the
+// cursor contract: `since` 0 loads the newest page, and `next` is the id of the
+// newest event returned.
+func (s userSessionImpl) Activity(ctx context.Context, p external.UserSession_activity) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		since := int64(p.Args().Since())
+		results, err := p.AllocResults()
+		throw(err)
+		tx, err := s.visitor.server.db.Begin()
+		throw(err)
+		defer tx.Rollback()
+		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
+		exn.WrapThrow(throw, "getting account id", err)
+		entries, err := tx.ActivityForAccount(accountID, since, activityPageLimit)
+		throw(err)
+		events, err := results.NewEvents(int32(len(entries)))
+		throw(err)
+		next := since
+		for i, e := range entries {
+			if e.ID > next {
+				next = e.ID
+			}
+			item := events.At(i)
+			item.SetId(uint64(e.ID))
+			throw(item.SetGrainId(string(e.GrainID)))
+			throw(item.SetGrainTitle(e.GrainTitle))
+			throw(item.SetPath(e.Path))
+			throw(item.SetThreadPath(e.ThreadPath))
+			item.SetTypeId(e.TypeID)
+			throw(item.SetTitle(e.Title))
+			throw(item.SetBody(e.Body))
+			item.SetCreated(uint64(e.CreatedAt.Unix()))
+			item.SetRead(!e.ReadAt.IsZero())
+		}
+		results.SetNext(uint64(next))
+		throw(tx.Commit())
+	})
+}
+
+func (s userSessionImpl) UnreadCount(ctx context.Context, p external.UserSession_unreadCount) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		results, err := p.AllocResults()
+		throw(err)
+		tx, err := s.visitor.server.db.Begin()
+		throw(err)
+		defer tx.Rollback()
+		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
+		exn.WrapThrow(throw, "getting account id", err)
+		count, err := tx.UnreadActivityCount(accountID)
+		throw(err)
+		results.SetCount(uint32(count))
+		throw(tx.Commit())
+	})
+}
+
+func (s userSessionImpl) MarkActivityRead(ctx context.Context, p external.UserSession_markActivityRead) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		ids, err := p.Args().Ids()
+		throw(err)
+		rowIDs := make([]int64, 0, ids.Len())
+		for i := 0; i < ids.Len(); i++ {
+			rowIDs = append(rowIDs, int64(ids.At(i)))
+		}
+		results, err := p.AllocResults()
+		throw(err)
+		tx, err := s.visitor.server.db.Begin()
+		throw(err)
+		defer tx.Rollback()
+		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
+		exn.WrapThrow(throw, "getting account id", err)
+		if _, err := tx.MarkActivityRead(accountID, rowIDs, time.Now()); err != nil {
+			throw(err)
+		}
+		count, err := tx.UnreadActivityCount(accountID)
+		throw(err)
+		results.SetUnread(uint32(count))
+		throw(tx.Commit())
+	})
+}
+
 // setSharingTokenInfo copies one listed token into a capnp result struct. It
 // is shared by the per-grain and cross-grain listings so both report the same
 // fields. A zero creation time stays 0 (the shell renders "unknown").

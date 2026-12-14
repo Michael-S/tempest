@@ -240,6 +240,36 @@ type AccountSessionRevoked struct {
 	Current bool
 }
 
+// LoadActivity asks for the caller's feed and unread count (M4-06a). Since is
+// the cursor from the previous result, or 0 to load the newest page. The
+// poll chain sends it every activityPollInterval.
+type LoadActivity struct {
+	Since uint64
+}
+
+// ActivityResult delivers one poll's worth of events, newest first. Since echoes
+// the request cursor so the model knows whether to replace the feed (0) or
+// merge only the new events.
+type ActivityResult struct {
+	Since  uint64
+	Events []ActivityEntry
+	Next   uint64
+	Unread int
+}
+
+// MarkActivityRead is sent when the user opens a feed item. The server owns
+// the read state; the shell updates its copy when the reply arrives.
+type MarkActivityRead struct {
+	ID uint64
+}
+
+// ActivityRead carries the server's remaining unread count after marking an
+// event read, so the badge matches without a second call.
+type ActivityRead struct {
+	ID     uint64
+	Unread int
+}
+
 // SetViews stores the visitor's grain keyring, so that actions which change
 // grain metadata can resync it.
 type SetViews struct {
@@ -691,12 +721,19 @@ func (msg LoginSessionResult) Update(m *Model) Cmd {
 		// Apps page explains how to get the role.
 		return nil
 	}
+	// M4-06a: the same session also starts the activity poll chain. The
+	// first ActivityResult schedules the next poll, so there is exactly one
+	// chain per page load.
+	loadActivity := LoadActivity{}.Update(m)
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		// TODO: there's no actual reason to wait for the result before doing all this:
 		pusher := collection.Pusher_ServerToClient(pusher[types.ID[external.Package], external.Package]{
 			sendMsg: sendMsg,
 			hooks:   pkgPusher{},
 		})
+		if loadActivity != nil {
+			go loadActivity(ctx, sendMsg)
+		}
 		ret, rel := sess.User.ListPackages(context.Background(), func(p external.UserSession_listPackages_Params) error {
 			p.SetInto(pusher)
 			return nil
@@ -1965,8 +2002,18 @@ func (msg Navigate) Update(m *Model) Cmd {
 	} else if loc == "account/profile" {
 		m.CurrentFocus = FocusAccountProfile
 		return LoadAccountProfile{}.Update(m)
+	} else if loc == "activity" {
+		// The poll chain started at page load keeps the feed fresh, so
+		// navigating only selects the page; it must not start a second
+		// chain.
+		m.CurrentFocus = FocusActivity
 	} else if eatPrefix(&loc, "grain/") {
-		m.FocusGrain(types.GrainID(strings.Split(loc, "/")[0]))
+		parts := strings.SplitN(loc, "/", 2)
+		var path string
+		if len(parts) == 2 {
+			path = parts[1]
+		}
+		m.FocusGrainPath(types.GrainID(parts[0]), path)
 	} else if eatPrefix(&loc, "share-grain/") {
 		grainID := types.GrainID(strings.Split(loc, "/")[0])
 		m.FocusGrain(grainID)
@@ -2047,6 +2094,16 @@ func (m *Model) FocusGrain(grainID types.GrainID) {
 			DomIndex: index,
 		}
 	}
+}
+
+// FocusGrainPath opens a grain at a location within it. Activity items carry
+// such a path (M4-06a); the path is part of the iframe URL, so an already-open
+// grain at another location navigates there instead of staying on the old page.
+func (m *Model) FocusGrainPath(grainID types.GrainID, path string) {
+	m.FocusGrain(grainID)
+	og := m.OpenGrains[grainID]
+	og.Path = strings.TrimLeft(path, "/")
+	m.OpenGrains[grainID] = og
 }
 
 func eatPrefix(s *string, prefix string) (ok bool) {
@@ -2154,5 +2211,197 @@ func (msg OfferResolved) Update(m *Model) Cmd {
 			}
 		}
 	}
+	return nil
+}
+
+// activityPollInterval is how often the shell refreshes the feed and the
+// unread badge (M4-06a R5). Polling is the accepted trade-off; websockets
+// would need a server push protocol the schema does not have.
+const activityPollInterval = 30 * time.Second
+
+// activityFeedCap bounds the client-side feed. The server page is 200; this
+// only matters after a long session where every poll prepends new events.
+const activityFeedCap = 200
+
+// LoadActivity fetches one page of the feed plus the unread count. A missing
+// user session (a guest identity, or sessions not yet loaded) is a no-op: the
+// poll chain starts from LoginSessionResult, which only exists for the user
+// role.
+func (msg LoadActivity) Update(m *Model) Cmd {
+	res, ok := m.LoginSessions.Get()
+	if !ok {
+		return nil
+	}
+	sessions, err := res.Get()
+	if err != nil || !sessions.HasUser() {
+		return nil
+	}
+	user := sessions.User.AddRef()
+	since := msg.Since
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer user.Release()
+		fut, rel := user.Activity(ctx, func(p external.UserSession_activity_Params) error {
+			p.SetSince(since)
+			return nil
+		})
+		defer rel()
+		result, err := fut.Struct()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		list, err := result.Events()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		events := make([]ActivityEntry, list.Len())
+		for i := range events {
+			entry, err := activityEntryFrom(list.At(i))
+			if err != nil {
+				sendMsg(NewError{Err: err})
+				return
+			}
+			events[i] = entry
+		}
+
+		// The count is a separate call so the feed page and the badge share
+		// one poll. A failed count leaves the previous badge rather than
+		// showing zero unread.
+		unread := -1
+		countFut, countRel := user.UnreadCount(ctx, nil)
+		countRes, err := countFut.Struct()
+		countRel()
+		if err == nil {
+			unread = int(countRes.Count())
+		}
+
+		sendMsg(ActivityResult{
+			Since:  since,
+			Events: events,
+			Next:   result.Next(),
+			Unread: unread,
+		})
+	}
+}
+
+// activityEntryFrom copies one external.ActivityInfo out of its message.
+func activityEntryFrom(info external.ActivityInfo) (ActivityEntry, error) {
+	var entry ActivityEntry
+	entry.ID = info.Id()
+	grainID, err := info.GrainId()
+	if err != nil {
+		return ActivityEntry{}, err
+	}
+	entry.GrainID = types.GrainID(grainID)
+	if entry.GrainTitle, err = info.GrainTitle(); err != nil {
+		return ActivityEntry{}, err
+	}
+	if entry.Path, err = info.Path(); err != nil {
+		return ActivityEntry{}, err
+	}
+	if entry.ThreadPath, err = info.ThreadPath(); err != nil {
+		return ActivityEntry{}, err
+	}
+	entry.TypeID = info.TypeId()
+	if entry.Title, err = info.Title(); err != nil {
+		return ActivityEntry{}, err
+	}
+	if entry.Body, err = info.Body(); err != nil {
+		return ActivityEntry{}, err
+	}
+	entry.Created = time.Unix(int64(info.Created()), 0)
+	entry.Read = info.Read()
+	return entry, nil
+}
+
+// ActivityResult replaces or merges the feed, updates the badge, and schedules
+// the next poll. The merge de-dupes by id so an event delivered by both the
+// initial page and a poll (a race across a load) appears once.
+func (msg ActivityResult) Update(m *Model) Cmd {
+	if msg.Since == 0 {
+		m.ActivityFeed = msg.Events
+	} else {
+		seen := make(map[uint64]bool, len(msg.Events)+len(m.ActivityFeed))
+		merged := make([]ActivityEntry, 0, len(msg.Events)+len(m.ActivityFeed))
+		for _, entry := range msg.Events {
+			if seen[entry.ID] {
+				continue
+			}
+			seen[entry.ID] = true
+			merged = append(merged, entry)
+		}
+		for _, entry := range m.ActivityFeed {
+			if seen[entry.ID] {
+				continue
+			}
+			seen[entry.ID] = true
+			merged = append(merged, entry)
+		}
+		if len(merged) > activityFeedCap {
+			merged = merged[:activityFeedCap]
+		}
+		m.ActivityFeed = merged
+	}
+	m.ActivityLoaded = true
+	m.ActivityNext = msg.Next
+	if msg.Unread >= 0 {
+		m.UnreadActivity = msg.Unread
+	}
+
+	next := m.ActivityNext
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(activityPollInterval):
+			sendMsg(LoadActivity{Since: next})
+		}
+	}
+}
+
+// MarkActivityRead marks one item read on the server. It is a no-op without a
+// user session; the feed and the click-through only exist for the user role.
+func (msg MarkActivityRead) Update(m *Model) Cmd {
+	res, ok := m.LoginSessions.Get()
+	if !ok {
+		return nil
+	}
+	sessions, err := res.Get()
+	if err != nil || !sessions.HasUser() {
+		return nil
+	}
+	user := sessions.User.AddRef()
+	id := msg.ID
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer user.Release()
+		fut, rel := user.MarkActivityRead(ctx, func(p external.UserSession_markActivityRead_Params) error {
+			ids, err := p.NewIds(1)
+			if err != nil {
+				return err
+			}
+			ids.Set(0, id)
+			return nil
+		})
+		defer rel()
+		result, err := fut.Struct()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		sendMsg(ActivityRead{ID: id, Unread: int(result.Unread())})
+	}
+}
+
+// ActivityRead reflects the server's answer: the item is read and the badge is
+// the count the server just computed.
+func (msg ActivityRead) Update(m *Model) Cmd {
+	for i := range m.ActivityFeed {
+		if m.ActivityFeed[i].ID == msg.ID {
+			m.ActivityFeed[i].Read = true
+			break
+		}
+	}
+	m.UnreadActivity = msg.Unread
 	return nil
 }

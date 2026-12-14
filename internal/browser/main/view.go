@@ -52,6 +52,8 @@ func (m Model) pageTitle() string {
 		return "Tempest - Active sessions"
 	case FocusAccountProfile:
 		return "Tempest - Account profile"
+	case FocusActivity:
+		return "Tempest - Activity"
 	default:
 		return "Tempest"
 	}
@@ -112,6 +114,8 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 			content = m.viewAccountSessions(ms)
 		case FocusAccountProfile:
 			content = m.viewAccountProfile(ms)
+		case FocusActivity:
+			content = m.viewActivity(ms)
 		default:
 			panic("Unknown focus value")
 		}
@@ -1470,6 +1474,13 @@ func (m Model) sidebarNavLinks() []vdom.VNode {
 		return links
 	}
 	links = append(links,
+		// M4-06a: the activity bell. It is a nav link rather than an icon
+		// because the shell ships no icon set; the visible label carries the
+		// unread count, so a screen reader reads the same number the badge
+		// shows.
+		h("a", a{"href": "#/activity", "class": "activity-bell"}, nil,
+			t(m.L10N, "Activity (%0)", strconv.Itoa(m.UnreadActivity)),
+		),
 		h("a", a{"href": "#/sharing"}, nil,
 			t(m.L10N, "Shared links"),
 		),
@@ -1759,7 +1770,15 @@ func viewGrainIframe(m Model, id types.GrainID) vdom.VNode {
 	grainUrl := m.ServerAddr.Subdomain("ui-" + grain.Subdomain)
 	qvs := grainUrl.Query()
 	qvs.Set("sandstorm-sid", grain.SessionToken)
-	qvs.Set("path", "/")
+	// The path an activity item links to (M4-06a); empty means the root. It
+	// is always a local path, so the init handler's redirect check accepts it.
+	path := m.OpenGrains[id].Path
+	if path == "" {
+		path = "/"
+	} else {
+		path = "/" + strings.TrimLeft(path, "/")
+	}
+	qvs.Set("path", path)
 	qvs.Set("sandstorm-tab", tabID())
 	if reload := m.OpenGrains[id].ReloadCount; reload > 0 {
 		// After a restart the old iframe is dead. A changed URL makes the
@@ -1777,4 +1796,81 @@ func viewGrainIframe(m Model, id types.GrainID) vdom.VNode {
 		"src":   grainUrl.String(),
 		"class": class,
 	}, nil)
+}
+
+// viewActivity renders the activity feed (M4-06a), grouped by grain in the
+// order the server returned (newest event first, so the group with the newest
+// event leads). Each item links into the grain at the event's path; opening it
+// marks the event read, and the server's reply updates the badge.
+func (m Model) viewActivity(ms tea.MessageSender[Model]) vdom.VNode {
+	header := h("h2", nil, nil, t(m.L10N, "Activity"))
+	if !m.ActivityLoaded {
+		return h("div", nil, nil, header, t(m.L10N, "Loading..."))
+	}
+	if len(m.ActivityFeed) == 0 {
+		return h("div", nil, nil, header, t(m.L10N, "No activity yet."))
+	}
+
+	// Group without sorting: the feed arrives newest first, so the first
+	// appearance of a grain fixes its position.
+	type group struct {
+		id    types.GrainID
+		title string
+		rows  []ActivityEntry
+	}
+	var groups []group
+	index := make(map[types.GrainID]int, len(m.ActivityFeed))
+	for _, entry := range m.ActivityFeed {
+		i, ok := index[entry.GrainID]
+		if !ok {
+			i = len(groups)
+			index[entry.GrainID] = i
+			groups = append(groups, group{id: entry.GrainID, title: entry.GrainTitle})
+		}
+		groups[i].rows = append(groups[i].rows, entry)
+	}
+
+	sections := make([]vdom.VNode, 0, len(groups))
+	for _, g := range groups {
+		rows := make([]vdom.VNode, 0, len(g.rows))
+		for _, entry := range g.rows {
+			rows = append(rows, viewActivityItem(m.L10N, ms, entry))
+		}
+		sections = append(sections,
+			h("section", a{"class": "activity-grain"}, nil,
+				h("h3", nil, nil, builder.T(g.title)),
+				h("ul", a{"class": "activity-list"}, nil, rows...),
+			),
+		)
+	}
+	return h("div", nil, nil, header,
+		h("div", a{"class": "activity-feed"}, nil, sections...),
+	)
+}
+
+func viewActivityItem(l10n intl.L10N, ms tea.MessageSender[Model], entry ActivityEntry) vdom.VNode {
+	link := "#/grain/" + string(entry.GrainID)
+	if entry.Path != "" {
+		link += "/" + strings.TrimLeft(entry.Path, "/")
+	}
+	onClick := func(vdom.Event) any {
+		// Marking read is idempotent server-side; skipping it for an already
+		// read item keeps a re-open from writing a second time.
+		if !entry.Read {
+			ms.Send(MarkActivityRead{ID: entry.ID})
+		}
+		navigate(link)
+		return nil
+	}
+	class := "activity-item"
+	if !entry.Read {
+		class += " activity-item--unread"
+	}
+	when := entry.Created.Format("2006-01-02 15:04")
+	return h("li", a{"class": class}, nil,
+		h("a", a{"href": link}, e{"click": &onClick},
+			builder.T(entry.Title),
+			h("span", a{"class": "activity-time"}, nil, builder.T(when)),
+		),
+	)
 }

@@ -323,6 +323,10 @@ func (tx Tx) DeleteAccount(accountID types.AccountID) error {
 		// removed markers). The org itself stays.
 		{`DELETE FROM orgMembers WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM keyringEntries WHERE accountId = ?`, []any{accountID}},
+		// M4-06a: the feed is per recipient, so the account's copies go with
+		// it. Activity rows never outlive the account (titles would otherwise
+		// linger in the database after the account is gone).
+		{`DELETE FROM activity WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM sturdyRefs WHERE ownerType = 'userkeyring' AND owner = ?`, []any{accountID}},
 		{`DELETE FROM credentials WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM sessions WHERE accountId = ?`, []any{accountID}},

@@ -277,6 +277,39 @@ interface UserSession {
   # Privacy: an account's email is filled in only for admins, or when it is
   # the exact address searched for. Other matches carry an empty email, so the
   # lookup cannot be used to harvest addresses.
+
+  # Ordinals here must be contiguous. M2-05's planned convertAnonymous could
+  # not keep @5 reserved: capnp rejects a hole, so if account conversion ever
+  # lands it appends a new ordinal after markActivityRead rather than reusing
+  # one.
+
+  activity @5 (since :UInt64) -> (events :List(ActivityInfo), next :UInt64);
+  # List the caller's activity feed, newest first (M4-06a). The shell polls
+  # this every 30 seconds; websockets would be nicer but have no protocol
+  # here.
+  #
+  # `since` is the `next` value returned by the previous call, or 0 on the
+  # first load. 0 returns the newest events (up to a server-chosen limit);
+  # a later call passes the previous `next` and receives only newer events,
+  # so the feed and the badge stay cheap. `next` is the largest event id in
+  # the result, or `since` when nothing is new.
+  #
+  # Visibility is re-checked on every call: events whose grain was trashed or
+  # deleted, or whose grant the caller lost, are not returned. Only an
+  # account with the user role is handed this interface, so guests can never
+  # read a feed.
+
+  unreadCount @6 () -> (count :UInt32);
+  # The number of the caller's unread events that it can still see, using the
+  # same visibility filter as activity(). A revoked recipient's badge drops
+  # with its rows.
+
+  markActivityRead @7 (ids :List(UInt64)) -> (unread :UInt32);
+  # Mark events read for the caller. Ids that belong to another account, or
+  # that are already read, are ignored rather than rejected: the shell sends
+  # the id of the item the user opened, and a stale id must not turn a click
+  # into an error. `unread` is the caller's remaining unread count, so the
+  # badge updates without a second call.
 }
 
 struct AccountInfo {
@@ -325,6 +358,44 @@ struct GrantInfo {
   # The account that made this grant. Only that grantor (or an account
   # removing it through removeGrant) may revoke it; another grantor's grant on
   # the same grain is independent.
+}
+
+struct ActivityInfo {
+  # One event in the caller's activity feed, as returned by
+  # UserSession.activity (M4-06a).
+
+  id @0 :UInt64;
+  # The row id. It is the cursor for `since` and what markActivityRead takes.
+  # It is not a secret and is meaningless outside the caller's own feed.
+
+  grainId @1 :Text;
+  # The grain the event belongs to; the shell links to grain/<id><path>.
+
+  grainTitle @2 :Text;
+  # The grain's title at read time, so a row renders without a keyring sync.
+
+  path @3 :Text;
+  # The location within the grain (ActivityEvent.path): no leading '/', and
+  # empty means the grain root.
+
+  threadPath @4 :Text;
+  # The thread the event belongs to; empty when it has none.
+
+  typeId @5 :UInt16;
+  # The app's event type (ActivityEvent.type).
+
+  title @6 :Text;
+  # The display title, derived on write from the notification caption, the
+  # thread title, or the app's verb phrase for typeId.
+
+  body @7 :Text;
+  # Extended text; the schema event has no body yet, so this is empty.
+
+  created @8 :UInt64;
+  # Unix timestamp (seconds) at which the event was recorded.
+
+  read @9 :Bool;
+  # True once the caller opened the event.
 }
 
 struct GrainSharingLinks {

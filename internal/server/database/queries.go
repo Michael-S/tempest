@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"capnproto.org/go/capnp/v3"
@@ -867,6 +868,14 @@ func (tx Tx) PermanentlyDeleteGrain(grainID types.GrainID) error {
 		grainID, grainID,
 	); err != nil {
 		return exc.WrapError("PermanentlyDeleteGrain: sturdyRefs", err)
+	}
+	// The feed is not reference-counted; its rows exist only to be read by
+	// recipients, and the grain is gone. Dropping them here keeps a purged
+	// grain's titles out of the database (M4-06a).
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM activity WHERE grainId = ?`, grainID,
+	); err != nil {
+		return exc.WrapError("PermanentlyDeleteGrain: activity", err)
 	}
 	if _, err := tx.sqlTx.Exec(
 		`DELETE FROM grains WHERE id = ?`, grainID,
@@ -2880,4 +2889,209 @@ func (db DB) SetSettingValue(name, value, updatedBy string) error {
 		return err
 	}
 	return exc.WrapError("SetSettingValue", tx.Commit())
+}
+
+// ActivityEntry is one row of an account's activity feed (M4-06a), joined with
+// the grain title so the shell can group events by grain without a keyring
+// sync. Times are Unix seconds; a zero ReadAt means unread.
+type ActivityEntry struct {
+	ID         int64
+	GrainID    types.GrainID
+	GrainTitle string
+	Path       string
+	ThreadPath string
+	TypeID     uint16
+	Title      string
+	Body       string
+	CreatedAt  time.Time
+	ReadAt     time.Time
+}
+
+// NewActivity is one fan-out row to insert: one account's copy of one event.
+// ThreadPath is empty when the event is not part of a thread; the column is
+// NULL then, so "no thread" is distinguishable from "thread at the grain
+// root" only by the caller passing "".
+type NewActivity struct {
+	GrainID    types.GrainID
+	AccountID  types.AccountID
+	Path       string
+	ThreadPath string
+	TypeID     uint16
+	Title      string
+	Body       string
+	CreatedAt  time.Time
+}
+
+// InsertActivity writes one recipient's copy of an event. The caller decides
+// the recipient set (and checks that each one can still see the grain); this
+// method only stores a row.
+func (tx Tx) InsertActivity(a NewActivity) error {
+	var threadPath any
+	if a.ThreadPath != "" {
+		threadPath = a.ThreadPath
+	}
+	_, err := tx.sqlTx.Exec(
+		`INSERT INTO activity
+			(grainId, accountId, path, threadPath, typeId, title, body, createdAt)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.GrainID,
+		a.AccountID,
+		a.Path,
+		threadPath,
+		a.TypeID,
+		a.Title,
+		a.Body,
+		a.CreatedAt.Unix(),
+	)
+	if err != nil {
+		return exc.WrapError("InsertActivity", err)
+	}
+	return nil
+}
+
+// activityVisibleTo is the read-side access predicate for the activity feed
+// (M4-06a R7): a recipient who lost access to the grain - by revoking a link
+// or a grant - must not see its title or path, and a trashed grain's feed is
+// not linked to. It repeats the same three sources as AccountGrainPermissions:
+// ownership, a live keyring entry, and a named grant. The outer query must
+// alias the tables as `activity` and `grains`, and pass the current Unix time
+// for the keyring expiry check.
+const activityVisibleTo = `
+	AND (
+		grains.ownerId = activity.accountId
+		OR EXISTS (
+			SELECT 1 FROM sturdyRefs
+			JOIN keyringEntries ON keyringEntries.sha256 = sturdyRefs.sha256
+			WHERE sturdyRefs.grainId = activity.grainId
+			  AND sturdyRefs.objectId IS NULL
+			  AND sturdyRefs.ownerType = 'userkeyring'
+			  AND sturdyRefs.owner = activity.accountId
+			  AND (sturdyRefs.expires IS NULL OR sturdyRefs.expires > ?)
+		)
+		OR EXISTS (
+			SELECT 1 FROM grants
+			WHERE grants.grainId = activity.grainId
+			  AND grants.granteeId = activity.accountId
+		)
+	)`
+
+// ActivityForAccount lists one account's activity, newest first, with
+// id > since. A `since` of 0 therefore returns the newest `limit` events,
+// which is what the feed page loads; a later poll passes the `next` value the
+// previous call returned and receives only what is new. Events whose grain
+// was trashed or that the account can no longer access are filtered out
+// (R7); a grain deleted for good has no `grains` row and cannot join.
+func (tx Tx) ActivityForAccount(accountID types.AccountID, since int64, limit int) ([]ActivityEntry, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT
+			activity.id, activity.grainId, grains.title, activity.path,
+			activity.threadPath, activity.typeId, activity.title, activity.body,
+			activity.createdAt, activity.readAt
+		FROM activity
+		JOIN grains ON grains.id = activity.grainId
+		WHERE activity.accountId = ? AND activity.id > ? AND grains.deletedAt IS NULL`+
+			activityVisibleTo+
+			` ORDER BY activity.id DESC LIMIT ?`,
+		accountID,
+		since,
+		time.Now().Unix(),
+		limit,
+	)
+	if err != nil {
+		return nil, exc.WrapError("ActivityForAccount", err)
+	}
+	defer rows.Close()
+
+	var out []ActivityEntry
+	for rows.Next() {
+		var (
+			a          ActivityEntry
+			threadPath sql.NullString
+			readAt     sql.NullInt64
+			createdAt  int64
+		)
+		if err := rows.Scan(
+			&a.ID, &a.GrainID, &a.GrainTitle, &a.Path, &threadPath,
+			&a.TypeID, &a.Title, &a.Body, &createdAt, &readAt,
+		); err != nil {
+			return nil, exc.WrapError("ActivityForAccount: scan", err)
+		}
+		a.ThreadPath = threadPath.String
+		a.CreatedAt = time.Unix(createdAt, 0)
+		if readAt.Valid {
+			a.ReadAt = time.Unix(readAt.Int64, 0)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, exc.WrapError("ActivityForAccount: rows", err)
+	}
+	return out, nil
+}
+
+// UnreadActivityCount counts the account's unread activity that it can still
+// see. It is the badge's source of truth; it applies the same read-side filter
+// as ActivityForAccount so a revoked recipient's badge drops with its rows.
+func (tx Tx) UnreadActivityCount(accountID types.AccountID) (int, error) {
+	var n int
+	err := tx.sqlTx.QueryRow(
+		`SELECT COUNT(*)
+		FROM activity
+		JOIN grains ON grains.id = activity.grainId
+		WHERE activity.accountId = ? AND activity.readAt IS NULL AND grains.deletedAt IS NULL`+
+			activityVisibleTo,
+		accountID,
+		time.Now().Unix(),
+	).Scan(&n)
+	if err != nil {
+		return 0, exc.WrapError("UnreadActivityCount", err)
+	}
+	return n, nil
+}
+
+// MarkActivityRead marks the given rows read for accountID, ignoring ids that
+// belong to another account or are already read. It returns the number of rows
+// it actually changed.
+func (tx Tx) MarkActivityRead(accountID types.AccountID, ids []int64, now time.Time) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	args := make([]any, 0, len(ids)+2)
+	args = append(args, now.Unix(), accountID)
+	placeholders := make([]string, len(ids))
+	for i, id := range ids {
+		placeholders[i] = "?"
+		args = append(args, id)
+	}
+	res, err := tx.sqlTx.Exec(
+		`UPDATE activity SET readAt = ?
+		WHERE accountId = ? AND readAt IS NULL AND id IN (`+
+			strings.Join(placeholders, ",")+`)`,
+		args...,
+	)
+	if err != nil {
+		return 0, exc.WrapError("MarkActivityRead", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, exc.WrapError("MarkActivityRead: rows affected", err)
+	}
+	return int(n), nil
+}
+
+// DeleteActivityBefore deletes activity created strictly before cutoff and
+// returns how many rows went. The 90-day retention purge (M4-06a R6) calls it
+// from the same loop that expires trash and sessions.
+func (tx Tx) DeleteActivityBefore(cutoff time.Time) (int, error) {
+	res, err := tx.sqlTx.Exec(
+		`DELETE FROM activity WHERE createdAt < ?`, cutoff.Unix(),
+	)
+	if err != nil {
+		return 0, exc.WrapError("DeleteActivityBefore", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, exc.WrapError("DeleteActivityBefore: rows affected", err)
+	}
+	return int(n), nil
 }
