@@ -56,6 +56,35 @@ type ContainerSet struct {
 	// it. It is dropped only when the grain is trashed or deleted, by
 	// deleteRing. The two maps are guarded by the server's state mutex.
 	rings map[types.GrainID]*logging.Ring
+
+	// keepalive counts stayAwake handles per grain (M4-05). There is no
+	// idle shutdown yet (M6-05 adds one); when there is, a grain with a
+	// non-zero count must not be considered idle. The registry has its own
+	// lock because the grain's RPC goroutine and the expiry sweep both use
+	// it.
+	keepalive *keepaliveRegistry
+
+	// stayAwakes is the notification half of the same feature. The
+	// SandstormApi built for each container reaches it through here.
+	stayAwakes *stayAwakeRegistry
+}
+
+// Acquire increments the grain's stay-awake count and returns a handle id for
+// Release (M4-05 R3).
+func (cset *ContainerSet) Acquire(grainID types.GrainID) (string, error) {
+	return cset.keepalive.acquire(grainID)
+}
+
+// ReleaseKeepalive decrements the stay-awake count for the handle. It is
+// idempotent. (It is not called Release: ContainerSet.Release shuts down every
+// container.)
+func (cset *ContainerSet) ReleaseKeepalive(handleID string) {
+	cset.keepalive.release(handleID)
+}
+
+// KeepaliveCount reports the live stay-awake handles for a grain.
+func (cset *ContainerSet) KeepaliveCount(grainID types.GrainID) int {
+	return cset.keepalive.count(grainID)
 }
 
 // grainMainView is the current container's MainView, with its own lock: the
@@ -125,11 +154,12 @@ func (cset *ContainerSet) Get(ctx context.Context, lg *slog.Logger, db database.
 func (cset *ContainerSet) Start(ctx context.Context, lg *slog.Logger, db database.DB, grainID types.GrainID, args []string) (container.Container, error) {
 	view := &grainMainView{}
 	api := grain.SandstormApi_ServerToClient(sandstormApiImpl{
-		db:       db,
-		sessions: cset.sessions,
-		grainID:  grainID,
-		view:     view,
-		log:      lg,
+		db:         db,
+		sessions:   cset.sessions,
+		grainID:    grainID,
+		view:       view,
+		stayAwakes: cset.stayAwakes,
+		log:        lg,
 	})
 	// The ring is created before the process starts, so output that arrives
 	// immediately (the launcher's startup failures, typically) is kept.

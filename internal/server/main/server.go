@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/pogs"
@@ -125,6 +126,20 @@ type server struct {
 	// (M4-04a). It is always non-nil for a server built by newServer; the
 	// sweep goroutine releases expired capabilities once a minute.
 	powerbox *powerboxRegistries
+
+	// scheduleCancel stops the scheduled-job loop (M4-05); scheduleDone is
+	// closed when it exits, so Release can wait before closing the
+	// database. scheduleInterval and jobStagger are fields so tests can run
+	// one tick and skip the inter-job delay.
+	scheduleCancel   context.CancelFunc
+	scheduleDone     chan struct{}
+	scheduleInterval time.Duration
+	jobStagger       time.Duration
+
+	// stayAwakes holds the in-memory stayAwake notifications (M4-05); the
+	// keepalive counts live in the ContainerSet, which the registry writes
+	// through.
+	stayAwakes *stayAwakeRegistry
 }
 
 // Server state that requires synchronization when accessed by multiple goroutines;
@@ -162,6 +177,8 @@ type containerStarter func(
 ) (container.Container, error)
 
 func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session.Store) *server {
+	keepalive := newKeepaliveRegistry()
+	stayAwakes := newStayAwakeRegistry(lg, keepalive)
 	s := &server{
 		cfg:          cfg,
 		log:          lg,
@@ -175,11 +192,17 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 				rings:               make(map[types.GrainID]*logging.Ring),
 				views:               make(map[types.GrainID]*grainMainView),
 				sessions:            sessionStore,
+				keepalive:           keepalive,
+				stayAwakes:          stayAwakes,
 			},
 			grainSessions: make(map[grainSessionKey]grainSession),
 		}),
-		purgeDone: make(chan struct{}),
-		powerbox:  newPowerboxRegistries(),
+		purgeDone:        make(chan struct{}),
+		powerbox:         newPowerboxRegistries(),
+		scheduleDone:     make(chan struct{}),
+		scheduleInterval: scheduleTick,
+		jobStagger:       jobStaggerDefault,
+		stayAwakes:       stayAwakes,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.purgeCancel = cancel
@@ -188,6 +211,9 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	s.smtpLimiter = newRateLimiter(adminSMTPTestLimit, adminSMTPTestWindow)
 	go s.purgeLoop(ctx)
 	go s.powerbox.sweepLoop(ctx)
+	scheduleCtx, scheduleCancel := context.WithCancel(context.Background())
+	s.scheduleCancel = scheduleCancel
+	go s.scheduleLoop(scheduleCtx)
 	return s
 }
 
@@ -947,6 +973,14 @@ func (s *server) Release() {
 		<-s.purgeDone
 		s.purgeCancel = nil
 	}
+	// Stop the scheduler before the database closes; a tick in flight reads
+	// jobs and may write their next run time.
+	if s.scheduleCancel != nil {
+		s.scheduleCancel()
+		<-s.scheduleDone
+		s.scheduleCancel = nil
+	}
+	s.stayAwakes.close()
 	s.powerbox.releaseAll()
 	s.db.Close()
 	s.state.With(func(state *serverState) {

@@ -256,6 +256,45 @@ view: part b derives the owning grain from the offering session, and provenance
 for cross-grain offers needs a rule it does not have. The same applies to an
 offer whose capability does not implement `AppPersistent.save`.
 
+## shareCap and shareView (M4-05)
+
+`SandstormApi.shareCap` remains unsupported on purpose. A correct implementation
+is a capability membrane: every call through the returned capability must be
+re-exported, permissions checked per method, and revocation propagated to every
+holder. That is a large sub-project, and almost no app in the compatibility
+matrix uses it. The method therefore returns a *documented* refusal rather than
+a fake capability:
+
+```
+exc.New(exc.Unimplemented, "SandstormApi.shareCap",
+    "shareCap is not supported; use SessionContext.offer or shareView")
+```
+
+An app that needs to hand a capability to another user should use
+`SessionContext.offer` (the powerbox, above), which the user accepts in the
+shell and which attaches to their keyring with the platform's own
+authorization. An app that needs to share its own grain should use `shareView`.
+
+`SandstormApi.shareView` is implemented without a membrane, which is what
+`grain.capnp`'s design note calls for: permissions are enforced when a
+recipient opens a session (`UiView.newSession`), and a filtering wrapper around
+the view would enforce nothing because the app can always hand out the original
+capability. The method mints an ordinary sharing token for the grain (the same
+`NewSharingToken` row the shell's sharing UI writes, subject to the same org
+policy), grants every permission the view advertises minus the view's own
+`deniedPermissions`, and returns
+
+- `sharedView`: the identical `UiView` capability the app passed in, and
+- `link`: an in-memory `ViewSharingLink` that answers `getRoleAssignment`
+  (`allAccess`, or `none` with the denied bits when the view is a sub-view) and
+  `getPetname` (the view's `appTitle`, else the grain title).
+
+Dropping the link's last reference revokes the token, matching the schema's
+"the share is automatically revoked if `link` is discarded": the `Shutdown` hook
+deletes the `sturdyRefs` row. The link is not persistent, and a server restart
+leaves any token already handed out in place (the owner's sharing UI lists and
+revokes tokens).
+
 ## Non-goals for M4-04a
 
 No delivery to the shell, no `SessionContext` methods, no picker UI, no

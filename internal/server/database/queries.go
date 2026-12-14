@@ -877,6 +877,14 @@ func (tx Tx) PermanentlyDeleteGrain(grainID types.GrainID) error {
 	); err != nil {
 		return exc.WrapError("PermanentlyDeleteGrain: activity", err)
 	}
+	// Scheduled jobs point at app objects that die with the grain's data
+	// directory; a row left behind would restore into a dead object id
+	// (M4-05).
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM scheduledJobs WHERE grainId = ?`, grainID,
+	); err != nil {
+		return exc.WrapError("PermanentlyDeleteGrain: scheduledJobs", err)
+	}
 	if _, err := tx.sqlTx.Exec(
 		`DELETE FROM grains WHERE id = ?`, grainID,
 	); err != nil {

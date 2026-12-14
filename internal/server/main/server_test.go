@@ -32,7 +32,11 @@ type fakeMainView struct {
 	// permissions; the rest are unnamed. It is how a test gives the share
 	// dialog something to render.
 	permissionNames []string
-	gotPermissions  []bool
+	// denied, when set, is the view's deniedPermissions bit set (M4-05).
+	denied []bool
+	// appTitle, when set, is the view's ViewInfo.appTitle.
+	appTitle       string
+	gotPermissions []bool
 	// gotTabID is the tab id passed to the most recent newSession call.
 	gotTabID string
 	// gotContext is the SessionContext capability passed to the most recent
@@ -106,6 +110,24 @@ func (v *fakeMainView) GetViewInfo(ctx context.Context, p grain.UiView_getViewIn
 	}
 	for i, name := range v.permissionNames {
 		if err := perms.At(i).SetName(name); err != nil {
+			return err
+		}
+	}
+	if len(v.denied) > 0 {
+		bits, err := viewInfo.NewDeniedPermissions(int32(len(v.denied)))
+		if err != nil {
+			return err
+		}
+		for i, d := range v.denied {
+			bits.Set(i, d)
+		}
+	}
+	if v.appTitle != "" {
+		title, err := viewInfo.NewAppTitle()
+		if err != nil {
+			return err
+		}
+		if err := title.SetDefaultText(v.appTitle); err != nil {
 			return err
 		}
 	}

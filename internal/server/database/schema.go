@@ -481,6 +481,41 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 				updatedBy TEXT REFERENCES accounts(id)
 			)`)
 		throw(err)
+		// Jobs an app scheduled through SandstormApi.schedule (M4-05). One
+		// row per job, keyed by the grain: the callback is an app object,
+		// stored as its canonical object id (the same encoding sturdyRefs
+		// uses) because a capability cannot live in the database.
+		//
+		// nextRunNs is when the scheduler should run the job; it is set on
+		// insert (when + slack for a one-shot, now + period for a periodic
+		// job) and rewritten after each run. whenNs/slackNs keep the app's
+		// original request for periodic re-arm; `period` is one of the
+		// SchedulingPeriod names and empty for a one-shot. lastRunNs is
+		// NULL until the job has run once. failures counts consecutive
+		// non-disconnected failures; the scheduler deletes the job after
+		// five and tells the owner.
+		//
+		// The rows are not imported: a Sandstorm export carries no
+		// scheduled jobs (the callback object id is app-version specific),
+		// so a migrated grain starts with an empty schedule. They are
+		// deleted with the grain in PermanentlyDeleteGrain.
+		_, err = tx.Exec(
+			`CREATE TABLE IF NOT EXISTS scheduledJobs (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				grainId VARCHAR(22) NOT NULL,
+				name TEXT NOT NULL DEFAULT '',
+				callbackObjectId BLOB NOT NULL,
+				whenNs INTEGER NOT NULL DEFAULT 0,
+				slackNs INTEGER NOT NULL DEFAULT 0,
+				period TEXT NOT NULL DEFAULT '',
+				nextRunNs INTEGER NOT NULL,
+				lastRunNs INTEGER,
+				failures INTEGER NOT NULL DEFAULT 0
+			)`)
+		throw(err)
+		_, err = tx.Exec(
+			`CREATE INDEX IF NOT EXISTS scheduledJobs_nextRun ON scheduledJobs(nextRunNs)`)
+		throw(err)
 		throw(tx.Commit())
 		return DB{sqlDB: sqlDB}
 	})

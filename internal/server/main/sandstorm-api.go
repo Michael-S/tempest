@@ -9,11 +9,13 @@ import (
 	"capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/exc"
 	cpserver "capnproto.org/go/capnp/v3/server"
+	"zenhack.net/go/tempest/capnp/activity"
 	"zenhack.net/go/tempest/capnp/grain"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
+	"zenhack.net/go/tempest/pkg/exp/util/handle"
 )
 
 // sandstormApiImpl is the per-grain SandstormApi. One instance exists per
@@ -30,6 +32,11 @@ type sandstormApiImpl struct {
 	// restore anything.
 	view *grainMainView
 
+	// stayAwakes keeps stayAwake()'s keepalive counts and the app's
+	// ongoing-notification callbacks (M4-05). M4-06b's dismiss surface
+	// will cancel through the same registry.
+	stayAwakes *stayAwakeRegistry
+
 	log *slog.Logger
 }
 
@@ -41,14 +48,6 @@ func (sandstormApiImpl) DeprecatedRegisterAction(context.Context, grain.Sandstor
 	return exc.New(exc.Unimplemented, "SandstormApi", "unimplemented")
 }
 
-func (sandstormApiImpl) ShareCap(context.Context, grain.SandstormApi_shareCap) error {
-	return exc.New(exc.Unimplemented, "SandstormApi", "TODO")
-}
-
-func (sandstormApiImpl) ShareView(context.Context, grain.SandstormApi_shareView) error {
-	return exc.New(exc.Unimplemented, "SandstormApi", "TODO")
-}
-
 // Save persists a capability the app holds. The token is a bearer secret: the
 // database keeps only its sha256 plus a sealed copy, because re-saving the same
 // object must hand back the identical token.
@@ -57,18 +56,30 @@ func (api sandstormApiImpl) Save(ctx context.Context, p grain.SandstormApi_save)
 	if !capArg.IsValid() {
 		return exc.New(exc.Failed, "SandstormApi.save", "no capability to save")
 	}
-	persist := grain.AppPersistent(capArg.AddRef())
+	_, token, err := api.savePersistentCap(ctx, capArg.AddRef())
+	if err != nil {
+		return err
+	}
+	return setSaveToken(p, token)
+}
+
+// savePersistentCap is the shared body of save() and schedule(): it asks the
+// capability's AppPersistent.save for an object id, records a grain-owned
+// sturdyRef for it, and returns the object id and the token that restores it.
+// It takes ownership of capArg.
+func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.Client) (capnp.Struct, []byte, error) {
+	persist := grain.AppPersistent(capArg)
 	defer persist.Release()
 
 	fut, rel := persist.Save(ctx, nil)
 	defer rel()
 	res, err := fut.Struct()
 	if err != nil {
-		return exc.WrapError("SandstormApi.save", err)
+		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
 	}
 	oidPtr, err := res.ObjectId()
 	if err != nil {
-		return exc.WrapError("SandstormApi.save", err)
+		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
 	}
 	// AppObjectId is an AnyPointer. The sturdyRefs table stores a capnp
 	// struct, and canonicalisation is defined for structs; an app that
@@ -76,12 +87,18 @@ func (api sandstormApiImpl) Save(ctx context.Context, p grain.SandstormApi_save)
 	// silently colliding id.
 	objectID := oidPtr.Struct()
 	if !objectID.IsValid() {
-		return exc.New(exc.Failed, "SandstormApi.save",
+		return capnp.Struct{}, nil, exc.New(exc.Failed, "SandstormApi.save",
 			"the app returned an object id that is not a struct; Tempest can only persist struct object ids")
+	}
+	// The struct points into the save() results, which are recycled when this
+	// call returns; callers (schedule) keep the object id afterwards.
+	objectID, err = copyCapnpStruct(objectID)
+	if err != nil {
+		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
 	}
 	labelText, err := res.Label()
 	if err != nil {
-		return exc.WrapError("SandstormApi.save", err)
+		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
 	}
 	label, _ := labelText.DefaultText()
 
@@ -92,26 +109,26 @@ func (api sandstormApiImpl) Save(ctx context.Context, p grain.SandstormApi_save)
 
 	tx, err := api.db.Begin()
 	if err != nil {
-		return exc.WrapError("SandstormApi.save", err)
+		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
 	}
 	defer tx.Rollback()
 	existing, found, err := tx.FindGrainObjectRef(api.grainID, objectID)
 	if err != nil {
-		return exc.WrapError("SandstormApi.save", err)
+		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
 	}
 	if found {
 		token, err := api.sessions.UnsealToken(existing.SealedToken)
 		if err != nil {
-			return exc.New(exc.Failed, "SandstormApi.save",
+			return capnp.Struct{}, nil, exc.New(exc.Failed, "SandstormApi.save",
 				"a previously saved capability's token could not be decrypted")
 		}
-		return setSaveToken(p, token)
+		return objectID, token, nil
 	}
 
 	token := tokenutil.Gen128Base64()
 	sealed, err := api.sessions.SealToken([]byte(token))
 	if err != nil {
-		return exc.WrapError("SandstormApi.save", err)
+		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
 	}
 	key.Token = []byte(token)
 	_, err = tx.SaveSturdyRef(key, database.SturdyRefValue{
@@ -127,14 +144,14 @@ func (api sandstormApiImpl) Save(ctx context.Context, p grain.SandstormApi_save)
 		// back its token instead; our row was never committed.
 		tx.Rollback()
 		if winner, ok := api.findExistingGrainObject(objectID); ok {
-			return setSaveToken(p, winner)
+			return objectID, winner, nil
 		}
-		return exc.New(exc.Failed, "SandstormApi.save", "storing the capability: "+err.Error())
+		return capnp.Struct{}, nil, exc.New(exc.Failed, "SandstormApi.save", "storing the capability: "+err.Error())
 	}
 	if err := tx.Commit(); err != nil {
-		return exc.WrapError("SandstormApi.save", err)
+		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
 	}
-	return setSaveToken(p, []byte(token))
+	return objectID, []byte(token), nil
 }
 
 // findExistingGrainObject re-reads a saved object after a concurrent insert
@@ -154,6 +171,21 @@ func (api sandstormApiImpl) findExistingGrainObject(objectID capnp.Struct) ([]by
 		return nil, false
 	}
 	return token, true
+}
+
+// copyCapnpStruct copies s into its own message so it outlives the call whose
+// results it was read from.
+func copyCapnpStruct(s capnp.Struct) (capnp.Struct, error) {
+	buf, err := capnp.Canonicalize(s)
+	if err != nil {
+		return capnp.Struct{}, err
+	}
+	msg := &capnp.Message{Arena: capnp.SingleSegment(append([]byte(nil), buf...))}
+	root, err := msg.Root()
+	if err != nil {
+		return capnp.Struct{}, err
+	}
+	return root.Struct(), nil
 }
 
 func setSaveToken(p grain.SandstormApi_save, token []byte) error {
@@ -344,8 +376,42 @@ func (api sandstormApiImpl) notifyObjectDropped(ctx context.Context, objectID ca
 	return nil
 }
 
-func (sandstormApiImpl) StayAwake(context.Context, grain.SandstormApi_stayAwake) error {
-	return exc.New(exc.Unimplemented, "SandstormApi", "TODO")
+// StayAwake keeps the grain running after the last user leaves, until the app
+// drops the returned handle or the owner cancels the ongoing notification
+// (grain.capnp). Both paths release the same keepalive, and the notification
+// is kept in memory: the schema says neither it nor the handle is persistent.
+func (api sandstormApiImpl) StayAwake(_ context.Context, p grain.SandstormApi_stayAwake) error {
+	args := p.Args()
+	notification := args.Notification()
+	if !notification.IsValid() {
+		return exc.New(exc.Failed, "SandstormApi.stayAwake", "no notification to register")
+	}
+	var caption string
+	if info, err := args.DisplayInfo(); err == nil {
+		// DisplayInfo is a struct, not a capability; the accessor returns
+		// the struct itself and never an error, but the caption is
+		// optional and may fail to decode.
+		if lt, err := info.Caption(); err == nil {
+			caption, _ = lt.DefaultText()
+		}
+	}
+	if api.stayAwakes == nil {
+		return exc.New(exc.Failed, "SandstormApi.stayAwake", "no stay-awake registry")
+	}
+	notif := activity.OngoingNotification(notification.AddRef())
+	id, err := api.stayAwakes.register(api.grainID, caption, notif)
+	if err != nil {
+		notif.Release()
+		return exc.WrapError("SandstormApi.stayAwake", err)
+	}
+	results, err := p.AllocResults()
+	if err != nil {
+		api.stayAwakes.release(id)
+		return err
+	}
+	return results.SetHandle(handle.CallbackHandle(func() {
+		api.stayAwakes.release(id)
+	}))
 }
 
 // BackgroundActivity posts an event with no acting user (grain.capnp):
@@ -394,7 +460,4 @@ func (sandstormApiImpl) GetIdentityId(_ context.Context, p grain.SandstormApi_ge
 	// The same 32-byte digest that UserInfo.identityId carries; see
 	// identityIDForAccount for why it is a digest and not the account id.
 	return res.SetId(identityIDForAccount(id.accountID))
-}
-func (sandstormApiImpl) Schedule(context.Context, grain.SandstormApi_schedule) error {
-	return exc.New(exc.Unimplemented, "SandstormApi", "TODO")
 }
