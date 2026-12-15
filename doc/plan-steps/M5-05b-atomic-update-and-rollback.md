@@ -316,5 +316,5 @@ Verification: `./scripts/run-tests.sh -count=1` and `make build` pass. One
 intermediate full-suite run hit a pre-existing-looking `internal/server/main`
 `TestConnectProxiesBytes` `TempDir RemoveAll cleanup: directory not empty`
 flake; the test passed standalone and the full rerun passed. Next step in plan
-order is `M5-06` (`Depends on: M5-01, M3-07a`, both implemented; `M5-07` and
-`M5-08` remain after it).
+order is `M5-06` (`Depends on: M5-01, M3-07a`, both implemented). `M5-06`
+has since been implemented, and `M5-07` is next.

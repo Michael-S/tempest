@@ -98,6 +98,7 @@ name; look the table up in the migration that creates it.
 | `M5-04` | implemented |
 | `M5-05a` | implemented |
 | `M5-05b` | implemented |
+| `M5-06` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -880,8 +881,13 @@ Notes on ordering that differ from the plan's numbering:
   `/health` alone for `M5-05a`. Deviations (see its Implementation notes):
   `listenerSpec` gained a `DualStack` field, SIGHUP does not reload, and the
   manual `make dev` check was not run (needs sudo); `TestDualStackBinding`
-  does a real IPv4 and IPv6 request instead. `M5-06`'s seam is `tlsConfig`:
-  give it the cert manager and point `GetCertificate` at it.
+  `TestDualStackBinding` does a real IPv4 and IPv6 request instead.
+  `M5-06` has since used that seam: `configureTLS`
+  (`internal/server/main/certs.go`) builds the shared `tls.Config` either
+  from the explicit certificate pair (`tlsConfig`) or from
+  `tls.Manager.TLSConfig()`, and the new `HTTPConfig.TLS` field makes
+  `listenerSpecs` bind `HTTPS_PORT` when the manager serves the cert.
+  A lone `tlsConfig` still handles only the explicit cert-file pair.
   **`M5-02` is next in plan order** (`Depends on: M5-01`; `M5-03` also has all
   its dependencies merged, so either order is valid after this one).
 - `M5-02` (systemd unit and the tempest CLI) is implemented. `internal/make`
@@ -959,7 +965,9 @@ Notes on ordering that differ from the plan's numbering:
   a design question that timed out, as was restoring `env` only over an existing
   env file. M1-03a's sandbox walk moved to `backup.WalkTree` so the grain zip
   download and this archive share it. `M5-06`'s "include `acme/`" pitfall is
-  corrected: this archive does not contain `acme/`, and `M5-06` must add it.
+  corrected: this archive originally did not contain `acme/`, and `M5-06`
+  has since extended `Backup` with both `acme/` and `certs/` (user
+  decision); the layout and restore round-trip tests cover both trees.
   `M5-05b`'s DB backup is `backup.Backup(dest, opts)` with
   `ExcludeGrains: true`, called in-process (no socket). `M5-07` R3's "shared
   lock" does not exist; it is corrected there. No schema change, so no importer
@@ -994,7 +1002,7 @@ Notes on ordering that differ from the plan's numbering:
   mapping. `./scripts/run-tests.sh` and `make build` pass; the manual local
   signed-manifest check ran. `M5-05b` has since added `Manifest.Files`
   (`json:"files"`, path -> sha256, required by `Validate`) for its R2; see
-  `M5-05b`'s bullet. **`M5-06` is next in plan order** (`Depends on: M5-01,
+  `M5-05b`'s bullet. **`M5-06` followed in plan order** (`Depends on: M5-01,
   M3-07a`; both merged). See `M5-05a`'s Implementation notes.
 - `M5-05b` (atomic update apply and rollback) is implemented and was next in
   plan order once `M5-05a` merged. `internal/server/update/apply.go` holds
@@ -1040,7 +1048,32 @@ Notes on ordering that differ from the plan's numbering:
   RED proven by eight mutations. `./scripts/run-tests.sh -count=1` and
   `make build` pass; the manual DoD was not run (no installed layout or
   systemd on this host; the binary smoke check caught the `/dev/null` bug).
-  **`M5-06` is next in plan order.** See `M5-05b`'s Implementation notes.
+  **`M5-06` followed it** (`Depends on: M5-01, M3-07a`; both merged). See
+  `M5-05b`'s Implementation notes.
+- `M5-06` (TLS: wire ACME, self-signed certs) is implemented. It adds the
+  certificate store `<localstatedir>/sandstorm/certs/<root>/`
+  (`cert.pem`, `key.pem` 0600, `meta.json`) and `internal/server/tls`
+  (`tls.Manager`: atomic `*tls.Certificate` pointer served via
+  `GetCertificate`, 30-day renewal threshold, 12h `Run` loop, persisted
+  5-orders/day limit in `acme/attempts.json`, keep-old-cert on failure).
+  `internal/server/acme.Obtain(ctx, domains)` uses DNS-01 and
+  persists `acme/account.key` (0600) and `acme/account.json`;
+  `ACME_DIRECTORY_URL` now defaults to Let's Encrypt production in
+  `settings.capnp`, and the schema comment/`env.sh.example` document that
+  lego reads provider credentials from the process env only.
+  `internal/server/main/certs.go` (`configureTLS`/`setupCertificates`)
+  selects explicit cert files, a stored cert (ACME disabled), or ACME
+  (`ACME_DNS_PROVIDER` set); an invalid provider logs and disables ACME
+  rather than crashing (R5). `HTTPConfig.TLS` enables the HTTPS listener
+  without a cert pair. First boot with ACME binds HTTPS immediately and
+  refuses handshakes until the async `Obtain` succeeds (user decision);
+  plain HTTP keeps serving. `cmd/tempest cert self-signed [--hosts]` and
+  `cert show` implemented; whole-server backup now includes both `acme/`
+  and `certs/` (user decision). No database schema change, so no importer
+  mapping. `./scripts/run-tests.sh -count=1` and `make build` pass; the
+  manual HTTPS check was not run (needs an installed layout) and is
+  covered by `TestConfigureTLSStoredSelfSignedCert` + `TestServeTLS`.
+  **`M5-07` is next in plan order.** See `M5-06`'s Implementation notes.
 
 ## Step file template
 

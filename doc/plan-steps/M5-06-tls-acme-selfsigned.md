@@ -5,6 +5,7 @@ Plan item: M5.6
 Depends on: M5-01 (GetCertificate), M3-07a (settings store)
 Blocks: M5-08
 Size: 3-4 days
+Status: implemented
 
 ## Context
 
@@ -121,3 +122,85 @@ via an interface; do not hit Let's Encrypt in tests.
   the existing cert (or HTTP) until it completes.
 - Do not log the private key or the account key; `meta.json` must not contain
   secrets.
+
+## Implementation notes
+
+Implemented on `main` in the M5-06 commit, with the plan-doc updates in a
+separate "Docs: sync plan steps with M5-06" commit.
+
+What shipped:
+
+- `internal/server/acme`: `Config.AccountKeyPath`/`RegistrationPath` and
+  `Obtain(ctx, domains)` (certificate chain and key in PEM, DNS-01 only).
+  `acme/account.key` (0600) and `acme/account.json` persist the ACME account;
+  `ACME_DIRECTORY_URL` gained the Let's Encrypt production default in
+  `capnp/settings.capnp`, whose `ACME_DNS_PROVIDER` comment and
+  `env.sh.example` document that lego reads the provider's own credentials
+  from the process environment, not the database. lego v4 has no
+  context-aware API, so `Obtain` attaches `ctx` to its HTTP transport.
+- `internal/server/tls` (new): `certstore.go` (`StoreDir`, `WriteCert` with
+  atomic key->cert->meta renames, `Load`, `LoadCertificate`),
+  `selfsigned.go` (`GenerateSelfSigned`, ECDSA P-256, 90 days),
+  and `certmanager.go` (`Manager`: atomic `*tls.Certificate` pointer,
+  `GetCertificate`, `TLSConfig`, `Ensure`, `Run`; 30-day `RenewBefore`,
+  12h `RenewInterval`; 5 orders per 24h persisted in `acme/attempts.json`
+  before contacting ACME; failure keeps the current certificate).
+- `internal/server/main/certs.go`: `configureTLS` and `setupCertificates`.
+  An explicit `HTTPS_CERT_FILE`/`HTTPS_KEY_FILE` pair wins; otherwise a
+  stored cert or ACME enables HTTPS through the manager. ACME is enabled
+  when `ACME_DNS_PROVIDER` is set and lego can construct the provider (an
+  empty `ACME_EMAIL` only warns); an invalid provider logs an error and
+  disables ACME without stopping startup (R5). `HTTPConfig.TLS` tells
+  `listenerSpecs` to bind the TLS port when the manager serves it. `main`
+  starts `go certMgr.Run(ctx)` after `ctx` exists, so the first `Ensure`
+  is off the startup path.
+- `cmd/tempest/cert.go`: `cert self-signed [--hosts H1,H2]
+  [--sandstorm-dir DIR]` (default hosts `root,*.root` from `BASE_URL`) and
+  `cert show [--sandstorm-dir DIR]`. Settings come from env > database (if
+  one exists) > schema default, matching the server.
+- `internal/server/backup`: `acme/` and `certs/` are archived when present;
+  the archive-layout and restore-round-trip tests cover both.
+
+Deviations and decisions:
+
+1. The Pitfall asked for `acme/` in backups; the user chose to include both
+   `acme/` and `certs/`, so a restored server also keeps its certificates.
+2. The store directory is the `BASE_URL` host with any port stripped (a
+   port cannot be a SAN); R1's `<root>` is that host. `cert self-signed`
+   and `cert show` accept `--sandstorm-dir` (default
+   `<localstatedir>/sandstorm`) so they can be tested and pointed at
+   another install.
+3. First boot with ACME enabled and no certificate binds HTTPS immediately
+   and refuses handshakes until the async `Obtain` completes (user
+   decision); plain HTTP keeps serving. No restart is needed after
+   issuance.
+4. The Design sketch's `certManager` became `tls.Manager`, and the renewal
+   loop is `Run` (started as a goroutine) rather than part of `Ensure`.
+5. Self-signed certificates set `IsCA: true` with `KeyUsageCertSign` so
+   they also work when added to a trust store; the key is still an ECDSA
+   P-256 key.
+6. No database table or column changed (the `settings.capnp` edit is a
+   setting default only), so there is no legacy importer mapping.
+
+Tests added: the seven named in this step, plus `TestAccountKeyPersisted`,
+`TestRegistrationRoundTrip` and `TestLoadRegistrationMissingFile` in
+`internal/server/acme`; `TestConfigureTLSStoredSelfSignedCert` (the
+automated form of the manual DoD), `TestConfigureTLSNoCertificateOrACME`,
+`TestConfigureTLSExplicitCertFilesWin`,
+`TestConfigureTLSInvalidACMEProviderIsNotFatal` and
+`TestRootHostnameStripsPort` in `internal/server/main`; and
+`TestCertSelfSignedAndShow`, `TestCertSelfSignedHostsFlag`,
+`TestCertShowMissingStore`, `TestCertUnknownSubcommand` in `cmd/tempest`.
+`TestBackupArchiveLayout` and `TestRestoreRoundTrip` were extended for
+`acme/` and `certs/`. RED was proven by mutating the renewal threshold
+(skipped-renewal test fails), the persistent rate-limit guard
+(`TestRateLimitPersisted` fails) and the atomic store (hot-reload test
+fails).
+
+Verification: `./scripts/run-tests.sh -count=1` and `make build` pass. The
+manual DoD (start the server with `HTTPS_CERT_FILE` unset and ACME
+disabled, accept the self-signed warning, load a grain subdomain) was not
+run on this host because it needs an installed layout/privileged launch;
+its automated equivalent is `TestConfigureTLSStoredSelfSignedCert` plus
+the existing `TestServeTLS`, and the built binary was smoke-tested for
+`cert self-signed` and `cert show` (store layout, 0600 key, fingerprint).

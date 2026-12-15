@@ -29,12 +29,14 @@ doc/index.md
 doc/install.md            prerequisites, configure, make install, systemd, first admin
 doc/configure.md          every setting, env vs DB, restart-required markers
 doc/tls.md                ACME DNS-01, wildcard DNS, reverse proxy, self-signed
+                          (`tempest cert self-signed` / `cert show`), the
+                          `certs/<root>/` store, env-only provider credentials
 doc/users.md              invites, roles, disabling, deleting, orgs
 doc/sharing.md            links vs named grants, revocation semantics, visitors
 doc/backup.md             server backup/restore (`tempest backup PATH` / `restore PATH`),
                            the .tar.zst layout (manifest, database snapshot, session key,
-                           apps/, grains/, env), what is *not* in it (mnt/, sockets,
-                           acme/ until M5-06, the control socket), the env-file rule,
+                           apps/, grains/, acme/, certs/, env), what is *not* in it (mnt/,
+                           sockets, the control socket), the env-file rule,
                            stop-vs-live-copy, grain backup and restore, the automatic
                            pre-update grain backups (`<localstatedir>/sandstorm/backups`)
 doc/upgrade.md            update channels, minFromVersion, rollback, migration notes

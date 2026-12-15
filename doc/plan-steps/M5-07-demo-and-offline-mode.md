@@ -16,6 +16,14 @@ There is also no documented offline story: `M6-01` (app market) will want to
 fetch an index; an air-gapped deployment must be able to disable all outbound
 fetching.
 
+`M5-06` now wires ACME in `internal/server/main/certs.go`
+(`setupCertificates`/`configureTLS`), reading `ACME_DNS_PROVIDER`,
+`ACME_EMAIL` and `ACME_DIRECTORY_URL` from the layered settings source and
+starting `tls.Manager.Run` only when ACME is enabled. R6's offline rule
+must disable ACME there (and the "unless a local directory URL is set"
+check belongs in `setupCertificates`), before any ACME provider is
+constructed.
+
 ## Goal
 
 `DEMO_MODE=true` makes the server reset user data on a schedule and display a
@@ -48,7 +56,8 @@ R5. Demo mode also disables email sending (no SMTP abuse) and caps anonymous
 R6. `OFFLINE_MODE=true`:
    - `M5-05`'s update check refuses with "offline mode"
    - `M6-01`'s index fetch refuses
-   - ACME is disabled unless a local directory URL is set
+   - ACME is disabled unless a local directory URL is set (the check goes in
+     `internal/server/main/certs.go`'s `setupCertificates`)
    - the app install UI only accepts uploads (no URL install)
 R7. Document in `M5-08`: how to mirror an app index, how to preinstall packages
    (`tempest install-package file.spk`), and that DNS/wildcard still must be

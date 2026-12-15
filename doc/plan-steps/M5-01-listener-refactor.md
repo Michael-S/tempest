@@ -201,6 +201,10 @@ region is `handler`/`specs`/`tlsConf` at 64-68, the bind loop at 74-103 and
 `awaitShutdown` at 105-107. `backfillOrgMembership` call 39 -> 37,
 `srv := newServer` 45 -> 43, `srv.authRegistry.Load` 52 -> 50.
 
-For `M5-06`: the single seam is `tlsConfig` in `listeners.go`. It should take
-the certificate manager and set `GetCertificate: mgr.GetCertificate` (the
-listeners share one `tls.Config` pointer, so a reload needs no rebind).
+`M5-06` used that seam through `configureTLS` in
+`internal/server/main/certs.go`: an explicit certificate pair still goes
+through `tlsConfig`, while the certificate manager's `TLSConfig()` sets
+`GetCertificate: mgr.GetCertificate` (the listeners share one `tls.Config`
+pointer, so a reload needs no rebind). The new `HTTPConfig.TLS` field makes
+`listenerSpecs` bind the TLS port when the manager, rather than a cert pair,
+is the certificate source.

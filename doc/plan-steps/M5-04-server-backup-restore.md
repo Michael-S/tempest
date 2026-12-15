@@ -234,10 +234,12 @@ Deviations:
    `OpenExistingSQL`, `AllGrainIDs`, `AllPackageIDs`) keep the "no SQL outside
    `internal/server/database/`" rule intact.
 
-`M5-06`'s pitfall ("include `acme/` in `M5-04`'s archive") is **not** true of
+`M5-06`'s pitfall ("include `acme/` in `M5-04`'s archive") was **not** true of
 this archive: it covers the database, `apps/`, `grains/`, the session key and the
-env file only. `M5-06` must extend the archive when it adds `acme/`; its pitfall is
-corrected to say so.
+env file only. `M5-06` has since extended `Backup` with both `acme/` and
+`certs/` (user decision); the archive-layout and restore-round-trip tests
+cover both extra trees, and `restore` needs no special handling because it
+extracts any entry in the archive.
 
 Legacy import parity: no schema change, so `import.go`, its tests and the
 `M7-05a` parity table are untouched. A backup/restore round trip is not an import

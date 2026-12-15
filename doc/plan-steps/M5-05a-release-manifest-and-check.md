@@ -263,4 +263,4 @@ health check" is `GET /health` on the root host returning 200.
 `fetchVerifiedRelease`). The `Manifest` value now holds a map, so
 `update_test.go`'s equality checks use `reflect.DeepEqual`.
 `TestCLIReservedSubcommandsReportNotImplemented` was replaced by
-`TestCLIUpdateDelegates`. `M5-06` is next in plan order.
+`TestCLIUpdateDelegates`. `M5-06` followed it in plan order.
