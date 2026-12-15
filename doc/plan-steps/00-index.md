@@ -108,6 +108,7 @@ name; look the table up in the migration that creates it.
 | `M6-03b` | implemented |
 | `M6-05a` | implemented |
 | `M6-05b` | implemented |
+| `M6-06` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -1115,7 +1116,7 @@ Notes on ordering that differ from the plan's numbering:
   `M6-01b` (also below) closed the install-by-URL route/UI gate with
   `TestOfflineModeHidesInstallByURL`. All of `M6-01b`'s dependencies
   (`M6-01a`, `M1-07`, `M1-08`, `M1-09`, `M1-10`) are implemented; `M6-02`,
-  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` is next in plan order.
+  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a` is next in plan order**.
   See `M5-07`'s Implementation notes.
 - `M5-08` (operational documentation) is implemented and was next in plan
   order once `M5-07` merged. It adds the MkDocs-compatible `doc/` pages
@@ -1135,7 +1136,7 @@ Notes on ordering that differ from the plan's numbering:
   pinned go-capnp). No schema change, so no importer mapping. The doc-check
   script passed (47 commands, 16 pages, 26/26 settings), `make build` and
   `./scripts/run-tests.sh -count=1` pass. `M6-01a`, `M6-01b`, `M6-02`,
-  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` is next in plan order. See `M5-08`'s
+  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a` is next in plan order**. See `M5-08`'s
   Implementation notes.
 - `M6-01a` (app-index backend) is implemented. It adds `APP_INDEX_URL`
   (default empty = disabled), `APP_INDEX_PUBLIC_KEY` and
@@ -1168,7 +1169,7 @@ Notes on ordering that differ from the plan's numbering:
   `make build` pass; the manual curl/kill-network DoD was not run (covered by
   the cached-serve and 304 tests). `M6-01b`, `M6-02`, `M6-03a` and `M6-03b`
   have since been implemented (below); `M6-04` is conditional (not scheduled),
-  `M6-05a` and `M6-05b` are implemented (below), and `M6-06` is next in plan order. See
+  `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a` is next in plan order**. See
   `M6-01a`'s Implementation notes.
 - `M6-01b` (Market UI and install by URL) is implemented and was next in plan
   order once `M6-01a` merged. It adds `POST /account/apps/install-url` (JSON
@@ -1205,7 +1206,7 @@ Notes on ordering that differ from the plan's numbering:
   (no browser/installed launcher), and the shell path was verified by reading.
   `doc/index.md`, `doc/offline.md` and `doc/develop/api-compat.md` were updated
   in a separate docs commit. `M6-02`, `M6-03a` and `M6-03b` have since been
-  implemented (below); **`M6-04` is conditional (not scheduled)**; `M6-05a` and `M6-05b` are done; **`M6-06` is next in plan order** (`Depends on: M0-08, M0-07, M6-05a, M6-05b`; all implemented). See `M6-01b`'s Implementation notes.
+  implemented (below); **`M6-04` is conditional (not scheduled)**; `M6-05a`, `M6-05b` and `M6-06` are done (the last is below); **`M7-01a` is next in plan order** (`Depends on: M0-05, M1-02a/b, M1-03a/b, M2-03`; all implemented). See `M6-01b`'s Implementation notes.
 - `M6-02` (web publishing) is implemented and was next in plan order once
   `M6-01b` merged. **R1's premise was false**: neither `sandstorm_code` nor
   Tempest has `capnp/web-publishing.capnp` or a `WebPublishing` interface.
@@ -1239,8 +1240,7 @@ Notes on ordering that differ from the plan's numbering:
   `M6-05a`, 19 by `M6-05b`). The doc updates are in a separate commit per the user's
   request. `M6-03a` and `M6-03b` have since been implemented (below);
   **`M6-04` is conditional (not scheduled)**; `M6-05a` and `M6-05b` are done;
-  **`M6-06` is next in plan order** (`Depends on: M0-08, M0-07, M6-05a,
-  M6-05b`; all implemented). See `M6-02`'s Implementation notes.
+  `M6-06` has since been implemented (below); **`M7-01a` is next in plan order**. See `M6-02`'s Implementation notes.
 - `M6-03a` (API token model and management) is implemented and was next in
   plan order once `M6-02` merged. Migration **17** adds `apiTokens`
   (`tokenHash` PK = raw sha256 of the token, `accountId`, nullable `grainId`,
@@ -1276,7 +1276,7 @@ Notes on ordering that differ from the plan's numbering:
   `./scripts/run-tests.sh -count=1` pass; the manual browser DoD was not run
   and the page was verified by reading. Next free migration version is **20**
   (18 was used by `M6-05a`, 19 by `M6-05b`).
-  `M6-03b` has since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` is next in plan order. See `M6-03a`'s Implementation notes.
+  `M6-03b` has since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a` is next in plan order**. See `M6-03a`'s Implementation notes.
 - `M6-03b` (API token serving) is implemented and was next in plan order once
   `M6-03a` merged. It adds the serving half in
   `internal/server/main/apitoken.go`: host tokens at `<token>.<root>`
@@ -1334,8 +1334,7 @@ Notes on ordering that differ from the plan's numbering:
   `TestCgroupCleanedUpOnExit`) but not run here; `cmd/test-app` gained
   `/allocate?bytes=N`. Migration 19 was later used by `M6-05b` (next free is
   **20**). See `M6-05a`'s Implementation notes. `M6-05b` is implemented
-  (below); **`M6-06` is next in plan order** (Depends on `M0-08`, `M0-07`,
-  `M6-05a`, `M6-05b`; all merged).
+  (below); `M6-06` has since been implemented (below); **`M7-01a` is next in plan order**.
 - `M6-05b` (disk quotas for grains) is implemented. Migration **19** adds
   `grains.diskQuota` (TEXT, NULL = `DISK_QUOTA_BYTES` server default),
   `diskUsed`/`diskOverQuota` (INTEGER NOT NULL DEFAULT 0, written by the
@@ -1385,7 +1384,8 @@ Notes on ordering that differ from the plan's numbering:
   the shipped systemd unit sets `NoNewPrivs=yes`, which makes the kernel
   ignore file capabilities on exec; this pre-existing conflict affects the
   launcher's sandbox setup and cgroups too and is called out in
-  `doc/hardening.md` (not fixed here; `M6-06` is the hardening step).
+  `doc/hardening.md` (not fixed here; `M6-06`, the hardening step, has since
+  been implemented and left it as a documented accepted risk).
   **(2) fallback write enforcement** — refuse non-GET/HEAD/OPTIONS requests to
   the app with 507 and refuse new sessions; GET/HEAD/OPTIONS stay readable
   (one-tick bound documented). **(3) storage** — columns on `grains` (not a
@@ -1425,6 +1425,65 @@ Notes on ordering that differ from the plan's numbering:
   installed launcher) and is covered by the size-check/session/route tests;
   the shell Disk row was type-checked by `make build` (wasm) and verified by
   reading. Next free migration version is **20**.
+
+- `M6-06` (sandbox hardening and audit follow-up) is implemented and was next
+  in plan order once `M6-05b` merged. **R2's named API does not exist in the
+  pinned go-capnp v3.1.0-alpha.2** (`rpc.Options` has no
+  `MessageLimits`/`Pool`, and `websocket-capnp`'s `Decode` allocates
+  `make([]byte, hdr.Length)` before any check), so `internal/common/capnplimit`
+  enforces them at the codec layer: `NewStreamTransport`/`NewStreamCodec` set
+  `capnp.Decoder.MaxMessageSize`, cap every encoded/decoded message at **16
+  MiB** and set `TraverseLimit` **64 MiB** / `DepthLimit` **64** before the
+  first read; `NewWebsocketCodec`/`UpgradeWebsocketHTTP` replace
+  `websocket-capnp`'s codec on `/_capnp-api` and reject the declared websocket
+  frame length before allocating. The browser websocket and the grain
+  connection (both directions, `container.go`) use the wrapper; streaming
+  (`Util.ByteStream`, `putStreaming`/`getStreaming`, `spk` installs) is
+  unaffected. R4 was resolved as the **build-time arch guard**:
+  `c/Makefile` derives `ARCH` from `$(CC) -dumpmachine` and errors on
+  non-x86_64 with a clear message, `gen-clean-h.c` has a little-endian
+  compile-time `#error`, and `filter.s`'s flag TODO became an accepted risk.
+  R3: `c/sandbox-launcher.c` retries `waitpid`/`wait` on `EINTR`,
+  `report_grain_pid` closes fd 4 on every path (fdopen failure, fork failure,
+  report failure kills and reaps the init), and documents exit statuses (0
+  signal-terminated init, 1 launcher failure, 2 grain agent exited);
+  `container.isGrainExitStatus` now accepts exit 2 as a normal grain exit
+  instead of panicking (the Kill path still exits 0; `reportCgroupExit` still
+  removes the cgroup). `capset` uses `syscall(SYS_capset, ...)` (no
+  `<sys/capability.h>` without libcap-dev); the no-`setuid` rationale and
+  capability-drop ordering comment are in place (`M0-08`'s
+  capset-before-seccomp ordering kept); the launcher's resource-cleanup,
+  `setsid` and exit-code TODOs are resolved. R1: every
+  `FIXME`/`TODO(security)`/`XXX` was triaged — fixed: launcher `EINTR`, the
+  email magic-link address header injection
+  (`sanitizeEmailLoginAddress`), the websession non-streaming body cap (no
+  `Content-Length` is read cap+1 and 413s instead of truncating), ETag value
+  validation (RFC 9110 etagc), the `query_test.go` Manifest fixture, stale
+  TODOs/XXX in `server.go`/`external-api.go`/`session-context.go`/
+  `session/store.go`/`acme.go`/`migrations.go`; accepted and documented in
+  `doc/hardening.md` + `scripts/fixme-allowlist.txt`: the two wasm-shell
+  go-capnp workarounds (`internal/browser/main/message.go`,
+  `main.go`), seccomp argument-flag filtering, manual session-key rotation
+  (M5-05b deferred CLI), env-only ACME provider credentials and the
+  pre-existing `NoNewPrivs=yes` vs file-capabilities conflict. R6: `BLOCKERS`
+  rewritten with every item closed and its test/step reference;
+  `scripts/check-fixmes.sh` runs in `make check` (allowlist paths must be
+  documented in `doc/hardening.md`, stale rows fail). Tests:
+  `TestCapnpMessageLimitRejectsOversize`,
+  `TestCapnpMessageLimitAppliesTraversalLimit`,
+  `TestCapnpMessageLimitAllowsStreaming` (20 MiB over the capped stream),
+  `TestOversizeErrorIsWrapped`, `TestGrainExitStatusAcceptance`,
+  `TestReadNonStreamingBodyWithoutContentLengthCaps`, `TestETagValueValidation`,
+  `TestEmailLoginAddressValidation`, `TestUnsupportedArchFailsBuild`,
+  `TestNoBareFixmes`, and privileged `TestSandboxLauncherWaitpidEINTR`
+  (SIGSTOP/SIGCONT storm; not run here — no installed launcher/sudo, and
+  SIGSTOP/SIGCONT cannot force `EINTR` without a catchable handler). RED was
+  proven by eight compiling mutations. `make build`,
+  `./scripts/run-tests.sh -count=1`, `scripts/doc-check.sh` and
+  `scripts/check-fixmes.sh` pass; the privileged suite was not run. No database
+  schema change, so no importer mapping. **`M7-01a` is next in plan order**
+  (all its dependencies are implemented; `M6-04` stays conditional). See
+  `M6-06`'s Implementation notes.
 
 ## Step file template
 

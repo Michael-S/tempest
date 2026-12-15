@@ -160,7 +160,8 @@ the step did not name a transport for them):
    sets `NoNewPrivs=yes`, under which the kernel ignores the launcher's file
    capabilities on exec. That affects the launcher's namespace setup and
    cgroups as well as the new project-quota helper; it is called out in
-   `doc/hardening.md` and belongs to `M6-06` (sandbox hardening).
+   `doc/hardening.md` and was left as a documented accepted risk when `M6-06`
+   (sandbox hardening) landed; the conflict itself is still open.
 10. **Legacy import parity:** Sandstorm has no per-grain disk quota, so
     `diskQuota` stays NULL, `diskUsed`/`diskOverQuota` start at 0 and
     `projectId` stays NULL until the first disk-quota pass assigns one.

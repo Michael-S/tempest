@@ -5,6 +5,7 @@ Plan item: M6.6
 Depends on: M0-08, M0-07, M6-05a, M6-05b
 Blocks: nothing
 Size: 3-4 weeks
+Status: implemented
 
 ## Context
 
@@ -115,3 +116,112 @@ rpc.NewConn(transport, &rpc.Options{
   installed, `capset` returns `ENOSYS`.
 - Removing FIXMEs by deleting the comments is not fixing them; the triage doc is
   the deliverable.
+
+## Implementation notes
+
+Implemented after `M6-05b`. The design questions (R4's arch choice, R2's
+missing API, the FIXME triage plan, the allowlist format and the EINTR test
+approach) were put to the user in one `clarify` call and timed out, so the
+recommended option for each was taken; they are deviations where the step
+named a different mechanism:
+
+1. **R2's named API does not exist in the pinned go-capnp v3.1.0-alpha.2.**
+   `rpc.Options` has no `MessageLimits` or `Pool` field (and `websocket-capnp`'s
+   `Decode` allocates `make([]byte, hdr.Length)` from the websocket header
+   before any size check, so wrapping its returned codec after `Decode` would
+   not stop a hostile frame). New host-buildable package
+   `internal/common/capnplimit`: `NewStreamCodec`/`NewStreamTransport` set
+   `capnp.Decoder.MaxMessageSize = 16 MiB`, check every encoded and decoded
+   message with `checkMessageSize` and set `TraverseLimit = 64 MiB` /
+   `DepthLimit = 64` before the first read; `NewWebsocketCodec` /
+   `UpgradeWebsocketHTTP` replace `websocket-capnp`'s codec on `/_capnp-api`
+   and reject a declared frame length over 16 MiB **before** allocating its
+   buffer. `server.go` uses it for the browser websocket and `container.go`
+   (`capnplimit.NewStreamTransport`) for the grain connection, so both
+   directions (browser↔server, server↔grain) carry the limits. Streaming
+   (`Util.ByteStream`, `putStreaming`/`getStreaming`, `spk` installs) is many
+   small calls and is unaffected; `TestCapnpMessageLimitAllowsStreaming` sends
+   20 MiB over a limited stream.
+2. **R4 is the build-time arch guard, not an ARM64 filter.** `c/Makefile`
+   derives `ARCH ?= $(shell $(CC) -dumpmachine)` and `$(error)`s on a
+   non-x86_64 target with a message naming `tempest_arm64_support.md` and the
+   files to port; `ARCH=aarch64-linux-gnu` is the testable override.
+   `c/gen-clean-h.c` has a compile-time little-endian `#error` (the
+   `filter.s` offsets assume `struct seccomp_data`'s little-endian layout).
+   `filter.s`'s flag-filtering TODO is reworded as a reference to the accepted
+   risk in `doc/hardening.md`; the filter itself is unchanged. An ARM64 filter
+   remains the port described in `tempest_arm64_support.md`.
+3. **Launcher exit codes and pid fd (R3).** `c/sandbox-launcher.c` documents
+   its exit statuses at the top: `0` when the sandbox init was terminated by a
+   signal (the supervisor `Kill` path), `1` on launcher setup/wait failure, `2`
+   when the grain agent exited (init reaps the agent and always exits 2; the
+   launcher propagates it); `--assign-project` keeps 0/1/2. Both `waitpid`
+   sites retry on `EINTR` (the parent and the init reaper's `wait` loop), and a
+   failed `waitpid` returns 1. `report_grain_pid` writes fd 4 and closes it on
+   every path (fdopen failure closes it; fork failure closes fd 4; a
+   report failure kills and reaps the sandbox init and returns 1, instead of
+   leaking it). `container.isGrainExitStatus` accepts exit status 2 as a
+   normal grain exit (debug log) instead of panicking the server; the Kill
+   path still exits 0 and `reportCgroupExit` still removes the cgroup after
+   `Wait`. `capset` is now `syscall(SYS_capset, ...)` (no `<sys/capability.h>`
+   without libcap-dev), the no-`setuid` rationale and capability-drop ordering
+   comment are in place (`M0-08`'s capset-before-seccomp ordering is kept).
+   The launcher's older TODOs (namespace resource cleanup, `setsid`, exit code)
+   are resolved with comments.
+4. **R1 FIXME triage.** Fixed: launcher waitpid EINTR; email magic-link
+   address header injection (`sanitizeEmailLoginAddress` requires a bare
+   RFC 5322 address, no CR/LF/controls/display name); the websession
+   non-streaming body cap (a body without `Content-Length` is read up to
+   `maxNonStreamingBodySize+1` and rejected with `errBodyTooLarge` -> 413 rather
+   than silently truncated); ETag value validation (RFC 9110 etagc; quotes and
+   control bytes rejected); the `query_test.go` `Package` fixture now carries
+   `testManifest(t, 1, 0)`; stale TODOs/XXX in `server.go` (dev-login account
+   rules), `external-api.go` (non-system restore message), `session-context.go`
+   (`FulfillRequest`), `session/store.go` (rotation is manual), `acme.go`
+   (env-only provider credentials) and `migrations.go` (SSO deferred) are
+   reworded to statements of fact. Accepted risks stay as markers only in
+   `internal/browser/main/message.go` and `internal/browser/main/main.go` (the
+   wasm shell's issue #11 / `viewsFut` go-capnp workarounds), are listed with a
+   reason in `scripts/fixme-allowlist.txt`, and are documented in
+   `doc/hardening.md` under "Accepted risks (M6-06 audit and FIXME triage)"
+   together with seccomp argument-flag filtering, manual session-key rotation,
+   env-only ACME provider credentials and the pre-existing `NoNewPrivs=yes`
+   vs file-capabilities conflict (which this step documented rather than
+   changed, per `M6-05b`'s note). `scripts/check-fixmes.sh` scans `*.go`,
+   `*.c`, `*.h` and `*.s` for `FIXME|TODO(security)|XXX`, allows only paths in
+   the allowlist, requires each allowlisted path to be documented in
+   `doc/hardening.md`, and fails on a stale allowlist row; it runs in
+   `make check`. `BLOCKERS` is rewritten: every absolute blocker is checked
+   with its test or step reference, including memory limits and the cgroup
+   performance-isolation item.
+5. **Tests.** `internal/common/capnplimit/capnplimit_test.go`:
+   `TestCapnpMessageLimitRejectsOversize` (stream encode/decode, websocket
+   encode, websocket declared-frame-too-large before allocation),
+   `TestCapnpMessageLimitAppliesTraversalLimit`,
+   `TestCapnpMessageLimitAllowsStreaming` (20 MiB over a 16 MiB-capped stream),
+   `TestOversizeErrorIsWrapped` (1 GiB declared frame returns without
+   allocating). `internal/server/container/container_test.go`:
+   `TestGrainExitStatusAcceptance`. `pkg/exp/websession/handler_test.go`:
+   `TestReadNonStreamingBodyWithoutContentLengthCaps`, `TestETagValueValidation`.
+   `internal/server/main/auth_test.go`: `TestEmailLoginAddressValidation`.
+   `internal/make/make_test.go`: `TestUnsupportedArchFailsBuild`,
+   `TestNoBareFixmes`. Privileged
+   `internal/server/main/sandbox_privileged_test.go`:
+   `TestSandboxLauncherWaitpidEINTR` (SIGSTOP/SIGCONT storm at the launcher
+   while it blocks in `waitpid`, then kills the grain agent so init exits 2 and
+   `container.Wait` must accept it and reap the launcher; not run here — no
+   installed launcher/capabilities in the unprivileged host). The launcher has
+   no signal handler, so a catchable signal cannot be delivered from outside
+   to force `EINTR` deterministically; the storm is best-effort and the test
+   notes that. `TestSandboxDropsPrivileges` is unchanged and remains the
+   privilege-drop regression test.
+6. **Verification.** RED was proven with compiling mutations (size check
+   disabled, websocket header check disabled, traversal limits not applied,
+   body cap reverted, ETag validation removed, email sanitizer bypassed, arch
+   guard disabled, allowlist check disabled). `make build`,
+   `./scripts/run-tests.sh -count=1`, `./scripts/doc-check.sh` and
+   `./scripts/check-fixmes.sh` pass; the privileged suite (including
+   `TestSandboxLauncherWaitpidEINTR` and `TestSandboxDropsPrivileges`) was not
+   run here. No database schema change, so the legacy importer and the
+   `M7-05a` parity table are unchanged. Next step in plan order is `M7-01a`
+   (`M6-04` stays conditional).

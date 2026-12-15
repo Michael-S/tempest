@@ -37,7 +37,8 @@ R1. `.github/workflows/ci.yml`:
      ./scripts/run-tests.sh`, and `./scripts/run-e2e.sh`. The job fails if a
      `TestSandbox*` test skips.
    - job `lint`: `gofmt -l`, `go vet ./...`, `shellcheck scripts/*.sh`,
-     `grep` gate for bare FIXMEs (`M6-06`)
+     `./scripts/check-fixmes.sh` (the bare-FIXME allowlist gate added by
+     `M6-06`; `make check` also runs it)
 R2. Cache: Go modules and the built toolchain (`~/.local/go`, `~/.local/bin`).
    `bpf_asm` must be built from the kernel source once and cached - it is slow.
 R3. The privileged runner must be documented (`doc/develop/ci.md`): kernel

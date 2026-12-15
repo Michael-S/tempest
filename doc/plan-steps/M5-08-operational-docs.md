@@ -68,7 +68,7 @@ R5. Troubleshooting must include the top five real failures discovered while
    during import.
 R6. Hardening doc must be honest: namespaces, seccomp, no user namespace,
    cgroup limits since `M6-05a` (disk quotas since `M6-05b`), capnp connection
-   memory unbounded until `M6-06`.
+   limits since `M6-06` (16 MiB message, 64 MiB traversal/depth 64).
 R7. `doc/sharing.md` must document guest identities (`M2-05`): a visitor who
    opens a link without logging in gets a temporary account named
    "Anonymous <id>", persistent in that browser for 30 days (the cookie is
