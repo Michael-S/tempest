@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"zenhack.net/go/tempest/internal/config"
 	"zenhack.net/go/tempest/internal/server/auth"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/logging"
@@ -42,6 +43,19 @@ func Main() {
 	sessionStore := session.NewStore(util.Must(session.GetKeys()))
 	srv := newServer(cfg, lg, db, sessionStore)
 	defer srv.Release()
+
+	// The CLI's control socket (M5-04): `tempest backup` asks the server to
+	// stop a grain before copying its data. A failure here does not stop the
+	// server from serving; it only means a backup taken while the service
+	// runs falls back to copying live data with a warning.
+	if ctl, err := startControlSocket(config.ControlSocket, srv, lg); err != nil {
+		lg.Error("local control socket unavailable; tempest backup cannot quiesce grains",
+			"path", config.ControlSocket,
+			"error", err,
+		)
+	} else {
+		defer ctl.Close()
+	}
 
 	// Login providers whose client settings are present install their
 	// /login/{type} routes here; a missing pair logs one warning and

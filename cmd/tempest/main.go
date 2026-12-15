@@ -17,6 +17,8 @@ import (
 type cliDeps struct {
 	serve          func()
 	migrate        func(stdout, stderr io.Writer, args []string) int
+	backup         func(stdout, stderr io.Writer, args []string) int
+	restore        func(stdout, stderr io.Writer, args []string) int
 	lookPath       func(string) (string, error)
 	systemdRunning func() bool
 	runCommand     func(stdout, stderr io.Writer, name string, args ...string) error
@@ -27,6 +29,8 @@ func defaultDeps() cliDeps {
 	return cliDeps{
 		serve:    servermain.Main,
 		migrate:  migrateCommand,
+		backup:   backupCommand,
+		restore:  restoreCommand,
 		lookPath: exec.LookPath,
 		systemdRunning: func() bool {
 			fi, err := os.Stat("/run/systemd/system")
@@ -99,7 +103,17 @@ func runCLI(args []string, stdout, stderr io.Writer, deps cliDeps) int {
 			deps.migrate = migrateCommand
 		}
 		return deps.migrate(stdout, stderr, rest)
-	case "backup", "restore", "check-update", "update":
+	case "backup":
+		if deps.backup == nil {
+			deps.backup = backupCommand
+		}
+		return deps.backup(stdout, stderr, rest)
+	case "restore":
+		if deps.restore == nil {
+			deps.restore = restoreCommand
+		}
+		return deps.restore(stdout, stderr, rest)
+	case "check-update", "update":
 		// These subcommands are specified by later M5 steps; the names are
 		// reserved here so operators get a clear message instead of
 		// "unknown command".

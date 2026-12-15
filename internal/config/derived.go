@@ -25,4 +25,10 @@ const (
 	// before pivot_root (CHROOT_MNT in c/sandbox-launcher.c). It must exist;
 	// `make install` creates it.
 	ChrootMnt = Localstatedir + "/sandstorm/mnt"
+
+	// ControlSocket is the unix socket the server listens on for the local
+	// control commands the tempest CLI sends: currently stopping a grain so a
+	// whole-server backup can copy its data (M5-04). It is mode 0600 and only
+	// accepts connections from the server's own uid (or root).
+	ControlSocket = Localstatedir + "/sandstorm/control.sock"
 )

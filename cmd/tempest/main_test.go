@@ -14,10 +14,26 @@ type fakeCLI struct {
 	served         bool
 	migrateArgs    []string
 	migrateCode    int
+	backupArgs     []string
+	backupCalls    int
+	restoreArgs    []string
+	restoreCalls   int
 	calls          [][]string
 	systemctlFound bool
 	systemdRunning bool
 	runErr         error
+}
+
+func (f *fakeCLI) backupCommand(stdout, stderr io.Writer, args []string) int {
+	f.backupCalls++
+	f.backupArgs = args
+	return 0
+}
+
+func (f *fakeCLI) restoreCommand(stdout, stderr io.Writer, args []string) int {
+	f.restoreCalls++
+	f.restoreArgs = args
+	return 0
 }
 
 func newFakeCLI() *fakeCLI {
@@ -31,6 +47,8 @@ func (f *fakeCLI) deps() cliDeps {
 			f.migrateArgs = args
 			return f.migrateCode
 		},
+		backup:  f.backupCommand,
+		restore: f.restoreCommand,
 		lookPath: func(name string) (string, error) {
 			if name == "systemctl" && !f.systemctlFound {
 				return "", errors.New("not found")
@@ -178,8 +196,28 @@ func TestCLIVersionPrintsVersion(t *testing.T) {
 	}
 }
 
+// TestCLIDelegatesBackupAndRestore checks that the two implemented
+// subcommands are dispatched to their own functions (M5-04); check-update and
+// update stay reserved for M5-05.
+func TestCLIDelegatesBackupAndRestore(t *testing.T) {
+	f := newFakeCLI()
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"backup", "/tmp/b.tar.zst"}, &stdout, &stderr, f.deps()); code != 0 {
+		t.Fatalf("backup exit code = %d, want 0", code)
+	}
+	if code := runCLI([]string{"restore", "--force", "/tmp/b.tar.zst"}, &stdout, &stderr, f.deps()); code != 0 {
+		t.Fatalf("restore exit code = %d, want 0", code)
+	}
+	if f.backupCalls != 1 || len(f.backupArgs) != 1 || f.backupArgs[0] != "/tmp/b.tar.zst" {
+		t.Errorf("backup called %d times with %v", f.backupCalls, f.backupArgs)
+	}
+	if f.restoreCalls != 1 || len(f.restoreArgs) != 2 || f.restoreArgs[0] != "--force" {
+		t.Errorf("restore called %d times with %v", f.restoreCalls, f.restoreArgs)
+	}
+}
+
 func TestCLIReservedSubcommandsReportNotImplemented(t *testing.T) {
-	for _, cmd := range []string{"backup", "restore", "check-update", "update"} {
+	for _, cmd := range []string{"check-update", "update"} {
 		f := newFakeCLI()
 		var stdout, stderr bytes.Buffer
 		code := runCLI([]string{cmd}, &stdout, &stderr, f.deps())

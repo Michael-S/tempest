@@ -16,6 +16,7 @@ import (
 	"github.com/gorilla/mux"
 	"zenhack.net/go/tempest/capnp/grain"
 	"zenhack.net/go/tempest/internal/common/types"
+	serverbackup "zenhack.net/go/tempest/internal/server/backup"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
 )
@@ -333,37 +334,17 @@ func writeGrainBackupToFile(path string, metaBytes []byte, sandboxDir string) er
 }
 
 func addSandboxToZip(zw *zip.Writer, sandboxDir string) error {
-	// A grain that has never started (or an imported row whose directory was
-	// not restored yet) has no sandbox. Its backup is metadata-only rather
-	// than an error.
-	if _, err := os.Stat(sandboxDir); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-
-	return filepath.WalkDir(sandboxDir, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(sandboxDir, path)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
-			return nil
-		}
-
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
+	// The walk is shared with the whole-server backup (M5-04): both archives
+	// must agree on what a grain's data is, including which entry kinds are
+	// skipped. A grain that has never started has no sandbox; its backup is
+	// metadata-only rather than an error.
+	return serverbackup.WalkTree(sandboxDir, func(e serverbackup.TreeEntry) error {
+		info := e.Info
 		mode := info.Mode()
 
-		// Sandstorm's backup zips the sandbox as "var/" because that is where
-		// the launcher mounts it inside the app's image. The tree on disk is
-		// the *contents* of sandbox, so the prefix is var/, not sandbox/.
-		name := "var/" + filepath.ToSlash(rel)
+		// The launcher mounts the sandbox's *contents* at /var inside the
+		// app's image, so that is the prefix the archive uses.
+		name := "var/" + e.Rel
 
 		hdr := &zip.FileHeader{
 			Name:     name,
@@ -383,7 +364,7 @@ func addSandboxToZip(zw *zip.Writer, sandboxDir string) error {
 
 		case mode.IsRegular():
 			hdr.SetMode(perm)
-			f, err := os.Open(path)
+			f, err := os.Open(e.Path)
 			if err != nil {
 				return err
 			}
@@ -398,20 +379,16 @@ func addSandboxToZip(zw *zip.Writer, sandboxDir string) error {
 		case mode&fs.ModeSymlink != 0:
 			// Store the link itself, like `zip -y`. The restore path is
 			// responsible for rejecting links that escape the sandbox.
-			target, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
 			hdr.SetMode(fs.ModeSymlink | 0777)
 			dst, err := zw.CreateHeader(hdr)
 			if err != nil {
 				return err
 			}
-			_, err = dst.Write([]byte(target))
+			_, err = dst.Write([]byte(e.Link))
 			return err
 
 		default:
-			// Sockets, FIFOs and device nodes: nothing persistent to copy.
+			// WalkTree already filtered these out.
 			return nil
 		}
 	})

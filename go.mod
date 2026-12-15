@@ -7,6 +7,9 @@ require (
 	github.com/go-acme/lego/v4 v4.35.2
 	github.com/gobwas/ws v1.5.0
 	github.com/gorilla/mux v1.8.1
+	// zstd compresses whole-server backups (M5-04). It was already in the
+	// module graph; this makes it a direct dependency.
+	github.com/klauspost/compress v1.17.0
 	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/stretchr/testify v1.12.1
 	github.com/tj/assert v0.0.3
@@ -137,7 +140,6 @@ require (
 	github.com/jinzhu/copier v0.4.0 // indirect
 	github.com/json-iterator/go v1.1.13-0.20220915233716-71ac16282d12 // indirect
 	github.com/k0kubun/go-ansi v0.0.0-20180517002512-3bf9e2903213 // indirect
-	github.com/klauspost/compress v1.17.0 // indirect
 	github.com/kolo/xmlrpc v0.0.0-20220921171641-a4b6fa1dd06b // indirect
 	github.com/kylelemons/godebug v1.1.0 // indirect
 	github.com/labbsr0x/bindman-dns-webhook v1.0.2 // indirect
