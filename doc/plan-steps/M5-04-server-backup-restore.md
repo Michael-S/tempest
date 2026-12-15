@@ -228,8 +228,10 @@ Deviations:
    version actually changed.
 8. **No cross-process lock.** A grain can be restarted between its stop and its
    copy, the same race M1-03a records in its deviation 8; there is no per-grain
-   latch here either. `M5-07` R3 assumes a shared lock for the demo reset; none
-   exists, so that requirement is corrected in its own file.
+   latch here either. `M5-07` R3 assumes a shared lock for the demo reset;
+   `M5-07` has since added it at `<sandstormDir>/backup.lock` (`flock`,
+   `internal/server/backup/lock.go`), held by `tempest backup` for the whole
+   backup and tried non-blocking by the demo reset.
 9. **New database-package entry points** (`VacuumInto`, `IntegrityCheck`,
    `OpenExistingSQL`, `AllGrainIDs`, `AllPackageIDs`) keep the "no SQL outside
    `internal/server/database/`" rule intact.

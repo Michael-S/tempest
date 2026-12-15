@@ -28,6 +28,9 @@ R1. `doc/` structure (MkDocs-compatible, since Sandstorm uses `mkdocs.yml`; add
 doc/index.md
 doc/install.md            prerequisites, configure, make install, systemd, first admin
 doc/configure.md          every setting, env vs DB, restart-required markers
+doc/demo.md               demo mode: reset schedule/effects/keep list, banner, backup lock
+doc/offline.md            offline mode: update checks, ACME local exception, mirror app index,
+                          tempest install-package, DNS/wildcard still configured locally
 doc/tls.md                ACME DNS-01, wildcard DNS, reverse proxy, self-signed
                           (`tempest cert self-signed` / `cert show`), the
                           `certs/<root>/` store, env-only provider credentials
@@ -75,6 +78,22 @@ R7. `doc/sharing.md` must document guest identities (`M2-05`): a visitor who
    per-IP guest-account creation limit and appear in the admin users list
    (role visitor, no login credential), where they can be disabled or
    deleted.
+R8. Document demo and offline operation (carried over from `M5-07` R7):
+   - `doc/demo.md`: `DEMO_MODE`, `DEMO_RESET_INTERVAL`, `DEMO_BANNER_TEXT`,
+     `DEMO_KEEP_ACCOUNTS` (ids/handles/emails), `DEMO_RESET_APPS`; what a
+     reset deletes (grains, sessions, activity, invites, non-kept accounts)
+     and keeps (admins present at startup, kept accounts, packages unless
+     `DEMO_RESET_APPS`), email disabled, the banner/login notice, the startup
+     warning, and that a backup (`<sandstormDir>/backup.lock`) suppresses the
+     reset.
+   - `doc/offline.md`: `OFFLINE_MODE`, update checks refused with "offline
+     mode", ACME disabled unless `ACME_DIRECTORY_URL` is a local
+     (`localhost`/`.local`/loopback/RFC 1918) directory, how to mirror an app
+     index (`rsync` of index + `.spk`, `APP_INDEX_MIRROR_DIR` once `M6-01a`
+     lands), `tempest install-package [--account ID] file.spk` (default
+     global; also `--sandstorm-dir`/`--db`/`--packages-dir`/`--temp-dir`),
+     URL installs being refused/hidden once `M6-01b` lands, and that DNS and
+     the wildcard record still have to be configured locally.
 
 ## Steps
 

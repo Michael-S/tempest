@@ -44,6 +44,10 @@ R4. `GET /account/apps/index` returns a normalised list
 R5. Offline: if `OFFLINE_MODE` (`M5-07`) is set, the fetch is refused; if
    `APP_INDEX_MIRROR_DIR` is set, the index and icons are read from there.
    Document how to populate the mirror (`rsync` of the index + spks).
+   `M5-07` deferred this gate and its `TestOfflineModeBlocksIndexFetch` test to
+   this step because the market package did not exist yet; read the setting
+   through `settings.Source` (`GetBool("OFFLINE_MODE")`), which `M5-07`
+   exposes on the server (`server.offlineModeEnabled`).
 R6. Log index signing-key changes to the audit log (`M3-07b`'s table) when the
    key setting changes.
 
@@ -78,6 +82,7 @@ index never downgrades a good one.
 - `TestIndexSignatureVerified` / `TestIndexBadSignatureKeepsCache`.
 - `TestIndexCachedWithETag` (304 handling).
 - `TestIndexRejectsOversize`.
+- `TestOfflineModeBlocksIndexFetch` (deferred from `M5-07`).
 - `TestOfflineModeUsesMirror`.
 - `TestOfflineModeWithoutMirrorFails`.
 - `TestIconProxyCaches`.

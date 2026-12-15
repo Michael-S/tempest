@@ -33,6 +33,10 @@ R4. The Market tab uses `M6-01a`'s normalised list and proxied icons; no direct
    fetches from the browser.
 R5. Refresh button calls `M6-01a`'s manual refresh; a failed refresh shows the
    cached list with an error banner.
+R6. Offline mode (`OFFLINE_MODE`, `M5-07`): the install-by-URL routes refuse
+   and the shell hides/omits the URL-install control, leaving uploaded `.spk`
+   files as the only install path. `M5-07` deferred this gate to this step
+   because no URL install existed yet.
 
 ## Design
 
@@ -59,6 +63,7 @@ passes `false`, or the value of the `global` checkbox for an admin.
 - `TestInstallByURLNoCredentials`.
 - `TestMarketMarksInstalledVersion`.
 - `TestMarketRefreshKeepsCacheOnFailure`.
+- `TestOfflineModeHidesInstallByURL` (deferred from `M5-07`).
 
 ## Definition of done
 

@@ -99,6 +99,7 @@ name; look the table up in the migration that creates it.
 | `M5-05a` | implemented |
 | `M5-05b` | implemented |
 | `M5-06` | implemented |
+| `M5-07` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -338,8 +339,9 @@ Notes on ordering that differ from the plan's numbering:
   caller's packages plus global (NULL owner) rows, `Package.controller`
   re-checks ownership, and restore (`M1-03b`) refuses a backup naming another
   user's private app. `Sessions` gained `isAdmin @2 :Bool`; `M2-05` then added
-  `isAnonymous @3 :Bool`, so ordinals 0-3 are taken and `M3-09`'s
-  `AdminSession` is `admin @4`.
+  `isAnonymous @3 :Bool`, so ordinals 0-3 were taken and `M3-09`'s
+  `AdminSession` was `admin @4`; `M5-07` later added `demoBannerText @5` and
+  `demoResetInterval @6` (next free `@7`).
 - `M1-09` must use `packageAccessibleTo` for package visibility;
   `NewestPackageForApp` itself is not account-filtered. `M1-07`'s
   Implementation notes carry the post-step line map. `M1-08` follows the same
@@ -567,7 +569,9 @@ Notes on ordering that differ from the plan's numbering:
   `claimRequest` are unchanged, so there is no user-visible behaviour yet.
   `ExternalApi` ordinals @3-@5 are taken (`events`, `acceptOffer`,
   `beginPowerboxRequest`); `M4-04b` then used @6 for `pendingOffers`, so the
-  next free method ordinal is @7. `Sessions` ordinals are untouched. Request
+  next free method ordinal is @7. `Sessions` ordinals were untouched by
+  `M4-04a` (`M5-07` later took `@5-@6`; the next free `Sessions` field is
+  `@7`). Request
   tokens are claimable on the grain's connection because a `GrainSession`
   carries the same user-session id as the shell's.
   `M4-04b` is implemented (below); `M4-04c` has since implemented the last two
@@ -1074,6 +1078,31 @@ Notes on ordering that differ from the plan's numbering:
   manual HTTPS check was not run (needs an installed layout) and is
   covered by `TestConfigureTLSStoredSelfSignedCert` + `TestServeTLS`.
   **`M5-07` is next in plan order.** See `M5-06`'s Implementation notes.
+- `M5-07` (demo mode and offline operation) is implemented and was next in plan
+  order once `M5-06` merged. Settings appended to `capnp/settings.capnp`:
+  `DEMO_MODE` (false), `DEMO_RESET_INTERVAL` (`24h`),
+  `DEMO_BANNER_TEXT`, `DEMO_KEEP_ACCOUNTS` (comma-separated ids/handles/
+  emails), `DEMO_RESET_APPS` (false) and `OFFLINE_MODE` (false).
+  `internal/server/main/demo.go` runs the reset loop from `main.go` when demo
+  mode is on: it snapshots admins at startup, keeps them plus
+  `DEMO_KEEP_ACCOUNTS`, deletes all grains, sessions, activity, invites and
+  other accounts in one transaction, purges grain directories/containers after
+  the commit, keeps packages (making them global) unless `DEMO_RESET_APPS` is
+  true, and skips while a backup holds the new `flock` at
+  `<sandstormDir>/backup.lock` (`internal/server/backup/lock.go`, also held by
+  `tempest backup`). Demo mode disables all email paths and renders the banner
+  in `/login/dev`, `/signup/{token}` and the shell; `Sessions` gained
+  `demoBannerText @5`/`demoResetInterval @6` (ordinals 0-6 taken, next free
+  `@7`). Offline mode blocks `check-update`/`update` ("offline mode") and
+  disables ACME unless `ACME_DIRECTORY_URL` is local (`localhost`, `.local`,
+  loopback/RFC 1918); its app-index and install-by-URL gates plus
+  `TestOfflineModeBlocksIndexFetch` are deferred to `M6-01a`/`M6-01b`.
+  `tempest install-package FILE.spk` (`--account ID` for private, default
+  global) installs from a local `.spk`. No database schema change, so no
+  importer mapping. `./scripts/run-tests.sh -count=1` and `make build` pass;
+  the manual `make dev` check was not run (needs privileged dev server).
+  **`M5-08` is next in plan order** (`Depends on: M5-01..M5-07`; all merged).
+  See `M5-07`'s Implementation notes.
 
 ## Step file template
 
