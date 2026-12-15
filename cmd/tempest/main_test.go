@@ -11,17 +11,21 @@ import (
 )
 
 type fakeCLI struct {
-	served         bool
-	migrateArgs    []string
-	migrateCode    int
-	backupArgs     []string
-	backupCalls    int
-	restoreArgs    []string
-	restoreCalls   int
-	calls          [][]string
-	systemctlFound bool
-	systemdRunning bool
-	runErr         error
+	served          bool
+	migrateArgs     []string
+	migrateCode     int
+	backupArgs      []string
+	backupCalls     int
+	restoreArgs     []string
+	restoreCalls    int
+	checkUpdateArgs []string
+	checkUpdateCode int
+	checkUpdateCall int
+	calls           [][]string
+	systemctlFound  bool
+	systemdRunning  bool
+	runErr          error
+	version         versionInfo
 }
 
 func (f *fakeCLI) backupCommand(stdout, stderr io.Writer, args []string) int {
@@ -36,8 +40,18 @@ func (f *fakeCLI) restoreCommand(stdout, stderr io.Writer, args []string) int {
 	return 0
 }
 
+func (f *fakeCLI) checkUpdateCommand(stdout, stderr io.Writer, args []string) int {
+	f.checkUpdateCall++
+	f.checkUpdateArgs = args
+	return f.checkUpdateCode
+}
+
 func newFakeCLI() *fakeCLI {
-	return &fakeCLI{systemctlFound: true, systemdRunning: true}
+	return &fakeCLI{
+		systemctlFound: true,
+		systemdRunning: true,
+		version:        versionInfo{Version: "1.2.3"},
+	}
 }
 
 func (f *fakeCLI) deps() cliDeps {
@@ -47,8 +61,9 @@ func (f *fakeCLI) deps() cliDeps {
 			f.migrateArgs = args
 			return f.migrateCode
 		},
-		backup:  f.backupCommand,
-		restore: f.restoreCommand,
+		backup:      f.backupCommand,
+		restore:     f.restoreCommand,
+		checkUpdate: f.checkUpdateCommand,
 		lookPath: func(name string) (string, error) {
 			if name == "systemctl" && !f.systemctlFound {
 				return "", errors.New("not found")
@@ -60,7 +75,7 @@ func (f *fakeCLI) deps() cliDeps {
 			f.calls = append(f.calls, append([]string{name}, args...))
 			return f.runErr
 		},
-		version: "1.2.3",
+		version: f.version,
 	}
 }
 
@@ -216,8 +231,11 @@ func TestCLIDelegatesBackupAndRestore(t *testing.T) {
 	}
 }
 
+// TestCLIReservedSubcommandsReportNotImplemented checks that `update`, which
+// belongs to M5-05b, is still reserved and says so. `check-update` is
+// implemented as of M5-05a and covered by TestCLICheckUpdateDelegates.
 func TestCLIReservedSubcommandsReportNotImplemented(t *testing.T) {
-	for _, cmd := range []string{"check-update", "update"} {
+	for _, cmd := range []string{"update"} {
 		f := newFakeCLI()
 		var stdout, stderr bytes.Buffer
 		code := runCLI([]string{cmd}, &stdout, &stderr, f.deps())
@@ -226,6 +244,68 @@ func TestCLIReservedSubcommandsReportNotImplemented(t *testing.T) {
 		}
 		if !strings.Contains(stderr.String(), "not implemented yet") {
 			t.Errorf("%s stderr = %q, want a not-implemented message", cmd, stderr.String())
+		}
+	}
+}
+
+func TestCLICheckUpdateDelegates(t *testing.T) {
+	f := newFakeCLI()
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"check-update", "--channel", "beta", "--manifest-url", "https://example.com/m.json"},
+		&stdout, &stderr, f.deps())
+	if code != 0 {
+		t.Fatalf("check-update exit code = %d, want 0 (stderr %q)", code, stderr.String())
+	}
+	want := []string{"--channel", "beta", "--manifest-url", "https://example.com/m.json"}
+	if !reflect.DeepEqual(f.checkUpdateArgs, want) {
+		t.Errorf("check-update args = %v, want %v", f.checkUpdateArgs, want)
+	}
+	if f.checkUpdateCall != 1 {
+		t.Errorf("check-update called %d times, want 1", f.checkUpdateCall)
+	}
+}
+
+func TestCLIVersionJSON(t *testing.T) {
+	f := newFakeCLI()
+	f.version = versionInfo{
+		Version:   "1.2.3",
+		Commit:    "abcdef0123456789",
+		BuildDate: "2026-01-02T03:04:05Z",
+	}
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"version", "--json"}, &stdout, &stderr, f.deps()); code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr.String())
+	}
+	want := `{"version":"1.2.3","commit":"abcdef0123456789","buildDate":"2026-01-02T03:04:05Z"}` + "\n"
+	if got := stdout.String(); got != want {
+		t.Errorf("version --json output = %q, want %q", got, want)
+	}
+
+	f = newFakeCLI()
+	stdout.Reset()
+	stderr.Reset()
+	if code := runCLI([]string{"version", "--nope"}, &stdout, &stderr, f.deps()); code != 2 {
+		t.Errorf("version --nope exit code = %d, want 2", code)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("version --nope wrote to stdout: %q", stdout.String())
+	}
+}
+
+// TestVersionInfoString keeps the plain `tempest version` rendering: the
+// pre-M5-05a short revision and dirty marker survive the --json addition.
+func TestVersionInfoString(t *testing.T) {
+	for _, tc := range []struct {
+		v    versionInfo
+		want string
+	}{
+		{versionInfo{Version: "1.2.3"}, "1.2.3"},
+		{versionInfo{Version: "1.2.3", Commit: "abcdef0123456789"}, "1.2.3 (abcdef012345)"},
+		{versionInfo{Version: "dev", Commit: "abcdef0123456789", Dirty: true}, "dev (abcdef012345, dirty)"},
+		{versionInfo{}, "dev"},
+	} {
+		if got := tc.v.String(); got != tc.want {
+			t.Errorf("versionInfo%+v.String() = %q, want %q", tc.v, got, tc.want)
 		}
 	}
 }

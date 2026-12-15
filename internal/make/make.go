@@ -418,6 +418,7 @@ func buildGo(r *BuildRecord) error {
 		{"tempest-make-invite", false},
 		{"tempest-grain-agent", true},
 		{"test-app", true},
+		{"tempest-release-key", false},
 	}
 	for _, exe := range exes {
 		err = compileGoExe(exe.name, exe.static)
@@ -430,7 +431,7 @@ func buildGo(r *BuildRecord) error {
 
 func compileGoExe(name string, static bool) error {
 	log.Printf("Compiling go executable %q (static = %v)", name, static)
-	cmd := exec.Command("go", "build", "-v", "-o", "_build/"+name, "./cmd/"+name)
+	cmd := exec.Command("go", goBuildArgs(name, time.Now().UTC())...)
 	cmd.Env = append(cmd.Env, os.Environ()...)
 	if static {
 		cmd.Env = append(cmd.Env, "CGO_ENABLED=0")
@@ -438,6 +439,38 @@ func compileGoExe(name string, static bool) error {
 		cmd.Env = append(cmd.Env, "CGO_ENABLED=1")
 	}
 	return withMyOuts(cmd).Run()
+}
+
+// goBuildArgs returns the `go build` argument list for one command: the go
+// command requires build flags (including -ldflags) before the package path,
+// so ldflagsFor's arguments must not be appended after "./cmd/<name>".
+func goBuildArgs(name string, now time.Time) []string {
+	args := []string{"build", "-v", "-o", "_build/" + name}
+	args = append(args, ldflagsFor(name, now)...)
+	args = append(args, "./cmd/"+name)
+	return args
+}
+
+// ldflagsFor returns the -ldflags arguments for the named executable (M5-05a).
+//
+// `tempest` always gets the build date for `tempest version --json` (R3). The
+// release signing key and default manifest URL are pinned only when the
+// corresponding build-time environment variable is set: the pinned values start
+// empty because no Tempest release key exists yet, and a missing key makes
+// check-update fail clearly rather than trust an unverified manifest. Values
+// must not contain whitespace: the go command splits -ldflags on spaces.
+func ldflagsFor(name string, now time.Time) []string {
+	if name != "tempest" {
+		return nil
+	}
+	flags := "-X main.buildDate=" + now.UTC().Format(time.RFC3339)
+	if key := strings.TrimSpace(os.Getenv("TEMPEST_BUILD_RELEASE_KEY")); key != "" {
+		flags += " -X zenhack.net/go/tempest/internal/server/update.pinnedReleaseKey=" + key
+	}
+	if url := strings.TrimSpace(os.Getenv("TEMPEST_BUILD_MANIFEST_URL")); url != "" {
+		flags += " -X zenhack.net/go/tempest/internal/server/update.pinnedManifestURL=" + url
+	}
+	return []string{"-ldflags", flags}
 }
 
 // spkPackArgs returns the arguments to `spk pack` used to build the test app.

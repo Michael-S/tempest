@@ -442,6 +442,11 @@ func (s *server) Handler() http.Handler {
 			}
 		})
 
+	// Liveness check (M5-05a R4). Registered before the other routes so the
+	// plain-HTTP redirect's /health carve-out above leads here.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/health").Methods("GET").
+		HandlerFunc(s.handleHealth)
+
 	// The dev login page is plain HTML so it works without the shell bundle.
 	// An `org` hint (id or domain) shows that organization's branding, which
 	// is how an org member is expected to arrive at the login page.

@@ -7,6 +7,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"strings"
 
@@ -88,4 +89,10 @@ func (tx Tx) Rollback() error {
 // Closes the underlying database
 func (db DB) Close() error {
 	return db.sqlDB.Close()
+}
+
+// Ping reports whether the database is open and answering. It is the liveness
+// check behind GET /health (M5-05a); a closed database returns an error.
+func (db DB) Ping(ctx context.Context) error {
+	return db.sqlDB.PingContext(ctx)
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,41 @@ import (
 	servermain "zenhack.net/go/tempest/internal/server/main"
 )
 
+// buildDate is the UTC timestamp of the build, stamped by internal/make via
+// -ldflags "-X main.buildDate=..." (M5-05a R3). "unknown" outside that path.
+var buildDate = "unknown"
+
+// versionInfo is the running build's version, commit and build date, reported
+// by `tempest version` (plain text) and `tempest version --json` (R3).
+type versionInfo struct {
+	Version   string `json:"version"`
+	Commit    string `json:"commit"`
+	BuildDate string `json:"buildDate"`
+	// Dirty marks a build from a modified working tree; it only affects the
+	// plain-text rendering.
+	Dirty bool `json:"-"`
+}
+
+// String renders the historical plain-text form: "1.2.3 (abc123456789, dirty)"
+// or "dev" when built without module/VCS information.
+func (v versionInfo) String() string {
+	version := v.Version
+	if version == "" {
+		version = "dev"
+	}
+	if v.Commit == "" {
+		return version
+	}
+	rev := v.Commit
+	if len(rev) > 12 {
+		rev = rev[:12]
+	}
+	if v.Dirty {
+		return version + " (" + rev + ", dirty)"
+	}
+	return version + " (" + rev + ")"
+}
+
 // cliDeps holds the side-effecting operations the CLI needs. They are
 // injectable so dispatch can be tested without starting a server or invoking
 // systemd.
@@ -19,19 +55,21 @@ type cliDeps struct {
 	migrate        func(stdout, stderr io.Writer, args []string) int
 	backup         func(stdout, stderr io.Writer, args []string) int
 	restore        func(stdout, stderr io.Writer, args []string) int
+	checkUpdate    func(stdout, stderr io.Writer, args []string) int
 	lookPath       func(string) (string, error)
 	systemdRunning func() bool
 	runCommand     func(stdout, stderr io.Writer, name string, args ...string) error
-	version        string
+	version        versionInfo
 }
 
 func defaultDeps() cliDeps {
 	return cliDeps{
-		serve:    servermain.Main,
-		migrate:  migrateCommand,
-		backup:   backupCommand,
-		restore:  restoreCommand,
-		lookPath: exec.LookPath,
+		serve:       servermain.Main,
+		migrate:     migrateCommand,
+		backup:      backupCommand,
+		restore:     restoreCommand,
+		checkUpdate: checkUpdateCommand,
+		lookPath:    exec.LookPath,
 		systemdRunning: func() bool {
 			fi, err := os.Stat("/run/systemd/system")
 			return err == nil && fi.IsDir()
@@ -43,7 +81,7 @@ func defaultDeps() cliDeps {
 			cmd.Stderr = stderr
 			return cmd.Run()
 		},
-		version: buildVersion(),
+		version: readVersionInfo(),
 	}
 }
 
@@ -58,11 +96,11 @@ Commands:
   restart        restart the tempest systemd service
   status         show the tempest systemd service status
   logs [-f]      show the service's journal log
-  version        print the Tempest version
+  version        print the Tempest version; --json adds commit and build date
   migrate        apply pending migrations; --dry-run lists them
   backup PATH    back up the server
   restore PATH   restore from a backup
-  check-update   check for a newer release
+  check-update   check for a newer release (--channel, --manifest-url)
   update         update to the newest release
   help           show this help
 `
@@ -93,6 +131,24 @@ func runCLI(args []string, stdout, stderr io.Writer, deps cliDeps) int {
 	case "logs":
 		return logsCommand(rest, stdout, stderr, deps)
 	case "version":
+		jsonOut := false
+		switch {
+		case len(rest) == 0:
+		case len(rest) == 1 && rest[0] == "--json":
+			jsonOut = true
+		default:
+			usageError(stderr, "usage: tempest version [--json]")
+			return 2
+		}
+		if jsonOut {
+			buf, err := json.Marshal(deps.version)
+			if err != nil {
+				fmt.Fprintf(stderr, "tempest: %v\n", err)
+				return 1
+			}
+			fmt.Fprintln(stdout, string(buf))
+			return 0
+		}
 		fmt.Fprintf(stdout, "tempest %s\n", deps.version)
 		return 0
 	case "help", "-h", "--help":
@@ -113,10 +169,14 @@ func runCLI(args []string, stdout, stderr io.Writer, deps cliDeps) int {
 			deps.restore = restoreCommand
 		}
 		return deps.restore(stdout, stderr, rest)
-	case "check-update", "update":
-		// These subcommands are specified by later M5 steps; the names are
-		// reserved here so operators get a clear message instead of
-		// "unknown command".
+	case "check-update":
+		if deps.checkUpdate == nil {
+			deps.checkUpdate = checkUpdateCommand
+		}
+		return deps.checkUpdate(stdout, stderr, rest)
+	case "update":
+		// Specified by M5-05b; the name is reserved here so operators get a
+		// clear message instead of "unknown command".
 		fmt.Fprintf(stderr, "tempest: %q is not implemented yet\n", cmd)
 		return 1
 	default:
@@ -186,36 +246,25 @@ func commandExitCode(err error) int {
 	return 1
 }
 
-// buildVersion renders the module version and VCS revision embedded by the Go
-// toolchain. A source tree built without module/VCS information reports
-// "dev".
-func buildVersion() string {
+// readVersionInfo collects the running build's version and VCS revision from
+// the Go toolchain's embedded build info and the build date stamped via
+// -ldflags. A source tree built without module/VCS information reports "dev".
+func readVersionInfo() versionInfo {
+	vi := versionInfo{Version: "dev", BuildDate: buildDate}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
-		return "dev"
+		return vi
 	}
-	v := info.Main.Version
-	if v == "" || v == "(devel)" {
-		v = "dev"
+	if info.Main.Version != "" && info.Main.Version != "(devel)" {
+		vi.Version = info.Main.Version
 	}
-	rev := ""
-	modified := false
 	for _, s := range info.Settings {
 		switch s.Key {
 		case "vcs.revision":
-			rev = s.Value
-			if len(rev) > 12 {
-				rev = rev[:12]
-			}
+			vi.Commit = s.Value
 		case "vcs.modified":
-			modified = s.Value == "true"
+			vi.Dirty = s.Value == "true"
 		}
 	}
-	switch {
-	case rev != "" && modified:
-		v += " (" + rev + ", dirty)"
-	case rev != "":
-		v += " (" + rev + ")"
-	}
-	return v
+	return vi
 }

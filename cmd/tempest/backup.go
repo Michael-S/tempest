@@ -88,7 +88,7 @@ func backupCommand(stdout, stderr io.Writer, args []string) int {
 	}
 
 	opts.Log = slog.New(slog.NewTextHandler(stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	opts.Version = buildVersion()
+	opts.Version = readVersionInfo().String()
 	opts.ExcludeGrains = excludeGrains
 	opts.PruneOrphans = pruneOrphans
 	opts.Pause = pause
