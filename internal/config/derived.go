@@ -31,4 +31,12 @@ const (
 	// whole-server backup can copy its data (M5-04). It is mode 0600 and only
 	// accepts connections from the server's own uid (or root).
 	ControlSocket = Localstatedir + "/sandstorm/control.sock"
+
+	// CertsDir holds TLS certificate stores, one subdirectory per root domain
+	// (<root>/cert.pem, key.pem, meta.json; M5-06).
+	CertsDir = Localstatedir + "/sandstorm/certs"
+
+	// AcmeDir holds the ACME account key and registration (account.key,
+	// account.json) and the persisted order-attempt log (attempts.json; M5-06).
+	AcmeDir = Localstatedir + "/sandstorm/acme"
 )

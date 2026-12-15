@@ -91,6 +91,14 @@ func (e *testEnv) seed() {
 	// The session key is what keeps cookies valid across a restore.
 	require.NoError(e.t, os.WriteFile(filepath.Join(e.opts.SandstormDir, "session-key"),
 		make([]byte, 64), 0600))
+	// M5-06: the ACME account key and the certificate store are backed up.
+	require.NoError(e.t, os.MkdirAll(filepath.Join(e.opts.SandstormDir, "acme"), 0700))
+	require.NoError(e.t, os.WriteFile(filepath.Join(e.opts.SandstormDir, "acme", "account.key"),
+		[]byte("acme-account-key"), 0600))
+	certDir := filepath.Join(e.opts.SandstormDir, "certs", "example.com")
+	require.NoError(e.t, os.MkdirAll(certDir, 0700))
+	require.NoError(e.t, os.WriteFile(filepath.Join(certDir, "cert.pem"), []byte("cert-pem"), 0644))
+	require.NoError(e.t, os.WriteFile(filepath.Join(certDir, "key.pem"), []byte("key-pem"), 0600))
 	require.NoError(e.t, os.MkdirAll(filepath.Dir(e.opts.EnvFile), 0755))
 	require.NoError(e.t, os.WriteFile(e.opts.EnvFile, []byte("PORT=8080\n"), 0644))
 }
@@ -218,10 +226,16 @@ func TestBackupArchiveLayout(t *testing.T) {
 	// names() sorts, so the manifest (which goes first in the archive) is
 	// last here.
 	expected := []string{
+		"acme/",
+		"acme/account.key",
 		"apps/pkg1/",
 		"apps/pkg1/sandstorm-manifest",
 		"apps/pkg2/",
 		"apps/pkg2/sandstorm-manifest",
+		"certs/",
+		"certs/example.com/",
+		"certs/example.com/cert.pem",
+		"certs/example.com/key.pem",
 		"env",
 		"grains/grainA/sandbox/",
 		"grains/grainA/sandbox/data.txt",
@@ -489,6 +503,20 @@ func TestRestoreRoundTrip(t *testing.T) {
 	key, err := os.ReadFile(filepath.Join(e.opts.SandstormDir, "session-key"))
 	require.NoError(t, err)
 	require.Len(t, key, 64)
+
+	// The ACME account key and certificate store came back too (M5-06).
+	acmeKey, err := os.ReadFile(filepath.Join(e.opts.SandstormDir, "acme", "account.key"))
+	require.NoError(t, err)
+	require.Equal(t, "acme-account-key", string(acmeKey))
+	restoredCert, err := os.ReadFile(filepath.Join(e.opts.SandstormDir, "certs", "example.com", "cert.pem"))
+	require.NoError(t, err)
+	require.Equal(t, "cert-pem", string(restoredCert))
+	restoredKey, err := os.ReadFile(filepath.Join(e.opts.SandstormDir, "certs", "example.com", "key.pem"))
+	require.NoError(t, err)
+	require.Equal(t, "key-pem", string(restoredKey))
+	certKeyInfo, err := os.Stat(filepath.Join(e.opts.SandstormDir, "certs", "example.com", "key.pem"))
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0600), certKeyInfo.Mode().Perm())
 }
 
 // TestRestoreRefusesExistingWithoutForce covers R5's first rule.

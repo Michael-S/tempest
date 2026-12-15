@@ -57,6 +57,7 @@ type cliDeps struct {
 	restore        func(stdout, stderr io.Writer, args []string) int
 	checkUpdate    func(stdout, stderr io.Writer, args []string) int
 	update         func(stdout, stderr io.Writer, args []string) int
+	cert           func(stdout, stderr io.Writer, args []string) int
 	lookPath       func(string) (string, error)
 	systemdRunning func() bool
 	runCommand     func(stdout, stderr io.Writer, name string, args ...string) error
@@ -71,6 +72,7 @@ func defaultDeps() cliDeps {
 		restore:     restoreCommand,
 		checkUpdate: checkUpdateCommand,
 		update:      updateCommand,
+		cert:        certCommand,
 		lookPath:    exec.LookPath,
 		systemdRunning: func() bool {
 			fi, err := os.Stat("/run/systemd/system")
@@ -104,6 +106,8 @@ Commands:
   restore PATH   restore from a backup
   check-update   check for a newer release (--channel, --manifest-url)
   update         update to the newest release (--check-only, --yes, --allow-major)
+  cert self-signed  generate a self-signed certificate for testing
+  cert show      show the stored certificate (subject, SANs, expiry, issuer)
   help           show this help
 `
 
@@ -181,6 +185,11 @@ func runCLI(args []string, stdout, stderr io.Writer, deps cliDeps) int {
 			deps.update = updateCommand
 		}
 		return deps.update(stdout, stderr, rest)
+	case "cert":
+		if deps.cert == nil {
+			deps.cert = certCommand
+		}
+		return deps.cert(stdout, stderr, rest)
 	default:
 		fmt.Fprintf(stderr, "tempest: unknown command %q\n", cmd)
 		fmt.Fprint(stderr, usageText)

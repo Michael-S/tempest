@@ -27,6 +27,10 @@ type HTTPConfig struct {
 	TLSPort           string
 	CertFile, KeyFile string
 	DefaultTLS        bool
+	// TLS reports that HTTPS listeners should be bound even without a
+	// CertFile/KeyFile pair: a certificate manager (a stored certificate or
+	// ACME, M5-06) will serve them through GetCertificate.
+	TLS bool
 	// TrustProxy makes X-Forwarded-Proto and X-Forwarded-Host authoritative.
 	// Only enable it when a reverse proxy is the sole way to reach the
 	// server; otherwise any client can spoof its scheme and host.

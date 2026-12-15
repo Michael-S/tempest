@@ -30,12 +30,17 @@ const adminSettings: List(Setting) = [
   # system wide settings, which require admin access to read or modify
 
   ( # URL for the acme directory to use to obtain TLS certs.
-    # TODO: default to using Let's Encrypt.
+    # Defaults to Let's Encrypt's production directory.
     name = "ACME_DIRECTORY_URL",
     type = (text = void),
+    default = (text = "https://acme-v02.api.letsencrypt.org/directory"),
   ),
   ( # DNS provider to use for acme; see https://go-acme.github.io/lego/dns/
-    # for a list of valid providers.
+    # for a list of valid providers.  Setting this (with ACME_EMAIL and
+    # ACME_DIRECTORY_URL) enables automatic wildcard certificate acquisition
+    # over DNS-01.  The provider's own credentials (e.g. AWS_ACCESS_KEY_ID)
+    # are read by lego from the process environment, NOT from the database:
+    # put them in the service's env file.
     name = "ACME_DNS_PROVIDER",
     type = (text = void),
   ),

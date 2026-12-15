@@ -100,7 +100,7 @@ func listenerSpecs(cfg HTTPConfig) ([]listenerSpec, error) {
 		}
 	}
 
-	tls := cfg.CertFile != "" && cfg.KeyFile != ""
+	tls := cfg.TLS || (cfg.CertFile != "" && cfg.KeyFile != "")
 	type portSpec struct {
 		name, port string
 		tls        bool

@@ -26,6 +26,12 @@ func Main() {
 	// restart-required settings take effect on the next start.
 	settingsSource := settings.NewLayered(db)
 	cfg := ConfigFromSettings(lg, settingsSource)
+	// TLS (M5-06): an explicit certificate pair wins; otherwise a stored
+	// certificate or ACME configuration drives GetCertificate on the HTTPS
+	// listeners. With none of those, HTTPS stays off.
+	certMgr, tlsConf, acmeEnabled, err := configureTLS(lg, settingsSource, cfg.HTTP)
+	util.Chkfatal(err)
+	cfg.HTTP.TLS = tlsConf != nil
 	if err := backfillPackageMetadata(db, lg); err != nil {
 		// One broken package directory must not keep the server from
 		// serving: the backfill already warns per-package, so this is a
@@ -78,13 +84,17 @@ func Main() {
 	handler := srv.Handler()
 	specs, err := srv.listeners()
 	util.Chkfatal(err)
-	tlsConf, err := tlsConfig(cfg.HTTP.CertFile, cfg.HTTP.KeyFile)
-	util.Chkfatal(err)
 
 	// Cancelling ctx unbinds every listener; awaitShutdown cancels it after the
 	// drain.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// The first Ensure runs in this goroutine, so startup serves any stored
+	// certificate (or plain HTTP) while ACME issuance proceeds (M5-06 R2,
+	// Pitfalls).
+	if certMgr != nil && acmeEnabled {
+		go certMgr.Run(ctx)
+	}
 	hijacked := &hijackTracker{}
 	servers := make([]*http.Server, 0, len(specs))
 	for _, spec := range specs {

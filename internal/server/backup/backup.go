@@ -322,6 +322,34 @@ func Backup(dest string, opts Options) (Summary, error) {
 		}
 	}
 
+	// 2b. TLS certificate store and ACME account state (M5-06). Both are
+	// optional: an older installation may have neither. The ACME account key
+	// must survive a restore, or the server registers a fresh account and
+	// can hit ACME's rate limits; the certificate store keeps issued and
+	// self-signed certificates.
+	for _, name := range []string{"acme", "certs"} {
+		root := filepath.Join(opts.SandstormDir, name)
+		if _, err := os.Stat(root); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			tw.Close()
+			zw.Close()
+			cleanup()
+			return sum, fmt.Errorf("reading %s: %w", root, err)
+		}
+		n, size, err := addTree(tw, root, name)
+		if err != nil {
+			tw.Close()
+			zw.Close()
+			cleanup()
+			return sum, fmt.Errorf("archiving %s: %w", name, err)
+		}
+		sum.Files += n
+		sum.Bytes += size
+		log.Debug("archived certificate state", "tree", name, "files", n, "bytes", size)
+	}
+
 	// 5. Package images (R4). Packages are immutable once installed, so no
 	// stopping is needed.
 	pkgSet := make(map[string]bool, len(pkgIDs))
