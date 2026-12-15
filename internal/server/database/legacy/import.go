@@ -490,6 +490,12 @@ type legacyGrainShare struct {
 // and returns each grain's cachedViewInfo dimensions so importApiTokens can
 // resolve role-based grants. Sandstorm's real sharing lives in apiTokens; the
 // `users` array exists only in some older exports and is mapped when present.
+//
+// Legacy import parity (M6-05a): Sandstorm has no per-grain cgroup limit
+// concept, so grains.memoryMax and grains.cpuMax have no source to map and
+// are left NULL. Imported grains therefore use the Tempest server-wide
+// MEMORY_MAX / CPU_MAX defaults until an admin sets an override on
+// /admin/grains. Covered by TestImportGrainLimitsDefault.
 func importGrains(snapshotDir string, tx database.Tx) (map[types.GrainID]decodedGrainViewInfo, error) {
 	viewInfos := make(map[types.GrainID]decodedGrainViewInfo)
 	err := exn.Try0(func(throw exn.Thrower) {

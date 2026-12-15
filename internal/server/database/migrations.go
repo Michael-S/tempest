@@ -48,6 +48,16 @@ var migrations = []Migration{
 	{Version: 15, Description: "activity.mentioned", Up: addColumn("activity", "mentioned", "INTEGER NOT NULL DEFAULT 0")},
 	{Version: 16, Description: "publishedSites", Up: upgradePublishedSites},
 	{Version: 17, Description: "apiTokens", Up: upgradeAPITokens},
+	{Version: 18, Description: "grains.memoryMax/cpuMax", Up: upgradeGrainLimits},
+}
+
+// upgradeGrainLimits adds the per-grain cgroup override columns (M6-05a).
+// NULL means "use the server defaults" (MEMORY_MAX / CPU_MAX settings).
+func upgradeGrainLimits(tx *sql.Tx) error {
+	if err := addColumnIfMissing(tx, "grains", "memoryMax", "TEXT"); err != nil {
+		return err
+	}
+	return addColumnIfMissing(tx, "grains", "cpuMax", "TEXT")
 }
 
 // upgradeAPITokens creates the table behind API tokens (M6-03a).

@@ -13,6 +13,7 @@ import (
 	"capnproto.org/go/capnp/v3/exc"
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/server/cgroup"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/util/exn"
@@ -321,6 +322,47 @@ func (c uiViewControllerImpl) GetDebugLog(ctx context.Context, p external.UiView
 			}
 		}
 		results.SetNextSeq(next)
+	})
+}
+
+// GetUsage returns the grain's live cgroup v2 usage and effective limits
+// (M6-05a R5). It is authorised like getDebugLog (owner or admin). When
+// cgroup v2 is unavailable the counters are zero and the limit fields carry
+// the effective configured limits, so the shell can still show the limits in
+// force without failing the call.
+func (c uiViewControllerImpl) GetUsage(ctx context.Context, p external.UiView_Controller_getUsage) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		tx, err := c.DB.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
+		throw(tx.Rollback())
+		if c.Server == nil {
+			throw(errNoServer)
+		}
+		usage, err := cgroup.ReadUsage(c.GrainID)
+		if err != nil {
+			c.Server.log.Warn("reading grain cgroup usage",
+				"grainID", c.GrainID, "error", err)
+			usage = cgroup.Usage{}
+		}
+		if !usage.Available {
+			limits := resolveGrainLimits(c.DB, c.Server.settings, c.GrainID, c.Server.log)
+			usage.MemoryMax, usage.CPUMaxQuota, usage.CPUMaxPeriod, usage.PidsMax =
+				cgroup.LimitNumbers(limits)
+		}
+		results, err := p.AllocResults()
+		throw(err)
+		out, err := results.NewUsage()
+		throw(err)
+		out.SetAvailable(usage.Available)
+		out.SetMemoryCurrent(usage.MemoryCurrent)
+		out.SetMemoryMax(usage.MemoryMax)
+		out.SetCpuUsageUsec(usage.CPUUsageUsec)
+		out.SetCpuMaxQuota(usage.CPUMaxQuota)
+		out.SetCpuMaxPeriod(usage.CPUMaxPeriod)
+		out.SetPidsCurrent(usage.PidsCurrent)
+		out.SetPidsMax(usage.PidsMax)
 	})
 }
 

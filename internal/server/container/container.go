@@ -18,6 +18,7 @@ import (
 	"zenhack.net/go/tempest/capnp/grain"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/config"
+	"zenhack.net/go/tempest/internal/server/cgroup"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/util"
@@ -45,6 +46,17 @@ type Container struct {
 	pid       int                // Host-visible pid of the grain's init process.
 	cancel    context.CancelFunc // cancel causes the container to shut down.
 	exited    <-chan struct{}    // closed when the container has exited.
+	oomKills  *uint64            // memory.events oom_kill count read on exit.
+}
+
+// CgroupOOMKills returns the memory.events oom_kill count the supervisor read
+// when the container exited (M6-05a R3). It is meaningful only after Wait
+// returns; zero means no OOM kill was recorded (or cgroup v2 was unavailable).
+func (c Container) CgroupOOMKills() uint64 {
+	if c.oomKills == nil {
+		return 0
+	}
+	return *c.oomKills
 }
 
 // Pid returns the host-visible pid of the grain's init process (pid 1 inside
@@ -113,6 +125,10 @@ type Command struct {
 	// GrainID is the ID of the grain to start
 	GrainID types.GrainID
 
+	// Limits are the cgroup v2 limits passed to the sandbox launcher
+	// (M6-05a). The zero value means the server defaults.
+	Limits cgroup.Limits
+
 	// Api will be provided to the grain as our bootstrap interface.
 	Api grain.SandstormApi
 
@@ -179,9 +195,23 @@ func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
 	}
 	defer pidR.Close()
 
+	limits := cmd.Limits
+	defaults := cgroup.DefaultLimits()
+	if limits.MemoryMax == "" {
+		limits.MemoryMax = defaults.MemoryMax
+	}
+	if limits.CPUMax == "" {
+		limits.CPUMax = defaults.CPUMax
+	}
+	if limits.PidsMax == "" {
+		limits.PidsMax = defaults.PidsMax
+	}
 	args := append([]string{
 		cmd.PkgID,
 		string(cmd.GrainID),
+		limits.MemoryMax,
+		limits.CPUMax,
+		limits.PidsMax,
 	}, cmd.Args...)
 	osCmd := exec.Command(
 		sandboxLauncherPath(),
@@ -248,6 +278,10 @@ func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
 		supervisorSock.Close()
 		util.Chkfatal(osCmd.Process.Kill())
 		util.Must(osCmd.Process.Wait())
+		if err := cgroup.Remove(cmd.GrainID); err != nil {
+			cmd.Log.Warn("cleaning up grain cgroup after failed start",
+				"grainID", cmd.GrainID, "error", err)
+		}
 		return Container{}, err
 	}
 	grainProc, err := os.FindProcess(grainPid)
@@ -268,6 +302,7 @@ func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
 		cmd.OnBootstrap(grainBootstrap)
 	}
 	exited := make(chan struct{})
+	var oomKills uint64
 	go func() {
 		<-ctx.Done()
 		// I(isd) don't see a sensible behavior if we fail to shut down the
@@ -299,6 +334,7 @@ func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
 		cmd.Log.Debug("Wait()ed for launcher",
 			"pid", launcherPid,
 		)
+		oomKills = cmd.reportCgroupExit()
 		<-conn.Done()
 		close(exited)
 	}()
@@ -307,5 +343,39 @@ func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
 		pid:       grainPid,
 		cancel:    cancel,
 		exited:    exited,
+		oomKills:  &oomKills,
 	}, nil
+}
+
+// reportCgroupExit logs the grain's memory.events oom_kill counters and
+// removes its cgroup directory after the launcher has exited (M6-05a R2/R3).
+// It returns the oom_kill count for Container.CgroupOOMKills. A host without
+// cgroup v2 has no directory: both steps are no-ops.
+func (cmd pkgCommand) reportCgroupExit() uint64 {
+	var oomKills uint64
+	events, err := cgroup.ReadOOMEvents(cmd.GrainID)
+	if err != nil {
+		cmd.Log.Warn("reading grain cgroup memory.events",
+			"grainID", cmd.GrainID, "error", err)
+	} else if events != nil {
+		oomKills = events["oom_kill"]
+		if events["oom_kill"] > 0 || events["oom_group_kill"] > 0 {
+			cmd.Log.Warn("grain killed by cgroup OOM policy",
+				"grainID", cmd.GrainID,
+				"oom_kill", events["oom_kill"],
+				"oom_group_kill", events["oom_group_kill"],
+			)
+		} else {
+			cmd.Log.Debug("grain exited with cgroup memory events",
+				"grainID", cmd.GrainID,
+				"oom_kill", events["oom_kill"],
+				"oom_group_kill", events["oom_group_kill"],
+			)
+		}
+	}
+	if err := cgroup.Remove(cmd.GrainID); err != nil {
+		cmd.Log.Warn("removing grain cgroup directory",
+			"grainID", cmd.GrainID, "error", err)
+	}
+	return oomKills
 }

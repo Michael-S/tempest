@@ -237,12 +237,13 @@ type containerStarter func(
 func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session.Store) *server {
 	keepalive := newKeepaliveRegistry()
 	stayAwakes := newStayAwakeRegistry(lg, keepalive, db)
+	settingsLayer := settings.NewLayered(db)
 	s := &server{
 		cfg:          cfg,
 		log:          lg,
 		db:           db,
 		sessionStore: sessionStore,
-		settings:     settings.NewLayered(db),
+		settings:     settingsLayer,
 		authRegistry: auth.NewRegistry(),
 		state: mutex.New[serverState](serverState{
 			containers: ContainerSet{
@@ -252,6 +253,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 				sessions:            sessionStore,
 				keepalive:           keepalive,
 				stayAwakes:          stayAwakes,
+				settings:            settingsLayer,
 			},
 			grainSessions: make(map[grainSessionKey]grainSession),
 		}),
@@ -807,6 +809,13 @@ func (s *server) Handler() http.Handler {
 		HandlerFunc(s.handleAdminSettingsSave)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/smtp-test").Methods("POST").
 		HandlerFunc(s.handleAdminSMTPTest)
+
+	// Per-grain cgroup overrides (M6-05a R4). Like /admin/apps, one page plus
+	// one POST per grain; failures are rendered, mutations are audited.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/grains").Methods("GET").
+		HandlerFunc(s.handleAdminGrains)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/grains/{id}/limits").Methods("POST").
+		HandlerFunc(s.handleAdminGrainLimits)
 
 	// Organizations (M3-08). Admin pages are server-rendered like the rest of
 	// /admin; the branding routes are public because the signup and login

@@ -1,12 +1,18 @@
 /* This program is responsible for actually setting up the grain sandbox.
  * Tempest invokes it as:
  *
- * tempest-sandbox-launcher <package-id> <grain-id> [ args... ]
+ * tempest-sandbox-launcher <package-id> <grain-id> <memory-max> <cpu-max> <pids-max> [ args... ]
  *
  * It configures a sandbox using the directories for that package & grain, and
  * then inovkes execveat() to start the `tempest-grain-agent` executable, passing
  * any additional arguments. The grain agent then takes over starting up and
  * interfacing with the grain proper.
+ *
+ * The three limit arguments (M6-05a) are the effective cgroup v2 limits for
+ * this grain: memory.max (bytes or "max"), cpu.max ("<quota> <period>" or
+ * "max"), and pids.max (count or "max"). They are passed as argv rather than
+ * environment because the grain agent is exec'd with an empty environment.
+ * They are consumed by the launcher and not passed on to the agent.
  *
  * The grain will be given access to stdout, stderr. and file descriptor #3 (used
  * as a Cap'n Proto RPC socket). The (external) pid for root of the grain's pid
@@ -103,6 +109,9 @@
 #define PKG_ID_SIZE 32
 #define GRAIN_ID_SIZE 22
 
+/* Must match cgroup.BasePath in internal/server/cgroup/cgroup.go (M6-05a). */
+#define CGROUP_BASE "/sys/fs/cgroup/tempest"
+
 #define REQUIRE(condition) \
 	if (!(condition)) do { \
 		panic(__FILE__, __LINE__, #condition); \
@@ -135,6 +144,137 @@ void require_valid_grain_id(const char *str) {
 			*str == '_'
 		);
 		str++;
+	}
+}
+
+static bool digits_only(const char *str) {
+	if (*str == '\0') {
+		return false;
+	}
+	while (*str) {
+		REQUIRE(isdigit((unsigned char)*str));
+		str++;
+	}
+	return true;
+}
+
+static bool positive_number(const char *str) {
+	if (!digits_only(str)) {
+		return false;
+	}
+	return strtoull(str, NULL, 10) > 0;
+}
+
+/* Accepts a positive byte count or "max". */
+static void require_valid_memory_max(const char *str) {
+	REQUIRE(strcmp(str, "max") == 0 || positive_number(str));
+}
+
+/* Accepts a positive count or "max". */
+static void require_valid_pids_max(const char *str) {
+	REQUIRE(strcmp(str, "max") == 0 || positive_number(str));
+}
+
+/* Accepts "max", "max <period>", or "<quota> <period>". */
+static void require_valid_cpu_max(const char *str) {
+	if (strcmp(str, "max") == 0) {
+		return;
+	}
+	char buf[64];
+	REQUIRE(strlen(str) < sizeof(buf));
+	strcpy(buf, str);
+	char *space = strchr(buf, ' ');
+	REQUIRE(space != NULL);
+	*space = '\0';
+	const char *quota = buf;
+	const char *period = space + 1;
+	REQUIRE(strchr(period, ' ') == NULL);
+	REQUIRE(strcmp(quota, "max") == 0 || positive_number(quota));
+	REQUIRE(positive_number(period));
+}
+
+static int write_cgroup_file(const char *path, const char *value) {
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+	if (fd < 0) {
+		return -1;
+	}
+	size_t len = strlen(value);
+	ssize_t n = write(fd, value, len);
+	int saved_errno = errno;
+	if (close(fd) != 0 && n >= 0) {
+		n = -1;
+	}
+	errno = saved_errno;
+	if (n < 0 || (size_t)n != len) {
+		if (n >= 0) {
+			errno = EIO;
+		}
+		return -1;
+	}
+	return 0;
+}
+
+/*
+ * Create /sys/fs/cgroup/tempest/<grain-id>, apply the memory, CPU and PID
+ * limits and the OOM policy, and move this process into it. This must run
+ * before capset() drops the launcher's capabilities and before exec'ing the
+ * grain.
+ *
+ * R6: when cgroup v2 is unavailable or setup fails for any reason, log one
+ * warning and continue without limits rather than refusing to start the grain.
+ */
+static void setup_cgroups(const char *grain_id, const char *memory_max,
+		const char *cpu_max, const char *pids_max) {
+	char base[PATH_MAX];
+	char dir[PATH_MAX];
+	char path[PATH_MAX + 64];
+	struct stat st;
+
+	if (stat("/sys/fs/cgroup/cgroup.controllers", &st) != 0) {
+		fprintf(stderr, "tempest-sandbox-launcher: cgroup v2 is unavailable; "
+				"starting grain without resource limits\n");
+		return;
+	}
+
+	snprintf(base, sizeof(base), "%s", CGROUP_BASE);
+	if (mkdir(base, 0755) != 0 && errno != EEXIST) {
+		fprintf(stderr, "tempest-sandbox-launcher: cgroup v2 setup failed "
+				"(creating %s: %s); starting grain without resource limits\n",
+				base, strerror(errno));
+		return;
+	}
+	snprintf(dir, sizeof(dir), "%s/%s", base, grain_id);
+	if (mkdir(dir, 0755) != 0 && errno != EEXIST) {
+		fprintf(stderr, "tempest-sandbox-launcher: cgroup v2 setup failed "
+				"(creating %s: %s); starting grain without resource limits\n",
+				dir, strerror(errno));
+		return;
+	}
+
+	const struct {
+		const char *name;
+		const char *value;
+	} writes[] = {
+		{"memory.max", memory_max},
+		{"cpu.max", cpu_max},
+		{"pids.max", pids_max},
+		{"memory.oom.group", "1"},
+		{"cgroup.procs", "0"},
+	};
+	for (size_t i = 0; i < sizeof(writes) / sizeof(writes[0]); i++) {
+		snprintf(path, sizeof(path), "%s/%s", dir, writes[i].name);
+		if (write_cgroup_file(path, writes[i].value) != 0) {
+			int saved_errno = errno;
+			/* The process has not been moved yet, so the directory we
+			   created is empty and can be removed; best effort. */
+			if (strcmp(writes[i].name, "cgroup.procs") != 0) {
+				rmdir(dir);
+			}
+			fprintf(stderr, "tempest-sandbox-launcher: cgroup v2 setup failed "
+					"(writing %s: %s); starting grain without resource limits\n",
+					path, strerror(saved_errno));
+			return;
+		}
 	}
 }
 
@@ -171,12 +311,18 @@ static int open_agent(void) {
 }
 
 int main(int argc, char **argv) {
-	REQUIRE(argc >= 3);
+	REQUIRE(argc >= 6);
 	require_valid_pkg_id(argv[1]);
 	require_valid_grain_id(argv[2]);
+	require_valid_memory_max(argv[3]);
+	require_valid_cpu_max(argv[4]);
+	require_valid_pids_max(argv[5]);
 
 	const char *image_id = argv[1];
 	const char *sandbox_id = argv[2];
+	const char *memory_max = argv[3];
+	const char *cpu_max = argv[4];
+	const char *pids_max = argv[5];
 
 	/* Get an fd for the agent executable, which we'll execveat() once we're in the sandbox. */
 	int agent_fd = open_agent();
@@ -210,12 +356,26 @@ int main(int argc, char **argv) {
 		CLONE_NEWNS |
 		CLONE_FILES |
 		CLONE_FS |
-		CLONE_NEWCGROUP |
 		CLONE_NEWIPC |
 		CLONE_NEWNET |
 		CLONE_NEWPID |
 		CLONE_NEWUTS |
 		CLONE_SYSVSEM) == 0);
+
+	/* Set up the grain's cgroup v2 subtree and move into it (M6-05a). This
+	   runs before CLONE_NEWCGROUP is unshared: cgroup namespace paths are
+	   rooted at the caller's current cgroup, so creating
+	   /sys/fs/cgroup/tempest/<id> after unsharing CLONE_NEWCGROUP would
+	   place it inside the server's own systemd/session slice and the Go
+	   supervisor could not find it at the host path. It also runs before
+	   the capset() near the end of main() drops the capabilities needed to
+	   create and populate it. If cgroup v2 is unavailable it logs one
+	   warning and leaves the grain unlimited (R6). */
+	setup_cgroups(sandbox_id, memory_max, cpu_max, pids_max);
+
+	/* Now enter the new cgroup namespace rooted at the grain's own cgroup,
+	   so the app sees its cgroup as /sys/fs/cgroup. */
+	REQUIRE(unshare(CLONE_NEWCGROUP) == 0);
 
 	/* No, really, unshare the mounts. See the "SHARED SUBTREES" section of mount_namespaces(7)
 	   for details. */
@@ -454,10 +614,16 @@ int main(int argc, char **argv) {
 		REQUIRE(setsid() != -1);
 		//REQUIRE(setpgid(0, 0) == 0);
 
-		// Re-use the arguments in argv after the ones we used. Swap out the program
-		// name.
-		argv[2] = "tempest-grain-agent";
-		char **const agent_argv = &argv[2];
+		// Re-use the arguments in argv after the ones we used. Drop the three
+		// cgroup limit arguments the launcher consumed, then swap out the
+		// program name so the agent sees its own arguments unchanged.
+		int extra_argc = argc - 6;
+		argv[3] = "tempest-grain-agent";
+		for (int i = 0; i < extra_argc; i++) {
+			argv[4 + i] = argv[6 + i];
+		}
+		argv[4 + extra_argc] = NULL;
+		char **const agent_argv = &argv[3];
 
 		char *const agent_envp[] = {NULL};
 		syscall(SYS_execveat, agent_fd, "", agent_argv, agent_envp, AT_EMPTY_PATH);

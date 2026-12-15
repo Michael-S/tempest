@@ -402,6 +402,20 @@ type DebugLogLines struct {
 	NextSeq uint64
 }
 
+// PollGrainUsage asks for another fetch of the focused grain's cgroup usage
+// (M6-05a R5). It is sent by a timer command and carries the focus epoch.
+type PollGrainUsage struct {
+	ID    types.GrainID
+	Epoch uint64
+}
+
+// GrainUsageReceived delivers a usage snapshot and schedules the next poll.
+type GrainUsageReceived struct {
+	ID    types.GrainID
+	Epoch uint64
+	Usage GrainUsage
+}
+
 // UpsertTrashedGrain adds or replaces a grain in the trash list.
 type UpsertTrashedGrain struct {
 	ID    types.GrainID
@@ -522,6 +536,11 @@ func (msg UpsertGrain) Update(m *Model) Cmd {
 		return func(context.Context, func(Msg)) {
 			navigate("#/grain/" + string(msg.ID))
 		}
+	}
+	if m.CurrentFocus == FocusOpenGrain && m.FocusedGrain == msg.ID {
+		// A deep link can arrive before the keyring sync does; start the
+		// usage poll as soon as the grain's controller is available.
+		return startGrainUsage(m, msg.ID)
 	}
 	return nil
 }
@@ -1888,6 +1907,104 @@ func (msg PollDebugLog) Update(m *Model) Cmd {
 	return fetchDebugLog(grain.Controller, msg.ID, msg.Epoch, msg.SinceSeq)
 }
 
+// usagePollInterval is how often the focused grain's cgroup usage is
+// refreshed while its page is open (M6-05a R5). Reading the cgroup files is
+// cheap; five seconds keeps the numbers visibly live without busy polling.
+const usagePollInterval = 5 * time.Second
+
+// startGrainUsage begins the usage poll chain for a focused grain, unless a
+// chain for this same focus epoch is already running.
+func startGrainUsage(m *Model, id types.GrainID) Cmd {
+	grain, ok := m.Grains[id]
+	if !ok {
+		return nil
+	}
+	og, ok := m.OpenGrains[id]
+	if !ok || og.UsagePolling {
+		return nil
+	}
+	og.UsagePolling = true
+	m.OpenGrains[id] = og
+	return fetchGrainUsage(grain.Controller, id, og.UsageEpoch)
+}
+
+// fetchGrainUsage reads the grain's live cgroup usage from the server.
+func fetchGrainUsage(ctrl external.UiView_Controller, id types.GrainID, epoch uint64) Cmd {
+	ctrl = ctrl.AddRef()
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.GetUsage(ctx, nil)
+		defer rel()
+		res, err := fut.Struct()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		u, err := res.Usage()
+		if err != nil {
+			sendMsg(NewError{Err: err})
+			return
+		}
+		sendMsg(GrainUsageReceived{
+			ID:    id,
+			Epoch: epoch,
+			Usage: GrainUsage{
+				Available:     u.Available(),
+				MemoryCurrent: u.MemoryCurrent(),
+				MemoryMax:     u.MemoryMax(),
+				CPUUsageUsec:  u.CpuUsageUsec(),
+				CPUMaxQuota:   u.CpuMaxQuota(),
+				CPUMaxPeriod:  u.CpuMaxPeriod(),
+				PidsCurrent:   u.PidsCurrent(),
+				PidsMax:       u.PidsMax(),
+			},
+		})
+	}
+}
+
+func (msg GrainUsageReceived) Update(m *Model) Cmd {
+	og, ok := m.OpenGrains[msg.ID]
+	if !ok || og.UsageEpoch != msg.Epoch {
+		return nil
+	}
+	og.Usage = msg.Usage
+	og.UsageLoaded = true
+	if m.CurrentFocus != FocusOpenGrain || m.FocusedGrain != msg.ID {
+		og.UsagePolling = false
+		m.OpenGrains[msg.ID] = og
+		return nil
+	}
+	m.OpenGrains[msg.ID] = og
+	id, epoch := msg.ID, og.UsageEpoch
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		select {
+		case <-time.After(usagePollInterval):
+		case <-ctx.Done():
+			return
+		}
+		sendMsg(PollGrainUsage{ID: id, Epoch: epoch})
+	}
+}
+
+func (msg PollGrainUsage) Update(m *Model) Cmd {
+	og, ok := m.OpenGrains[msg.ID]
+	if !ok || og.UsageEpoch != msg.Epoch {
+		return nil
+	}
+	if m.CurrentFocus != FocusOpenGrain || m.FocusedGrain != msg.ID {
+		og.UsagePolling = false
+		m.OpenGrains[msg.ID] = og
+		return nil
+	}
+	grain, ok := m.Grains[msg.ID]
+	if !ok {
+		og.UsagePolling = false
+		m.OpenGrains[msg.ID] = og
+		return nil
+	}
+	return fetchGrainUsage(grain.Controller, msg.ID, msg.Epoch)
+}
+
 // accountSessionsPayload mirrors the server's GET /account/sessions body.
 type accountSessionsPayload struct {
 	Sessions []struct {
@@ -2077,7 +2194,9 @@ func (msg Navigate) Update(m *Model) Cmd {
 		if len(parts) == 2 {
 			path = parts[1]
 		}
-		m.FocusGrainPath(types.GrainID(parts[0]), path)
+		grainID := types.GrainID(parts[0])
+		m.FocusGrainPath(grainID, path)
+		return startGrainUsage(m, grainID)
 	} else if eatPrefix(&loc, "share-grain/") {
 		grainID := types.GrainID(strings.Split(loc, "/")[0])
 		m.FocusGrain(grainID)
@@ -2151,13 +2270,18 @@ func (msg Navigate) Update(m *Model) Cmd {
 func (m *Model) FocusGrain(grainID types.GrainID) {
 	m.CurrentFocus = FocusOpenGrain
 	m.FocusedGrain = grainID
-	_, ok := m.OpenGrains[grainID]
+	og, ok := m.OpenGrains[grainID]
 	if !ok {
 		index := m.GrainDomOrder.Add(grainID)
-		m.OpenGrains[grainID] = OpenGrain{
+		og = OpenGrain{
 			DomIndex: index,
 		}
 	}
+	// A new focus starts a fresh usage poll chain; any timer from the
+	// previous focus carries an older epoch and is ignored.
+	og.UsageEpoch++
+	og.UsagePolling = false
+	m.OpenGrains[grainID] = og
 }
 
 // FocusGrainPath opens a grain at a location within it. Activity items carry

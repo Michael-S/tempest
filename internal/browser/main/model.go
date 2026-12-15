@@ -430,6 +430,26 @@ type OpenGrain struct {
 	// result arrives after the panel was closed and reopened carries the
 	// old epoch and is discarded, so lines from two openings never mix.
 	DebugLogEpoch uint64
+
+	// Usage is the grain's latest cgroup v2 usage and limits snapshot
+	// (M6-05a R5), fetched while the grain is focused and refreshed every
+	// few seconds. UsageLoaded is false until the first answer arrives.
+	Usage        GrainUsage
+	UsageLoaded  bool
+	UsageEpoch   uint64
+	UsagePolling bool
+}
+
+// GrainUsage is a plain-Go copy of external.GrainUsage.
+type GrainUsage struct {
+	Available     bool
+	MemoryCurrent uint64
+	MemoryMax     uint64
+	CPUUsageUsec  uint64
+	CPUMaxQuota   uint64
+	CPUMaxPeriod  uint64
+	PidsCurrent   uint64
+	PidsMax       uint64
 }
 
 // DebugLogLine is a plain-Go copy of external.LogLine.

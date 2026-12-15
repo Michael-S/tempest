@@ -393,6 +393,37 @@ func TestImportGrainsAreLive(t *testing.T) {
 	assert.False(t, deletedAt.Valid, "imported grains must be live")
 }
 
+// TestImportGrainLimitsDefault covers M6-05a's legacy-parity note: Sandstorm
+// has no per-grain cgroup limit fields, so grains.memoryMax/grains.cpuMax are
+// left NULL and the imported grain uses the server-wide defaults.
+func TestImportGrainLimitsDefault(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id": "id_alice", "type": "account", "signupKey": true,
+		"profile": bson.M{"name": "Alice", "handle": "alice"},
+	})
+	writeCollection(t, snapshotDir, "packages", importTestPackage(t, "pkg123"))
+	writeCollection(t, snapshotDir, "grains", bson.M{
+		"_id":       "grain123",
+		"packageId": "pkg123",
+		"title":     "Imported Grain",
+		"userId":    "id_alice",
+	})
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+	db, err := database.OpenPath(sqlitePath)
+	require.NoError(t, err)
+	defer db.Close()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	mem, cpu, err := tx.GrainLimits("grain123")
+	require.NoError(t, err)
+	assert.Empty(t, mem, "memoryMax must stay NULL (server default) on import")
+	assert.Empty(t, cpu, "cpuMax must stay NULL (server default) on import")
+}
+
 // TestImportPackageDeletionBlockedWhileGrainExists covers M1-09's legacy
 // parity case: an imported app is global (owner NULL), so the server-side
 // uninstall rule makes it admin-only, and the imported grain still counts as

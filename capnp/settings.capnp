@@ -212,4 +212,28 @@ const adminSettings: List(Setting) = [
     name = "APP_INDEX_MIRROR_DIR",
     type = (text = void),
   ),
+
+  ( # Default cgroup v2 memory.max for each grain (M6-05a): a positive byte
+    # count, or "max" for unlimited. Read when a container starts, so a
+    # change applies to grains started afterwards; a per-grain override on
+    # /admin/grains wins. Default is 2 GiB.
+    name = "MEMORY_MAX",
+    type = (text = void),
+    default = (text = "2147483648"),
+  ),
+  ( # Default cgroup v2 cpu.max for each grain (M6-05a): "<quota> <period>"
+    # (e.g. "50000 100000" for 50% of one CPU), "max <period>", or "max" for
+    # unlimited. Read when a container starts; a per-grain override wins.
+    # Do not set this too low: some apps take 10-20 seconds to boot.
+    name = "CPU_MAX",
+    type = (text = void),
+    default = (text = "50000 100000"),
+  ),
+  ( # Default cgroup v2 pids.max for each grain (M6-05a): a positive integer,
+    # or "max" for unlimited. Read when a container starts; a per-grain
+    # override is not offered (only memory and CPU have columns).
+    name = "PIDS_MAX",
+    type = (text = void),
+    default = (text = "512"),
+  ),
 ];

@@ -9,6 +9,7 @@ import (
 
 	"capnproto.org/go/capnp/v3/std/capnp/schema"
 	"zenhack.net/go/tempest/capnp/settings"
+	"zenhack.net/go/tempest/internal/server/cgroup"
 	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/util"
 )
@@ -316,6 +317,14 @@ func validateValue(name, value string) error {
 	}
 	switch typ.Which() {
 	case schema.Type_Which_text:
+		switch name {
+		case "MEMORY_MAX":
+			return cgroup.ValidateMemoryMax(value)
+		case "CPU_MAX":
+			return cgroup.ValidateCPUMax(value)
+		case "PIDS_MAX":
+			return cgroup.ValidatePidsMax(value)
+		}
 		return nil
 	case schema.Type_Which_bool:
 		if _, err := strconv.ParseBool(value); err != nil {

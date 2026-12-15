@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -140,6 +141,30 @@ func handleWhoAmI(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, headers)
 }
 
+// handleAllocate allocates and touches the requested number of bytes, for
+// TestMemoryLimitKillsGrain (M6-05a). Touching every page makes the kernel
+// charge the memory to the grain's cgroup, so a limit below the request
+// triggers the OOM killer.
+func handleAllocate(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodGet {
+		http.Error(w, "only GET is supported", http.StatusMethodNotAllowed)
+		return
+	}
+	n, err := strconv.ParseUint(req.URL.Query().Get("bytes"), 10, 64)
+	if err != nil || n == 0 {
+		http.Error(w, "bytes must be a positive integer", http.StatusBadRequest)
+		return
+	}
+	buf := make([]byte, n)
+	for i := 0; i < len(buf); i += 4096 {
+		buf[i] = 1
+	}
+	w.Header().Set("Content-Type", "text/plain")
+	w.Write([]byte("allocated"))
+	// Keep the buffer alive until after the response is written.
+	_ = buf
+}
+
 func main() {
 	http.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
 		log.Println("Incoming request.")
@@ -160,5 +185,6 @@ func main() {
 	http.HandleFunc("/sandbox-probe", handleProbe)
 	http.HandleFunc("/sandbox-fs", handleFS)
 	http.HandleFunc("/whoami", handleWhoAmI)
+	http.HandleFunc("/allocate", handleAllocate)
 	panic(http.ListenAndServe(":8000", nil))
 }

@@ -173,6 +173,7 @@ type sandboxFixture struct {
 	grainID  types.GrainID
 	pid      int // host-visible pid of the grain's init (what the launcher prints)
 	agentPid int // host-visible pid of the grain agent, the init's only child
+	ctr      container.Container
 }
 
 // agentPidOf returns the host pid of the grain agent. The launcher's reaper
@@ -283,6 +284,7 @@ func startSandbox(t *testing.T) *sandboxFixture {
 		grainID:  grainID,
 		pid:      ctr.Pid(),
 		agentPid: agentPidOf(t, ctr.Pid()),
+		ctr:      ctr,
 	}
 }
 
@@ -467,4 +469,109 @@ func TestSandboxPidNamespace(t *testing.T) {
 	assert.Contains(t, fs.ProcEntries, "cpuinfo",
 		"expected /proc inside the sandbox to hold the bind-mounted cpuinfo, got %v",
 		fs.ProcEntries)
+}
+
+// requireCgroupV2 is the precise preflight for the M6-05a tests: the sandbox
+// must be runnable and the host must expose the cgroup v2 controllers file.
+func requireCgroupV2(t *testing.T) {
+	t.Helper()
+	requireSandboxEnvironment(t)
+	if _, err := os.Stat("/sys/fs/cgroup/cgroup.controllers"); err != nil {
+		t.Skipf("cgroup v2 is not available on this host (%v): the grain cgroup "+
+			"tests need the unified hierarchy mounted read-write", err)
+	}
+}
+
+func cgroupPath(grainID types.GrainID, file string) string {
+	return filepath.Join("/sys/fs/cgroup/tempest", string(grainID), file)
+}
+
+func readCgroupFile(t *testing.T, grainID types.GrainID, file string) string {
+	t.Helper()
+	data, err := os.ReadFile(cgroupPath(grainID, file))
+	require.NoError(t, err, "reading %s", cgroupPath(grainID, file))
+	return strings.TrimSpace(string(data))
+}
+
+// TestCgroupCreatedWithLimits covers M6-05a R1/R3: starting a grain creates
+// its cgroup directory with the configured memory, CPU and PID limits and
+// the OOM-kill-the-whole-group policy.
+func TestCgroupCreatedWithLimits(t *testing.T) {
+	requireCgroupV2(t)
+	t.Setenv("MEMORY_MAX", "")
+	t.Setenv("CPU_MAX", "")
+	t.Setenv("PIDS_MAX", "")
+	f := startSandbox(t)
+	assert.Equal(t, "2147483648", readCgroupFile(t, f.grainID, "memory.max"))
+	assert.Equal(t, "50000 100000", readCgroupFile(t, f.grainID, "cpu.max"))
+	assert.Equal(t, "512", readCgroupFile(t, f.grainID, "pids.max"))
+	assert.Equal(t, "1", readCgroupFile(t, f.grainID, "memory.oom.group"))
+	assert.NotEmpty(t, readCgroupFile(t, f.grainID, "cgroup.procs"))
+}
+
+// TestCgroupCleanedUpOnExit covers R2: the supervisor removes the grain's
+// cgroup directory after the container exits.
+func TestCgroupCleanedUpOnExit(t *testing.T) {
+	requireCgroupV2(t)
+	f := startSandbox(t)
+	dir := filepath.Join("/sys/fs/cgroup/tempest", string(f.grainID))
+	f.ctr.Kill()
+	f.ctr.Wait()
+	_, err := os.Stat(dir)
+	assert.True(t, os.IsNotExist(err), "the cgroup directory must be removed after exit")
+}
+
+// TestMemoryLimitKillsGrain covers R3: an app allocating more than its
+// memory.max is killed by the cgroup OOM policy, the server survives, and the
+// supervisor reports the oom_kill count it read from memory.events.
+func TestMemoryLimitKillsGrain(t *testing.T) {
+	requireCgroupV2(t)
+	t.Setenv("MEMORY_MAX", "1073741824") // 1 GiB
+	f := startSandbox(t)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequest(http.MethodGet,
+			"/allocate?bytes=2147483648", nil) // 2 GiB, over the limit
+		rec := httptest.NewRecorder()
+		ServeApp(f.session, rec, req, "example.com")
+	}()
+	select {
+	case <-done:
+	case <-time.After(60 * time.Second):
+		t.Fatal("the memory hog request never finished")
+	}
+
+	waitDone := make(chan struct{})
+	go func() {
+		defer close(waitDone)
+		f.ctr.Wait()
+	}()
+	select {
+	case <-waitDone:
+	case <-time.After(60 * time.Second):
+		t.Fatal("the container did not exit after exceeding memory.max")
+	}
+	assert.Greater(t, f.ctr.CgroupOOMKills(), uint64(0),
+		"memory.events must record an oom_kill for the killed grain")
+	assert.NoError(t, f.srv.db.Ping(context.Background()),
+		"the server database must survive the grain's OOM")
+	_, err := os.Stat(filepath.Join("/sys/fs/cgroup/tempest", string(f.grainID)))
+	assert.True(t, os.IsNotExist(err), "the cgroup directory must be cleaned up")
+}
+
+// TestPidLimit covers R1/R4 for pids.max: a configured PIDS_MAX is written to
+// the grain's cgroup and pids.current reports live tasks. (The sandboxed test
+// app has no way to fork real processes, so this asserts the limit is in
+// force rather than attempting to exhaust it.)
+func TestPidLimit(t *testing.T) {
+	requireCgroupV2(t)
+	t.Setenv("PIDS_MAX", "100")
+	f := startSandbox(t)
+	assert.Equal(t, "100", readCgroupFile(t, f.grainID, "pids.max"))
+	current := readCgroupFile(t, f.grainID, "pids.current")
+	n, err := strconv.ParseUint(current, 10, 64)
+	require.NoError(t, err)
+	assert.Greater(t, n, uint64(0), "the grain's tasks must be counted in pids.current")
 }

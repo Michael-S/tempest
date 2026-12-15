@@ -1013,6 +1013,86 @@ type GrainInfo struct {
 	Owner string
 }
 
+// GrainLimits returns the per-grain cgroup overrides (M6-05a). An empty string
+// means the column is NULL: use the server default from settings.
+func (tx Tx) GrainLimits(grainID types.GrainID) (memoryMax, cpuMax string, err error) {
+	var mem, cpu sql.NullString
+	err = tx.sqlTx.QueryRow(
+		`SELECT memoryMax, cpuMax FROM grains WHERE id = ?`, grainID,
+	).Scan(&mem, &cpu)
+	if err == sql.ErrNoRows {
+		return "", "", ErrNoSuchGrain
+	}
+	if err != nil {
+		return "", "", exc.WrapError("GrainLimits", err)
+	}
+	return mem.String, cpu.String, nil
+}
+
+// SetGrainLimits stores per-grain cgroup overrides (M6-05a). An empty string
+// stores NULL (clears the override, reverting to the server default).
+func (tx Tx) SetGrainLimits(grainID types.GrainID, memoryMax, cpuMax string) error {
+	var mem, cpu any
+	if memoryMax != "" {
+		mem = memoryMax
+	}
+	if cpuMax != "" {
+		cpu = cpuMax
+	}
+	res, err := tx.sqlTx.Exec(
+		`UPDATE grains SET memoryMax = ?, cpuMax = ? WHERE id = ?`,
+		mem, cpu, grainID,
+	)
+	if err != nil {
+		return exc.WrapError("SetGrainLimits", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return exc.WrapError("SetGrainLimits", err)
+	}
+	if n == 0 {
+		return ErrNoSuchGrain
+	}
+	return nil
+}
+
+// AdminGrainRow is one row of the admin grains page (M6-05a).
+type AdminGrainRow struct {
+	ID        types.GrainID
+	Title     string
+	Owner     types.AccountID
+	MemoryMax string
+	CPUMax    string
+}
+
+// ListGrainsWithLimits returns every grain with its owner and stored cgroup
+// overrides, in title order, for the admin grains page.
+func (tx Tx) ListGrainsWithLimits() ([]AdminGrainRow, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT id, title, ownerId, memoryMax, cpuMax FROM grains ORDER BY title, id`)
+	if err != nil {
+		return nil, exc.WrapError("ListGrainsWithLimits", err)
+	}
+	defer rows.Close()
+	var ret []AdminGrainRow
+	for rows.Next() {
+		var (
+			row      AdminGrainRow
+			mem, cpu sql.NullString
+		)
+		if err := rows.Scan(&row.ID, &row.Title, &row.Owner, &mem, &cpu); err != nil {
+			return nil, exc.WrapError("ListGrainsWithLimits", err)
+		}
+		row.MemoryMax = mem.String
+		row.CPUMax = cpu.String
+		ret = append(ret, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, exc.WrapError("ListGrainsWithLimits", err)
+	}
+	return ret, nil
+}
+
 type UiViewInfo struct {
 	Grain       GrainInfo
 	Permissions []bool

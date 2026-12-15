@@ -67,6 +67,10 @@ type ContainerSet struct {
 	// stayAwakes is the notification half of the same feature. The
 	// SandstormApi built for each container reaches it through here.
 	stayAwakes *stayAwakeRegistry
+
+	// settings supplies the server-wide cgroup defaults when a container
+	// starts (M6-05a). Nil falls back to the schema defaults.
+	settings limitSettingsSource
 }
 
 // Acquire increments the grain's stay-awake count and returns a handle id for
@@ -163,11 +167,13 @@ func (cset *ContainerSet) Start(ctx context.Context, lg *slog.Logger, db databas
 	})
 	// The ring is created before the process starts, so output that arrives
 	// immediately (the launcher's startup failures, typically) is kept.
+	limits := resolveGrainLimits(db, cset.settings, grainID, lg)
 	c, err := container.Command{
 		Log:     lg,
 		DB:      db,
 		LogSink: cset.Ring(grainID),
 		GrainID: grainID,
+		Limits:  limits,
 		Api:     api,
 		Args:    args,
 		// The bootstrap only exists once the agent has connected. Record

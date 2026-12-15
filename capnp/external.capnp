@@ -658,6 +658,15 @@ struct UiView {
     # independently. Takes effect on the grantee's next request, which
     # re-resolves permissions. Idempotent. Requires the caller to own the
     # grain or hold the admin role.
+
+    getUsage @13 () -> (usage :GrainUsage);
+    # Read the grain's live cgroup v2 resource usage and effective limits
+    # (M6-05a): memory.current/memory.max, cpu.stat usage_usec and cpu.max,
+    # and pids.current/pids.max. The shell polls this for the focused grain.
+    # When cgroup v2 is unavailable (or the grain's container is not running)
+    # available is false and the limit fields carry the effective configured
+    # limits while the usage counters are zero. Requires the caller to own
+    # the grain or hold the admin role, like getDebugLog.
   }
 
   interface Keyring extends (Collection.Puller(Text, UiView)) {
@@ -709,4 +718,35 @@ struct SharingTokenInfo {
   created @3 :UInt64;
   # Unix timestamp (seconds) at which the token was created; 0 if unknown
   # (rows that predate the column, or imported data).
+}
+
+struct GrainUsage {
+  # Live cgroup v2 resource usage and limits of one grain (M6-05a), as
+  # returned by UiView.Controller.getUsage.
+
+  available @0 :Bool;
+  # True when the grain's cgroup directory exists (cgroup v2 is available and
+  # the container has been started). When false the counters are zero and
+  # the limit fields carry the effective configured limits.
+
+  memoryCurrent @1 :UInt64;
+  # memory.current in bytes.
+
+  memoryMax @2 :UInt64;
+  # memory.max in bytes; 0 means unlimited ("max").
+
+  cpuUsageUsec @3 :UInt64;
+  # cpu.stat usage_usec: total CPU time consumed in microseconds.
+
+  cpuMaxQuota @4 :UInt64;
+  # cpu.max quota in microseconds per period; 0 means unlimited.
+
+  cpuMaxPeriod @5 :UInt64;
+  # cpu.max period in microseconds (0 when cpu.max is "max").
+
+  pidsCurrent @6 :UInt64;
+  # pids.current: tasks currently in the grain's cgroup.
+
+  pidsMax @7 :UInt64;
+  # pids.max; 0 means unlimited ("max").
 }

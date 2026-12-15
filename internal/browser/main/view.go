@@ -1388,11 +1388,59 @@ func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID
 	if isFocused {
 		kids = append(kids, viewOpenGrainMenu(l10n, ms, id, grain, canShare))
 		kids = append(kids, viewRenameForm(l10n, ms, id, grain.RenameInput))
+		if og.UsageLoaded {
+			kids = append(kids, viewGrainUsagePanel(og))
+		}
 		if og.DebugLogOpen {
 			kids = append(kids, viewDebugLogPanel(l10n, og))
 		}
 	}
 	return h("li", a{"class": classes}, nil, kids...)
+}
+
+// viewGrainUsagePanel renders the focused grain's live cgroup v2 usage and
+// limits (M6-05a R5). The numbers come from the server's periodic getUsage
+// poll; when cgroup v2 is unavailable the panel says so and shows the
+// configured limits that would apply.
+func viewGrainUsagePanel(og OpenGrain) vdom.VNode {
+	u := og.Usage
+	formatBytes := func(n uint64) string {
+		const mib = 1024 * 1024
+		if n >= mib {
+			return fmt.Sprintf("%.1f MiB", float64(n)/float64(mib))
+		}
+		return fmt.Sprintf("%d KiB", n/1024)
+	}
+	memLimit := "unlimited"
+	if u.MemoryMax != 0 {
+		memLimit = formatBytes(u.MemoryMax)
+	}
+	cpuLimit := "unlimited"
+	if u.CPUMaxQuota != 0 && u.CPUMaxPeriod != 0 {
+		pct := float64(u.CPUMaxQuota) * 100 / float64(u.CPUMaxPeriod)
+		cpuLimit = fmt.Sprintf("%.0f%%", pct)
+	}
+	pidsLimit := "unlimited"
+	if u.PidsMax != 0 {
+		pidsLimit = strconv.FormatUint(u.PidsMax, 10)
+	}
+	cpuUsed := fmt.Sprintf("%.1fs", float64(u.CPUUsageUsec)/1e6)
+	var rows []vdom.VNode
+	if !u.Available {
+		rows = append(rows, h("div", a{"class": "grain-usage__unavailable"}, nil,
+			builder.T("cgroup v2 is unavailable; showing configured limits, no live usage.")))
+	}
+	rows = append(rows,
+		h("div", a{"class": "grain-usage__row"}, nil,
+			builder.T("Memory: "+formatBytes(u.MemoryCurrent)+" / "+memLimit)),
+		h("div", a{"class": "grain-usage__row"}, nil,
+			builder.T("CPU: "+cpuUsed+" used / "+cpuLimit)),
+		h("div", a{"class": "grain-usage__row"}, nil,
+			builder.T("PIDs: "+strconv.FormatUint(u.PidsCurrent, 10)+" / "+pidsLimit)),
+	)
+	return h("div", a{"class": "grain-usage"}, nil,
+		append([]vdom.VNode{h("h3", nil, nil, builder.T("Resource usage"))}, rows...)...,
+	)
 }
 
 // viewDebugLogPanel renders the tail of the grain's stdout/stderr that the
