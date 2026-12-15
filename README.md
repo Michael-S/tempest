@@ -13,6 +13,8 @@ parity with the original Sandstorm. Additional goals, in any order:
 - Builtin profiling of hosted applications for performance tuning
 - Support for additional init systems and operating systems besides
   systemd and Linux
+- WASM build that might be able to run on WASIX/wasmer.io or
+  WASI/wasmtime hosting.
 
 ## Quick start
 
