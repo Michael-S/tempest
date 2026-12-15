@@ -1,9 +1,10 @@
 This repository contains an experimental replacement for [Sandstorm][1].
 See the [blog post][2].
 
-Currently, most of the sandbox setup code is built, and tempest
-is capable of spawning sandstorm apps and plumbing http traffic to them
-from the outside, though some http features are not yet implemented.
+Tempest implements the Sandstorm sandbox, HTTP proxying, app and grain
+management, sharing, users, admin settings, backup/restore, and in-place
+updates. Some Sandstorm features and APIs are still incomplete; see
+`BLOCKERS` and `doc/` for known gaps.
 
 ## Note
 
@@ -14,7 +15,9 @@ This is a fork of zenhack's Tempest.
 To build tempest, you will need:
 
 - Go 1.27.5 or later
-- [tinygo](https://tinygo.org/) 0.45.0 or later (requires Go 1.26+)
+- [tinygo](https://tinygo.org/) 0.45.0 or later (requires Go 1.26+); pass
+  `--use-tinygo=false` to `./configure` to build the web UI with the standard
+  Go toolchain instead
   - If the build complains about missing `wasm-opt`, you may also need
     to install the `binaryen` package.
 - Standard C development tools (make, a C compiler, etc).
@@ -51,12 +54,20 @@ on importing data from Sandstorm:
 
 ```
 ./configure \
-    --with-go-capnp=../deps/go-capnp \
     --localstatedir=/opt/sandstorm/var
 make
 ```
 
-Then run `make install` to install tempest system wide.
+Then run `make install` to install tempest system wide. This installs the
+server and helper binaries in a versioned directory under `${PREFIX}/lib/tempest/`
+(with `${PREFIX}/bin/tempest` as a stable symlink), a systemd unit at
+`${PREFIX}/lib/systemd/system/tempest.service`, and an example environment file
+at `/etc/tempest/env.example`. Start the service with:
+
+```
+systemctl daemon-reload
+systemctl enable --now tempest
+```
 
 If you do not want to share storage with Sandstorm, you can omit the
 `--localstatedir` flag.
@@ -66,6 +77,7 @@ couple extra things underneath that path, namely:
 
 - an extra directory at `sandstorm/mnt`
 - a sqlite3 database at `sandstorm/sandstorm.sqlite3`
+- a temporary package-unpacking directory at `tmp/tempest`
 
 # Testing
 
@@ -128,23 +140,38 @@ and fix permissions on the new one.
 
 # Running
 
-`tempest` should be run as the user and group chosen by the via
-the `--user` and `--group` flags to `./configure` (by default both
-`sandstorm`).  The easiest way to do this is to run as root:
+After `make install`, start the systemd service as described above. The unit
+runs tempest as the user and group chosen by the `--user` and `--group` flags
+to `./configure` (by default both `sandstorm`). The `tempest` command can also
+manage the service (`start`, `stop`, `restart`, `status`, `logs`).
+
+To run the server in the foreground instead, run the installed binary (by
+default `/usr/local/bin/tempest`) as that user:
 
 ```
-sudo -u sandstorm -g sandstorm ./_build/tempest
+sudo -u sandstorm -g sandstorm /usr/local/bin/tempest
 ```
-
-Tempest can be configured via environment variables; see
-`./capnp/settings.capnp` for full documentation and `./env.sh.example`
-for an example.
 
 Note that for environment variables to be picked up by tempest when run
 with sudo, you will have to pass the `--preserve-env`/`-E` flag:
 
 ```
-sudo --preserve-env -u sandstorm -g sandstorm ./_build/tempest
+sudo --preserve-env -u sandstorm -g sandstorm /usr/local/bin/tempest
+```
+
+Tempest can be configured via environment variables or from the admin settings
+page (stored in the database; environment variables take precedence). Under
+systemd, variables can be placed in `/etc/tempest/env` (see the installed
+`env.example`; systemd uses `KEY=VALUE` lines, not `export`). See
+`./capnp/settings.capnp` for full documentation of every setting and
+`./env.sh.example` for a shell-compatible example.
+
+For development purposes, the Makefile includes a `dev` target that will
+rebuild, reinstall, and then run the installed tempest in the foreground;
+simply run:
+
+```
+sudo --preserve-env make dev
 ```
 
 ## IPv6-only deployments
@@ -168,26 +195,22 @@ external IPv4 connectivity, not a kernel built without IPv4 support. The DNS
 resolver, SMTP server and any ACME/DNS providers must also be reachable over
 IPv6.
 
-For development purposes, the Makefile includes a `dev` target that will
-rebuild, reinstall, and then spawn tempest; simply run:
-
-```
-sudo --preserve-env make dev
-```
-
 # Creating users
 
-Out of the box, it is possible to login in via both email (if the
-`SMTP_*` enviornment variables are set) and "developer accounts," which
-are useful for testing. However, by default none of these accounts will
-have any rights on the server. To create a user with the authority to do
-interesting things, you can either:
+Out of the box, it is possible to log in via email (if the `SMTP_*`
+environment variables are set), via Google/GitHub OAuth (if the
+corresponding client credentials are configured), and via "developer
+accounts," which are useful for testing. However, by default none of
+these accounts will have any rights on the server. To create a user with
+the authority to do interesting things, you can either:
 
 - Import data from Sandstorm, per above. Users will have the same
   permissions they had in Sandstorm.
-- Use the `tempest-make-user` command.
+- Create an invite with `./_build/tempest-make-invite` and follow the
+  printed signup URL.
+- Use the `tempest-make-user` command directly.
 
-For the latter, run:
+For direct account creation with `tempest-make-user`, run:
 
 ```
 # for email users:
@@ -206,15 +229,15 @@ meanings as in Sandstorm:
 
 # Using
 
-Visit the web interface (as defined by `BASE_URL`), and log in either
-with a developer account or email.
+Visit the web interface (as defined by `BASE_URL`), and log in via email,
+a configured OAuth provider, or a developer account.
 
 Once you have logged in, the Grains link will display grains the user
 has access to. Click the links to open the grains.
 
-This will display the grain's UI within an iframe. Things like
-offer iframes and anything that uses sandstorm specific APIs will not
-work currently.
+This will display the grain's UI within an iframe. Some Sandstorm-specific
+APIs remain unimplemented; see `BLOCKERS` and `doc/plan-steps/` for current
+gaps.
 
 If your account has at least the `user` role, the Apps link will
 allow you upload spk files to install apps, or create grains from
