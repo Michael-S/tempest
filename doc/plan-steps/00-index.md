@@ -107,6 +107,7 @@ name; look the table up in the migration that creates it.
 | `M6-03a` | implemented |
 | `M6-03b` | implemented |
 | `M6-05a` | implemented |
+| `M6-05b` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -1114,7 +1115,7 @@ Notes on ordering that differ from the plan's numbering:
   `M6-01b` (also below) closed the install-by-URL route/UI gate with
   `TestOfflineModeHidesInstallByURL`. All of `M6-01b`'s dependencies
   (`M6-01a`, `M1-07`, `M1-08`, `M1-09`, `M1-10`) are implemented; `M6-02`,
-  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` is implemented (below), and `M6-05b` is next in plan order.
+  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` is next in plan order.
   See `M5-07`'s Implementation notes.
 - `M5-08` (operational documentation) is implemented and was next in plan
   order once `M5-07` merged. It adds the MkDocs-compatible `doc/` pages
@@ -1134,7 +1135,7 @@ Notes on ordering that differ from the plan's numbering:
   pinned go-capnp). No schema change, so no importer mapping. The doc-check
   script passed (47 commands, 16 pages, 26/26 settings), `make build` and
   `./scripts/run-tests.sh -count=1` pass. `M6-01a`, `M6-01b`, `M6-02`,
-  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` is implemented (below), and `M6-05b` is next in plan order. See `M5-08`'s
+  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` is next in plan order. See `M5-08`'s
   Implementation notes.
 - `M6-01a` (app-index backend) is implemented. It adds `APP_INDEX_URL`
   (default empty = disabled), `APP_INDEX_PUBLIC_KEY` and
@@ -1167,7 +1168,7 @@ Notes on ordering that differ from the plan's numbering:
   `make build` pass; the manual curl/kill-network DoD was not run (covered by
   the cached-serve and 304 tests). `M6-01b`, `M6-02`, `M6-03a` and `M6-03b`
   have since been implemented (below); `M6-04` is conditional (not scheduled),
-  `M6-05a` is implemented (below), and `M6-05b` is next in plan order. See
+  `M6-05a` and `M6-05b` are implemented (below), and `M6-06` is next in plan order. See
   `M6-01a`'s Implementation notes.
 - `M6-01b` (Market UI and install by URL) is implemented and was next in plan
   order once `M6-01a` merged. It adds `POST /account/apps/install-url` (JSON
@@ -1204,8 +1205,7 @@ Notes on ordering that differ from the plan's numbering:
   (no browser/installed launcher), and the shell path was verified by reading.
   `doc/index.md`, `doc/offline.md` and `doc/develop/api-compat.md` were updated
   in a separate docs commit. `M6-02`, `M6-03a` and `M6-03b` have since been
-  implemented (below); **`M6-04` is conditional (not scheduled)**; `M6-05a` is done and `M6-05b` is next (`Depends on: M4-07,
-  M5-02`; both implemented). See `M6-01b`'s Implementation notes.
+  implemented (below); **`M6-04` is conditional (not scheduled)**; `M6-05a` and `M6-05b` are done; **`M6-06` is next in plan order** (`Depends on: M0-08, M0-07, M6-05a, M6-05b`; all implemented). See `M6-01b`'s Implementation notes.
 - `M6-02` (web publishing) is implemented and was next in plan order once
   `M6-01b` merged. **R1's premise was false**: neither `sandstorm_code` nor
   Tempest has `capnp/web-publishing.capnp` or a `WebPublishing` interface.
@@ -1235,11 +1235,12 @@ Notes on ordering that differ from the plan's numbering:
   Implementation notes): no new capnp schema, static serving, the two extra
   columns, owner-chosen `allowScripts`, `TestRateLimit` renamed
   `TestPublicHostRateLimit` (name collision), manual DoD not run. No new
-  ordinals were touched. Next free migration version is **18** (17 was used
-  by `M6-03a`). The doc updates are in a separate commit per the user's
+  ordinals were touched. Next free migration version is **20** (18 was used by
+  `M6-05a`, 19 by `M6-05b`). The doc updates are in a separate commit per the user's
   request. `M6-03a` and `M6-03b` have since been implemented (below);
-  **`M6-04` is conditional (not scheduled)**; `M6-05a` is done and `M6-05b` is next (`Depends on: M4-07, M5-02`; both
-  implemented). See `M6-02`'s Implementation notes.
+  **`M6-04` is conditional (not scheduled)**; `M6-05a` and `M6-05b` are done;
+  **`M6-06` is next in plan order** (`Depends on: M0-08, M0-07, M6-05a,
+  M6-05b`; all implemented). See `M6-02`'s Implementation notes.
 - `M6-03a` (API token model and management) is implemented and was next in
   plan order once `M6-02` merged. Migration **17** adds `apiTokens`
   (`tokenHash` PK = raw sha256 of the token, `accountId`, nullable `grainId`,
@@ -1273,10 +1274,9 @@ Notes on ordering that differ from the plan's numbering:
   `TestAPITokenCRUD`, `TestAPITokenCleanup`, `TestImportAPIWebkeyTokens`;
   RED proven by seven mutations. `make build` and
   `./scripts/run-tests.sh -count=1` pass; the manual browser DoD was not run
-  and the page was verified by reading. Next free migration version is **18**.
-  `M6-03b` has since been implemented (below); `M6-04` is conditional (not
-  scheduled), `M6-05a` is implemented (below), and `M6-05b` is next in plan
-  order. See `M6-03a`'s Implementation notes.
+  and the page was verified by reading. Next free migration version is **20**
+  (18 was used by `M6-05a`, 19 by `M6-05b`).
+  `M6-03b` has since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` is next in plan order. See `M6-03a`'s Implementation notes.
 - `M6-03b` (API token serving) is implemented and was next in plan order once
   `M6-03a` merged. It adds the serving half in
   `internal/server/main/apitoken.go`: host tokens at `<token>.<root>`
@@ -1332,9 +1332,99 @@ Notes on ordering that differ from the plan's numbering:
   `TestImportGrainLimitsDefault` and the `M7-05a` row. Privileged tests added
   (`TestCgroupCreatedWithLimits`, `TestMemoryLimitKillsGrain`, `TestPidLimit`,
   `TestCgroupCleanedUpOnExit`) but not run here; `cmd/test-app` gained
-  `/allocate?bytes=N`. Next free migration version is **19**. See `M6-05a`'s
-  Implementation notes. **`M6-05b` is next in plan order** (Depends on `M6-05a`,
-  now merged).
+  `/allocate?bytes=N`. Migration 19 was later used by `M6-05b` (next free is
+  **20**). See `M6-05a`'s Implementation notes. `M6-05b` is implemented
+  (below); **`M6-06` is next in plan order** (Depends on `M0-08`, `M0-07`,
+  `M6-05a`, `M6-05b`; all merged).
+- `M6-05b` (disk quotas for grains) is implemented. Migration **19** adds
+  `grains.diskQuota` (TEXT, NULL = `DISK_QUOTA_BYTES` server default),
+  `diskUsed`/`diskOverQuota` (INTEGER NOT NULL DEFAULT 0, written by the
+  size-check pass) and `projectId` (INTEGER, NULL = none); project ids are
+  allocated as `MAX(projectId)+1`, never reused. New setting
+  `DISK_QUOTA_BYTES` (text, default `1073741824`, `max` = unlimited,
+  live-editable, validated by `settings.Validate`). `internal/server/diskquota`
+  holds the pure logic: `ValidateQuota`/`ParseQuota`, `OverQuota` (usage at or
+  above the limit), `MeasureDir` (apparent regular-file bytes, no symlink
+  following), `CheckInterval = 5m`, and `ProjectQuotaAvailable` (reads
+  `/proc/self/mountinfo` for `prjquota`/`pquota` on the longest mount containing
+  the grains dir). `internal/server/main/diskquota.go` runs the 5-minute
+  `measureGrainDisksAt` pass from `newServer` (`diskQuotaLoop`, cancelled and
+  waited in `Release`; the grains root is captured at start so tests that
+  redirect `grainsDir` cannot race it), resolves the effective quota
+  (override > setting > default, malformed values logged and ignored), and
+  provides `grainOverQuota`, `grainDiskStatusFor` and
+  `applyGrainDiskQuotaLimit`. Enforcement: `getWebSessionWithOptions` refuses
+  a **new** session with `ErrGrainOverQuota` (cached sessions keep working);
+  the ui-host route and `serveAPIToken` refuse any non-GET/HEAD/OPTIONS app
+  request with HTTP 507 when the stored flag is set; GET/HEAD/OPTIONS stay
+  readable; `/admin/grains` also stores a per-grain `diskQuota` override
+  (validated, audited in the same `grain.limits` row as `diskQuota=%q`) and
+  shows measured usage; a running grain is never killed. Shell: `GrainUsage`
+  gained `diskUsedBytes @8`, `diskQuotaBytes @9`, `diskOverQuota @10`,
+  `diskQuotaEnforced @11` (struct fields are appended, no method ordinal
+  moved; next free Controller method is still @14); the existing 5 s `getUsage`
+  poll renders a Disk row. `doc/configure.md` gained the setting row and a
+  "Disk quotas and the filesystem" section with the ext4 `mkfs -O project` /
+  `prjquota` and XFS `pquota` setup; `doc/hardening.md` updates the honesty
+  section and checklist. Legacy import: no Sandstorm source, columns keep
+  their defaults (NULL/0), covered by `TestImportGrainDiskQuotaDefault`; the
+  `M7-05a` parity row was added in the separate docs commit per the user's
+  request.
+  Design questions were put to the user in one `clarify` call and timed out,
+  so the recommended options were taken (all are deviations, numbered in the
+  step's Implementation notes): **(1) project quotas** — the server runs
+  unprivileged, so a one-shot `--assign-project <dir> <projid> <quota|max>
+  [--recursive]` helper mode in `c/sandbox-launcher.c` (which carries
+  `cap_sys_admin` via file capabilities) does `FS_IOC_FSSETXATTR`
+  (PROJINHERIT) and `quotactl_fd(Q_SETQUOTA, PRJQUOTA)`; the server invokes it
+  through `container.ApplyProjectQuota` when a grain directory is created
+  (`pkgController.Create`), on the size-check pass (new grains recursive,
+  existing non-recursive limit updates), and after an admin changes a limit;
+  project ids are allocated only when `ProjectQuotaAvailable` says the mount
+  has `prjquota`/`pquota`, otherwise the size-check fallback applies. Note:
+  the shipped systemd unit sets `NoNewPrivs=yes`, which makes the kernel
+  ignore file capabilities on exec; this pre-existing conflict affects the
+  launcher's sandbox setup and cgroups too and is called out in
+  `doc/hardening.md` (not fixed here; `M6-06` is the hardening step).
+  **(2) fallback write enforcement** — refuse non-GET/HEAD/OPTIONS requests to
+  the app with 507 and refuse new sessions; GET/HEAD/OPTIONS stay readable
+  (one-tick bound documented). **(3) storage** — columns on `grains` (not a
+  side table). **(4) shell transport** — appended fields on `GrainUsage` with
+  the existing `getUsage @13` poll. Other deviations: R1's literal "assign
+  when the directory is created in the server" is satisfied via the launcher
+  helper because of privileges; `TestProjectQuotaAssigned` is privileged and
+  skipped without `TEMPEST_PRIVILEGED_TESTS=1` plus a project-quota-capable
+  grains filesystem; `grainDiskStatusFor` reads `/proc/self/mountinfo` on each
+  poll to report `diskQuotaEnforced`; `diskQuota` is stored as TEXT (bytes or
+  `"max"`, mirroring `memoryMax`) rather than INTEGER; `Create` still commits
+  the grain row and project id before invoking the helper (a helper failure
+  logs a warning and the size-check fallback still covers the grain);
+  `measureGrainDisksAt` skips a grain whose directory is missing (used 0, no
+  project assignment); the first tick is one interval after start (no
+  immediate pass, matching the other loops and avoiding a startup race with
+  the grains dir in tests). Tests (all unprivileged ones run and pass):
+  `internal/server/diskquota/diskquota_test.go` (`TestValidateAndParseQuota`,
+  `TestOverQuota`, `TestMeasureDir`, `TestDiskQuotaCheckInterval`,
+  `TestProjectQuotaEnabled`), `database/diskquota_test.go`
+  (`TestGrainDiskQuotaCRUD`), `database/legacy/import_test.go`
+  (`TestImportGrainDiskQuotaDefault`), `container/diskquota_test.go`
+  (`TestApplyProjectQuotaRejectsInvalidArgs`),
+  `settings/diskquota_settings_test.go` (`TestDiskQuotaSetting`),
+  `main/diskquota_test.go` (`TestDiskQuotaRefusesSessionWhenOver`,
+  `TestOverQuotaDoesNotKillRunningGrain`, `TestDiskSizeMeasuredPeriodically`,
+  `TestDiskQuotaPerGrainOverride`, `TestGetUsageReportsDiskUsage`),
+  `main/diskquota_creation_test.go` (`TestGrainCreationAssignsProjectQuota`),
+  and privileged `main/diskquota_privileged_test.go`
+  (`TestProjectQuotaAssigned`, not run here: gated and needs a prjquota/pquota
+  grains filesystem). RED was proven by 12 compiling mutations (session
+  refusal, route write gate, over-quota flag, `MeasureDir` sum, override
+  precedence, admin disk save, `getUsage` disk field, create allocation,
+  mountinfo parser XFS option, project-id idempotence, migration column,
+  settings validation). `make build`, `./scripts/run-tests.sh -count=1` and
+  `scripts/doc-check.sh` pass; the manual tiny-quota DoD was not run (needs an
+  installed launcher) and is covered by the size-check/session/route tests;
+  the shell Disk row was type-checked by `make build` (wasm) and verified by
+  reading. Next free migration version is **20**.
 
 ## Step file template
 
