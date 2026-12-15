@@ -104,6 +104,7 @@ name; look the table up in the migration that creates it.
 | `M6-01a` | implemented |
 | `M6-01b` | implemented |
 | `M6-02` | implemented |
+| `M6-03a` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -1111,7 +1112,8 @@ Notes on ordering that differ from the plan's numbering:
   `M6-01b` (also below) closed the install-by-URL route/UI gate with
   `TestOfflineModeHidesInstallByURL`. All of `M6-01b`'s dependencies
   (`M6-01a`, `M1-07`, `M1-08`, `M1-09`, `M1-10`) are implemented; `M6-02`
-  has since been implemented (below) and **`M6-03a` is next in plan order**.
+  and `M6-03a` have since been implemented (below) and **`M6-03b` is next in
+  plan order** (`Depends on: M6-03a, M4-01, M5-06`; all implemented).
   See `M5-07`'s Implementation notes.
 - `M5-08` (operational documentation) is implemented and was next in plan
   order once `M5-07` merged. It adds the MkDocs-compatible `doc/` pages
@@ -1130,8 +1132,8 @@ Notes on ordering that differ from the plan's numbering:
   capnp logging documents `rpc.Options.Logger` (no `CAPNP_TRACE` in the
   pinned go-capnp). No schema change, so no importer mapping. The doc-check
   script passed (47 commands, 16 pages, 26/26 settings), `make build` and
-  `./scripts/run-tests.sh -count=1` pass. `M6-01a` and `M6-01b` have since
-  been implemented (below) and `M6-02` too; **`M6-03a` is next in plan
+  `./scripts/run-tests.sh -count=1` pass. `M6-01a`, `M6-01b`, `M6-02` and
+  `M6-03a` have since been implemented (below); **`M6-03b` is next in plan
   order.** See `M5-08`'s
   Implementation notes.
 - `M6-01a` (app-index backend) is implemented. It adds `APP_INDEX_URL`
@@ -1163,8 +1165,8 @@ Notes on ordering that differ from the plan's numbering:
   `TestAppIndexHandlerServesNormalisedListAndIcon` and the `IsSecret` case;
   RED proven by seven mutations. `./scripts/run-tests.sh -count=1` and
   `make build` pass; the manual curl/kill-network DoD was not run (covered by
-  the cached-serve and 304 tests). `M6-01b` has since been implemented (below)
-  and `M6-02` too (below); **`M6-03a` is next in plan order.** See `M6-01a`'s
+  the cached-serve and 304 tests). `M6-01b`, `M6-02` and `M6-03a` have since
+  been implemented (below); **`M6-03b` is next in plan order.** See `M6-01a`'s
   Implementation notes.
 - `M6-01b` (Market UI and install by URL) is implemented and was next in plan
   order once `M6-01a` merged. It adds `POST /account/apps/install-url` (JSON
@@ -1200,9 +1202,9 @@ Notes on ordering that differ from the plan's numbering:
   `./scripts/run-tests.sh -count=1` pass; the manual browser DoD was not run
   (no browser/installed launcher), and the shell path was verified by reading.
   `doc/index.md`, `doc/offline.md` and `doc/develop/api-compat.md` were updated
-  in a separate docs commit. `M6-02` has since been implemented (below);
-  **`M6-03a` is next in plan order** (`Depends on: M3-09, M0-07`; both
-  implemented). See `M6-01b`'s Implementation notes.
+  in a separate docs commit. `M6-02` and `M6-03a` have since been implemented
+  (below); **`M6-03b` is next in plan order** (`Depends on: M6-03a, M4-01,
+  M5-06`; all implemented). See `M6-01b`'s Implementation notes.
 - `M6-02` (web publishing) is implemented and was next in plan order once
   `M6-01b` merged. **R1's premise was false**: neither `sandstorm_code` nor
   Tempest has `capnp/web-publishing.capnp` or a `WebPublishing` interface.
@@ -1232,10 +1234,47 @@ Notes on ordering that differ from the plan's numbering:
   Implementation notes): no new capnp schema, static serving, the two extra
   columns, owner-chosen `allowScripts`, `TestRateLimit` renamed
   `TestPublicHostRateLimit` (name collision), manual DoD not run. No new
-  ordinals were touched. Next free migration version is **17**. The doc
-  updates are in a separate commit per the user's request.
-  **`M6-03a` is next in plan order** (`Depends on: M3-09, M0-07`; both
-  implemented). See `M6-02`'s Implementation notes.
+  ordinals were touched. Next free migration version is **18** (17 was used
+  by `M6-03a`). The doc updates are in a separate commit per the user's
+  request. `M6-03a` has since been implemented (below); **`M6-03b` is next in
+  plan order** (`Depends on: M6-03a, M4-01, M5-06`; all implemented).
+  See `M6-02`'s Implementation notes.
+- `M6-03a` (API token model and management) is implemented and was next in
+  plan order once `M6-02` merged. Migration **17** adds `apiTokens`
+  (`tokenHash` PK = raw sha256 of the token, `accountId`, nullable `grainId`,
+  `label`, `permissions` t/f string, `delivery`, `createdAt`, `expiresAt`,
+  `lastUsedAt`, `revokedAt`); `internal/server/database/apitokens.go` holds
+  `APIToken` and `AddAPIToken`/`APITokenByHash`/`APITokensForAccount`/
+  `RevokeAPIToken`/`TouchAPIToken`/`ValidAPITokenDelivery`; grain tokens are
+  deleted by `PermanentlyDeleteGrain`, all the account's tokens by
+  `DeleteAccount`. `internal/server/main/apitoken.go` serves JSON
+  `GET/POST /account/api-tokens` and `POST /account/api-tokens/{id}/revoke`
+  (session + user role for create; list/revoke account-scoped; only the
+  create response carries the 43-character base64url plaintext token), and
+  the wasm shell has an `#/api-tokens` page with create form, show-once
+  token box, listing and revoke. Audit actions `apitoken.create`/
+  `apitoken.revoke` (target = full hash hex, detail never the token).
+  Deviations (all in its Implementation notes): transport is HTTP JSON routes
+  + shell page, not new capnp `UserSession` methods (question timed out,
+  recommended option; no ordinals consumed); `apiTokens.delivery`
+  (`host`|`bearer`) added to R1's table because M6-03b R2 needs the form
+  chosen at creation; account-wide tokens store `permissions=''` and reject
+  a non-empty selection (M6-03b re-checks live); creating a grain token
+  needs the grain's cached ViewInfo (409 until opened once); visitors get
+  403; `HackSessionContext` token stubs now report removal (the current
+  schemas define no token-creating methods; `ApiSession` adds none).
+  Legacy parity: the importer now maps Sandstorm webkey-owned API tokens
+  (`forSharing` false) into `apiTokens` by decoding the base64 sha256 `_id`
+  (creator `accountId`, `petname`, permissions from `roleAssignment`,
+  `delivery='bearer'`); webkey share links stay the accepted gap. The
+  `M7-05a` parity table has the new row. Tests: the six named in the step
+  plus `TestAPITokenCreateRequiresUserRole`, `TestAPITokenCreateValidation`,
+  `TestAPITokenCRUD`, `TestAPITokenCleanup`, `TestImportAPIWebkeyTokens`;
+  RED proven by seven mutations. `make build` and
+  `./scripts/run-tests.sh -count=1` pass; the manual browser DoD was not run
+  and the page was verified by reading. Next free migration version is **18**.
+  **`M6-03b` is next in plan order** (`Depends on: M6-03a, M4-01, M5-06`; all
+  implemented). See `M6-03a`'s Implementation notes.
 
 ## Step file template
 

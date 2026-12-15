@@ -46,6 +46,7 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | grain trash state | not imported (dropped by export) | accepted | M1-02a |
 | grain sharing (`apiTokens` named shares; legacy `grains.users` array when present) | `grants` (grantee = `owner.user.accountId`, grantor = `accountId` or owner, permissions from `roleAssignment` resolved against `cachedViewInfo`) | done; shares whose permissions cannot be resolved are skipped | M2-04 |
 | grain sharing tokens | `sturdyRefs` (hash-only, token unrecoverable) | accepted gap | M2-04 |
+| API tokens (Sandstorm `apiTokens` documents owned by `webkey` with `forSharing` false) | `apiTokens` (raw sha256 decoded from the base64 `_id`; `accountId` = creator; `petname` → `label` or `"Imported Sandstorm API token"`; permissions from `roleAssignment` resolved against `cachedViewInfo`; `delivery='bearer'` because Sandstorm's `host#token` fragment URL is not a Tempest route; `created`/`expires` copied. Revoked, suspended, trashed, expired, `objectId`, unknown-creator, malformed-`_id` documents and webkey share links (`forSharing` true) are skipped. Covered by `TestImportAPIWebkeyTokens`.) | done; share links remain the accepted gap | M6-03a |
 | share token creation time | `sturdyRefs.createdAt` | not imported; new rows get a timestamp, imported/legacy rows stay NULL ("unknown") | M0-04 |
 | saved capabilities | not importable | accepted gap | M4-03a |
 | invite keys (`signupKeys`) | `invites` (sha256 of `_id`; role defaults to `user` — a Sandstorm key made an account a user; `createdBy` = first imported admin or NULL; `used` keys get `usedAt` with no redeemer; no expiry; unused key URLs still redeem) | done | M3-02 |
@@ -85,7 +86,7 @@ func Import(sqlitePath, snapshotDir string, opts Options) (Summary, error) {
     // 2. importUsers (accounts, then credentials by type)
     // 3. importPackages (with appId from the mongo doc)
     // 4. importGrains (records cachedViewInfo dimensions; maps a legacy users array)
-    //    + importApiTokens (named grants from apiTokens)
+    //    + importApiTokens (named grants and webkey API tokens from apiTokens)
     // 5. importInvites
     // 6. Summary
 }

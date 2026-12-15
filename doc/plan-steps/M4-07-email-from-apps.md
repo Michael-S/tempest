@@ -191,9 +191,9 @@ cover the same seam.
 9. `getPublicId` stayed `Unimplemented` naming `M6-02` until `M6-02`
    implemented it (web publishing: public id allocation plus static serving
    from `sandbox/www`); the `obsolete*`
-   methods report their removal (the token ones name `M6-03a`, the IP ones
-   `M4-09`). They exist only because serving `HackSessionContext` requires
-   the full method set.
+   methods report their removal (the token ones point at the account API
+   tokens page after `M6-03a`, the IP ones name `M4-09`). They exist only
+   because serving `HackSessionContext` requires the full method set.
 
 ### Tests
 
