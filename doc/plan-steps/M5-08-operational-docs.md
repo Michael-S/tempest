@@ -172,9 +172,11 @@ Deviations and decisions:
    expands them (sandbox-specific developer guide, `CONTRIBUTING.md`, deeper
    packaging/API walkthroughs); its Context now states this.
 3. **`doc/offline.md` documents app-index mirroring as planned, not available.**
-   `APP_INDEX_MIRROR_DIR` and install-by-URL do not exist until `M6-01a`/
-   `M6-01b`; per the Pitfalls it is explicitly marked not yet implemented and
-   `tempest install-package` is documented as the working offline install path.
+   `APP_INDEX_MIRROR_DIR` and install-by-URL did not exist at this step; per
+   the Pitfalls it was explicitly marked not yet implemented and
+   `tempest install-package` documented as the working offline install path.
+   `M6-01a` has since implemented the mirror and index backend and updated
+   `doc/offline.md`; install-by-URL remains with `M6-01b`.
 4. **SMTP TLS caveat documented honestly.** The current `SMTPConfig` client
    dials plain SMTP and does not speak implicit TLS on port 465; `configure.md`
    and `troubleshoot.md` state that limitation rather than promising SMTPS.

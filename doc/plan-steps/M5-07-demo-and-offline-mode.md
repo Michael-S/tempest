@@ -210,7 +210,9 @@ Tests added: `TestDemoResetDeletesGrainsAndUsersKeepsAdmins`,
 `TestInstallPackageCommand` (`cmd/tempest/install_package_test.go`);
 `TestBackupLockExcludesSecondHolder`
 (`internal/server/backup/lock_test.go`). `TestOfflineModeBlocksIndexFetch`
-is deferred to `M6-01a` as noted above. RED was proven by mutating the lock
+is deferred to `M6-01a` as noted above; `M6-01a` has since implemented the
+app-index offline gate and that test (`internal/server/market/market_test.go`),
+while the install-by-URL gate remains with `M6-01b`. RED was proven by mutating the lock
 skip (`TestDemoResetSkipsDuringBackup` fails), the email demo guard
 (`TestDemoModeDisablesEmail` fails), the offline check
 (`TestOfflineModeBlocksUpdateCheck` fails) and `demoBannerInfo`

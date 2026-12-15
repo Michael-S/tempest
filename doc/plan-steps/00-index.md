@@ -101,6 +101,7 @@ name; look the table up in the migration that creates it.
 | `M5-06` | implemented |
 | `M5-07` | implemented |
 | `M5-08` | implemented |
+| `M6-01a` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -1102,9 +1103,10 @@ Notes on ordering that differ from the plan's numbering:
   global) installs from a local `.spk`. No database schema change, so no
   importer mapping. `./scripts/run-tests.sh -count=1` and `make build` pass;
   the manual `make dev` check was not run (needs privileged dev server).
-  `M5-08` has since been implemented (below); **`M6-01a` is next in plan
-  order** (`Depends on: M1-06`; it reads `OFFLINE_MODE` from `M5-07` and adds
-  the app-index settings `APP_INDEX_URL`/`_PUBLIC_KEY`/`_MIRROR_DIR`).
+  `M5-08` has since been implemented (below), and `M6-01a` (also below) closed
+  the app-index fetch gate and its `TestOfflineModeBlocksIndexFetch` test.
+  **`M6-01b` is next in plan order** (`Depends on: M6-01a, M1-07, M1-08,
+  M1-09, M1-10`; all are implemented).
   See `M5-07`'s Implementation notes.
 - `M5-08` (operational documentation) is implemented and was next in plan
   order once `M5-07` merged. It adds the MkDocs-compatible `doc/` pages
@@ -1123,8 +1125,40 @@ Notes on ordering that differ from the plan's numbering:
   capnp logging documents `rpc.Options.Logger` (no `CAPNP_TRACE` in the
   pinned go-capnp). No schema change, so no importer mapping. The doc-check
   script passed (47 commands, 16 pages, 26/26 settings), `make build` and
-  `./scripts/run-tests.sh -count=1` pass. **`M6-01a` is next in plan order.**
-  See `M5-08`'s Implementation notes.
+  `./scripts/run-tests.sh -count=1` pass. `M6-01a` has since been implemented
+  (below); **`M6-01b` is next in plan order.** See `M5-08`'s Implementation
+  notes.
+- `M6-01a` (app-index backend) is implemented. It adds `APP_INDEX_URL`
+  (default empty = disabled), `APP_INDEX_PUBLIC_KEY` and
+  `APP_INDEX_MIRROR_DIR` to `capnp/settings.capnp`, and
+  `internal/server/market` for fetch/verify/cache/normalise/icon-proxy:
+  the index is the step's Design JSON shape with an inline Ed25519
+  `"signature"` member (last; signed bytes are the object up to that member
+  closed by `}`, reusing exported `update.SplitInlineSignature`/
+  `DecodeSignature`), cached at `<localstatedir>/sandstorm/index/index.json`
+  with `index.meta.json` ETag/Last-Modified metadata (30 s timeout, 10 MiB
+  limit, 304 revalidation, atomic writes) and icons at `icons/<appId>.png`.
+  `internal/server/main/market.go` serves `GET /account/apps/index`
+  (`{"apps":[...]}` with `installedVersion` from the caller's visible
+  packages via new `database.AccountPackages`), `GET
+  /account/apps/index/icon/{appId}` (session-gated proxy) and `POST
+  /account/apps/index/refresh`; a 6-hour `server.marketLoop` refreshes the
+  cache. Mirror layout is `<dir>/index.json` + `<dir>/icons/<appId>.png`,
+  wins even online and still verifies; with `OFFLINE_MODE` and no mirror the
+  fetch is refused (`market.ErrOffline`) while cached copies still serve.
+  `logging.IsSecret` now exempts `*_PUBLIC_KEY` so the key is displayed in
+  `/admin/settings`; changing it writes an `index.key` audit row with old/new
+  fingerprints alongside `setting.update`. Design questions (index format,
+  signature scope, HTTP surface, default URL, public-key display) timed out,
+  so the recommended options were taken; all are recorded as deviations in
+  the step's Implementation notes. No database schema change, so the
+  importer and `M7-05a` table are unchanged. Tests: the eight named in the
+  step plus `TestAppIndexRoutesRequireSession`,
+  `TestAppIndexHandlerServesNormalisedListAndIcon` and the `IsSecret` case;
+  RED proven by seven mutations. `./scripts/run-tests.sh -count=1` and
+  `make build` pass; the manual curl/kill-network DoD was not run (covered by
+  the cached-serve and 304 tests). **`M6-01b` is next in plan order.** See
+  `M6-01a`'s Implementation notes.
 
 ## Step file template
 
