@@ -40,10 +40,6 @@ Do not expect these in this release; they are tracked in
 
 - LDAP/SAML login (`M3-06` is deferred; email, Google, and GitHub OAuth are
   implemented).
-- The app market UI and install-by-URL (`M6-01b`). The signed app-index backend
-  (`APP_INDEX_URL`, `APP_INDEX_PUBLIC_KEY`, `APP_INDEX_MIRROR_DIR`, and
-  `/account/apps/index`) is implemented; local `.spk` upload and
-  `tempest install-package` work.
 - Web publishing (`M6-02`), API tokens (`M6-03`), and inbound email (`M6-04`).
 - cgroup resource limits and disk quotas (`M6-05`), and the further sandbox
   hardening in `M6-06`.

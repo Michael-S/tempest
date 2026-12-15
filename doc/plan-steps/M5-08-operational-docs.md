@@ -176,7 +176,10 @@ Deviations and decisions:
    the Pitfalls it was explicitly marked not yet implemented and
    `tempest install-package` documented as the working offline install path.
    `M6-01a` has since implemented the mirror and index backend and updated
-   `doc/offline.md`; install-by-URL remains with `M6-01b`.
+   `doc/offline.md`; `M6-01b` has since implemented the Market UI and
+   install-by-URL and updated `doc/index.md`, `doc/offline.md` and
+   `doc/develop/api-compat.md` (offline refuses/hides URL installs, `.spk`
+   upload and `tempest install-package` remain the offline paths).
 4. **SMTP TLS caveat documented honestly.** The current `SMTPConfig` client
    dials plain SMTP and does not speak implicit TLS on port 465; `configure.md`
    and `troubleshoot.md` state that limitation rather than promising SMTPS.

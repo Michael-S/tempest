@@ -149,7 +149,7 @@ and decisions:
    of the highest installed `appVersion` among the caller's visible packages
    (own + global) and is omitted when the app is not installed. A manual
    refresh error returns 502/503 JSON and leaves the cached copy serving. The
-   refresh route is the entry point `M6-01b` should call.
+   refresh route is the entry point `M6-01b` calls (`M6-01b` is implemented).
 4. **Default `APP_INDEX_URL` is empty (disabled).** No default signing key can
    verify a remote index, so an unconfigured server reports "app index is not
    configured" until both URL and key are set. All three settings are

@@ -35,10 +35,11 @@ process environment, then `/etc/tempest/env`, then the database setting.
 - **App index and URL installs:** `APP_INDEX_URL` points at a signed app-index
   JSON document; with `OFFLINE_MODE=true` and no `APP_INDEX_MIRROR_DIR`, the
   server refuses to fetch it (the cached copy and the mirror are still served).
-  The Market UI and install-by-URL flows are not implemented in this release;
-  the backend routes are `GET /account/apps/index`, the proxied icon route, and
-  `POST /account/apps/index/refresh`. Local `.spk` upload and
-  `tempest install-package` work.
+  The Market tab and install-by-URL flows are implemented; in offline mode
+  `POST /account/apps/install-url` and `POST /admin/apps/install-url` refuse
+  with 403, the admin URL form and the shell's Market install/update controls
+  are hidden, and a cached list or mirror still serves. Local `.spk` upload and
+  `tempest install-package` remain the install paths.
 
 Offline mode does not disable DNS resolution, SMTP, OAuth, or the browser's own
 access to the server; it only gates **server-initiated** outbound requests.
@@ -82,8 +83,8 @@ When it is set, the index and icons are read from the mirror instead of the
 network, including in offline mode, and are still verified with
 `APP_INDEX_PUBLIC_KEY`. Populate it with `rsync` from the index host (the
 signed `index.json`, the icons directory, and any `.spk` packages you want to
-serve); install packages locally with `tempest install-package` until the
-install-by-URL flow lands in `M6-01b`.
+serve). Offline mode refuses install-by-URL, so install packages locally with
+`tempest install-package`, or upload the `.spk` file on the shell's Apps page.
 
 ## Local DNS and TLS
 

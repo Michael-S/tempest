@@ -175,7 +175,8 @@ Deviations and decisions:
    directory (`isLocalACMEDirectory`: `localhost`, `.local`, loopback or
    RFC 1918 IP). The app-index fetch gate and `TestOfflineModeBlocksIndexFetch`
    are deferred to `M6-01a`; the install-by-URL UI/route gate is deferred to
-   `M6-01b` (recorded in both step files).
+   `M6-01b` (recorded in both step files). `M6-01a` has since implemented the
+   app-index gate and `M6-01b` the install-by-URL gates.
 7. **Demo mode disables email everywhere.** App `EmailSendPort.send`,
    `emailInvite`, the notifier digest loop, the admin SMTP test and
    `Authenticator.sendEmailAuthToken` all refuse/drop when `DEMO_MODE` is on
@@ -209,11 +210,13 @@ Tests added: `TestDemoResetDeletesGrainsAndUsersKeepsAdmins`,
 `TestOfflineModeReadsStoredSetting` (`cmd/tempest/offline_test.go`);
 `TestInstallPackageCommand` (`cmd/tempest/install_package_test.go`);
 `TestBackupLockExcludesSecondHolder`
-(`internal/server/backup/lock_test.go`). `TestOfflineModeBlocksIndexFetch`
-is deferred to `M6-01a` as noted above; `M6-01a` has since implemented the
+(`internal/server/backup/lock_test.go`). `TestOfflineModeBlocksIndexFetch` is
+deferred to `M6-01a` as noted above; `M6-01a` has since implemented the
 app-index offline gate and that test (`internal/server/market/market_test.go`),
-while the install-by-URL gate remains with `M6-01b`. RED was proven by mutating the lock
-skip (`TestDemoResetSkipsDuringBackup` fails), the email demo guard
+and `M6-01b` has since implemented the install-by-URL route/UI gate and
+`TestOfflineModeHidesInstallByURL` (`internal/server/main/market_test.go`).
+RED was proven by mutating the lock skip
+(`TestDemoResetSkipsDuringBackup` fails), the email demo guard
 (`TestDemoModeDisablesEmail` fails), the offline check
 (`TestOfflineModeBlocksUpdateCheck` fails) and `demoBannerInfo`
 (`TestDemoBannerRendered` fails).

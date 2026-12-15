@@ -95,8 +95,8 @@ package has been run end to end on this host in this step.
 - `getPublicId` is `Unimplemented` (planned with `M6-02` web publishing).
 - API tokens (`HackSessionContext.obsolete*`, token management/serving) are
   deferred to `M6-03a`/`M6-03b`; inbound email (`M6-04`) is not implemented.
-  The signed app-index backend exists (`M6-01a`); the Market UI and
-  install-by-URL (`M6-01b`) are not present in this release.
+  The signed app-index backend, the Market tab, and install-by-URL are
+  implemented (`M6-01a`, `M6-01b`).
 - Sandbox resource limits (cgroups, disk quota) and capnp memory limits are not
   implemented yet (`M6-05`, `M6-06`); see [Hardening](../hardening.md).
 - LDAP/SAML login is not implemented (`M3-06` deferred); email, Google, and

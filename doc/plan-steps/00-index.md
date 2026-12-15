@@ -102,6 +102,7 @@ name; look the table up in the migration that creates it.
 | `M5-07` | implemented |
 | `M5-08` | implemented |
 | `M6-01a` | implemented |
+| `M6-01b` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -1103,10 +1104,12 @@ Notes on ordering that differ from the plan's numbering:
   global) installs from a local `.spk`. No database schema change, so no
   importer mapping. `./scripts/run-tests.sh -count=1` and `make build` pass;
   the manual `make dev` check was not run (needs privileged dev server).
-  `M5-08` has since been implemented (below), and `M6-01a` (also below) closed
-  the app-index fetch gate and its `TestOfflineModeBlocksIndexFetch` test.
-  **`M6-01b` is next in plan order** (`Depends on: M6-01a, M1-07, M1-08,
-  M1-09, M1-10`; all are implemented).
+  `M5-08` has since been implemented (below), `M6-01a` (also below) closed
+  the app-index fetch gate and its `TestOfflineModeBlocksIndexFetch` test, and
+  `M6-01b` (also below) closed the install-by-URL route/UI gate with
+  `TestOfflineModeHidesInstallByURL`. All of `M6-01b`'s dependencies
+  (`M6-01a`, `M1-07`, `M1-08`, `M1-09`, `M1-10`) are implemented, and
+  **`M6-02` is next in plan order**.
   See `M5-07`'s Implementation notes.
 - `M5-08` (operational documentation) is implemented and was next in plan
   order once `M5-07` merged. It adds the MkDocs-compatible `doc/` pages
@@ -1125,9 +1128,9 @@ Notes on ordering that differ from the plan's numbering:
   capnp logging documents `rpc.Options.Logger` (no `CAPNP_TRACE` in the
   pinned go-capnp). No schema change, so no importer mapping. The doc-check
   script passed (47 commands, 16 pages, 26/26 settings), `make build` and
-  `./scripts/run-tests.sh -count=1` pass. `M6-01a` has since been implemented
-  (below); **`M6-01b` is next in plan order.** See `M5-08`'s Implementation
-  notes.
+  `./scripts/run-tests.sh -count=1` pass. `M6-01a` and `M6-01b` have since
+  been implemented (below); **`M6-02` is next in plan order.** See `M5-08`'s
+  Implementation notes.
 - `M6-01a` (app-index backend) is implemented. It adds `APP_INDEX_URL`
   (default empty = disabled), `APP_INDEX_PUBLIC_KEY` and
   `APP_INDEX_MIRROR_DIR` to `capnp/settings.capnp`, and
@@ -1157,8 +1160,45 @@ Notes on ordering that differ from the plan's numbering:
   `TestAppIndexHandlerServesNormalisedListAndIcon` and the `IsSecret` case;
   RED proven by seven mutations. `./scripts/run-tests.sh -count=1` and
   `make build` pass; the manual curl/kill-network DoD was not run (covered by
-  the cached-serve and 304 tests). **`M6-01b` is next in plan order.** See
-  `M6-01a`'s Implementation notes.
+  the cached-serve and 304 tests). `M6-01b` has since been implemented (below);
+  **`M6-02` is next in plan order.** See `M6-01a`'s Implementation notes.
+- `M6-01b` (Market UI and install by URL) is implemented and was next in plan
+  order once `M6-01a` merged. It adds `POST /account/apps/install-url` (JSON
+  `{"url","global"}` for the shell/user, response `{"packageId","appId",
+  "appVersion","global"}`) and `POST /admin/apps/install-url` (CSRF admin form,
+  always global, writes an `app.install` audit row and redirects to
+  `/admin/apps`). Both validate HTTPS-only, no URL credentials, max 200 MiB
+  streamed to a temp file, and at most 3 redirects (also HTTPS-only/no
+  credentials per hop), then call `startInstallStream` so `spk.Unpack` verifies
+  the package signature/API version and the existing cleanup removes the unpack
+  dir; role checks are user (global additionally admin) and offline returns
+  403. `OFFLINE_MODE` refuses both routes and hides the admin form;
+  `capnp/external.capnp` appends `Sessions.offlineMode @7 :Bool` (**Sessions
+  ordinals 0-7 are taken; the next free field is @8**), set by `GetSessions`.
+  The wasm shell gains a Market tab (`#/market`, `FocusMarket`) in
+  `internal/browser/main/market.go`: M6-01a's normalized list, proxied icon
+  URLs, search and category filter, `Installed vN`, Install/Update, admin
+  global checkbox, Refresh with cached-list-plus-banner failure, and offline
+  hides the URL-install controls. Design questions (update rule, shell
+  transport, admin URL form) timed out, so the recommended options were taken:
+  installed apps always show Update (index `latestVersion` string and decimal
+  `installedVersion` are incomparable; the server install is idempotent and
+  M1-08 grain Update migrates grains); the shell uses `fetch()` on the HTTP
+  JSON routes with `Sessions.offlineMode @7` as the only capnp addition (not new
+  capnp market/install methods); and `/admin/apps` also renders a URL-install
+  form. Refactors: `fetchProfileEndpoint` -> `fetchJSONEndpoint`, and
+  `listPackagesCommand` extracted for `ReloadPackages`. No database schema
+  change, so the legacy importer and the M7-05a parity table are unchanged.
+  Tests: the eight named in the step plus `TestInstallByURLRoleChecks`,
+  `TestAdminInstallByURLForm`, and `TestAppIndexRoutesRequireSession` extended
+  with the install route; RED proven by ten compiling mutations (including the
+  archive-hash check in `pkg/exp/spk/unpack.go`). `make build` and
+  `./scripts/run-tests.sh -count=1` pass; the manual browser DoD was not run
+  (no browser/installed launcher), and the shell path was verified by reading.
+  `doc/index.md`, `doc/offline.md` and `doc/develop/api-compat.md` were updated
+  in a separate docs commit. **`M6-02` is next in plan order** (`Depends on:
+  M4-09b, M4-04c, M0-09`; all implemented). See `M6-01b`'s Implementation
+  notes.
 
 ## Step file template
 

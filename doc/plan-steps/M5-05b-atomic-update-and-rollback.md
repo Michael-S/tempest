@@ -317,5 +317,5 @@ intermediate full-suite run hit a pre-existing-looking `internal/server/main`
 `TestConnectProxiesBytes` `TempDir RemoveAll cleanup: directory not empty`
 flake; the test passed standalone and the full rerun passed. Next step in plan
 order is `M5-06` (`Depends on: M5-01, M3-07a`, both implemented). Both
-`M5-06`, `M5-07`, `M5-08` and `M6-01a` have since been implemented;
-`M6-01b` is next.
+`M5-06`, `M5-07`, `M5-08`, `M6-01a` and `M6-01b` have since been implemented;
+`M6-02` is next in plan order.
