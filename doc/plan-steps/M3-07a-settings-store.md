@@ -97,7 +97,8 @@ can show settings that are still at their default.
 Sandstorm's `settings` collection wholesale (it contains Mongo/port/secret
 values that do not apply). Import only `signupKey`-independent, portable values
 if any are needed - recommend none. Add a `M7-05` row: "settings are not
-imported; `M5-08` documents the mapping table".
+imported; `doc/migrate-from-sandstorm.md` (`M5-08`) documents the mapping
+table".
 
 ## Definition of done
 

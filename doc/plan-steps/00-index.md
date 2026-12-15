@@ -100,6 +100,7 @@ name; look the table up in the migration that creates it.
 | `M5-05b` | implemented |
 | `M5-06` | implemented |
 | `M5-07` | implemented |
+| `M5-08` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -1101,8 +1102,29 @@ Notes on ordering that differ from the plan's numbering:
   global) installs from a local `.spk`. No database schema change, so no
   importer mapping. `./scripts/run-tests.sh -count=1` and `make build` pass;
   the manual `make dev` check was not run (needs privileged dev server).
-  **`M5-08` is next in plan order** (`Depends on: M5-01..M5-07`; all merged).
+  `M5-08` has since been implemented (below); **`M6-01a` is next in plan
+  order** (`Depends on: M1-06`; it reads `OFFLINE_MODE` from `M5-07` and adds
+  the app-index settings `APP_INDEX_URL`/`_PUBLIC_KEY`/`_MIRROR_DIR`).
   See `M5-07`'s Implementation notes.
+- `M5-08` (operational documentation) is implemented and was next in plan
+  order once `M5-07` merged. It adds the MkDocs-compatible `doc/` pages
+  (index, install, configure, demo, offline, tls, users, sharing, backup,
+  upgrade, migrate-from-sandstorm, troubleshoot, hardening,
+  `develop/{packaging,debugging,api-compat}`), `mkdocs.yml`, and
+  `scripts/doc-check.sh` wired into `make check`: the script checks required
+  pages, that all 26 `capnp/settings.capnp` settings appear in
+  `doc/configure.md`, and that every `tempest <subcommand>` invocation in
+  README/`doc/` (excluding `doc/plan-steps/`) exists in `tempest --help`
+  (including `tempest cert self-signed`/`show`). `README.md` shrinks to an
+  overview, quick start, and links into `doc/`. Deviations: the clean-VM
+  manual DoD was not run; `doc/develop/*` is a baseline that `M7-04` will
+  deepen; `doc/offline.md` marks `APP_INDEX_MIRROR_DIR`/URL installs as not
+  yet implemented; SMTP notes that port 465 implicit TLS is unsupported;
+  capnp logging documents `rpc.Options.Logger` (no `CAPNP_TRACE` in the
+  pinned go-capnp). No schema change, so no importer mapping. The doc-check
+  script passed (47 commands, 16 pages, 26/26 settings), `make build` and
+  `./scripts/run-tests.sh -count=1` pass. **`M6-01a` is next in plan order.**
+  See `M5-08`'s Implementation notes.
 
 ## Step file template
 

@@ -196,8 +196,8 @@ Deviations and choices:
 - **R5 (`convertAnonymous` / `mergeAccounts`) was skipped** for release 1, as
   the requirement permits. There is no account conversion: a guest who later
   logs in keeps two separate accounts, and the grains the guest redeemed stay
-  attached to the guest identity. `M5-08` now has a requirement to document
-  this. `UserSession` ordinal `@5` was never used, but it could not stay free:
+  attached to the guest identity. `M5-08` documents this in
+  `doc/sharing.md`. `UserSession` ordinal `@5` was never used, but it could not stay free:
   capnp rejects a hole, and `M4-06a` took `@5-@7` for the activity feed. A
   later `convertAnonymous` must append after `@7`.
 - **R1 mints only on `/_capnp-api`, not `/_sandstorm-init`.** The latter is

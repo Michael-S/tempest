@@ -5,6 +5,7 @@ Plan item: M5.8
 Depends on: M5-01..M5-07
 Blocks: v1.0.0 release
 Size: 2-3 days
+Status: implemented (2026-12-14, commit `e839904`)
 
 ## Context
 
@@ -118,3 +119,70 @@ R8. Document demo and offline operation (carried over from `M5-07` R7):
   as available. Use an explicit "not yet implemented" list.
 - The reverse-proxy section must specify that `TRUST_PROXY` (`M0-07`) is
   required and what breaks without it (cookies, redirects, origins).
+
+## Implementation notes
+
+Implemented 2026-12-14 (commit `e839904`; plan-doc sync in the following
+commit). No database schema or setting default changed, so no legacy importer
+mapping is needed.
+
+What shipped:
+
+- `mkdocs.yml` with `docs_dir: doc` and navigation for all operator and
+  developer pages (plus the existing `roadmap.md` and `powerbox.md`).
+- R1 pages: `doc/index.md`, `install.md`, `configure.md`, `demo.md`,
+  `offline.md`, `tls.md`, `users.md`, `sharing.md`, `backup.md`, `upgrade.md`,
+  `migrate-from-sandstorm.md`, `troubleshoot.md`, `hardening.md`, and
+  `doc/develop/{packaging,debugging,api-compat}.md`.
+- `scripts/doc-check.sh` (+ executable bit) and the `check` target now runs it
+  before `./scripts/run-tests.sh`:
+  1. checks every required page and `mkdocs.yml` exists;
+  2. extracts every `name = "..."` in `capnp/settings.capnp`'s
+     `adminSettings` and requires the name to appear in `doc/configure.md`
+     (all 26 settings are present);
+  3. verifies every `tempest <subcommand>` invocation found in fenced
+     `sh`/`bash`/`shell`/`console` blocks and inline code spans (README plus
+     `doc/` excluding `doc/plan-steps/`) against `tempest --help`, and checks
+     `tempest cert` arguments are `self-signed`/`show`. It skips comments,
+     `echo` lines, fences without a shell language tag (layout diagrams, DNS
+     examples), and `journalctl -u tempest`/service-name occurrences.
+  The script accepts `--tempest PATH` or `TEMPEST_BIN` and falls back to
+  `_build/tempest` then an installed `tempest`; `make check` depends on `all`,
+  so the binary exists there.
+- `README.md` trimmed to what Tempest is, a five-line quick start, and links
+  into `doc/` (295 lines down to 33).
+- Documentation covers the post-M5 feature set: demo/offline mode, TLS store
+  and ACME DNS-01, backup/restore archive layout and pre-update backups,
+  upgrade/rollback and migrations, guests (no account conversion), named grants
+  and link revocation semantics, organizations, the five top troubleshooting
+  failures, honest hardening limits, and the import parity table in
+  `migrate-from-sandstorm.md`.
+
+Deviations and decisions:
+
+1. **No clean-VM manual install run.** The DoD's "fresh reader follows
+   `doc/install.md` on a clean Debian/Ubuntu VM" was not executed here (no VM
+   or sudo/systemd PID 1 available). The steps were written from the actual
+   install/CLI/service code, and `scripts/doc-check.sh` verifies the settings
+   and command inventory mechanically; the service/start commands themselves
+   were not smoke-tested on a fresh VM.
+2. **Developer pages are a baseline, not the full M7-04 depth.** R1 lists
+   `doc/develop/*`; the pages document packaging, debugging, and the
+   compatibility matrix as they exist today. `M7-04` (still unimplemented)
+   expands them (sandbox-specific developer guide, `CONTRIBUTING.md`, deeper
+   packaging/API walkthroughs); its Context now states this.
+3. **`doc/offline.md` documents app-index mirroring as planned, not available.**
+   `APP_INDEX_MIRROR_DIR` and install-by-URL do not exist until `M6-01a`/
+   `M6-01b`; per the Pitfalls it is explicitly marked not yet implemented and
+   `tempest install-package` is documented as the working offline install path.
+4. **SMTP TLS caveat documented honestly.** The current `SMTPConfig` client
+   dials plain SMTP and does not speak implicit TLS on port 465; `configure.md`
+   and `troubleshoot.md` state that limitation rather than promising SMTPS.
+5. **capnp tracing.** The pinned `capnproto.org/go/capnp/v3` has no
+   `CAPNP_TRACE` switch; `debugging.md` documents the real
+   `rpc.Options.Logger` hook and notes the grain container currently leaves it
+   unset (can be set to `cmd.Log` when debugging).
+
+Verification: `./scripts/doc-check.sh` passes (47 `tempest` commands, 16
+required pages, 26/26 settings), `make build` passes, and
+`./scripts/run-tests.sh -count=1` passes. `git diff --check` is clean.

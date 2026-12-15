@@ -8,8 +8,11 @@ Size: 2-3 weeks
 
 ## Context
 
-`M5-08` writes operator docs. Developer docs are a separate gap (plan 3.8):
-packaging an app, the API compatibility matrix, and debugging grains.
+`M5-08` wrote the operator docs and baseline `doc/develop/` pages
+(`packaging.md`, `debugging.md`, `api-compat.md`). This step deepens the
+developer documentation (plan 3.8): an app-packaging walkthrough, the full API
+compatibility matrix, grain debugging details, the sandbox model, and
+`CONTRIBUTING.md`.
 
 ## Goal
 
@@ -30,12 +33,14 @@ R1. `doc/develop/packaging.md`:
 R2. `doc/develop/api-compat.md`: the matrix from the plan's decision 1
    (test-app, EtherCalc, Davros, Wekan, ttrss) with per-app status and the
    specific APIs each needs; update it as `M4` lands. Include a "known gaps"
-   table (powerbox `request`, `shareCap`, `subscribe`).
+   table (powerbox `request`, `shareCap`, app market/API tokens; note
+   `subscribe` is implemented since `M4-02b`).
 R3. `doc/develop/debugging.md`:
    - the per-grain debug log (`M1-05`) and where it comes from
    - `X-Sandstorm-*` headers and how to read them (test-app `/whoami`)
-   - capnp tracing: how to run with `CAPNP_TRACE` or the go-capnp logger
-     (check what the pinned version supports)
+   - capnp tracing: the pinned go-capnp has no `CAPNP_TRACE` environment
+     switch; document the `rpc.Options.Logger` (`*slog.Logger`) hook
+     (`M5-08`'s baseline page already does)
    - common app failures: missing `sandstorm-http-bridge`, hardcoded
      `127.0.0.1`, expecting MongoDB, writing outside `/var`
 R4. `doc/develop/sandbox.md`: what the sandbox provides (from
