@@ -145,8 +145,9 @@ mapping in `internal/server/database/legacy/import.go:807-953`.
    `obsoleteGenerateApiToken`/`obsoleteListApiTokens`/`obsoleteRevokeApiToken`
    are removal markers (upstream throws); the stubs in `email.go` now say the
    method was removed and point at the account page instead of naming this
-   step. `ApiSession` extends `WebSession` and adds no methods; serving it is
-   `M6-03b`'s job.
+   step. `ApiSession` extends `WebSession` and adds no methods; serving it was
+   left to `M6-03b`, which serves the grain `WebSession` and leaves
+   `ApiSession` stubbed.
 7. **Legacy import maps Sandstorm webkey API tokens.** Sandstorm's `apiTokens`
    collection `_id` is `base64(sha256(token))`; the importer decodes it to the
    raw 32-byte `tokenHash`, takes `accountId` as the creator, `petname` as the

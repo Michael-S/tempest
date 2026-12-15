@@ -16,7 +16,7 @@ This directory is the operator and developer documentation. Start with
 | [Configure](configure.md) | every setting, environment vs database, restart markers |
 | [TLS](tls.md) | ACME DNS-01, wildcard DNS, reverse proxy, self-signed certificates |
 | [Users](users.md) | invites, login providers, roles, disabling/deleting, organizations |
-| [Sharing](sharing.md) | share links, named grants, revocation, guest identities |
+| [Sharing](sharing.md) | share links, named grants, API tokens, revocation, guest identities |
 | [Backup](backup.md) | server backup/restore, archive layout, grain backup/restore |
 | [Upgrade](upgrade.md) | release channels, update checks, atomic updates, rollback |
 | [Migrate from Sandstorm](migrate-from-sandstorm.md) | the import tool, MongoDB 7, what maps and what does not |
@@ -40,11 +40,13 @@ Do not expect these in this release; they are tracked in
 
 - LDAP/SAML login (`M3-06` is deferred; email, Google, and GitHub OAuth are
   implemented).
-- API tokens (`M6-03`), and inbound email (`M6-04`). Web publishing (`M6-02`)
-  is implemented: apps write static files to `/var/www` in their sandbox, the
-  owner publishes the grain from the shell's **Published sites** page
-  (`#/published`), and `<publicId>.<BASE_URL host>` serves them without a
-  session.
+- Inbound email (`M6-04`). Web publishing (`M6-02`) is implemented: apps write
+  static files to `/var/www` in their sandbox, the owner publishes the grain
+  from the shell's **Published sites** page (`#/published`), and
+  `<publicId>.<BASE_URL host>` serves them without a session. API tokens
+  (`M6-03a`/`M6-03b`) are implemented: create one on the shell's **API tokens**
+  page and use it as `<token>.<BASE_URL host>` or
+  `Authorization: Bearer <token>` (see [Sharing](sharing.md#api-tokens)).
 - cgroup resource limits and disk quotas (`M6-05`), and the further sandbox
   hardening in `M6-06`.
 - Payments, hosted app market services, Oasis/Blackrock orchestration, and

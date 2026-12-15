@@ -105,6 +105,7 @@ name; look the table up in the migration that creates it.
 | `M6-01b` | implemented |
 | `M6-02` | implemented |
 | `M6-03a` | implemented |
+| `M6-03b` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -1111,9 +1112,9 @@ Notes on ordering that differ from the plan's numbering:
   the app-index fetch gate and its `TestOfflineModeBlocksIndexFetch` test, and
   `M6-01b` (also below) closed the install-by-URL route/UI gate with
   `TestOfflineModeHidesInstallByURL`. All of `M6-01b`'s dependencies
-  (`M6-01a`, `M1-07`, `M1-08`, `M1-09`, `M1-10`) are implemented; `M6-02`
-  and `M6-03a` have since been implemented (below) and **`M6-03b` is next in
-  plan order** (`Depends on: M6-03a, M4-01, M5-06`; all implemented).
+  (`M6-01a`, `M1-07`, `M1-08`, `M1-09`, `M1-10`) are implemented; `M6-02`,
+  `M6-03a` and `M6-03b` have since been implemented (below) and **`M6-04` is
+  next in plan order** (`Depends on: M4-07, M5-02`; both implemented).
   See `M5-07`'s Implementation notes.
 - `M5-08` (operational documentation) is implemented and was next in plan
   order once `M5-07` merged. It adds the MkDocs-compatible `doc/` pages
@@ -1132,9 +1133,9 @@ Notes on ordering that differ from the plan's numbering:
   capnp logging documents `rpc.Options.Logger` (no `CAPNP_TRACE` in the
   pinned go-capnp). No schema change, so no importer mapping. The doc-check
   script passed (47 commands, 16 pages, 26/26 settings), `make build` and
-  `./scripts/run-tests.sh -count=1` pass. `M6-01a`, `M6-01b`, `M6-02` and
-  `M6-03a` have since been implemented (below); **`M6-03b` is next in plan
-  order.** See `M5-08`'s
+  `./scripts/run-tests.sh -count=1` pass. `M6-01a`, `M6-01b`, `M6-02`,
+  `M6-03a` and `M6-03b` have since been implemented (below); **`M6-04` is next
+  in plan order.** See `M5-08`'s
   Implementation notes.
 - `M6-01a` (app-index backend) is implemented. It adds `APP_INDEX_URL`
   (default empty = disabled), `APP_INDEX_PUBLIC_KEY` and
@@ -1165,9 +1166,9 @@ Notes on ordering that differ from the plan's numbering:
   `TestAppIndexHandlerServesNormalisedListAndIcon` and the `IsSecret` case;
   RED proven by seven mutations. `./scripts/run-tests.sh -count=1` and
   `make build` pass; the manual curl/kill-network DoD was not run (covered by
-  the cached-serve and 304 tests). `M6-01b`, `M6-02` and `M6-03a` have since
-  been implemented (below); **`M6-03b` is next in plan order.** See `M6-01a`'s
-  Implementation notes.
+  the cached-serve and 304 tests). `M6-01b`, `M6-02`, `M6-03a` and `M6-03b`
+  have since been implemented (below); **`M6-04` is next in plan order.** See
+  `M6-01a`'s Implementation notes.
 - `M6-01b` (Market UI and install by URL) is implemented and was next in plan
   order once `M6-01a` merged. It adds `POST /account/apps/install-url` (JSON
   `{"url","global"}` for the shell/user, response `{"packageId","appId",
@@ -1202,9 +1203,9 @@ Notes on ordering that differ from the plan's numbering:
   `./scripts/run-tests.sh -count=1` pass; the manual browser DoD was not run
   (no browser/installed launcher), and the shell path was verified by reading.
   `doc/index.md`, `doc/offline.md` and `doc/develop/api-compat.md` were updated
-  in a separate docs commit. `M6-02` and `M6-03a` have since been implemented
-  (below); **`M6-03b` is next in plan order** (`Depends on: M6-03a, M4-01,
-  M5-06`; all implemented). See `M6-01b`'s Implementation notes.
+  in a separate docs commit. `M6-02`, `M6-03a` and `M6-03b` have since been
+  implemented (below); **`M6-04` is next in plan order** (`Depends on: M4-07,
+  M5-02`; both implemented). See `M6-01b`'s Implementation notes.
 - `M6-02` (web publishing) is implemented and was next in plan order once
   `M6-01b` merged. **R1's premise was false**: neither `sandstorm_code` nor
   Tempest has `capnp/web-publishing.capnp` or a `WebPublishing` interface.
@@ -1236,9 +1237,9 @@ Notes on ordering that differ from the plan's numbering:
   `TestPublicHostRateLimit` (name collision), manual DoD not run. No new
   ordinals were touched. Next free migration version is **18** (17 was used
   by `M6-03a`). The doc updates are in a separate commit per the user's
-  request. `M6-03a` has since been implemented (below); **`M6-03b` is next in
-  plan order** (`Depends on: M6-03a, M4-01, M5-06`; all implemented).
-  See `M6-02`'s Implementation notes.
+  request. `M6-03a` and `M6-03b` have since been implemented (below);
+  **`M6-04` is next in plan order** (`Depends on: M4-07, M5-02`; both
+  implemented). See `M6-02`'s Implementation notes.
 - `M6-03a` (API token model and management) is implemented and was next in
   plan order once `M6-02` merged. Migration **17** adds `apiTokens`
   (`tokenHash` PK = raw sha256 of the token, `accountId`, nullable `grainId`,
@@ -1273,8 +1274,42 @@ Notes on ordering that differ from the plan's numbering:
   RED proven by seven mutations. `make build` and
   `./scripts/run-tests.sh -count=1` pass; the manual browser DoD was not run
   and the page was verified by reading. Next free migration version is **18**.
-  **`M6-03b` is next in plan order** (`Depends on: M6-03a, M4-01, M5-06`; all
-  implemented). See `M6-03a`'s Implementation notes.
+  `M6-03b` has since been implemented (below); **`M6-04` is next in plan
+  order** (`Depends on: M4-07, M5-02`; both implemented). See `M6-03a`'s
+  Implementation notes.
+- `M6-03b` (API token serving) is implemented and was next in plan order once
+  `M6-03a` merged. It adds the serving half in
+  `internal/server/main/apitoken.go`: host tokens at `<token>.<root>`
+  (`apiTokenLabelPattern` `[A-Za-z0-9_-]{22,64}`, route registered after the
+  public-site host route) and `Authorization: Bearer` on the root host,
+  dispatched before the router (`server.dispatchBearerToken`). Each token
+  accepts only its stored `delivery`; the wrong form is refused with generic
+  403 and never retried in the other form. Auth fails closed with one 403 for
+  unknown/revoked/expired/wrong-form/disabled-account/unknown-grain/trashed,
+  and `/_capnp-api` answers 404 on token paths. A grain-scoped token serves its
+  grain with its stored permission set (`webSessionOptions.fixed`, sized to the
+  app's list) as the session's authority; an account-wide token names its
+  grain with the **`X-Tempest-Grain` header** (user decision) and re-resolves
+  the account's live grant, so a changed grant opens a new session and a
+  revoked grant answers 403. `tieToUser` and `claimRequest` are capped by the
+  token's permission set (`tiedPermissions.cap`, user decision) in addition to
+  the live re-check; ordinary sessions leave the cap nil. Responses on a token
+  host carry `Access-Control-Allow-Origin: *` and `OPTIONS` preflight (204,
+  `Allow-Headers: Authorization, Content-Type, X-Tempest-Grain`, `Max-Age:
+  600`); bearer responses on the root host get no wildcard origin. Incoming
+  `Cookie` and `Authorization` are stripped before the app sees the request
+  and app `Set-Cookie` is stripped before headers commit. R7: 600/min per
+  token (429); R6: one `apitoken.use` audit row per 100 requests per token
+  (target = hash hex, detail = folded `METHOD /path`); R8: `TouchAPIToken` at
+  most once/minute. No database schema change, so the importer and `M7-05a`
+  parity table are unchanged. Tests are the ten named in the step in
+  `internal/server/main/apitoken_serving_test.go` plus
+  `TestDisabledAccountToken403`, `TestAPITokenLastUsedThrottled`,
+  `TestAPITokenAuditSampling` and `TestTieToUserCappedByTokenPermissions`;
+  RED proven by 17 compiling mutations. `./scripts/run-tests.sh -count=1` and
+  `make build` pass; the manual curl/wildcard-TLS DoD was not run (no
+  installed launcher). **`M6-04` is next in plan order.** See `M6-03b`'s
+  Implementation notes.
 
 ## Step file template
 

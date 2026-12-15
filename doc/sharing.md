@@ -101,3 +101,55 @@ account automatically:
 Anonymous sessions also go through the normal session table and revocation
 machinery, so logging out revokes the session and does not resurrect the guest
 on the next request.
+
+## API tokens
+
+API tokens let a script or CLI reach a grain's HTTP API without a browser
+session. Create one on the shell's **API tokens** page (`#/api-tokens`):
+
+- choose a **grain** (the token reaches only that grain) or **account-wide**
+  (the request names the grain);
+- pick the permission set the token may use (bounded by what you hold; an
+  account-wide token has no fixed set and follows your live permissions);
+- optionally set an expiry in days (0 means never);
+- choose one **delivery form**, `host` or `bearer`.
+
+The plaintext token is shown once at creation; only its sha256 is stored.
+A token accepts exactly one delivery form, and a token presented in the other
+form is refused (never retried):
+
+- **host**: the token is the leading host label, for example
+  `https://<token>.<BASE_URL host>/path`. A grain token needs no other
+  identifier; an account-wide token requires the grain header below.
+- **bearer**: send `Authorization: Bearer <token>` to the root host with the
+  app's path (`https://<BASE_URL host>/path`). For an account-wide token add
+  `X-Tempest-Grain: <grainId>`.
+
+A valid token request is served through the grain's HTTP API with the token's
+permissions, without reading or setting any browser cookie. The shell's capnp
+API and shell routes are not reachable through a token (`/_capnp-api` is 404).
+Requests are limited to 600 per minute per token (429 after that); the token's
+last-used time is updated at most once per minute, and every 100th request per
+token writes an `apitoken.use` audit row. Revoking a token takes effect on the
+next request; expired tokens, disabled accounts, trashed grains, unknown
+tokens and the wrong delivery form all answer the same generic 403.
+
+Token hosts answer CORS preflights with `Access-Control-Allow-Origin: *`
+(`Allow-Headers: Authorization, Content-Type, X-Tempest-Grain`, `Max-Age:
+600`), since a token host has no cookies to leak. Bearer responses on the root
+host deliberately do not get a wildcard origin.
+
+**Privacy trade-off:** a host-delivered token appears in the URL, so it is
+visible in browser history, proxy logs, DNS queries and TLS SNI. For sensitive
+deployments prefer the `bearer` delivery form over TLS, which keeps the token
+in an HTTP header rather than the hostname. Never log tokens: audit rows and
+log lines carry only a hash prefix.
+
+```sh
+curl -H 'Authorization: Bearer <token>' -H 'X-Tempest-Grain: <grainId>' \
+  https://<BASE_URL host>/api/items
+```
+
+```sh
+curl 'https://<token>.<BASE_URL host>/api/items'
+```

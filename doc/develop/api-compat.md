@@ -97,10 +97,19 @@ package has been run end to end on this host in this step.
   grain's `/var/www` (`sandbox/www`) after the owner publishes the grain.
   Serving is static only (no app process, no `WebSession` proxy); HTML is not
   parsed and scripts are blocked unless the owner enables them.
-- API tokens (`HackSessionContext.obsolete*`, token management/serving) are
-  deferred to `M6-03a`/`M6-03b`; inbound email (`M6-04`) is not implemented.
-  The signed app-index backend, the Market tab, and install-by-URL are
-  implemented (`M6-01a`, `M6-01b`).
+- API tokens are implemented (`M6-03a` management, `M6-03b` serving): a token
+  is created on the shell's **API tokens** page with a grain or account-wide
+  scope, a permission set, an optional expiry, and one delivery form — a
+  host label (`<token>.<root>`) or `Authorization: Bearer <token>` on the root
+  host. A grain token's stored permission set is the session authority; an
+  account-wide token names its grain with `X-Tempest-Grain` and re-resolves the
+  account's live grant. Token requests carry no cookies and cannot reach the
+  shell's capnp API; `HackSessionContext.obsolete*` remain removal markers and
+  `ApiSession` is still an unimplemented stub. Revoked, expired, wrong-form,
+  disabled-account and trashed-grain requests all answer 403. See
+  [Sharing](../sharing.md#api-tokens). Inbound email (`M6-04`) is not
+  implemented. The signed app-index backend, the Market tab, and install-by-URL
+  are implemented (`M6-01a`, `M6-01b`).
 - Sandbox resource limits (cgroups, disk quota) and capnp memory limits are not
   implemented yet (`M6-05`, `M6-06`); see [Hardening](../hardening.md).
 - LDAP/SAML login is not implemented (`M3-06` deferred); email, Google, and
