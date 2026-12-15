@@ -32,7 +32,9 @@ R2. `tempest update`:
    - refuse a major-version jump unless `--allow-major`
    - download to `<prefix>/lib/tempest/staging/<version>/`
    - extract; verify the binaries' hashes against the manifest
-   - take a DB backup (`M5-04`, DB+packages, `--exclude-grains`)
+   - take a DB backup (`M5-04`'s `internal/server/backup`:
+     `backup.Backup(dest, opts)` with `ExcludeGrains: true`, called in-process,
+     so no control socket is involved)
    - stop the service, `rename()` the current dir to `<version>.old`, rename
      staging into place (same filesystem -> atomic)
    - start the service; if it fails `M5-05a`'s health check within 60s, roll

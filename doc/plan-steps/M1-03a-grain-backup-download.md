@@ -144,7 +144,9 @@ Code:
   `backupCredentialID` 245, `backupFilename` 253, `writeGrainBackup` 279,
   `addSandboxToZip` 300. `M1-08` added `writeGrainBackupToFile` (298, after
   `writeGrainBackup`) for the automatic pre-update backup; the download path
-  is unchanged.
+  is unchanged. `M5-04` moved the sandbox walk itself into
+  `internal/server/backup.WalkTree` so the whole-server archive shares it;
+  `addSandboxToZip` is now a thin zip adapter over that walk.
 - `internal/server/main/server.go`: `GET /grain/{id}/backup` route at 431,
   registered before the static file server.
 - `internal/server/database/queries.go`: `CredentialAccountID` 775,

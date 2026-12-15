@@ -34,8 +34,12 @@ R2. Demo reset job:
    - keeps packages (so apps remain installed) unless `DEMO_RESET_APPS=true`
    - runs in one transaction for the DB part; filesystem deletion after commit
    - logs a summary
-R3. The reset must not run while a backup/restore is in progress (`M5-04`):
-   take a shared lock.
+R3. The reset must not run while a backup is running (`M5-04`): `tempest backup`
+   stops grains one at a time through the server's control socket and copies their
+   data, so a reset that deletes grains concurrently can abort or truncate the
+   archive. `M5-04` provides **no** shared lock; this step must add one (or make
+   the reset refuse while a backup holds the control socket). A restore cannot
+   overlap a reset at all, because `tempest restore` refuses while the service runs.
 R4. Demo banner: rendered by the shell and the login page from
    `DEMO_BANNER_TEXT`, plus a visible "this instance resets every N hours"
    notice.

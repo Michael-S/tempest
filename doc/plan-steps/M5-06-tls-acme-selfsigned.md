@@ -112,8 +112,11 @@ via an interface; do not hit Let's Encrypt in tests.
   time (`acme.go:26-31` even has a comment about it). If settings live in the
   DB (`M3-07`), the provider will not see them - either document env-only for
   provider credentials or set them into the process env before constructing.
-- The ACME account key must survive reinstall/backup; include `acme/` in
-  `M5-04`'s archive.
+- The ACME account key must survive reinstall and backup. `M5-04`'s archive
+  does **not** include `acme/` today (it covers the database, `apps/`,
+  `grains/`, the session key and the env file), so this step must add the
+  directory to `internal/server/backup`'s `Backup` (one more tree beside `apps/`)
+  and to `restore`'s tests.
 - Renewal must not block startup: do the first `Ensure` in a goroutine and serve
   the existing cert (or HTTP) until it completes.
 - Do not log the private key or the account key; `meta.json` must not contain

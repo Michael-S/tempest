@@ -31,7 +31,12 @@ doc/configure.md          every setting, env vs DB, restart-required markers
 doc/tls.md                ACME DNS-01, wildcard DNS, reverse proxy, self-signed
 doc/users.md              invites, roles, disabling, deleting, orgs
 doc/sharing.md            links vs named grants, revocation semantics, visitors
-doc/backup.md             server backup/restore, grain backup and restore, the automatic pre-update grain backups (`<localstatedir>/sandstorm/backups`), what is not included
+doc/backup.md             server backup/restore (`tempest backup PATH` / `restore PATH`),
+                           the .tar.zst layout (manifest, database snapshot, session key,
+                           apps/, grains/, env), what is *not* in it (mnt/, sockets,
+                           acme/ until M5-06, the control socket), the env-file rule,
+                           stop-vs-live-copy, grain backup and restore, the automatic
+                           pre-update grain backups (`<localstatedir>/sandstorm/backups`)
 doc/upgrade.md            update channels, minFromVersion, rollback, migration notes
 doc/migrate-from-sandstorm.md   the import tool, MongoDB 7 requirement, what maps and what does not
 doc/troubleshoot.md       logs, debug log per grain, common failures

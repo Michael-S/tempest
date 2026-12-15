@@ -95,6 +95,7 @@ name; look the table up in the migration that creates it.
 | `M5-01` | implemented |
 | `M5-02` | implemented |
 | `M5-03` | implemented |
+| `M5-04` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -894,8 +895,9 @@ Notes on ordering that differ from the plan's numbering:
   `start|stop|restart|status` (systemctl passthrough with a clear error when
   systemd is missing/not running), `logs [-f]`, `version` (Go build info),
   `help`, and named stubs for `migrate|backup|restore|check-update|update`
-  that report "not implemented yet" until M5-03/04/05 (`M5-03` has since
-  implemented `migrate`; the other four still print the stub). Unknown subcommands
+  that report "not implemented yet" until `M5-03`/`M5-04`/`M5-05` (`M5-03` has
+  since implemented `migrate`, `M5-04` `backup`/`restore`; `check-update` and
+  `update` still print the stub). Unknown subcommands
   print usage on stderr and exit 2. Deviations: the unit's `ReadWritePaths`
   lists both `<localstatedir>/sandstorm` and `<localstatedir>/tmp/tempest`
   (the server's package-unpack temp dir is outside sandstorm); install
@@ -908,8 +910,7 @@ Notes on ordering that differ from the plan's numbering:
   >60 s). The manual clean-container/systemd DoD was not run (needs sudo and
   a systemd PID 1); the unit passed `systemd-analyze verify` for syntax and
   the CLI was run manually (`version`, `help`, unknown exit 2, `status`).
-  **`M5-04` is next in plan order** (`M5-03`'s only dependency, and `M5-04`
-  needs `M1-03a`, are merged).
+  `M5-04` has since been implemented (below).
 - `M5-03` (versioned database migrations) is implemented. `migrations.go`
   carries the ordered, append-only `Migration` list: version 1 is the old
   `InitDB` DDL verbatim, 2-15 are the column additions the ad-hoc helper made
@@ -939,6 +940,32 @@ Notes on ordering that differ from the plan's numbering:
   `:memory:` DSNs without enforcement; only `TestForeignKeysEnforced` and the
   importer tests exercise it. Next free migration version is **16**; append,
   never renumber. See `M5-03`'s Implementation notes.
+- `M5-04` (whole-server backup and restore) is implemented. The engine is
+  `internal/server/backup` (host-buildable, no server dependency): `Backup` writes
+  one `.tar.zst` (manifest at `tempest-backup.json`, a `database.VacuumInto`
+  snapshot as `sandstorm.sqlite3`, `session-key`, `apps/<pkgID>/`,
+  `grains/<id>/sandbox/` and `env`; `mnt/` and sockets never appear) and
+  `Restore` validates the manifest and `PRAGMA integrity_check`, moves the live
+  `sandstorm/` to `sandstorm.restore-<ts>`, swaps the staged tree in, re-chowns it
+  and runs `Migrate` (R6). `tempest backup PATH` and `tempest restore PATH
+  [--force]` are the CLI; `check-update`/`update` keep their stub. **R3's grain
+  stop needed a new surface:** the CLI is a separate process, so
+  `internal/server/main/control.go` serves a 0600 unix socket at
+  `<localstatedir>/sandstorm/control.sock` (`SO_PEERCRED`, same uid or root) with
+  `ping` and `stop-grain <id>`; the CLI stops one grain at a time and, with no
+  server listening, warns and copies live data. That was the recommended option on
+  a design question that timed out, as was restoring `env` only over an existing
+  env file. M1-03a's sandbox walk moved to `backup.WalkTree` so the grain zip
+  download and this archive share it. `M5-06`'s "include `acme/`" pitfall is
+  corrected: this archive does not contain `acme/`, and `M5-06` must add it.
+  `M5-05b`'s DB backup is `backup.Backup(dest, opts)` with
+  `ExcludeGrains: true`, called in-process (no socket). `M5-07` R3's "shared
+  lock" does not exist; it is corrected there. No schema change, so no importer
+  mapping. The R2 mutation (plain file copy instead of `VACUUM INTO`) could not be
+  proven RED; every other new test was. `./scripts/run-tests.sh` and `make build`
+  pass; the manual 3-grain restore-and-log-in DoD was not run (no installed
+  launcher, no browser). **`M5-05a` is next in plan order** (`M5-02` and `M5-03`
+  are merged). See `M5-04`'s Implementation notes.
 
 ## Step file template
 
