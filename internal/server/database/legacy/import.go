@@ -496,6 +496,13 @@ type legacyGrainShare struct {
 // are left NULL. Imported grains therefore use the Tempest server-wide
 // MEMORY_MAX / CPU_MAX defaults until an admin sets an override on
 // /admin/grains. Covered by TestImportGrainLimitsDefault.
+//
+// Legacy import parity (M6-05b): Sandstorm has no per-grain disk quota, so
+// grains.diskQuota is left NULL (the DISK_QUOTA_BYTES server default applies),
+// grains.diskUsed/diskOverQuota start at 0 and are filled by the first size
+// check, and grains.projectId stays NULL until the disk-quota pass assigns
+// one (project quotas are optional and filesystem-dependent). Covered by
+// TestImportGrainDiskQuotaDefault.
 func importGrains(snapshotDir string, tx database.Tx) (map[types.GrainID]decodedGrainViewInfo, error) {
 	viewInfos := make(map[types.GrainID]decodedGrainViewInfo)
 	err := exn.Try0(func(throw exn.Thrower) {

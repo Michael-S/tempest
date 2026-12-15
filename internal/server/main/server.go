@@ -26,6 +26,7 @@ import (
 	"zenhack.net/go/tempest/internal/server/auth"
 	"zenhack.net/go/tempest/internal/server/container"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/diskquota"
 	"zenhack.net/go/tempest/internal/server/embed"
 	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/tempest/internal/server/market"
@@ -198,6 +199,14 @@ type server struct {
 	demoKeepAdmins map[types.AccountID]struct{}
 	demoCancel     context.CancelFunc
 	demoDone       chan struct{}
+
+	// Disk quota measurement (M6-05b). diskQuotaCancel stops the size-check
+	// loop and diskQuotaDone is closed when it exits, so Release can wait
+	// before closing the database. diskQuotaInterval is the tick period
+	// (diskquota.CheckInterval in production).
+	diskQuotaCancel   context.CancelFunc
+	diskQuotaDone     chan struct{}
+	diskQuotaInterval time.Duration
 }
 
 // Server state that requires synchronization when accessed by multiple goroutines;
@@ -257,14 +266,16 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 			},
 			grainSessions: make(map[grainSessionKey]grainSession),
 		}),
-		purgeDone:        make(chan struct{}),
-		powerbox:         newPowerboxRegistries(),
-		scheduleDone:     make(chan struct{}),
-		scheduleInterval: scheduleTick,
-		jobStagger:       jobStaggerDefault,
-		stayAwakes:       stayAwakes,
-		demoDone:         make(chan struct{}),
-		demoKeepAdmins:   make(map[types.AccountID]struct{}),
+		purgeDone:         make(chan struct{}),
+		powerbox:          newPowerboxRegistries(),
+		scheduleDone:      make(chan struct{}),
+		scheduleInterval:  scheduleTick,
+		jobStagger:        jobStaggerDefault,
+		stayAwakes:        stayAwakes,
+		demoDone:          make(chan struct{}),
+		demoKeepAdmins:    make(map[types.AccountID]struct{}),
+		diskQuotaDone:     make(chan struct{}),
+		diskQuotaInterval: diskquota.CheckInterval,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.purgeCancel = cancel
@@ -323,6 +334,12 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	s.marketCancel = marketCancel
 	s.marketDone = make(chan struct{})
 	go s.marketLoop(marketCtx)
+	// M6-05b: the disk-quota size check runs every 5 minutes. The grains
+	// root is captured here so a test that redirects the package variable
+	// cannot race the loop.
+	diskCtx, diskCancel := context.WithCancel(context.Background())
+	s.diskQuotaCancel = diskCancel
+	go s.diskQuotaLoop(diskCtx, grainsDir)
 	return s
 }
 
@@ -453,11 +470,39 @@ func (s *server) Handler() http.Handler {
 				}
 				var wsp webSessionParams
 				wsp.FromRequest(s.cfg.HTTP, req)
+				// A grain over its disk quota refuses writes through the
+				// app (any non-read method) while its reads stay available,
+				// and getWebSession below refuses to open a new session
+				// (M6-05b R2/R5).
+				overQuota, qerr := s.grainOverQuota(sess.GrainID)
+				if qerr != nil && !errors.Is(qerr, ErrNoAccess) {
+					w.WriteHeader(http.StatusInternalServerError)
+					s.log.Error("checking grain disk quota", "error", qerr,
+						"grainID", sess.GrainID)
+					return
+				}
+				if overQuota && !isReadOnlyMethod(req.Method) {
+					http.Error(w, overQuotaMessage, http.StatusInsufficientStorage)
+					s.log.Debug("Access to over-quota grain UI denied",
+						"grainID", sess.GrainID, "accountID", sess.AccountID,
+						"method", req.Method)
+					return
+				}
 				session, err := s.getWebSession(req.Context(), wsp, sess)
 				if errors.Is(err, ErrGrainTrashed) {
 					w.WriteHeader(http.StatusGone)
 					s.log.Debug(
 						"Access to trashed grain UI denied",
+						"error", err,
+						"grainID", sess.GrainID,
+						"accountID", sess.AccountID,
+					)
+					return
+				}
+				if errors.Is(err, ErrGrainOverQuota) {
+					http.Error(w, overQuotaMessage, http.StatusInsufficientStorage)
+					s.log.Debug(
+						"Access to over-quota grain UI denied",
 						"error", err,
 						"grainID", sess.GrainID,
 						"accountID", sess.AccountID,
@@ -918,6 +963,15 @@ func (s *server) getWebSessionWithOptions(
 		return websession.WebSession{}, ErrGrainTrashed
 	}
 
+	// A grain over its disk quota refuses new sessions (M6-05b R2/R5). The
+	// check is applied only when a session has to be created below, so an
+	// already-open tab (a cached session) keeps working; writes through it
+	// are refused by the request gate in the ui-host handler / serveAPIToken.
+	overQuota, err := s.grainOverQuota(sess.GrainID)
+	if err != nil {
+		return websession.WebSession{}, err
+	}
+
 	// Resolve the account's permissions up front: they are part of the
 	// cache key (so a changed grant produces a new session) and the
 	// request must fail with 403 before we spin up a container. Do not
@@ -967,6 +1021,9 @@ func (s *server) getWebSessionWithOptions(
 		gs, ok := state.grainSessions[key]
 		if ok {
 			return gs.webSession
+		}
+		if overQuota {
+			return thunk.Ready(orerr.New(websession.WebSession{}, ErrGrainOverQuota))
 		}
 		newContainer := state.newContainer
 		if newContainer == nil {
@@ -1258,6 +1315,12 @@ func (s *server) Release() {
 		s.marketCancel()
 		<-s.marketDone
 		s.marketCancel = nil
+	}
+	// Stop the disk-quota size check before the database closes (M6-05b).
+	if s.diskQuotaCancel != nil {
+		s.diskQuotaCancel()
+		<-s.diskQuotaDone
+		s.diskQuotaCancel = nil
 	}
 	s.stayAwakes.close()
 	s.powerbox.releaseAll()

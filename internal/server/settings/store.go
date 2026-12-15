@@ -10,6 +10,7 @@ import (
 	"capnproto.org/go/capnp/v3/std/capnp/schema"
 	"zenhack.net/go/tempest/capnp/settings"
 	"zenhack.net/go/tempest/internal/server/cgroup"
+	"zenhack.net/go/tempest/internal/server/diskquota"
 	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/util"
 )
@@ -324,6 +325,8 @@ func validateValue(name, value string) error {
 			return cgroup.ValidateCPUMax(value)
 		case "PIDS_MAX":
 			return cgroup.ValidatePidsMax(value)
+		case "DISK_QUOTA_BYTES":
+			return diskquota.ValidateQuota(value)
 		}
 		return nil
 	case schema.Type_Which_bool:

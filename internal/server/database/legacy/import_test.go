@@ -424,6 +424,40 @@ func TestImportGrainLimitsDefault(t *testing.T) {
 	assert.Empty(t, cpu, "cpuMax must stay NULL (server default) on import")
 }
 
+// TestImportGrainDiskQuotaDefault covers M6-05b's legacy-parity note:
+// Sandstorm has no per-grain disk quota fields, so grains.diskQuota stays
+// NULL (DISK_QUOTA_BYTES applies), the measured usage starts at 0 and not
+// over quota, and no project id is assigned at import time.
+func TestImportGrainDiskQuotaDefault(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id": "id_alice", "type": "account", "signupKey": true,
+		"profile": bson.M{"name": "Alice", "handle": "alice"},
+	})
+	writeCollection(t, snapshotDir, "packages", importTestPackage(t, "pkg123"))
+	writeCollection(t, snapshotDir, "grains", bson.M{
+		"_id":       "grain123",
+		"packageId": "pkg123",
+		"title":     "Imported Grain",
+		"userId":    "id_alice",
+	})
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+	db, err := database.OpenPath(sqlitePath)
+	require.NoError(t, err)
+	defer db.Close()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	rec, err := tx.GrainDisk("grain123")
+	require.NoError(t, err)
+	assert.Empty(t, rec.DiskQuota, "diskQuota must stay NULL (server default) on import")
+	assert.Zero(t, rec.DiskUsed, "no measurement until the first size check")
+	assert.False(t, rec.DiskOverQuota)
+	assert.Zero(t, rec.ProjectID, "project id is assigned by the first disk-quota pass, not import")
+}
+
 // TestImportPackageDeletionBlockedWhileGrainExists covers M1-09's legacy
 // parity case: an imported app is global (owner NULL), so the server-side
 // uninstall rule makes it admin-only, and the imported grain still counts as

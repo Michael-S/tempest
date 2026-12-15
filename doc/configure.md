@@ -70,6 +70,60 @@ start.
 | `MEMORY_MAX` | text | `2147483648` | no | Default cgroup v2 `memory.max` per grain: bytes, or `max` for unlimited. Read when a container starts; applies to grains started afterwards. A per-grain override on `/admin/grains` wins. Hosts without cgroup v2 run unlimited and log one warning at grain start. |
 | `CPU_MAX` | text | `50000 100000` | no | Default cgroup v2 `cpu.max` per grain: `<quota> <period>` (default 50% of one CPU), `max <period>`, or `max`. Read when a container starts; applies to grains started afterwards. Do not set it too low: some apps take 10-20 seconds to boot. |
 | `PIDS_MAX` | text | `512` | no | Default cgroup v2 `pids.max` per grain: a positive integer or `max`. Read when a container starts; applies to grains started afterwards. |
+| `DISK_QUOTA_BYTES` | text | `1073741824` | no | Default per-grain disk quota in bytes, or `max` for unlimited (default 1 GiB). A per-grain override on `/admin/grains` wins. The quota is enforced with a filesystem project quota when the grains filesystem is mounted with project quota support; otherwise the server measures every grain every 5 minutes and refuses new sessions and non-read app requests once usage reaches the limit. See [Disk quotas](#disk-quotas-and-the-filesystem). |
+
+## Disk quotas and the filesystem
+
+Every grain has a disk quota (`DISK_QUOTA_BYTES`, default 1 GiB, with a
+per-grain override on `/admin/grains`). Tempest prefers a hard filesystem
+project quota and falls back to a periodic size check:
+
+- **Filesystem project quotas (preferred).** When the filesystem holding
+  `<localstatedir>/sandstorm/grains` is mounted with project quota support,
+  Tempest assigns each grain a project id and a hard quota. The kernel then
+  refuses writes past the quota (`EDQUOT`) even in a running app, and
+  `UiView.Controller.getUsage` reports `diskQuotaEnforced = true`. The server
+  runs unprivileged; the privileged project ioctls are performed by
+  `tempest-sandbox-launcher` (which carries `CAP_SYS_ADMIN`).
+- **Size-check fallback.** On any other filesystem the server walks every
+  grain's sandbox every 5 minutes, records the measured usage, and marks the
+  grain over quota when usage reaches the limit. While over quota, new
+  sessions (a new browser tab or any first session for a grain) are refused
+  with HTTP 507 and a clear message, and non-read app requests (POST, PUT,
+  DELETE, WebDAV writes, ...) are refused with 507; GET/HEAD/OPTIONS stay
+  available so the user can open the app and delete data. Reads of the shell
+  and the grain page keep working. A running app is never killed for being
+  over quota.
+
+A hard quota needs a filesystem that supports project quotas. For a fresh
+filesystem dedicated to grain data:
+
+```sh
+# ext4: create with the project feature and mount with prjquota
+mkfs.ext4 -O project /dev/yourvg/grains
+# /etc/fstab:
+# /dev/yourvg/grains  /var/lib/sandstorm/grains  ext4  defaults,prjquota  0 2
+mount -o prjquota /var/lib/sandstorm/grains
+
+# XFS: create and mount with pquota
+mkfs.xfs -f /dev/yourvg/grains
+# /etc/fstab:
+# /dev/yourvg/grains  /var/lib/sandstorm/grains  xfs  defaults,pquota  0 2
+mount -o pquota /var/lib/sandstorm/grains
+```
+
+Then restart Tempest. Project quota accounting is not retroactive for data
+written before the option was enabled, so enable it before creating grains (or
+expect the size-check fallback until the grains are re-tagged). Check the
+mount options with `findmnt -no OPTIONS /var/lib/sandstorm/grains`; Tempest
+reads `/proc/self/mountinfo` and looks for `prjquota` (ext4) or `pquota`
+(XFS).
+
+In fallback mode the measured usage can lag by up to one 5-minute tick: a
+grain can write past its quota between measurements, and the refusal takes
+effect at the next tick. The grain page in the shell and `/admin/grains` show
+the measured usage, the effective limit, and whether the filesystem project
+quota is enforcing it.
 
 ## Environment file format
 

@@ -721,8 +721,8 @@ struct SharingTokenInfo {
 }
 
 struct GrainUsage {
-  # Live cgroup v2 resource usage and limits of one grain (M6-05a), as
-  # returned by UiView.Controller.getUsage.
+  # Live cgroup v2 resource usage and limits of one grain (M6-05a) plus disk
+  # usage and limit (M6-05b), as returned by UiView.Controller.getUsage.
 
   available @0 :Bool;
   # True when the grain's cgroup directory exists (cgroup v2 is available and
@@ -749,4 +749,20 @@ struct GrainUsage {
 
   pidsMax @7 :UInt64;
   # pids.max; 0 means unlimited ("max").
+
+  diskUsedBytes @8 :UInt64;
+  # Measured size of the grain's sandbox in bytes, from the periodic size
+  # check (M6-05b). Zero until the first measurement.
+
+  diskQuotaBytes @9 :UInt64;
+  # Effective disk quota in bytes; 0 means unlimited ("max").
+
+  diskOverQuota @10 :Bool;
+  # True when the last measured disk usage is at or above the quota. New
+  # sessions and non-GET/HEAD/OPTIONS app requests are refused while true.
+
+  diskQuotaEnforced @11 :Bool;
+  # True when a filesystem project quota is enforcing the limit for this
+  # grain (the grains filesystem supports project quotas and the grain has a
+  # project id). When false, enforcement is the periodic size check.
 }

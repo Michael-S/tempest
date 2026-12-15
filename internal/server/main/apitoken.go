@@ -218,6 +218,21 @@ func (s *server) serveAPIToken(
 	s.touchAPIToken(auth.token.TokenHash, key)
 	s.recordAPITokenUse(auth, req)
 
+	// M6-05b R5: an over-quota grain refuses writes through the app from
+	// token requests too, while reads stay available; a new session is
+	// refused below by getWebSessionWithOptions.
+	overQuota, qerr := s.grainOverQuota(auth.grainID)
+	if qerr != nil && !errors.Is(qerr, ErrNoAccess) {
+		s.log.Error("API token: checking grain disk quota", "error", qerr,
+			"hashPrefix", apiTokenIDPrefix(auth.token.TokenHash))
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if overQuota && !isReadOnlyMethod(req.Method) {
+		http.Error(w, overQuotaMessage, http.StatusInsufficientStorage)
+		return
+	}
+
 	var wsp webSessionParams
 	wsp.FromRequest(s.cfg.HTTP, req)
 	sess := session.GrainSession{
@@ -236,6 +251,10 @@ func (s *server) serveAPIToken(
 	ws, err := s.getWebSessionWithOptions(req.Context(), wsp, sess, opts)
 	if errors.Is(err, ErrGrainTrashed) || errors.Is(err, ErrNoAccess) {
 		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if errors.Is(err, ErrGrainOverQuota) {
+		http.Error(w, overQuotaMessage, http.StatusInsufficientStorage)
 		return
 	}
 	if err != nil {

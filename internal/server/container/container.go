@@ -3,6 +3,8 @@ package container
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -20,6 +22,7 @@ import (
 	"zenhack.net/go/tempest/internal/config"
 	"zenhack.net/go/tempest/internal/server/cgroup"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/diskquota"
 	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/util"
 	"zenhack.net/go/util/exn"
@@ -38,6 +41,32 @@ func sandboxLauncherPath() string {
 		}
 	}
 	return config.Libexecdir + "/tempest/tempest-sandbox-launcher"
+}
+
+// ApplyProjectQuota assigns a filesystem project quota id and hard quota
+// limit to a grain's sandbox directory (M6-05b R1) by invoking the sandbox
+// launcher in its --assign-project helper mode. Only the launcher carries
+// CAP_SYS_ADMIN (file capabilities), so the unprivileged server cannot do the
+// project-quota syscalls itself. recursive tags existing entries under dir as
+// well (needed the first time a directory is assigned, e.g. restored or
+// imported data); pass false to only update the directory and its quota limit.
+func ApplyProjectQuota(dir string, projid uint32, quota string, recursive bool) error {
+	if projid == 0 {
+		return errors.New("project id must be positive")
+	}
+	if err := diskquota.ValidateQuota(quota); err != nil {
+		return err
+	}
+	args := []string{"--assign-project", dir, strconv.FormatUint(uint64(projid), 10), quota}
+	if recursive {
+		args = append(args, "--recursive")
+	}
+	cmd := exec.Command(sandboxLauncherPath(), args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("assign-project %s: %w: %s", dir, err, string(out))
+	}
+	return nil
 }
 
 // A Container is a reference to a running container/sandboxed grain.

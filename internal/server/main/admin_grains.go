@@ -12,10 +12,11 @@ import (
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/cgroup"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/diskquota"
 )
 
 // auditActionGrainLimits records an admin changing a grain's per-grain cgroup
-// overrides (M6-05a R4).
+// or disk overrides (M6-05a, M6-05b).
 const auditActionGrainLimits = "grain.limits"
 
 // adminGrainRow is one grain on /admin/grains.
@@ -26,6 +27,8 @@ type adminGrainRow struct {
 	OwnerName  string
 	MemoryMax  string
 	CPUMax     string
+	DiskQuota  string
+	DiskUsed   uint64
 	DefaultMem string
 	DefaultCPU string
 }
@@ -91,6 +94,7 @@ func (s *server) handleAdminGrains(w http.ResponseWriter, req *http.Request) {
 		DefaultMem:  defaultMem,
 		DefaultCPU:  defaultCPU,
 		DefaultPids: s.settings.GetString("PIDS_MAX"),
+		DefaultDisk: diskQuotaSetting(s.settings, s.log),
 	}
 	for _, row := range rows {
 		data.Grains = append(data.Grains, adminGrainRow{
@@ -100,6 +104,8 @@ func (s *server) handleAdminGrains(w http.ResponseWriter, req *http.Request) {
 			OwnerName:  ownerNames[row.Owner],
 			MemoryMax:  row.MemoryMax,
 			CPUMax:     row.CPUMax,
+			DiskQuota:  row.DiskQuota,
+			DiskUsed:   row.DiskUsed,
 			DefaultMem: defaultMem,
 			DefaultCPU: defaultCPU,
 		})
@@ -112,6 +118,7 @@ type adminGrainsData struct {
 	DefaultMem  string
 	DefaultCPU  string
 	DefaultPids string
+	DefaultDisk string
 	Grains      []adminGrainRow
 }
 
@@ -138,6 +145,7 @@ func (s *server) handleAdminGrainLimits(w http.ResponseWriter, req *http.Request
 	}
 	mem := strings.TrimSpace(req.PostForm.Get("memoryMax"))
 	cpu := strings.TrimSpace(req.PostForm.Get("cpuMax"))
+	disk := strings.TrimSpace(req.PostForm.Get("diskQuota"))
 	if mem != "" {
 		if err := cgroup.ValidateMemoryMax(mem); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -146,6 +154,12 @@ func (s *server) handleAdminGrainLimits(w http.ResponseWriter, req *http.Request
 	}
 	if cpu != "" {
 		if err := cgroup.ValidateCPUMax(cpu); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	if disk != "" {
+		if err := diskquota.ValidateQuota(disk); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -168,7 +182,13 @@ func (s *server) handleAdminGrainLimits(w http.ResponseWriter, req *http.Request
 		http.Error(w, "could not save the limits", http.StatusInternalServerError)
 		return
 	}
-	if oldMem == mem && oldCPU == cpu {
+	oldRec, err := tx.GrainDisk(grainID)
+	if err != nil {
+		s.log.Error("admin grain limits: reading current disk quota", "error", err)
+		http.Error(w, "could not save the limits", http.StatusInternalServerError)
+		return
+	}
+	if oldMem == mem && oldCPU == cpu && oldRec.DiskQuota == disk {
 		http.Redirect(w, req, "/admin/grains", http.StatusSeeOther)
 		return
 	}
@@ -177,7 +197,12 @@ func (s *server) handleAdminGrainLimits(w http.ResponseWriter, req *http.Request
 		http.Error(w, "could not save the limits", http.StatusInternalServerError)
 		return
 	}
-	detail := fmt.Sprintf("memoryMax=%q cpuMax=%q", mem, cpu)
+	if err := tx.SetGrainDiskQuota(grainID, disk); err != nil {
+		s.log.Error("admin grain limits: storing disk quota", "error", err)
+		http.Error(w, "could not save the limits", http.StatusInternalServerError)
+		return
+	}
+	detail := fmt.Sprintf("memoryMax=%q cpuMax=%q diskQuota=%q", mem, cpu, disk)
 	if err := s.writeAudit(tx, actor, auditActionGrainLimits, string(grainID), detail); err != nil {
 		s.log.Error("admin grain limits: audit", "error", err)
 		http.Error(w, "could not save the limits", http.StatusInternalServerError)
@@ -188,6 +213,10 @@ func (s *server) handleAdminGrainLimits(w http.ResponseWriter, req *http.Request
 		http.Error(w, "could not save the limits", http.StatusInternalServerError)
 		return
 	}
+	// M6-05b: apply a changed disk quota to the grain's project quota now
+	// (best-effort; the size-check pass would otherwise apply it within one
+	// tick).
+	s.applyGrainDiskQuotaLimit(grainID)
 	http.Redirect(w, req, "/admin/grains", http.StatusSeeOther)
 }
 
@@ -202,18 +231,21 @@ var adminGrainsTmpl = template.Must(template.New("admin-grains").Parse(`<!doctyp
 <h1>Grain resource limits</h1>
 <p><a href="/admin">Administration</a></p>
 <p>Server defaults: memory <code>{{.DefaultMem}}</code>, CPU <code>{{.DefaultCPU}}</code>,
-PIDs <code>{{.DefaultPids}}</code>. A blank override uses the server default.
-Limits apply when a grain's container next starts.</p>
+PIDs <code>{{.DefaultPids}}</code>, disk quota <code>{{.DefaultDisk}}</code> bytes
+(<code>max</code> = unlimited). A blank override uses the server default.
+Cgroup limits apply when a grain's container next starts; disk usage is
+re-measured every 5 minutes and the disk quota is applied when it is saved (or
+on the next pass).</p>
 <table>
 <thead><tr>
-  <th>Grain</th><th>Owner</th><th>memory.max</th><th>cpu.max</th><th></th>
+  <th>Grain</th><th>Owner</th><th>memory.max</th><th>cpu.max</th><th>diskQuota</th><th></th>
 </tr></thead>
 <tbody>
 {{range .Grains}}
 <tr>
   <td>{{.Title}} <code>{{.ID}}</code></td>
   <td>{{.OwnerName}} <code>{{.Owner}}</code></td>
-  <td colspan="3">
+  <td colspan="4">
     <form action="/admin/grains/{{.ID}}/limits" method="post">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
       <label>memory.max
@@ -222,12 +254,16 @@ Limits apply when a grain's container next starts.</p>
       <label>cpu.max
         <input type="text" name="cpuMax" value="{{.CPUMax}}" placeholder="{{.DefaultCPU}}" />
       </label>
+      <label>diskQuota
+        <input type="text" name="diskQuota" value="{{.DiskQuota}}" placeholder="{{$.DefaultDisk}}" />
+      </label>
       <button type="submit">Save</button>
     </form>
+    <div>measured disk usage: <code>{{.DiskUsed}}</code> bytes</div>
   </td>
 </tr>
 {{else}}
-<tr><td colspan="5">No grains.</td></tr>
+<tr><td colspan="6">No grains.</td></tr>
 {{end}}
 </tbody>
 </table>

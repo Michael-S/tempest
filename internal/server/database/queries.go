@@ -1056,20 +1056,24 @@ func (tx Tx) SetGrainLimits(grainID types.GrainID, memoryMax, cpuMax string) err
 	return nil
 }
 
-// AdminGrainRow is one row of the admin grains page (M6-05a).
+// AdminGrainRow is one row of the admin grains page (M6-05a, M6-05b).
 type AdminGrainRow struct {
 	ID        types.GrainID
 	Title     string
 	Owner     types.AccountID
 	MemoryMax string
 	CPUMax    string
+	DiskQuota string
+	DiskUsed  uint64
+	ProjectID int64
 }
 
 // ListGrainsWithLimits returns every grain with its owner and stored cgroup
-// overrides, in title order, for the admin grains page.
+// and disk overrides, in title order, for the admin grains page.
 func (tx Tx) ListGrainsWithLimits() ([]AdminGrainRow, error) {
 	rows, err := tx.sqlTx.Query(
-		`SELECT id, title, ownerId, memoryMax, cpuMax FROM grains ORDER BY title, id`)
+		`SELECT id, title, ownerId, memoryMax, cpuMax, diskQuota, diskUsed, projectId
+		 FROM grains ORDER BY title, id`)
 	if err != nil {
 		return nil, exc.WrapError("ListGrainsWithLimits", err)
 	}
@@ -1079,12 +1083,17 @@ func (tx Tx) ListGrainsWithLimits() ([]AdminGrainRow, error) {
 		var (
 			row      AdminGrainRow
 			mem, cpu sql.NullString
+			disk     sql.NullString
+			proj     sql.NullInt64
 		)
-		if err := rows.Scan(&row.ID, &row.Title, &row.Owner, &mem, &cpu); err != nil {
+		if err := rows.Scan(&row.ID, &row.Title, &row.Owner, &mem, &cpu,
+			&disk, &row.DiskUsed, &proj); err != nil {
 			return nil, exc.WrapError("ListGrainsWithLimits", err)
 		}
 		row.MemoryMax = mem.String
 		row.CPUMax = cpu.String
+		row.DiskQuota = disk.String
+		row.ProjectID = proj.Int64
 		ret = append(ret, row)
 	}
 	if err := rows.Err(); err != nil {

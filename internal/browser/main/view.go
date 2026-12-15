@@ -1424,6 +1424,20 @@ func viewGrainUsagePanel(og OpenGrain) vdom.VNode {
 	if u.PidsMax != 0 {
 		pidsLimit = strconv.FormatUint(u.PidsMax, 10)
 	}
+	diskLimit := "unlimited"
+	if u.DiskQuotaBytes != 0 {
+		diskLimit = formatBytes(u.DiskQuotaBytes)
+	}
+	diskRow := "Disk: " + formatBytes(u.DiskUsedBytes) + " / " + diskLimit
+	if u.DiskOverQuota {
+		if u.DiskQuotaEnforced {
+			diskRow += " (over quota: hard limit enforced)"
+		} else {
+			diskRow += " (over quota: new sessions and app writes refused)"
+		}
+	} else if !u.DiskQuotaEnforced {
+		diskRow += " (size check)"
+	}
 	cpuUsed := fmt.Sprintf("%.1fs", float64(u.CPUUsageUsec)/1e6)
 	var rows []vdom.VNode
 	if !u.Available {
@@ -1437,6 +1451,8 @@ func viewGrainUsagePanel(og OpenGrain) vdom.VNode {
 			builder.T("CPU: "+cpuUsed+" used / "+cpuLimit)),
 		h("div", a{"class": "grain-usage__row"}, nil,
 			builder.T("PIDs: "+strconv.FormatUint(u.PidsCurrent, 10)+" / "+pidsLimit)),
+		h("div", a{"class": "grain-usage__row"}, nil,
+			builder.T(diskRow)),
 	)
 	return h("div", a{"class": "grain-usage"}, nil,
 		append([]vdom.VNode{h("h3", nil, nil, builder.T("Resource usage"))}, rows...)...,

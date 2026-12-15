@@ -876,6 +876,12 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 		}
 		grainID := newGrainID()
 
+		// Read the disk-quota default before opening the transaction: the
+		// layered settings source queries the database itself (M6-05b).
+		diskQuotaDefault := diskQuotaSetting(pc.server.settings, pc.server.log)
+		diskQuotaAvailable := projectQuotaAvailable(grainsDir)
+		var projectID int64
+
 		tx, err := pc.server.db.Begin()
 		exn.WrapThrow(th, "creating database transaction", err)
 
@@ -906,6 +912,10 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 			OwnerID: accountID,
 		})
 		exn.WrapThrow(th, "creating grain in database", err)
+		if diskQuotaAvailable {
+			projectID, err = tx.AllocateGrainProjectID(grainID)
+			exn.WrapThrow(th, "allocating grain project id", err)
+		}
 
 		startArg, err := exn.Try(func(throw exn.Thrower) string {
 			_, seg := capnp.NewSingleSegmentMessage(nil)
@@ -938,6 +948,16 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 			Server:  pc.server,
 		})))
 		exn.WrapThrow(th, "commiting database transaction", tx.Commit())
+
+		// Assign the filesystem project quota to the new directory (M6-05b
+		// R1). Non-fatal: without it the periodic size check still enforces
+		// the quota, and the next pass retries the assignment.
+		if projectID != 0 {
+			if err := applyProjectQuota(grainSandboxDir(grainID), uint32(projectID), diskQuotaDefault, true); err != nil {
+				pc.server.log.Warn("grain created but its project quota could not be assigned",
+					"grain", grainID, "projectId", projectID, "error", err)
+			}
+		}
 
 		// TODO: maybe change container.Command so it can take tx instead of a DB?
 		// But probably we shouldn't do the actual spawning in a tx anyway.

@@ -73,12 +73,18 @@ HTTP/WebSocket, email, and other platform capabilities.
 ## Known limitations (be honest)
 
 - **Partial resource isolation.** Every grain gets cgroup v2 memory, CPU and
-  PID limits with an OOM-kill-the-group policy (`M6-05a`), but there is still
-  no disk quota on grain data (`M6-05b`) and no IO or network bandwidth
-  limiting. On a host where cgroup v2 is unavailable or `/sys/fs/cgroup` is not
-  writable by the launcher, grains run without limits (one warning is logged).
-  A malicious or runaway grain can still consume disk, or CPU/memory on a host
-  without cgroup v2.
+  PID limits with an OOM-kill-the-group policy (`M6-05a`) and a disk quota
+  (`M6-05b`), but there is no IO or network bandwidth limiting. The disk quota
+  is a hard filesystem project quota only when the grains filesystem is
+  mounted with project quota support (`prjquota` on ext4, `pquota` on XFS);
+  otherwise it is a 5-minute size check that refuses new sessions and
+  non-read app requests once measured usage reaches the limit, so a running
+  app can exceed its quota by up to one tick's worth of writes. See
+  [Configure](configure.md#disk-quotas-and-the-filesystem) for the
+  `mkfs`/`mount` options. On a host where cgroup v2 is unavailable or
+  `/sys/fs/cgroup` is not writable by the launcher, grains run without
+  memory/CPU/PID limits (one warning is logged). A malicious or runaway grain
+  can still consume CPU/memory on a host without cgroup v2.
 - **capnp connection memory is unbounded.** Message/allocation limits for
   capnp connections from outside and from apps are not enforced yet (planned in
   `M6-06`); a hostile peer can make the server allocate large messages.
@@ -109,6 +115,21 @@ HTTP/WebSocket, email, and other platform capabilities.
   `/sys/fs/cgroup` (and that the launcher's user/capabilities can create
   `tempest/<grain-id>` there); otherwise grains start without resource limits
   and a warning is logged.
+- Put the grains directory (`<localstatedir>/sandstorm/grains`) on a
+  filesystem mounted with project quota support (`prjquota` on ext4 or
+  `pquota` on XFS) so each grain gets a hard disk quota
+  ([Configure](configure.md#disk-quotas-and-the-filesystem)); without it the
+  server falls back to a 5-minute size check and refuses new sessions and
+  non-read app requests when a grain is over quota, but a running app can
+  overshoot by one tick.
+- The launcher's sandbox setup and its project-quota helper
+  (`--assign-project`) rely on its file capabilities
+  (`cap_sys_admin,...+ep`). The kernel ignores file capabilities on exec under
+  `NoNewPrivs=yes`, which the shipped systemd unit sets; verify on an
+  installed layout that grains start and that project quotas are assigned
+  (a grain that fails to start, or a cgroup/disk-quota warning in the log,
+  points here). Granting `cap_sys_admin` another way (a privileged helper or a
+  user namespace) is required before relying on it in production.
 - Protect the data directory (`<localstatedir>/sandstorm`): it contains the
   session-signing key, the database, all grain data, TLS keys, and ACME
   credentials. Backups contain the same secrets; keep them mode 0600 and

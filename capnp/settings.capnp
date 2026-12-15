@@ -236,4 +236,16 @@ const adminSettings: List(Setting) = [
     type = (text = void),
     default = (text = "512"),
   ),
+
+  ( # Default per-grain disk quota in bytes (M6-05b), or "max" for unlimited.
+    # Default is 1 GiB. A per-grain override on /admin/grains wins. Enforced
+    # as a filesystem project quota when the grains directory's filesystem is
+    # mounted with project quota support (ext4 prjquota / XFS pquota);
+    # otherwise the server measures every grain every 5 minutes, marks a
+    # grain over quota, and refuses new sessions and non-read app requests
+    # for it.
+    name = "DISK_QUOTA_BYTES",
+    type = (text = void),
+    default = (text = "1073741824"),
+  ),
 ];

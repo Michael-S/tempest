@@ -442,14 +442,18 @@ type OpenGrain struct {
 
 // GrainUsage is a plain-Go copy of external.GrainUsage.
 type GrainUsage struct {
-	Available     bool
-	MemoryCurrent uint64
-	MemoryMax     uint64
-	CPUUsageUsec  uint64
-	CPUMaxQuota   uint64
-	CPUMaxPeriod  uint64
-	PidsCurrent   uint64
-	PidsMax       uint64
+	Available         bool
+	MemoryCurrent     uint64
+	MemoryMax         uint64
+	CPUUsageUsec      uint64
+	CPUMaxQuota       uint64
+	CPUMaxPeriod      uint64
+	PidsCurrent       uint64
+	PidsMax           uint64
+	DiskUsedBytes     uint64
+	DiskQuotaBytes    uint64
+	DiskOverQuota     bool
+	DiskQuotaEnforced bool
 }
 
 // DebugLogLine is a plain-Go copy of external.LogLine.

@@ -49,6 +49,25 @@ var migrations = []Migration{
 	{Version: 16, Description: "publishedSites", Up: upgradePublishedSites},
 	{Version: 17, Description: "apiTokens", Up: upgradeAPITokens},
 	{Version: 18, Description: "grains.memoryMax/cpuMax", Up: upgradeGrainLimits},
+	{Version: 19, Description: "grains.diskQuota/diskUsed/diskOverQuota/projectId", Up: upgradeGrainDiskQuota},
+}
+
+// upgradeGrainDiskQuota adds the per-grain disk quota and measurement columns
+// (M6-05b). diskQuota NULL means "use the DISK_QUOTA_BYTES server default";
+// diskUsed/diskOverQuota are written by the periodic size check; projectId is
+// the filesystem project quota id assigned to the grain's sandbox directory,
+// or NULL when project quotas are not in use.
+func upgradeGrainDiskQuota(tx *sql.Tx) error {
+	if err := addColumnIfMissing(tx, "grains", "diskQuota", "TEXT"); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(tx, "grains", "diskUsed", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(tx, "grains", "diskOverQuota", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	return addColumnIfMissing(tx, "grains", "projectId", "INTEGER")
 }
 
 // upgradeGrainLimits adds the per-grain cgroup override columns (M6-05a).

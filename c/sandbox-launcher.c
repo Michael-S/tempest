@@ -3,6 +3,16 @@
  *
  * tempest-sandbox-launcher <package-id> <grain-id> <memory-max> <cpu-max> <pids-max> [ args... ]
  *
+ * It also has a one-shot helper mode (M6-05b) used for disk quotas:
+ *
+ * tempest-sandbox-launcher --assign-project <dir> <project-id> <quota-bytes|max> [--recursive]
+ *
+ * which assigns the filesystem project quota id (with the project-inherit
+ * flag) to a grain's sandbox directory, optionally tags every existing entry
+ * recursively, and sets the project's hard disk quota. The server runs
+ * unprivileged, so the privileged project-quota syscalls live here where the
+ * launcher's file capabilities (CAP_SYS_ADMIN) apply.
+ *
  * It configures a sandbox using the directories for that package & grain, and
  * then inovkes execveat() to start the `tempest-grain-agent` executable, passing
  * any additional arguments. The grain agent then takes over starting up and
@@ -97,6 +107,13 @@
 #include <linux/ipv6.h>
 
 #include <linux/seccomp.h>
+
+/* M6-05b disk-quota helper mode: project ids, quota limits */
+#include <dirent.h>
+#include <stdint.h>
+#include <sys/ioctl.h>
+#include <linux/fs.h>
+#include <sys/quota.h>
 
 #define SANDSTORM_STATE   LOCALSTATEDIR "/sandstorm"
 #define TEMPEST_LIBEXEC LIBEXECDIR    "/tempest"
@@ -310,7 +327,200 @@ static int open_agent(void) {
 	return open(AGENT_PATH, O_RDONLY);
 }
 
+/* ---- M6-05b disk-quota helper mode --------------------------------------
+ *
+ * `--assign-project <dir> <project-id> <quota-bytes|max> [--recursive]`
+ * assigns a project quota id to the grain's sandbox directory and sets the
+ * project's hard disk quota. It runs as a one-shot command, before any
+ * namespace or capability changes, because the server itself runs
+ * unprivileged and only this binary has CAP_SYS_ADMIN from its file
+ * capabilities. Exit status: 0 on success, 1 on a syscall failure, 2 on a
+ * usage error.
+ */
+
+#define QUOTA_BLOCK_BYTES 1024
+
+static bool parse_u32(const char *s, uint32_t *out) {
+	char *end = NULL;
+	errno = 0;
+	unsigned long v = strtoul(s, &end, 10);
+	if (errno != 0 || end == s || *end != '\0' || v > UINT32_MAX)
+		return false;
+	*out = (uint32_t)v;
+	return true;
+}
+
+static bool parse_u64(const char *s, uint64_t *out) {
+	char *end = NULL;
+	errno = 0;
+	unsigned long long v = strtoull(s, &end, 10);
+	if (errno != 0 || end == s || *end != '\0')
+		return false;
+	*out = (uint64_t)v;
+	return true;
+}
+
+/* set_project_id gives path the project id projid. For a directory it also
+   sets FS_XFLAG_PROJINHERIT so entries created inside inherit the project. */
+static int set_project_id(const char *path, uint32_t projid, bool is_dir) {
+	int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW;
+	if (is_dir)
+		flags |= O_DIRECTORY;
+	int fd = open(path, flags);
+	if (fd < 0) {
+		fprintf(stderr, "assign-project: open %s: %s\n", path, strerror(errno));
+		return -1;
+	}
+	struct fsxattr attr;
+	memset(&attr, 0, sizeof(attr));
+	if (ioctl(fd, FS_IOC_FSGETXATTR, &attr) < 0) {
+		fprintf(stderr, "assign-project: FS_IOC_FSGETXATTR %s: %s\n", path, strerror(errno));
+		close(fd);
+		return -1;
+	}
+	attr.fsx_projid = projid;
+	if (is_dir)
+		attr.fsx_xflags |= FS_XFLAG_PROJINHERIT;
+	if (ioctl(fd, FS_IOC_FSSETXATTR, &attr) < 0) {
+		fprintf(stderr, "assign-project: FS_IOC_FSSETXATTR %s: %s\n", path, strerror(errno));
+		close(fd);
+		return -1;
+	}
+	close(fd);
+	return 0;
+}
+
+/* set_project_id_tree tags dir and every existing regular file and directory
+   beneath it. Symlinks are left alone: the project id of a link's target
+   belongs to wherever that target lives. */
+static int set_project_id_tree(const char *dir, uint32_t projid) {
+	int rc = 0;
+	if (set_project_id(dir, projid, true) < 0)
+		return -1;
+	DIR *d = opendir(dir);
+	if (d == NULL) {
+		fprintf(stderr, "assign-project: opendir %s: %s\n", dir, strerror(errno));
+		return -1;
+	}
+	struct dirent *ent;
+	while ((ent = readdir(d)) != NULL) {
+		if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+			continue;
+		char child[PATH_MAX];
+		int n = snprintf(child, sizeof(child), "%s/%s", dir, ent->d_name);
+		if (n < 0 || (size_t)n >= sizeof(child)) {
+			fprintf(stderr, "assign-project: path too long under %s\n", dir);
+			rc = -1;
+			continue;
+		}
+		struct stat st;
+		if (lstat(child, &st) < 0) {
+			fprintf(stderr, "assign-project: lstat %s: %s\n", child, strerror(errno));
+			rc = -1;
+			continue;
+		}
+		if (S_ISLNK(st.st_mode))
+			continue;
+		if (S_ISDIR(st.st_mode)) {
+			if (set_project_id_tree(child, projid) < 0)
+				rc = -1;
+		} else if (S_ISREG(st.st_mode)) {
+			if (set_project_id(child, projid, false) < 0)
+				rc = -1;
+		}
+	}
+	closedir(d);
+	return rc;
+}
+
+/* set_project_quota sets the project's hard (and soft = same) block limit in
+   1 KiB quota blocks; "max" stores 0, which means unlimited. quotactl_fd
+   takes an open fd on the filesystem, so no device path lookup is needed. */
+static int set_project_quota(const char *dir, uint32_t projid, bool unlimited, uint64_t limit_bytes) {
+#ifdef SYS_quotactl_fd
+	int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0) {
+		fprintf(stderr, "assign-project: open %s: %s\n", dir, strerror(errno));
+		return -1;
+	}
+	struct dqblk dq;
+	memset(&dq, 0, sizeof(dq));
+	uint64_t blocks = 0;
+	if (!unlimited)
+		blocks = (limit_bytes + QUOTA_BLOCK_BYTES - 1) / QUOTA_BLOCK_BYTES;
+	dq.dqb_bhardlimit = blocks;
+	dq.dqb_bsoftlimit = blocks;
+	dq.dqb_ihardlimit = 0;
+	dq.dqb_isoftlimit = 0;
+	dq.dqb_valid = QIF_ALL;
+	long r = syscall(SYS_quotactl_fd, fd, QCMD(Q_SETQUOTA, PRJQUOTA), projid, &dq);
+	if (r < 0) {
+		fprintf(stderr, "assign-project: setting quota for project %u on %s: %s\n",
+			projid, dir, strerror(errno));
+		close(fd);
+		return -1;
+	}
+	close(fd);
+	return 0;
+#else
+	(void)dir;
+	(void)projid;
+	(void)unlimited;
+	(void)limit_bytes;
+	fprintf(stderr, "assign-project: quotactl_fd is unavailable on this host\n");
+	return -1;
+#endif
+}
+
+static int assign_project_main(int argc, char **argv) {
+	if (argc < 5) {
+		fprintf(stderr,
+			"usage: tempest-sandbox-launcher --assign-project <dir> <project-id> <quota-bytes|max> [--recursive]\n");
+		return 2;
+	}
+	const char *dir = argv[2];
+	uint32_t projid = 0;
+	if (!parse_u32(argv[3], &projid) || projid == 0) {
+		fprintf(stderr, "assign-project: invalid project id %s (must be a positive integer)\n",
+			argv[3]);
+		return 2;
+	}
+	bool unlimited = strcmp(argv[4], "max") == 0;
+	uint64_t limit_bytes = 0;
+	if (!unlimited && (!parse_u64(argv[4], &limit_bytes) || limit_bytes == 0)) {
+		fprintf(stderr, "assign-project: invalid quota %s (bytes > 0 or \"max\")\n",
+			argv[4]);
+		return 2;
+	}
+	bool recursive = false;
+	for (int i = 5; i < argc; i++) {
+		if (strcmp(argv[i], "--recursive") == 0) {
+			recursive = true;
+		} else {
+			fprintf(stderr, "assign-project: unknown argument %s\n", argv[i]);
+			return 2;
+		}
+	}
+	struct stat st;
+	if (stat(dir, &st) < 0) {
+		fprintf(stderr, "assign-project: stat %s: %s\n", dir, strerror(errno));
+		return 1;
+	}
+	if (!S_ISDIR(st.st_mode)) {
+		fprintf(stderr, "assign-project: %s is not a directory\n", dir);
+		return 2;
+	}
+	int rc = recursive ? set_project_id_tree(dir, projid) : set_project_id(dir, projid, true);
+	if (rc < 0)
+		return 1;
+	if (set_project_quota(dir, projid, unlimited, limit_bytes) < 0)
+		return 1;
+	return 0;
+}
+
 int main(int argc, char **argv) {
+	if (argc >= 2 && strcmp(argv[1], "--assign-project") == 0)
+		return assign_project_main(argc, argv);
 	REQUIRE(argc >= 6);
 	require_valid_pkg_id(argv[1]);
 	require_valid_grain_id(argv[2]);
