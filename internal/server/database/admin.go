@@ -263,6 +263,13 @@ func (tx Tx) TransferGrains(from, to types.AccountID) (int64, error) {
 	if err != nil {
 		return 0, exc.WrapError("TransferGrains", err)
 	}
+	// M6-02: the site row's accountId is the account allowed to manage it, so
+	// it follows the grain to the new owner; otherwise the old owner could
+	// still publish or unpublish after the transfer.
+	if _, err := tx.sqlTx.Exec(
+		`UPDATE publishedSites SET accountId = ? WHERE accountId = ?`, to, from); err != nil {
+		return 0, exc.WrapError("TransferGrains: publishedSites", err)
+	}
 	return res.RowsAffected()
 }
 
@@ -336,6 +343,12 @@ func (tx Tx) DeleteAccount(accountID types.AccountID) error {
 		// dismiss them. A row for a deleted account would be undeletable
 		// and its caption would linger.
 		{`DELETE FROM ongoingNotifications WHERE accountId = ?`, []any{accountID}},
+		// M6-02: a published site is managed by the account that owns its
+		// grain; TransferGrains moves existing rows to the new owner, so
+		// anything left here belongs to a grain that is already gone (and
+		// was deleted with it) or a stale row that must not keep the
+		// account alive as a foreign key.
+		{`DELETE FROM publishedSites WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM sturdyRefs WHERE ownerType = 'userkeyring' AND owner = ?`, []any{accountID}},
 		{`DELETE FROM credentials WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM sessions WHERE accountId = ?`, []any{accountID}},

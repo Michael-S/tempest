@@ -2049,6 +2049,9 @@ func (msg Navigate) Update(m *Model) Cmd {
 	} else if loc == "sharing" {
 		m.CurrentFocus = FocusSharedLinks
 		return LoadSharingLinks{}.Update(m)
+	} else if loc == "published" {
+		m.CurrentFocus = FocusPublishedSites
+		return LoadPublishedSites{}.Update(m)
 	} else if loc == "account/sessions" {
 		m.CurrentFocus = FocusAccountSessions
 		return LoadAccountSessions{}.Update(m)

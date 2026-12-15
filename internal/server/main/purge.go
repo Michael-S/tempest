@@ -34,6 +34,7 @@ func (s *server) purgeLoop(ctx context.Context) {
 			s.purgeTrashedBefore(now.Add(-grainPurgeRetention))
 			s.purgeSessionsBefore(now.Add(-sessionPurgeRetention))
 			s.purgeActivityBefore(now.Add(-activityRetention))
+			s.purgePublishedSitesBefore(now.Add(-publishedSiteRetention))
 			// stayAwake handles the app never dropped (M4-05) are
 			// released here; the registry logs each one at warning
 			// level, since a held handle is an app bug.

@@ -750,14 +750,6 @@ func (c sessionCtxImpl) GetUserAddress(ctx context.Context, p hacksession.HackSe
 	return exc.WrapError("HackSessionContext.getUserAddress", addr.SetName(name))
 }
 
-// GetPublicId implements HackSessionContext.getPublicId. Public grain IDs and
-// per-grain web publishing arrive with M6-02; until then the method is
-// explicitly unimplemented rather than returning a made-up hostname.
-func (c sessionCtxImpl) GetPublicId(context.Context, hacksession.HackSessionContext_getPublicId) error {
-	return exc.New(exc.Unimplemented, "HackSessionContext.getPublicId",
-		"public grain IDs and web publishing arrive in M6-02")
-}
-
 // The session context is served as a HackSessionContext (see the top of this
 // file), and the schema's obsolete methods are part of that interface. Each
 // reports its removal, matching the upstream wording, rather than silently

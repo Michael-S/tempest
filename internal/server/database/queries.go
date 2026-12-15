@@ -901,6 +901,13 @@ func (tx Tx) PermanentlyDeleteGrain(grainID types.GrainID) error {
 	); err != nil {
 		return exc.WrapError("PermanentlyDeleteGrain: scheduledJobs", err)
 	}
+	// M6-02: a published site belongs to one grain; a public URL must not
+	// outlive the grain whose sandbox it served.
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM publishedSites WHERE grainId = ?`, grainID,
+	); err != nil {
+		return exc.WrapError("PermanentlyDeleteGrain: publishedSites", err)
+	}
 	if _, err := tx.sqlTx.Exec(
 		`DELETE FROM grains WHERE id = ?`, grainID,
 	); err != nil {

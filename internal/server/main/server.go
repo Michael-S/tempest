@@ -103,6 +103,12 @@ type server struct {
 	// boundary, so losing it on restart is fine.
 	smtpLimiter *rateLimiter
 
+	// publicSiteLimiter and publicIPLimiter bound the web-publishing host
+	// (M6-02 R8): 1000 requests/minute per public id and 100/minute per
+	// client IP. In-memory for the same reason as the limiters above.
+	publicSiteLimiter *rateLimiter
+	publicIPLimiter   *rateLimiter
+
 	// smtpSend is the seam for the SMTP test and for app-sent email (M4-07).
 	// nil means use the real SMTPConfig.SendMail; tests inject a fake so they
 	// do not need a relay.
@@ -266,6 +272,8 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	s.smtpLimiter = newRateLimiter(adminSMTPTestLimit, adminSMTPTestWindow)
 	s.emailMinuteLimiter = newRateLimiter(emailPerMinuteLimit, emailPerMinute)
 	s.emailHourlyLimiter = newRateLimiter(emailPerHourLimit, emailPerHour)
+	s.publicSiteLimiter = newRateLimiter(publicSitePerMinuteLimit, publicSiteRateWindow)
+	s.publicIPLimiter = newRateLimiter(publicIPPerMinuteLimit, publicSiteRateWindow)
 	// M4-06b: the email notifier reads SMTP from the live settings source, so
 	// it takes s.settings rather than the startup Config.
 	s.notifier = newNotifier(lg, db, s.settings, func() string {
@@ -465,6 +473,15 @@ func (s *server) Handler() http.Handler {
 				defer session.Release()
 				ServeApp(session, w, req, s.cfg.HTTP.RootDomain)
 			}
+		})
+
+	// Public sites (M6-02) are served from <publicId>.<root>, a single label
+	// with no ui- prefix. Registered after the ui- route so ui- hosts win if
+	// a 22-character label ever starts with "ui-"; EnsurePublicID never
+	// allocates such an id, so the two namespaces cannot collide.
+	r.Host("{publicId:" + publicIDPattern + "}." + s.cfg.HTTP.RootDomain).
+		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			s.servePublic(w, req, mux.Vars(req)["publicId"])
 		})
 
 	// Liveness check (M5-05a R4). Registered before the other routes so the
@@ -667,6 +684,16 @@ func (s *server) Handler() http.Handler {
 		HandlerFunc(s.handleAvatarUpload)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/avatar/{accountId}/{size}").Methods("GET").
 		HandlerFunc(s.handleAvatarGet)
+
+	// Web publishing (M6-02): the shell's Published sites page lists the
+	// caller's owned grains and sites, publishes one (allocating its public
+	// id if the app has not asked for one yet), and unpublishes by public id.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/published-sites").Methods("GET").
+		HandlerFunc(s.handlePublishedSitesList)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/published-sites/publish").Methods("POST").
+		HandlerFunc(s.handlePublishSite)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/published-sites/{publicId}/unpublish").Methods("POST").
+		HandlerFunc(s.handleUnpublishSite)
 
 	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/backup").Methods("GET").
 		HandlerFunc(s.handleGrainBackup)

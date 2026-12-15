@@ -123,6 +123,14 @@ type Model struct {
 	// acknowledge it without a modal.
 	AccountProfileSaved bool
 
+	// PublishedSites is the web-publishing page (M6-02): the caller's
+	// owned grains and their non-revoked public sites. PublishedAllowScripts
+	// is the per-grain "Allow scripts" checkbox state for the next publish.
+	PublishedSites        []PublishedSite
+	PublishedOwnedGrains  []PublishedGrain
+	PublishedSitesLoaded  bool
+	PublishedAllowScripts map[string]bool
+
 	// AvatarVersion is bumped after an upload. Avatar URLs are stable and
 	// cached for an hour, so the page appends ?v=<version> to see the new
 	// bytes immediately.
@@ -330,6 +338,7 @@ const (
 	FocusAccountSessions
 	FocusAccountProfile
 	FocusActivity
+	FocusPublishedSites
 
 	InitialFocus = FocusGrainList
 )

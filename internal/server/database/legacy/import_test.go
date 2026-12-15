@@ -688,3 +688,62 @@ func TestImportMigratesToLatest(t *testing.T) {
 	require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schemaVersion`).Scan(&version))
 	assert.Equal(t, database.LatestVersion(), version)
 }
+
+// TestImportPublicId covers the M6-02 parity mapping: Sandstorm keeps a
+// grain's public id at grains.publicId; an imported grain that had one gets a
+// published publishedSites row at the same 22-character id, owned by the
+// grain's owner, with scripts allowed (Sandstorm puts no CSP on published
+// sites).
+func TestImportPublicId(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id":  "acc1",
+		"type": "account",
+		"profile": bson.M{
+			"name":   "Alice Smith",
+			"handle": "alice_smith",
+		},
+	})
+	writeCollection(t, snapshotDir, "packages", importTestPackage(t, "pkg123"))
+	writeCollection(t, snapshotDir, "grains",
+		bson.M{
+			"_id":       "grain1",
+			"packageId": "pkg123",
+			"title":     "Published",
+			"userId":    "acc1",
+			"publicId":  "abcdefghijklmnopqrstuv",
+		},
+		bson.M{
+			"_id":       "grain2",
+			"packageId": "pkg123",
+			"title":     "Unpublished",
+			"userId":    "acc1",
+		},
+	)
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	db, err := database.InitDB(sqlDB)
+	require.NoError(t, err)
+	defer db.Close()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+
+	site, err := tx.PublishedSiteByPublicID("abcdefghijklmnopqrstuv")
+	require.NoError(t, err)
+	assert.Equal(t, types.GrainID("grain1"), site.GrainID)
+	assert.Equal(t, types.AccountID("acc1"), site.AccountID)
+	assert.True(t, site.Published)
+	assert.True(t, site.AllowScripts)
+	assert.Empty(t, site.Path)
+
+	_, err = tx.PublishedSiteForGrainPath("grain2", "")
+	assert.ErrorIs(t, err, database.ErrNoSuchPublishedSite,
+		"a grain with no publicId imports no site row")
+}

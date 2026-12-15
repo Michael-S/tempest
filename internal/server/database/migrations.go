@@ -46,6 +46,36 @@ var migrations = []Migration{
 	{Version: 13, Description: "sessions.csrfToken", Up: addColumn("sessions", "csrfToken", "TEXT NOT NULL DEFAULT ''")},
 	{Version: 14, Description: "activity.actorId", Up: addColumn("activity", "actorId", "VARCHAR")},
 	{Version: 15, Description: "activity.mentioned", Up: addColumn("activity", "mentioned", "INTEGER NOT NULL DEFAULT 0")},
+	{Version: 16, Description: "publishedSites", Up: upgradePublishedSites},
+}
+
+// upgradePublishedSites creates the table behind web publishing (M6-02).
+//
+// One row per (grain, path): the app's public id allocates an unpublished row
+// on its first getPublicId call; the grain's owner publishes or revokes it.
+// revokedAt is set on unpublish (the public host 404s immediately) and the row
+// is deleted 30 days later by the purge loop.
+func upgradePublishedSites(tx *sql.Tx) error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS publishedSites (
+			publicId VARCHAR(22) PRIMARY KEY NOT NULL,
+			grainId VARCHAR(22) NOT NULL REFERENCES grains(id),
+			accountId VARCHAR NOT NULL REFERENCES accounts(id),
+			path TEXT NOT NULL DEFAULT '',
+			createdAt INTEGER NOT NULL,
+			revokedAt INTEGER,
+			published INTEGER NOT NULL DEFAULT 0,
+			allowScripts INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS publishedSites_grain_path
+			ON publishedSites(grainId, path)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // LatestVersion is the newest schema version this binary knows about.

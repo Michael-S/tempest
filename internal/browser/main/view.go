@@ -57,6 +57,8 @@ func (m Model) pageTitle() string {
 		return "Tempest - Account profile"
 	case FocusActivity:
 		return "Tempest - Activity"
+	case FocusPublishedSites:
+		return "Tempest - Published sites"
 	default:
 		return "Tempest"
 	}
@@ -121,6 +123,8 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 			content = m.viewAccountProfile(ms)
 		case FocusActivity:
 			content = m.viewActivity(ms)
+		case FocusPublishedSites:
+			content = m.viewPublishedSites(ms)
 		default:
 			panic("Unknown focus value")
 		}
@@ -1542,6 +1546,9 @@ func (m Model) sidebarNavLinks() []vdom.VNode {
 		),
 		h("a", a{"href": "#/sharing"}, nil,
 			t(m.L10N, "Shared links"),
+		),
+		h("a", a{"href": "#/published"}, nil,
+			t(m.L10N, "Published sites"),
 		),
 		h("a", a{"href": "#/account/sessions"}, nil,
 			t(m.L10N, "Active sessions"),

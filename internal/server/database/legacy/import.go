@@ -499,6 +499,7 @@ func importGrains(snapshotDir string, tx database.Tx) (map[types.GrainID]decoded
 			var grain database.NewGrain
 			var legacyShares []legacyGrainShare
 			var viewInfo decodedGrainViewInfo
+			var publicID string
 			haveViewInfo := false
 
 			for _, e := range elts {
@@ -511,6 +512,8 @@ func importGrains(snapshotDir string, tx database.Tx) (map[types.GrainID]decoded
 					grain.Title = e.Value().StringValue()
 				case "userId":
 					grain.OwnerID = types.AccountID(e.Value().StringValue())
+				case "publicId":
+					publicID = e.Value().StringValue()
 				case "cachedViewInfo":
 					if vi, ok := decodeCachedViewInfo(e.Value()); ok {
 						viewInfo = vi
@@ -524,6 +527,23 @@ func importGrains(snapshotDir string, tx database.Tx) (map[types.GrainID]decoded
 			throw(tx.AddGrain(grain))
 			if haveViewInfo {
 				viewInfos[grain.GrainID] = viewInfo
+			}
+
+			// M6-02: Sandstorm stores a grain's public id at grains.publicId
+			// and serves /var/www at that id as soon as it exists, so an
+			// imported site is published with scripts allowed (Sandstorm
+			// puts no CSP on static publishing; Tempest's CSP scripts
+			// setting is preserved).
+			if publicID != "" && grain.OwnerID != "" {
+				throw(tx.ImportPublishedSite(database.PublishedSite{
+					PublicID:     publicID,
+					GrainID:      grain.GrainID,
+					AccountID:    grain.OwnerID,
+					Path:         "",
+					CreatedAt:    time.Now(),
+					Published:    true,
+					AllowScripts: true,
+				}))
 			}
 
 			// Old exports carried the sharees on the grain document itself.
