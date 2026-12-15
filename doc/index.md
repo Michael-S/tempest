@@ -32,6 +32,7 @@ This directory is the operator and developer documentation. Start with
 | [Packaging apps](develop/packaging.md) | `spk`, signing keys, manifest fields, API versions |
 | [Debugging grains](develop/debugging.md) | grain debug log, `X-Sandstorm-*` headers, capnp logging |
 | [API compatibility](develop/api-compat.md) | compatibility matrix and known gaps |
+| [Testing](develop/testing.md) | unit tests, the privileged sandbox suite, and the M7-01a end-to-end harness |
 
 ## Not yet implemented
 

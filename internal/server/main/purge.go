@@ -135,7 +135,7 @@ func (s *server) purgeGrain(grainID types.GrainID) error {
 		killed.Wait()
 	}
 
-	dir := filepath.Join(grainsDir, string(grainID))
+	dir := filepath.Join(s.grainsDir(), string(grainID))
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("removing grain directory %s: %w", dir, err)
 	}

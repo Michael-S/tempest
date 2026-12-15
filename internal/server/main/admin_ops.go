@@ -217,9 +217,9 @@ func (s *server) adminDeleteSnapshot(target types.AccountID) (
 // directories, for AdminSession.stats. A missing root counts as zero (a fresh
 // install); other walk errors are ignored so a permission problem does not
 // make the admin dashboard fail. The size is best-effort and only for display.
-func dataDiskBytes() uint64 {
+func (s *server) dataDiskBytes() uint64 {
 	var total uint64
-	for _, root := range []string{grainsDir, packagesDir} {
+	for _, root := range []string{s.grainsDir(), s.packagesDir()} {
 		_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil

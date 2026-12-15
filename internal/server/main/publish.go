@@ -174,7 +174,7 @@ func (s *server) servePublic(w http.ResponseWriter, req *http.Request, publicID 
 		return
 	}
 
-	wwwDir := filepath.Join(grainsDir, string(site.GrainID), "sandbox", "www")
+	wwwDir := filepath.Join(s.grainsDir(), string(site.GrainID), "sandbox", "www")
 	target, ok := resolvePublicFile(wwwDir, req.URL.Path)
 	if !ok {
 		http.NotFound(w, req)

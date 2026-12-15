@@ -112,6 +112,7 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 	// Always remove the unpacked tree. After a successful install the
 	// directory has already been renamed into place, so this is a no-op for
 	// the payload and only removes the scratch parent.
+	dirs := s.userSession.visitor.server
 	var unpackedDir string
 	defer func() {
 		if unpackedDir != "" {
@@ -123,7 +124,7 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 
 	err := exn.Try0(func(throw exn.Thrower) {
 		db := s.userSession.visitor.server.db
-		meta, err := spk.Unpack(tempDir, r)
+		meta, err := spk.Unpack(dirs.tempDir(), r)
 		throw(err)
 		unpackedDir = meta.Dir
 		throw(checkApiVersion(meta.Manifest))
@@ -162,11 +163,11 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 
 		// Move the extracted package into place. If it is already there,
 		// keep the existing copy and drop the fresh one.
-		dest := filepath.Join(packagesDir, string(id))
+		dest := filepath.Join(dirs.packagesDir(), string(id))
 		if _, err := os.Stat(dest); err == nil {
 			// Already installed; nothing to move.
 		} else if os.IsNotExist(err) {
-			if err := os.MkdirAll(packagesDir, 0700); err != nil {
+			if err := os.MkdirAll(dirs.packagesDir(), 0700); err != nil {
 				throw(err)
 			}
 			throw(os.Rename(meta.Dir, dest))

@@ -62,21 +62,30 @@ func validAvatarAccountID(id string) bool {
 	return true
 }
 
-// avatarPath returns the stored file for one size, or "" if accountID is not
-// a safe path component.
-func avatarPath(accountID types.AccountID, size string) string {
+// avatarPathAt returns the stored file for one size under root, or "" if
+// accountID is not a safe path component.
+func avatarPathAt(root string, accountID types.AccountID, size string) string {
 	id := string(accountID)
 	if !validAvatarAccountID(id) {
 		return ""
 	}
-	return filepath.Join(avatarsDir, id, size+".png")
+	return filepath.Join(root, id, size+".png")
+}
+
+// avatarPath is the package-default wrapper used by tests.
+func avatarPath(accountID types.AccountID, size string) string {
+	return avatarPathAt(avatarsDir, accountID, size)
+}
+
+func (s *server) avatarPath(accountID types.AccountID, size string) string {
+	return avatarPathAt(s.avatarsDir(), accountID, size)
 }
 
 // avatarExists reports whether accountID has a 64px avatar. That file is
 // written together with the 256px one, so its presence is the "has an
 // avatar" test for both the public route and Profile.picture.
 func (s *server) avatarExists(accountID types.AccountID) bool {
-	path := avatarPath(accountID, avatarSize64)
+	path := s.avatarPath(accountID, avatarSize64)
 	if path == "" {
 		return false
 	}
@@ -157,7 +166,7 @@ func (s *server) handleAvatarUpload(w http.ResponseWriter, req *http.Request) {
 	// (an XSS vector when served same-origin) from being stored.
 
 	for _, size := range avatarSizes {
-		if err := writeAvatar(accountID, strconv.Itoa(size), resizeSquare(img, size)); err != nil {
+		if err := s.writeAvatar(accountID, strconv.Itoa(size), resizeSquare(img, size)); err != nil {
 			s.log.Error("avatar upload: writing", "error", err, "size", size)
 			s.writeJSONError(w, http.StatusInternalServerError,
 				"could not save the image")
@@ -201,7 +210,7 @@ func (s *server) handleAvatarGet(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	data, err := os.ReadFile(avatarPath(accountID, size))
+	data, err := os.ReadFile(s.avatarPath(accountID, size))
 	if err != nil {
 		http.NotFound(w, req)
 		return
@@ -233,11 +242,18 @@ func resizeSquare(img image.Image, size int) *image.RGBA {
 	return dst
 }
 
-// writeAvatar encodes img as PNG and writes it atomically: a temp file in the
-// destination directory, then a rename. A concurrent GET therefore sees
-// either the old avatar or the new one, never a half-written file.
+// writeAvatar encodes img as PNG and writes it atomically to the
+// package-default avatars directory; tests use it after redirecting avatarsDir.
 func writeAvatar(accountID types.AccountID, size string, img image.Image) error {
-	path := avatarPath(accountID, size)
+	return writeAvatarAt(avatarsDir, accountID, size, img)
+}
+
+func (s *server) writeAvatar(accountID types.AccountID, size string, img image.Image) error {
+	return writeAvatarAt(s.avatarsDir(), accountID, size, img)
+}
+
+func writeAvatarAt(root string, accountID types.AccountID, size string, img image.Image) error {
+	path := avatarPathAt(root, accountID, size)
 	if path == "" {
 		return fmt.Errorf("invalid account id %q", accountID)
 	}

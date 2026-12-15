@@ -16,9 +16,11 @@ import (
 	"zenhack.net/go/tempest/internal/config"
 )
 
-const (
-	DBPath = config.Localstatedir + "/sandstorm/sandstorm.sqlite3"
-)
+// DBPath returns the configured database path. It is a function rather than a
+// constant because config.Localstatedir is injectable (M7-01a).
+func DBPath() string {
+	return config.Localstatedir + "/sandstorm/sandstorm.sqlite3"
+}
 
 // sqliteDSN appends the connection settings every Tempest connection needs to
 // path. go-sqlite3 applies these per connection, so they are in the DSN rather
@@ -57,7 +59,7 @@ func OpenPath(path string) (DB, error) {
 }
 
 func Open() (DB, error) {
-	return OpenPath(DBPath)
+	return OpenPath(DBPath())
 }
 
 // Wrapper object around a SQL database.

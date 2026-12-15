@@ -76,7 +76,7 @@ func (s *server) uninstallPackage(
 // the directory is inert without a row, so it is logged and left rather than
 // resurrecting the row.
 func (s *server) removePackageDir(pkgID types.ID[database.Package]) {
-	dir := filepath.Join(packagesDir, string(pkgID))
+	dir := filepath.Join(s.packagesDir(), string(pkgID))
 	if err := os.RemoveAll(dir); err != nil {
 		s.log.Error(
 			"uninstall: removing package directory failed",

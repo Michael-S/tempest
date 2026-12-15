@@ -426,8 +426,18 @@ func importOrgs(snapshotDir string, tx database.Tx) error {
 
 // appsDir is where Sandstorm keeps installed packages, each in a directory
 // named after its package id. It is a variable so Import's tests can point it
-// at a temporary tree instead of the configured local state directory.
-var appsDir = config.Localstatedir + "/sandstorm/apps"
+// at a temporary tree; empty means "read config.Localstatedir at call time".
+var appsDir string
+
+// packagesRoot returns the package directory, honoring an injected appsDir
+// (tests) and otherwise reading config.Localstatedir at call time so
+// config.SetLocalstatedir applies.
+func packagesRoot() string {
+	if appsDir != "" {
+		return appsDir
+	}
+	return filepath.Join(config.Localstatedir, "sandstorm", "apps")
+}
 
 func importPackages(snapshotDir string, tx database.Tx) error {
 	return exn.Try0(func(throw exn.Thrower) {
@@ -456,7 +466,7 @@ func importPackages(snapshotDir string, tx database.Tx) error {
 				}
 			}
 
-			path := filepath.Join(appsDir, string(pkg.ID), "sandstorm-manifest")
+			path := filepath.Join(packagesRoot(), string(pkg.ID), "sandstorm-manifest")
 			buf, err := os.ReadFile(path)
 			throw(err)
 			msg, err := capnp.Unmarshal(buf)

@@ -1,8 +1,12 @@
 package config
 
-// Constants derived from compile-time config paths:
-
-const (
+// Data directories derived from Localstatedir.
+//
+// These are variables rather than constants because M7-01a makes the
+// installed paths injectable: SetLocalstatedir recomputes every one of them
+// from a caller-supplied root. Production code never calls it, so the
+// compiled-in paths are unchanged.
+var (
 	TempDir     = Localstatedir + "/tmp/tempest"
 	PackagesDir = Localstatedir + "/sandstorm/apps"
 	GrainsDir   = Localstatedir + "/sandstorm/grains"
@@ -44,3 +48,23 @@ const (
 	// and proxied icons (icons/<appId>.png; M6-01a).
 	IndexDir = Localstatedir + "/sandstorm/index"
 )
+
+// SetLocalstatedir replaces Localstatedir and recomputes every derived
+// directory from dir. It exists so a test binary can point the non-server
+// paths (CLI helpers, backup, the legacy importer) at a temporary tree; the
+// server's in-process harness instead uses per-server Config.Dirs overrides so
+// parallel tests never mutate package globals. Production never calls it.
+func SetLocalstatedir(dir string) {
+	Localstatedir = dir
+	TempDir = dir + "/tmp/tempest"
+	PackagesDir = dir + "/sandstorm/apps"
+	GrainsDir = dir + "/sandstorm/grains"
+	BackupsDir = dir + "/sandstorm/backups"
+	AvatarsDir = dir + "/sandstorm/avatars"
+	OrgsDir = dir + "/sandstorm/orgs"
+	ChrootMnt = dir + "/sandstorm/mnt"
+	ControlSocket = dir + "/sandstorm/control.sock"
+	CertsDir = dir + "/sandstorm/certs"
+	AcmeDir = dir + "/sandstorm/acme"
+	IndexDir = dir + "/sandstorm/index"
+}

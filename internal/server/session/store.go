@@ -28,8 +28,8 @@ func GetKeys() (keys [][32]byte, err error) {
 	// A --rotate-session-key command was deferred in M5-05b and is recorded
 	// as an accepted risk in doc/hardening.md; NewStore's two-key window
 	// supports a manual rotation.
-	const path = config.Localstatedir + "/sandstorm/session-key"
-	data, err := os.ReadFile(config.Localstatedir + "/sandstorm/session-key")
+	path := config.Localstatedir + "/sandstorm/session-key"
+	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		data = make([]byte, 64)
 		rand.Read(data)

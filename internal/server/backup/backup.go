@@ -118,7 +118,7 @@ func DefaultOptions() Options {
 	sandstormDir := filepath.Join(config.Localstatedir, "sandstorm")
 	return Options{
 		SandstormDir: sandstormDir,
-		DBPath:       database.DBPath,
+		DBPath:       database.DBPath(),
 		GrainsDir:    config.GrainsDir,
 		PackagesDir:  config.PackagesDir,
 		EnvFile:      DefaultEnvFile,

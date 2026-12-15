@@ -82,16 +82,25 @@ func validOrgID(id string) bool {
 // orgBrandingFile returns the absolute path of one branding image. The stored
 // orgs.logoPath/splashPath is relative to orgsDir; the resolved path is
 // re-validated so a corrupted row cannot escape the directory.
-func orgBrandingFile(rel string) (string, bool) {
+func orgBrandingFileAt(root, rel string) (string, bool) {
 	rel = filepath.Clean(rel)
 	if rel == "" || filepath.IsAbs(rel) || strings.HasPrefix(rel, "..") {
 		return "", false
 	}
-	abs := filepath.Join(orgsDir, rel)
-	if !strings.HasPrefix(abs, filepath.Clean(orgsDir)+string(os.PathSeparator)) {
+	abs := filepath.Join(root, rel)
+	if !strings.HasPrefix(abs, filepath.Clean(root)+string(os.PathSeparator)) {
 		return "", false
 	}
 	return abs, true
+}
+
+// orgBrandingFile is the package-default wrapper used by tests.
+func orgBrandingFile(rel string) (string, bool) {
+	return orgBrandingFileAt(orgsDir, rel)
+}
+
+func (s *server) orgBrandingFile(rel string) (string, bool) {
+	return orgBrandingFileAt(s.orgsDir(), rel)
 }
 
 // normalizeOrgDomain trims and lower-cases an admin-entered domain and
@@ -237,7 +246,7 @@ func (s *server) serveOrgBranding(
 		http.NotFound(w, req)
 		return
 	}
-	abs, ok := orgBrandingFile(rel)
+	abs, ok := s.orgBrandingFile(rel)
 	if !ok {
 		s.log.Error("org branding: refusing an invalid stored path",
 			"org", org.ID, "kind", kind)
@@ -623,7 +632,7 @@ func (s *server) handleAdminOrgBranding(kind string) http.HandlerFunc {
 		}
 
 		rel := filepath.Join(id, kind+".png")
-		if err := writeOrgImage(rel, fitImage(img, maxW, maxH)); err != nil {
+		if err := s.writeOrgImage(rel, fitImage(img, maxW, maxH)); err != nil {
 			s.log.Error("org branding: writing image", "error", err, "kind", kind)
 			http.Error(w, "could not save the image", http.StatusInternalServerError)
 			return
@@ -752,7 +761,7 @@ func (s *server) handleAdminDeleteOrg(w http.ResponseWriter, req *http.Request) 
 	// The row is gone; removing the files is best effort (a stale directory
 	// is harmless and easier to recover than a half-deleted org).
 	if validOrgID(id) {
-		if err := os.RemoveAll(filepath.Join(orgsDir, id)); err != nil {
+		if err := os.RemoveAll(filepath.Join(s.orgsDir(), id)); err != nil {
 			s.log.Warn("delete org: removing branding files", "error", err, "org", id)
 		}
 	}
@@ -784,7 +793,15 @@ func fitImage(img image.Image, maxW, maxH int) *image.RGBA {
 // writeOrgImage encodes img as PNG and writes it atomically beside the
 // destination, so a concurrent GET sees either the old image or the new one.
 func writeOrgImage(rel string, img image.Image) error {
-	path, ok := orgBrandingFile(rel)
+	return writeOrgImageAt(orgsDir, rel, img)
+}
+
+func (s *server) writeOrgImage(rel string, img image.Image) error {
+	return writeOrgImageAt(s.orgsDir(), rel, img)
+}
+
+func writeOrgImageAt(root, rel string, img image.Image) error {
+	path, ok := orgBrandingFileAt(root, rel)
 	if !ok {
 		return fmt.Errorf("invalid branding path %q", rel)
 	}

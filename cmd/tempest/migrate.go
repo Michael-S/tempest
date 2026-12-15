@@ -19,7 +19,7 @@ func migrateCommand(stdout, stderr io.Writer, args []string) int {
 	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dryRun := fs.Bool("dry-run", false, "list pending migrations and exit non-zero without applying them")
-	dbPath := fs.String("db", database.DBPath, "path to the SQLite database")
+	dbPath := fs.String("db", database.DBPath(), "path to the SQLite database")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

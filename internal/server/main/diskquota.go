@@ -37,11 +37,6 @@ func isReadOnlyMethod(method string) bool {
 	}
 }
 
-// grainSandboxDir returns the grain's persistent data directory.
-func grainSandboxDir(grainID types.GrainID) string {
-	return filepath.Join(grainsDir, string(grainID), "sandbox")
-}
-
 // Seams so tests can exercise the project-quota path without a quota-capable
 // filesystem or the installed launcher. Production never reassigns these.
 var (
@@ -126,7 +121,7 @@ type grainDiskUpdate struct {
 // The ticker uses measureGrainDisksAt with a root captured when the loop
 // starts so a test that reassigns grainsDir cannot race it.
 func (s *server) measureGrainDisks() {
-	s.measureGrainDisksAt(grainsDir)
+	s.measureGrainDisksAt(s.grainsDir())
 }
 
 // measureGrainDisksAt is the periodic size check (R2). It walks every grain's
@@ -294,7 +289,7 @@ func (s *server) grainDiskStatusFor(grainID types.GrainID) (grainDiskStatus, err
 		UsedBytes:  rec.DiskUsed,
 		QuotaBytes: quotaBytes,
 		OverQuota:  rec.DiskOverQuota,
-		Enforced:   rec.ProjectID != 0 && projectQuotaAvailable(grainsDir),
+		Enforced:   rec.ProjectID != 0 && projectQuotaAvailable(s.grainsDir()),
 	}, nil
 }
 
@@ -303,7 +298,7 @@ func (s *server) grainDiskStatusFor(grainID types.GrainID) (grainDiskStatus, err
 // directory already carries the project id, and best-effort: a failure is
 // logged and the size-check fallback still covers the grain.
 func (s *server) applyGrainDiskQuotaLimit(grainID types.GrainID) {
-	if !projectQuotaAvailable(grainsDir) {
+	if !projectQuotaAvailable(s.grainsDir()) {
 		return
 	}
 	tx, err := s.db.Begin()
@@ -317,7 +312,7 @@ func (s *server) applyGrainDiskQuotaLimit(grainID types.GrainID) {
 		return
 	}
 	limit := resolveGrainDiskQuota(s.db, s.settings, grainID, s.log)
-	if err := applyProjectQuota(grainSandboxDir(grainID), uint32(rec.ProjectID), limit, false); err != nil {
+	if err := applyProjectQuota(s.grainSandboxDir(grainID), uint32(rec.ProjectID), limit, false); err != nil {
 		s.log.Warn("updating grain project quota", "grainID", grainID, "error", err)
 	}
 }

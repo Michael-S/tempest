@@ -187,6 +187,6 @@ func (a adminSessionImpl) Stats(ctx context.Context, p external.AdminSession_sta
 		results.SetUsers(uint32(stats.Users))
 		results.SetGrains(uint32(stats.Grains))
 		results.SetPackages(uint32(stats.Packages))
-		results.SetDiskBytes(dataDiskBytes())
+		results.SetDiskBytes(a.api.server.dataDiskBytes())
 	})
 }

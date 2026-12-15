@@ -67,7 +67,7 @@ func (s *server) handleGrainBackup(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
-	sandboxDir := filepath.Join(grainsDir, string(grainID), "sandbox")
+	sandboxDir := filepath.Join(s.grainsDir(), string(grainID), "sandbox")
 	if err := writeGrainBackup(w, metaBytes, sandboxDir); err != nil {
 		// At least one byte has already gone to the client, so the status is
 		// committed; a dropped connection or a read error mid-stream is a

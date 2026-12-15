@@ -225,7 +225,7 @@ func (s *server) demoReset() error {
 	// R3: do not delete grains while a backup is copying them. The lock is
 	// held until the filesystem cleanup below finishes, so a backup that
 	// starts during the reset waits for it.
-	lock, err := backup.TryAcquireLock(demoSandstormDir)
+	lock, err := backup.TryAcquireLock(s.demoSandstormDir())
 	if errors.Is(err, backup.ErrLocked) {
 		s.log.Info("skipping demo reset: a backup is in progress")
 		return nil

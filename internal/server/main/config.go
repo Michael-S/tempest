@@ -18,6 +18,26 @@ import (
 type Config struct {
 	HTTP HTTPConfig
 	SMTP SMTPConfig
+
+	// Dirs overrides the data directories for this server instance (M7-01a).
+	// Empty fields fall back to the package-level variables, which in turn
+	// default to the compiled-in config paths. Production leaves this zero;
+	// the e2e harness sets every field to its temporary tree so parallel tests
+	// never mutate package globals.
+	Dirs Dirs
+}
+
+// Dirs is a set of per-server data directory overrides. An empty field means
+// "use the package default".
+type Dirs struct {
+	TempDir          string
+	PackagesDir      string
+	GrainsDir        string
+	BackupsDir       string
+	AvatarsDir       string
+	OrgsDir          string
+	IndexDir         string
+	DemoSandstormDir string
 }
 
 type HTTPConfig struct {

@@ -179,10 +179,10 @@ func (s *server) receiveRestoreUpload(req *http.Request) (string, error) {
 		return "", restoreErr(http.StatusRequestEntityTooLarge,
 			"backup is larger than the %d byte limit", maxRestoreArchiveBytes)
 	}
-	if err := os.MkdirAll(tempDir, 0700); err != nil {
+	if err := os.MkdirAll(s.tempDir(), 0700); err != nil {
 		return "", err
 	}
-	f, err := os.CreateTemp(tempDir, "grain-restore-*.zip")
+	f, err := os.CreateTemp(s.tempDir(), "grain-restore-*.zip")
 	if err != nil {
 		return "", err
 	}
@@ -397,10 +397,10 @@ func (s *server) restoreGrainData(
 	title string,
 	archivePath string,
 ) (types.GrainID, error) {
-	if err := os.MkdirAll(grainsDir, 0700); err != nil {
+	if err := os.MkdirAll(s.grainsDir(), 0700); err != nil {
 		return "", err
 	}
-	staging, err := os.MkdirTemp(grainsDir, ".restore-*")
+	staging, err := os.MkdirTemp(s.grainsDir(), ".restore-*")
 	if err != nil {
 		return "", err
 	}
@@ -413,7 +413,7 @@ func (s *server) restoreGrainData(
 	}
 
 	newID := newGrainID()
-	grainDir := filepath.Join(grainsDir, string(newID))
+	grainDir := filepath.Join(s.grainsDir(), string(newID))
 	if err := os.MkdirAll(grainDir, 0770); err != nil {
 		return "", err
 	}

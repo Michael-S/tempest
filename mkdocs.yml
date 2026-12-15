@@ -19,5 +19,6 @@ nav:
       - Packaging apps: develop/packaging.md
       - Debugging grains: develop/debugging.md
       - API compatibility: develop/api-compat.md
+      - Testing: develop/testing.md
   - Roadmap: roadmap.md
   - Powerbox design: powerbox.md

@@ -83,6 +83,10 @@ type server struct {
 	db           database.DB
 	sessionStore session.Store
 
+	// dirs holds per-server data-directory overrides (M7-01a). Empty fields
+	// fall back to the package-level variables through the helpers in dirs.go.
+	dirs Dirs
+
 	// settings is the layered env > database > schema-default source.
 	// Startup-only settings go through Config; handlers that need a value
 	// per request (live-editable settings, the admin page) read it here.
@@ -252,6 +256,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 		log:          lg,
 		db:           db,
 		sessionStore: sessionStore,
+		dirs:         cfg.Dirs,
 		settings:     settingsLayer,
 		authRegistry: auth.NewRegistry(),
 		state: mutex.New[serverState](serverState{
@@ -329,7 +334,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	go s.scheduleLoop(scheduleCtx)
 	// M6-01a: the app index refreshes every 6 hours. The loop starts at the
 	// first tick; a first request or a manual refresh fills the cache sooner.
-	s.market = market.New(s.settings, indexDir, nil)
+	s.market = market.New(s.settings, s.indexDir(), nil)
 	marketCtx, marketCancel := context.WithCancel(context.Background())
 	s.marketCancel = marketCancel
 	s.marketDone = make(chan struct{})
@@ -339,7 +344,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	// cannot race the loop.
 	diskCtx, diskCancel := context.WithCancel(context.Background())
 	s.diskQuotaCancel = diskCancel
-	go s.diskQuotaLoop(diskCtx, grainsDir)
+	go s.diskQuotaLoop(diskCtx, s.grainsDir())
 	return s
 }
 

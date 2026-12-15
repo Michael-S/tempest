@@ -135,7 +135,10 @@ func (c *Config) Normalize() {
 func (c Config) GoSrc() string {
 	return fmt.Sprintf(`package config
 
-const (
+// Variables rather than constants so config.SetLocalstatedir can make the
+// installed data paths injectable (M7-01a). The compiled-in defaults are the
+// configured install paths.
+var (
 	Prefix = %q
 	Libexecdir = %q
 	Localstatedir = %q

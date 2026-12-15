@@ -603,9 +603,9 @@ func (c uiViewControllerImpl) UpdateApp(ctx context.Context, p external.UiView_C
 			killed.Wait()
 		}
 
-		sandboxDir := filepath.Join(grainsDir, string(c.GrainID), "sandbox")
+		sandboxDir := filepath.Join(c.Server.grainsDir(), string(c.GrainID), "sandbox")
 		stamp := time.Now().UTC().Format("20060102T150405.000000000Z")
-		backupPath := filepath.Join(backupsDir, string(c.GrainID)+"-"+stamp+".zip")
+		backupPath := filepath.Join(c.Server.backupsDir(), string(c.GrainID)+"-"+stamp+".zip")
 		if err := writeGrainBackupToFile(backupPath, metaBytes, sandboxDir); err != nil {
 			c.Server.log.Error(
 				"grain update: writing backup failed; leaving the grain on the old version",

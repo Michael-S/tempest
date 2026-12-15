@@ -17,7 +17,7 @@ var (
 		"File storing the mongo user password (export only)")
 	snapshotDir = flag.String("snapshot-dir", "./mongo-snapshot",
 		"Directory in which to store a temporary snapshot")
-	sqlitePath = flag.String("sqlite-path", database.DBPath, "path to sqlite database (import only)")
+	sqlitePath = flag.String("sqlite-path", database.DBPath(), "path to sqlite database (import only)")
 )
 
 func main() {

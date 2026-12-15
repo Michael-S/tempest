@@ -417,10 +417,10 @@ func (s *server) fetchInstallPackage(ctx context.Context, rawURL string) (string
 		return "", nil, installURLErr(http.StatusRequestEntityTooLarge,
 			"package is too large (limit %d bytes)", installURLMaxSize)
 	}
-	if err := os.MkdirAll(tempDir, 0700); err != nil {
+	if err := os.MkdirAll(s.tempDir(), 0700); err != nil {
 		return "", nil, err
 	}
-	f, err := os.CreateTemp(tempDir, "install-url-*.spk")
+	f, err := os.CreateTemp(s.tempDir(), "install-url-*.spk")
 	if err != nil {
 		return "", nil, err
 	}

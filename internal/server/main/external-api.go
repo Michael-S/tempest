@@ -904,7 +904,7 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 		// Read the disk-quota default before opening the transaction: the
 		// layered settings source queries the database itself (M6-05b).
 		diskQuotaDefault := diskQuotaSetting(pc.server.settings, pc.server.log)
-		diskQuotaAvailable := projectQuotaAvailable(grainsDir)
+		diskQuotaAvailable := projectQuotaAvailable(pc.server.grainsDir())
 		var projectID int64
 
 		tx, err := pc.server.db.Begin()
@@ -926,7 +926,7 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 		}
 
 		err = os.MkdirAll(
-			filepath.Join(grainsDir, string(grainID), "sandbox"),
+			filepath.Join(pc.server.grainsDir(), string(grainID), "sandbox"),
 			0770,
 		)
 		exn.WrapThrow(th, "creating grain sandbox directory", err)
@@ -978,7 +978,7 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 		// R1). Non-fatal: without it the periodic size check still enforces
 		// the quota, and the next pass retries the assignment.
 		if projectID != 0 {
-			if err := applyProjectQuota(grainSandboxDir(grainID), uint32(projectID), diskQuotaDefault, true); err != nil {
+			if err := applyProjectQuota(pc.server.grainSandboxDir(grainID), uint32(projectID), diskQuotaDefault, true); err != nil {
 				pc.server.log.Warn("grain created but its project quota could not be assigned",
 					"grain", grainID, "projectId", projectID, "error", err)
 			}
