@@ -138,7 +138,7 @@ ref on every attach you leak refs; if you skip minting when a row exists you
 must reuse the existing `sha256`. Read the existing row's `sha256` in step 1 and
 reuse it.
 
-Schema migration helper (the thing `M5-03` will absorb):
+Schema migration helper (`M5-03` later kept it as the column guard):
 
 ```go
 func addColumnIfMissing(tx *sql.Tx, table, column, decl string) error {
@@ -148,8 +148,8 @@ func addColumnIfMissing(tx *sql.Tx, table, column, decl string) error {
 ```
 
 Call it right after the `CREATE TABLE IF NOT EXISTS sturdyRefs` statement in
-`InitDB`. Keep it unexported and generic; `M5-03` replaces it with a versioned
-migration list.
+`InitDB`. Keep it unexported and generic; `M5-03` kept it as the guard each
+column migration wraps (`migrations.go:698`) rather than deleting it.
 
 ## Steps
 
@@ -230,7 +230,8 @@ Status: implemented on 2026-12-11.
 - `database/schema.go:136` adds the nullable `createdAt` column;
   `addColumnIfMissing` (`schema.go:182`) runs right after the `sturdyRefs`
   DDL, so databases created before this change are migrated in place. `M5-03`
-  can absorb it as written.
+  kept it as the `PRAGMA table_info` guard inside migration 2-15
+  (`migrations.go:698`), so its behaviour is unchanged.
 - `Keyring.AttachGrain` (`queries.go:199`) is now an upsert: it reads the
   existing `sha256` and `appPermissions`, unions in Go (`unionPermissions`,
   `queries.go:591`), reuses the ref, and writes the row with

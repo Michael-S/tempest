@@ -5,6 +5,7 @@ Plan item: M5.3
 Depends on: M0-04 (the ad-hoc helper), M1-06, M1-02a, M2-04, M3-01, M3-02, M3-07a
 Blocks: M5-04, M7-05a
 Size: 4-5 days
+Status: implemented (2026-12-14)
 
 ## Context
 
@@ -133,3 +134,115 @@ explicit column lists - keep it that way.
   persisted in user databases.
 - The `schemaVersion` table itself must be created before reading the version,
   outside the migration loop.
+
+## Implementation notes
+
+Status: implemented on 2026-12-14 on `main` (commit `aef84c1`).
+
+What exists now:
+
+- `internal/server/database/migrations.go` holds the whole schema history.
+  `Migration` is at :22, `migrations` (the ordered, append-only list) at :28,
+  `LatestVersion` :52, `Migrate` :69, `PendingMigrations` :78,
+  `ErrDatabaseNewer` :99, the loop `migrateList` :106, `applyMigration` :174,
+  `ensureSchemaVersionTable` :199, `currentVersion` :211, `canAdoptAsV1` :240,
+  `backupBeforeMigration` :259, `databaseFilePath` :281, the column-migration
+  guard `addColumn` :307, `upgradeInitialSchema` :317, `initialSchemaTables`
+  :330, `initialSchemaStatements` (the v1 DDL, verbatim from the old
+  `InitDB`) :347, and `addColumnIfMissing` :698.
+- Version numbering: **1 = the pre-M5-03 schema verbatim**; 2-15 are the
+  column additions the old helper performed (`packages.appId`,
+  `appVersion`, `minUpgradableAppVersion`, `ownerAccountId`, `installTime`;
+  `accounts.disabledAt`, `emailNotifications`; `grains.deletedAt`;
+  `sturdyRefs.createdAt`, `label`, `token`; `sessions.csrfToken`;
+  `activity.actorId`, `mentioned`). A fresh database runs 1 then no-ops
+  2-15 through the PRAGMA guards; an existing one is adopted (see below).
+- `schema.go` is now just the `Package` type and `InitDB` (:45), which calls
+  `Migrate` with `slog.Default()`. `database.go`: `sqliteDSN` :33,
+  `OpenSQL` :44, `OpenPath` :50; `Open` uses `OpenPath(DBPath)`.
+- DSN: `_foreign_keys=on&_busy_timeout=5000`, applied per connection.
+  `legacy.Import` opens with `database.OpenSQL`, so imported databases get
+  the same enforcement.
+- CLI: `cmd/tempest/migrate.go` (`migrateCommand`), wired in `runCLI` and
+  listed in the usage text. `tempest migrate [--dry-run] [--db PATH]`;
+  `--dry-run` lists pending versions and exits 1 while any are pending, 0
+  when current. `cliDeps` gained a `migrate` field for dispatch tests.
+
+Deviations (numbered for the next session):
+
+1. **`Migrate` keeps R2's `(sqlDB, log)` signature; R6's "takes a path" is
+   satisfied by reading it from `PRAGMA database_list`.** The backup is
+   `"<db path>.pre-v<N>.bak"` where N is the version being migrated *to*
+   (the highest pending one). A stale file for the same target is removed
+   first (a previous aborted attempt); a failure to copy aborts. In-memory
+   databases log at debug and skip the backup. This keeps every caller
+   (`InitDB`, the CLI) from threading a path through, and `--db` still puts
+   the backup next to the chosen file.
+2. **Adoption checks more than `packages`.** R3 says "detect by checking for
+   `packages`"; a database from an older release may have `packages` but lack
+   tables that migration 1 creates (`orgs`, `auditLog`, `settings`,
+   `scheduledJobs`, ...). `canAdoptAsV1` therefore requires **all 16 v1
+   tables**; if any is missing, migration 1 runs (its `CREATE ... IF NOT
+   EXISTS` statements are safe on the tables that exist) and the version row
+   is recorded. Adoption records version 1 *without replaying the DDL* and
+   then runs 2-15, whose guards make them no-ops on a database that already
+   has the columns.
+3. **`addColumnIfMissing` survives.** Step 2 says to delete the ad-hoc
+   helper, but R4 says the column migrations must use exactly its
+   `PRAGMA table_info` guard. It is kept as the guard `addColumn` wraps
+   (:698); it is no longer a migration mechanism on its own.
+4. **The M1-06 nullable package columns are not tightened to `NOT NULL`.**
+   `packages.appId` has no truthful value for rows installed before M1-06
+   (empty means "unknown app", and `M1-06`'s own note says so), and tightening
+   would need a table rebuild. Asked the user; the answer timed out, so the
+   recommended option was taken: leave them nullable and record the
+   follow-up here. A later step that backfills the version columns from
+   manifests could rebuild the table with `appVersion`/`minUpgradable...`/
+   `installTime` NOT NULL and keep `appId`/`ownerAccountId` nullable, as a new
+   migration appended after 15. **Do not edit migration 1 to do it.**
+5. **Foreign-key enforcement exposed invalid legacy-import test fixtures,
+   not an importer bug.** Several fixtures imported grains whose `packageId`
+   or `userId` had no row; with enforcement on, the import failed. They now
+   seed the package (with a real manifest on disk, via `importTestPackage`) and
+   the owner account, which is what a real export carries. A real export that
+   names a missing owner or package still fails loudly - the importer does not
+   drop rows silently.
+6. **Most of the test suite still does not exercise FK enforcement.** The
+   shared helpers (`openTestDB` in `internal/server/database` and
+   `internal/server/main`, `openTestDBFile`) open plain `sqlite3` DSNs, so the
+   foreign keys stay off there. Switching them over required seeding parent
+   `accounts`/`packages` rows in dozens of fixtures that deliberately seed
+   orphans; that is a separate cleanup. `TestForeignKeysEnforced` covers the
+   production DSN, the refusal and the cascade; the legacy importer tests run
+   with enforcement on because `Import` uses `OpenSQL`.
+7. `TestBackupCreatedBeforeMigration` asserts the backup was taken *before*
+   the pending migrations (it has no `packages` table and no version rows).
+   The `schemaVersion` table itself is created before the backup, so the
+   backup is a complete SQLite file.
+
+Tests: `TestFreshDatabaseMigratesToLatest`,
+`TestExistingDatabaseAdoptedAsV1`, `TestPendingMigrationAppliedInOrder`,
+`TestFailingMigrationRollsBack`, `TestNewerDatabaseRefused`,
+`TestBackupCreatedBeforeMigration`, `TestForeignKeysEnforced`
+(`internal/server/database/migrations_test.go`); `TestImportMigratesToLatest`
+(`internal/server/database/legacy/import_test.go`);
+`TestMigrateDryRunExitCode`, `TestMigrateRejectsArguments`
+(`cmd/tempest/migrate_test.go`). `TestCLIReservedSubcommandsReportNotImplemented`
+no longer lists `migrate`. RED was proven by four mutations: dropping
+`_foreign_keys=on` from the DSN, making the pre-migration backup a no-op, a
+no-op "newer than binary" check (in `migrateList`), and swallowing `Up`'s
+error in `applyMigration`; each made its named test fail, and every file was
+restored byte-for-byte.
+
+DoD: `./scripts/run-tests.sh` and `make build` pass. The CLI was run against a
+fresh temp database: `--dry-run` listed 0 -> 15 and exited 1, `migrate` applied
+all 15 and created `x.sqlite3.pre-v15.bak`, a second `--dry-run` printed
+"up to date (version 15)" and exited 0. The "start the server against a
+pre-M5-03 database" half was **not** run (it needs an installed tree/config);
+the adoption path it exercises is covered by `TestExistingDatabaseAdoptedAsV1`,
+which builds a full v1 database with data, deletes the version rows and
+re-migrates.
+
+Next step in plan order: **`M5-04`** (whole-server backup and restore); its R6
+("restore must run migrations on the restored DB") is satisfied by opening the
+restored file through `database.OpenPath`/`InitDB`.

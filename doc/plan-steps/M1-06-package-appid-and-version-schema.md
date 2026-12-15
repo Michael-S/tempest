@@ -206,8 +206,12 @@ Deviations:
    admitting that `ALTER TABLE ADD COLUMN` cannot produce that on an existing
    database. Keeping one shape (nullable in both fresh and migrated DBs) means
    one scan path: `scanPackage` reads them through `sql.Null*` and reports
-   empty/0 as "unknown". `M5-03` tightens them after the backfill; its Context
-   already expects this.
+   empty/0 as "unknown". `M5-03` did **not** tighten them (see its
+   Implementation notes, deviation 4): `appId` has no truthful value for old
+   rows, and `ALTER COLUMN` does not exist in SQLite, so tightening needs a
+   table rebuild. A later migration appended after version 15 may do that for
+   the version columns once a manifest backfill exists; it must not edit
+   migration 1.
 4. **`AddPackage` derives `appVersion`/`minUpgradableAppVersion` from the
    manifest.** The struct fields are populated by reads, but on write the
    manifest is the single source of truth, so a caller cannot store a version

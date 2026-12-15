@@ -31,6 +31,12 @@ Implemented steps carry a `Status:` line in their header and an
 were added, and deviations (with the step that will close them). Trust those
 over the Context section, which describes the tree *before* the step.
 
+Since `M5-03` the schema DDL lives in
+`internal/server/database/migrations.go` (`initialSchemaStatements`), not in
+`schema.go` (which now holds only `Package` and `InitDB`). Older step files that
+cite `schema.go:NNN` for a table or column are anchored to the commit they
+name; look the table up in the migration that creates it.
+
 ## Progress
 
 | Step | Status |
@@ -88,6 +94,7 @@ over the Context section, which describes the tree *before* the step.
 | `M4-09b` | implemented |
 | `M5-01` | implemented |
 | `M5-02` | implemented |
+| `M5-03` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -334,8 +341,9 @@ Notes on ordering that differ from the plan's numbering:
   Implementation notes carry the post-step line map. `M1-08` follows the same
   rule in `newestVisiblePackage` (`internal/server/main/viewcontroller.go`), and
   `UpdatableGrains` filters packages with SQL on `ownerAccountId`.
-- `M5-03` (versioned migrations) formalises the ad-hoc migration helper that
-  `M0-04` introduces. Write `M0-04`'s helper so `M5-03` can absorb it.
+- `M5-03` (versioned migrations) formalised the ad-hoc migration helper that
+  `M0-04` introduced, and is implemented: the helper survives only as the
+  `PRAGMA table_info` guard the column migrations use.
 - `M3-07b` (admin users, audit log, account lookup) is implemented and was
   next in plan order once `M3-05` merged. It adds the server-rendered `/admin`
   pages (users, audit; invites keep their existing page), the `auditLog` table
@@ -886,7 +894,8 @@ Notes on ordering that differ from the plan's numbering:
   `start|stop|restart|status` (systemctl passthrough with a clear error when
   systemd is missing/not running), `logs [-f]`, `version` (Go build info),
   `help`, and named stubs for `migrate|backup|restore|check-update|update`
-  that report "not implemented yet" until M5-03/04/05. Unknown subcommands
+  that report "not implemented yet" until M5-03/04/05 (`M5-03` has since
+  implemented `migrate`; the other four still print the stub). Unknown subcommands
   print usage on stderr and exit 2. Deviations: the unit's `ReadWritePaths`
   lists both `<localstatedir>/sandstorm` and `<localstatedir>/tmp/tempest`
   (the server's package-unpack temp dir is outside sandstorm); install
@@ -899,7 +908,37 @@ Notes on ordering that differ from the plan's numbering:
   >60 s). The manual clean-container/systemd DoD was not run (needs sudo and
   a systemd PID 1); the unit passed `systemd-analyze verify` for syntax and
   the CLI was run manually (`version`, `help`, unknown exit 2, `status`).
-  **`M5-03` is next in plan order** (`M5-03`'s dependencies are all merged).
+  **`M5-04` is next in plan order** (`M5-03`'s only dependency, and `M5-04`
+  needs `M1-03a`, are merged).
+- `M5-03` (versioned database migrations) is implemented. `migrations.go`
+  carries the ordered, append-only `Migration` list: version 1 is the old
+  `InitDB` DDL verbatim, 2-15 are the column additions the ad-hoc helper made
+  (each guarded with `PRAGMA table_info`). `Migrate` applies pending versions
+  in order, each in its own transaction with its version row; it refuses a
+  database ahead of the binary (`ErrDatabaseNewer`), adopts a pre-versioning
+  database as v1 when all 16 v1 tables exist (recording it without replaying
+  the DDL, then running the guarded column migrations), and copies the
+  database to `<path>.pre-v<N>.bak` with `VACUUM INTO` before the first
+  pending migration. `InitDB` is now just `Migrate` (`schema.go:45`), and
+  `database.OpenSQL`/`OpenPath` put `_foreign_keys=on&_busy_timeout=5000` in
+  the DSN, so foreign keys are enforced on every connection (the legacy
+  importer uses `OpenSQL` too). `tempest migrate [--dry-run] [--db PATH]` is
+  wired into the CLI; `--dry-run` lists pending versions and exits 1 while any
+  are pending. `PendingMigrations`/`LatestVersion` are the read-side API for
+  later steps. Deviations (all in its Implementation notes): the backup path
+  is read from `PRAGMA database_list` so `Migrate` keeps its R2 signature (R6
+  said it "takes a path"); adoption checks every v1 table, not only
+  `packages`, because an older database may lack tables v1 creates;
+  `addColumnIfMissing` is kept as the column guard (R4's "prefer guards") even
+  though Step 2 said to delete it; the M1-06 nullable package columns were
+  **not** tightened to `NOT NULL` (a row with no `appId` has no truthful
+  value, and it would need a table rebuild) - that is an explicit follow-up
+  migration appended after 15, never an edit to migration 1; and several
+  legacy-import test fixtures had to seed the package/owner rows their grains
+  referenced once foreign keys were on. Most suites still open plain
+  `:memory:` DSNs without enforcement; only `TestForeignKeysEnforced` and the
+  importer tests exercise it. Next free migration version is **16**; append,
+  never renumber. See `M5-03`'s Implementation notes.
 
 ## Step file template
 

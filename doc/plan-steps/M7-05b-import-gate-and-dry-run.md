@@ -27,7 +27,9 @@ R1. Verification pass at the end of import: compare counts against the snapshot
 R2. `tempest import --snapshot-dir ... --dry-run` prints the summary without
    writing.
 R3. The import tool must run migrations (`M5-03`) and then import, so the
-   resulting DB is at the current version.
+   resulting DB is at the current version. Since `M5-03`, `database.InitDB`
+   (which `legacy.Import` already calls) applies them, so this is automatic;
+   `TestImportMigratesToLatest` asserts it.
 R4. Release gate: `doc/migrate-from-sandstorm.md` (`M5-08`) must match the
    parity table in `M7-05a` exactly. A row marked "accepted gap" must have a
    user-facing consequence sentence.
@@ -64,7 +66,8 @@ the importer dropped something silently.
 ## Tests
 
 - `TestDryRunWritesNothing`.
-- `TestImportRunsMigrationsFirst` (a v0 DB is migrated before rows are added).
+- `TestImportMigratesToLatest` (implemented by `M5-03`; a v0 DB is migrated
+  before rows are added).
 - `TestSummaryCounts` (fixture counts).
 - `TestVerificationMismatchFailsImport`.
 - `TestImportExitCodes`.
