@@ -40,7 +40,15 @@ Inside the namespaces:
 - `PR_CAP_AMBIENT_CLEAR_ALL` and `PR_SET_NO_NEW_PRIVS` are set, the reaper drops
   all capability sets with `capset()` before installing the seccomp filter, and
   a seccomp-BPF filter (generated from `bpf_filter.h`) restricts syscalls;
-- `RLIMIT_NOFILE` is 1024 soft / 4096 hard.
+- `RLIMIT_NOFILE` is 1024 soft / 4096 hard;
+- the launcher creates a cgroup v2 subtree `/sys/fs/cgroup/tempest/<grain-id>`
+  and moves the grain into it before unsharing its cgroup namespace: `memory.max`,
+  `cpu.max` and `pids.max` come from the `MEMORY_MAX`/`CPU_MAX`/`PIDS_MAX`
+  settings (with optional per-grain memory/CPU overrides on `/admin/grains`),
+  and `memory.oom.group=1` kills the whole grain on OOM. The directory is
+  removed after the container exits and `memory.events` `oom_kill` counts are
+  logged. On a host without cgroup v2 the launcher logs one warning and runs the
+  grain without limits.
 
 The launcher validates package and grain ids and passes the app a capnp RPC
 socket over the supervisor channel; the server mediates sessions, permissions,
@@ -64,10 +72,13 @@ HTTP/WebSocket, email, and other platform capabilities.
 
 ## Known limitations (be honest)
 
-- **No resource isolation yet.** There are no cgroup CPU/memory/IO limits and no
-  disk quota on grain data (planned in `M6-05a`/`M6-05b`). A malicious or
-  runaway grain can consume CPU, memory, PIDs, or disk while the server is
-  running.
+- **Partial resource isolation.** Every grain gets cgroup v2 memory, CPU and
+  PID limits with an OOM-kill-the-group policy (`M6-05a`), but there is still
+  no disk quota on grain data (`M6-05b`) and no IO or network bandwidth
+  limiting. On a host where cgroup v2 is unavailable or `/sys/fs/cgroup` is not
+  writable by the launcher, grains run without limits (one warning is logged).
+  A malicious or runaway grain can still consume disk, or CPU/memory on a host
+  without cgroup v2.
 - **capnp connection memory is unbounded.** Message/allocation limits for
   capnp connections from outside and from apps are not enforced yet (planned in
   `M6-06`); a hostile peer can make the server allocate large messages.
@@ -94,6 +105,10 @@ HTTP/WebSocket, email, and other platform capabilities.
 - Run the service as the unprivileged `sandstorm` user; never as root.
 - Keep `NoNewPrivs=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, and the
   `ReadWritePaths` limited to the two data directories from the installed unit.
+- Ensure the unified cgroup v2 hierarchy is mounted read-write at
+  `/sys/fs/cgroup` (and that the launcher's user/capabilities can create
+  `tempest/<grain-id>` there); otherwise grains start without resource limits
+  and a warning is logged.
 - Protect the data directory (`<localstatedir>/sandstorm`): it contains the
   session-signing key, the database, all grain data, TLS keys, and ACME
   credentials. Backups contain the same secrets; keep them mode 0600 and

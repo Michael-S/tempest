@@ -67,6 +67,9 @@ start.
 | `APP_INDEX_URL` | text | empty | no | URL of the signed app-index JSON document. Empty disables the app index. The signature is an inline Ed25519 `"signature"` member (last) verified with `APP_INDEX_PUBLIC_KEY`. See [Offline](offline.md). |
 | `APP_INDEX_PUBLIC_KEY` | text | empty | no | Ed25519 public key (hex or base64) that verifies the app index. This is a trust root; changes are audited as `index.key`. It is a public key, so unlike secrets it is displayed normally in `/admin/settings`. |
 | `APP_INDEX_MIRROR_DIR` | text | empty | no | Local mirror directory. When set, the index is read from `<dir>/index.json` and icons from `<dir>/icons/<appId>.png`, even in offline mode. |
+| `MEMORY_MAX` | text | `2147483648` | no | Default cgroup v2 `memory.max` per grain: bytes, or `max` for unlimited. Read when a container starts; applies to grains started afterwards. A per-grain override on `/admin/grains` wins. Hosts without cgroup v2 run unlimited and log one warning at grain start. |
+| `CPU_MAX` | text | `50000 100000` | no | Default cgroup v2 `cpu.max` per grain: `<quota> <period>` (default 50% of one CPU), `max <period>`, or `max`. Read when a container starts; applies to grains started afterwards. Do not set it too low: some apps take 10-20 seconds to boot. |
+| `PIDS_MAX` | text | `512` | no | Default cgroup v2 `pids.max` per grain: a positive integer or `max`. Read when a container starts; applies to grains started afterwards. |
 
 ## Environment file format
 

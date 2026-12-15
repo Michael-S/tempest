@@ -47,7 +47,9 @@ Do not expect these in this release; they are tracked in
   (`M6-03a`/`M6-03b`) are implemented: create one on the shell's **API tokens**
   page and use it as `<token>.<BASE_URL host>` or
   `Authorization: Bearer <token>` (see [Sharing](sharing.md#api-tokens)).
-- cgroup resource limits and disk quotas (`M6-05`), and the further sandbox
-  hardening in `M6-06`.
+- cgroup resource limits are implemented (`M6-05a`): grains get cgroup v2
+  memory, CPU, and PID limits with per-grain overrides at `/admin/grains`, and
+  the shell shows live usage. Disk quotas (`M6-05b`) and the further sandbox
+  hardening in `M6-06` remain planned.
 - Payments, hosted app market services, Oasis/Blackrock orchestration, and
   account conversion for guest identities.

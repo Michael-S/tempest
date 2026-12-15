@@ -67,8 +67,8 @@ R5. Troubleshooting must include the top five real failures discovered while
    cannot install, `unshare` denied (namespaces), and MongoDB version mismatch
    during import.
 R6. Hardening doc must be honest: namespaces, seccomp, no user namespace,
-   no cgroup limits until `M6-05`, capnp connection memory unbounded until
-   `M6-06`.
+   cgroup limits since `M6-05a` (disk quotas until `M6-05b`), capnp connection
+   memory unbounded until `M6-06`.
 R7. `doc/sharing.md` must document guest identities (`M2-05`): a visitor who
    opens a link without logging in gets a temporary account named
    "Anonymous <id>", persistent in that browser for 30 days (the cookie is

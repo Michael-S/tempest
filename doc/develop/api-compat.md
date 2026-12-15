@@ -110,8 +110,9 @@ package has been run end to end on this host in this step.
   [Sharing](../sharing.md#api-tokens). Inbound email (`M6-04`) is not
   implemented. The signed app-index backend, the Market tab, and install-by-URL
   are implemented (`M6-01a`, `M6-01b`).
-- Sandbox resource limits (cgroups, disk quota) and capnp memory limits are not
-  implemented yet (`M6-05`, `M6-06`); see [Hardening](../hardening.md).
+- Sandbox cgroup v2 resource limits are implemented (`M6-05a`), but disk
+  quotas (`M6-05b`) and capnp connection memory limits (`M6-06`) are not yet
+  implemented; see [Hardening](../hardening.md).
 - LDAP/SAML login is not implemented (`M3-06` deferred); email, Google, and
   GitHub OAuth are available.
 
