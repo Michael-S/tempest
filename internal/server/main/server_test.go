@@ -51,6 +51,9 @@ type fakeMainView struct {
 	// is only valid during the call, so it is passed through rather than
 	// stored.
 	restoreFunc func(objectID capnp.Struct) (capnp.Client, error)
+	// webSessionServer, when set, is the WebSession capability NewSession
+	// returns. The default is unimplementedWebSession.
+	webSessionServer websession.WebSession_Server
 	// dropMu guards gotDroppedIDs, which records the object ids
 	// MainView.drop was called with (in call order).
 	dropMu        sync.Mutex
@@ -177,8 +180,12 @@ func (v *fakeMainView) NewSession(ctx context.Context, p grain.UiView_newSession
 	if err != nil {
 		return err
 	}
+	var ws websession.WebSession_Server = unimplementedWebSession{}
+	if v.webSessionServer != nil {
+		ws = v.webSessionServer
+	}
 	return results.SetSession(grain.UiSession(
-		websession.WebSession_ServerToClient(unimplementedWebSession{}),
+		websession.WebSession_ServerToClient(ws),
 	))
 }
 

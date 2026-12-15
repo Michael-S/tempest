@@ -91,6 +91,30 @@ func resolvePermissions(
 	return out, nil
 }
 
+// sizePermissions returns p padded with false (or truncated) to n entries.
+// Web sessions size a stored permission set to the app's current permission
+// list the same way resolvePermissions sizes a live grant.
+func sizePermissions(p []bool, n int) []bool {
+	out := make([]bool, n)
+	copy(out, p)
+	return out
+}
+
+// permissionsString encodes a permission set as a stable t/f string for a
+// session cache key. Callers prefix it so it cannot collide with the live-grant
+// digest ("owner" or a t/f string of the raw grant).
+func permissionsString(p []bool) string {
+	buf := make([]byte, len(p))
+	for i, granted := range p {
+		if granted {
+			buf[i] = 't'
+		} else {
+			buf[i] = 'f'
+		}
+	}
+	return string(buf)
+}
+
 // permissionsDigest returns a stable string describing the account's raw
 // permissions on the grain. It is used as part of the grain session cache key
 // so that revoking or widening a grant is visible on the next request. It

@@ -20,6 +20,13 @@ type sessionCtxImpl struct {
 	// cache key).
 	perms []bool
 
+	// permissionCap, when non-nil, bounds tieToUser: a tied capability may
+	// not require a permission outside this set. API token sessions set it
+	// to the token's fixed permissions so a restricted token cannot borrow
+	// the account's wider live grant (M6-03b). Ordinary sessions leave it
+	// nil and trust the account's live grant.
+	permissionCap []bool
+
 	// accountID and grainID identify whose session this is. tieToUser
 	// re-checks the live grant for this account on this grain on every
 	// call on the tied capability; perms above is only a snapshot taken
@@ -107,6 +114,7 @@ func (c sessionCtxImpl) TieToUser(ctx context.Context, p grain.SessionContext_ti
 			accountID: c.accountID,
 			grainID:   c.grainID,
 			required:  required,
+			cap:       c.permissionCap,
 			log:       c.server.log,
 			now:       c.now,
 			ttl:       tiedPermissionTTL,
@@ -262,9 +270,18 @@ func (c sessionCtxImpl) ClaimRequest(ctx context.Context, p grain.SessionContext
 		return exc.WrapError("SessionContext.claimRequest", err)
 	}
 	for i, needed := range required {
-		if needed && !perms[i] {
+		if !needed {
+			continue
+		}
+		if i >= len(perms) || !perms[i] {
 			return exc.New(exc.Failed, "SessionContext.claimRequest",
 				"you no longer hold a permission this request requires")
+		}
+		// A restricted API token session may not borrow permissions outside
+		// its token's set (M6-03b).
+		if c.permissionCap != nil && (i >= len(c.permissionCap) || !c.permissionCap[i]) {
+			return exc.New(exc.Failed, "SessionContext.claimRequest",
+				"the API token does not grant a permission this request requires")
 		}
 	}
 
@@ -279,6 +296,7 @@ func (c sessionCtxImpl) ClaimRequest(ctx context.Context, p grain.SessionContext
 			accountID: c.accountID,
 			grainID:   c.grainID,
 			required:  required,
+			cap:       c.permissionCap,
 			log:       c.server.log,
 			now:       c.now,
 			ttl:       tiedPermissionTTL,

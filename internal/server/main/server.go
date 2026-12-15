@@ -109,6 +109,15 @@ type server struct {
 	publicSiteLimiter *rateLimiter
 	publicIPLimiter   *rateLimiter
 
+	// apiTokenLimiter bounds requests per API token (M6-03b R7: 600/minute),
+	// apiTokenTouchLimiter gates the last-used update (R8: at most once a
+	// minute) and apiTokenUseMu/apiTokenUses count requests per token for the
+	// 1-in-100 audit sample (R6). In-memory like the limiters above.
+	apiTokenLimiter      *rateLimiter
+	apiTokenTouchLimiter *rateLimiter
+	apiTokenUseMu        sync.Mutex
+	apiTokenUses         map[string]uint64
+
 	// smtpSend is the seam for the SMTP test and for app-sent email (M4-07).
 	// nil means use the real SMTPConfig.SendMail; tests inject a fake so they
 	// do not need a relay.
@@ -274,6 +283,9 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	s.emailHourlyLimiter = newRateLimiter(emailPerHourLimit, emailPerHour)
 	s.publicSiteLimiter = newRateLimiter(publicSitePerMinuteLimit, publicSiteRateWindow)
 	s.publicIPLimiter = newRateLimiter(publicIPPerMinuteLimit, publicSiteRateWindow)
+	s.apiTokenLimiter = newRateLimiter(apiTokenPerMinuteLimit, apiTokenRateWindow)
+	s.apiTokenTouchLimiter = newRateLimiter(1, apiTokenLastUsedInterval)
+	s.apiTokenUses = make(map[string]uint64)
 	// M4-06b: the email notifier reads SMTP from the live settings source, so
 	// it takes s.settings rather than the startup Config.
 	s.notifier = newNotifier(lg, db, s.settings, func() string {
@@ -482,6 +494,15 @@ func (s *server) Handler() http.Handler {
 	r.Host("{publicId:" + publicIDPattern + "}." + s.cfg.HTTP.RootDomain).
 		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			s.servePublic(w, req, mux.Vars(req)["publicId"])
+		})
+
+	// API token hosts (M6-03b): <token>.<root>, where the label is the
+	// base64url token itself. Registered after the ui- and public-site
+	// routes so those host namespaces win if a label could match more than
+	// one; a generated token is 43 characters while a public id is 22.
+	r.Host("{token:" + apiTokenLabelPattern + "}." + s.cfg.HTTP.RootDomain).
+		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			s.serveAPITokenHost(w, req, mux.Vars(req)["token"])
 		})
 
 	// Liveness check (M5-05a R4). Registered before the other routes so the
@@ -813,10 +834,55 @@ func (s *server) Handler() http.Handler {
 
 	r.Host(s.cfg.HTTP.RootDomain).Handler(http.FileServer(http.FS(embed.Content)))
 
-	return s.checkExternalHost(r)
+	// A bearer token on the root host (M6-03b R2) is dispatched before the
+	// router so it cannot be shadowed by a shell route of the same path. The
+	// token host route above is separate; a bearer header on a token host is
+	// not consulted (one delivery form per token).
+	return s.checkExternalHost(s.dispatchBearerToken(r))
+}
+
+// dispatchBearerToken routes requests that present an `Authorization: Bearer`
+// header on the root host to the API token handler (M6-03b R2). Requests
+// without a Bearer scheme, and requests on any other host, go to next.
+func (s *server) dispatchBearerToken(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		token, ok := bearerTokenFromRequest(req)
+		if !ok {
+			next.ServeHTTP(w, req)
+			return
+		}
+		_, host := s.cfg.HTTP.externalRequest(req)
+		if !strings.EqualFold(host, s.cfg.HTTP.RootDomain) {
+			next.ServeHTTP(w, req)
+			return
+		}
+		s.serveAPIToken(w, req, token, database.APITokenDeliveryBearer)
+	})
 }
 
 func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess session.GrainSession) (websession.WebSession, error) {
+	return s.getWebSessionWithOptions(ctx, wsp, sess, webSessionOptions{})
+}
+
+// webSessionOptions adjusts how a web session is authorized. The zero value is
+// the ordinary cookie-backed session: the account's live grant on the grain
+// supplies the permissions.
+type webSessionOptions struct {
+	// fixed, when true, makes permissions the session's exact permission set
+	// instead of the account's live grant. API tokens (M6-03b) use this for
+	// grain-scoped tokens so a restricted token cannot borrow the creator's
+	// wider grant. The set is padded/truncated to the app's current
+	// permission list when the session is created.
+	fixed       bool
+	permissions []bool
+}
+
+func (s *server) getWebSessionWithOptions(
+	ctx context.Context,
+	wsp webSessionParams,
+	sess session.GrainSession,
+	opts webSessionOptions,
+) (websession.WebSession, error) {
 	// Sessions are per browser tab. A cookie that carries no tab id (minted
 	// before per-tab ids existed, or by a caller that did not go through
 	// /_sandstorm-init) gets a fresh one; never pass "" to the app.
@@ -847,9 +913,27 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 	// cache key (so a changed grant produces a new session) and the
 	// request must fail with 403 before we spin up a container. Do not
 	// hold the state mutex across this database I/O.
-	permissionsKey, err := s.grainPermissionsDigest(sess.GrainID, accountID)
-	if err != nil {
-		return websession.WebSession{}, err
+	var (
+		permissionsKey string
+		resolvePerms   func(tx database.Tx, n int) ([]bool, error)
+	)
+	if opts.fixed {
+		// A fixed set (an API token's) is the authority; it still sizes to
+		// the app's current permission list below, like a live grant.
+		permissionsKey = "apitoken:" + permissionsString(opts.permissions)
+		fixed := opts.permissions
+		resolvePerms = func(_ database.Tx, n int) ([]bool, error) {
+			return sizePermissions(fixed, n), nil
+		}
+	} else {
+		permissionsKey, err = s.grainPermissionsDigest(sess.GrainID, accountID)
+		if err != nil {
+			return websession.WebSession{}, err
+		}
+		grainID := sess.GrainID
+		resolvePerms = func(tx database.Tx, n int) ([]bool, error) {
+			return resolvePermissions(tx, accountID, grainID, n)
+		}
 	}
 
 	// The profile is also part of every new session's UserInfo. Read it
@@ -909,10 +993,9 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 			// have gained or lost permissions since the grant was stored.
 			// Re-resolve against the database rather than trusting the
 			// cached digest: the cookie supplies identity, the database
-			// supplies authority.
-			permissions, err := resolvePermissions(
-				tx, accountID, sess.GrainID, viewInfoPermissions.Len(),
-			)
+			// supplies authority. A token session uses its fixed set
+			// instead (M6-03b).
+			permissions, err := resolvePerms(tx, viewInfoPermissions.Len())
 			if err != nil {
 				return orerr.New(websession.WebSession{}, err)
 			}
@@ -922,6 +1005,13 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 			}
 			if err = tx.Commit(); err != nil {
 				return orerr.New(websession.WebSession{}, err)
+			}
+
+			// Token sessions cap tieToUser at the token's fixed set so a
+			// restricted token cannot borrow the account's wider grant.
+			var permissionCap []bool
+			if opts.fixed {
+				permissionCap = append([]bool(nil), permissions...)
 			}
 
 			// One source of truth: the session context reports exactly the
@@ -934,13 +1024,14 @@ func (s *server) getWebSession(ctx context.Context, wsp webSessionParams, sess s
 			// inherited SessionContext methods keep their interface id and
 			// ordinals, so nothing else changes.
 			sessionCtx := hacksession.HackSessionContext_ServerToClient(sessionCtxImpl{
-				perms:     permissions,
-				accountID: accountID,
-				grainID:   sess.GrainID,
-				sessionID: session.IDKey(sess.SessionID),
-				server:    s,
-				opened:    &openedViews{},
-				subs:      newSessionWatch(s, accountID, sess.GrainID, len(permissions)),
+				perms:         permissions,
+				permissionCap: permissionCap,
+				accountID:     accountID,
+				grainID:       sess.GrainID,
+				sessionID:     session.IDKey(sess.SessionID),
+				server:        s,
+				opened:        &openedViews{},
+				subs:          newSessionWatch(s, accountID, sess.GrainID, len(permissions)),
 			})
 
 			newSessionFut, rel := mainView.NewSession(

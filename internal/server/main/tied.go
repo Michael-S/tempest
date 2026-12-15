@@ -94,7 +94,11 @@ type tiedPermissions struct {
 	accountID types.AccountID
 	grainID   types.GrainID
 	required  []bool
-	log       *slog.Logger
+	// cap, when non-nil, is the permission set the session was created with
+	// (an API token's restricted set, M6-03b). A tied capability may never
+	// require a bit outside it, even when the account's live grant is wider.
+	cap []bool
+	log *slog.Logger
 
 	// now is the injected clock; nil means time.Now. Tests drive it instead
 	// of sleeping through the TTL.
@@ -153,7 +157,13 @@ func (c *tiedPermissions) resolve() (bool, error) {
 		return false, err
 	}
 	for i, want := range c.required {
-		if want && (i >= len(perms) || !perms[i]) {
+		if !want {
+			continue
+		}
+		if i >= len(perms) || !perms[i] {
+			return false, nil
+		}
+		if c.cap != nil && (i >= len(c.cap) || !c.cap[i]) {
 			return false, nil
 		}
 	}

@@ -64,6 +64,10 @@ const (
 	// scope and expiry, never the token or its hash.
 	auditActionAPITokenCreate = "apitoken.create"
 	auditActionAPITokenRevoke = "apitoken.revoke"
+	// auditActionAPITokenUse is M6-03b's sampled serving audit (every 100th
+	// request per token, R6). The target is the token's full hash hex and the
+	// detail is the request method and path, never the token or a header.
+	auditActionAPITokenUse = "apitoken.use"
 )
 
 type adminUserRow struct {

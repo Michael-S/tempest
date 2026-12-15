@@ -1,11 +1,13 @@
 package servermain
 
 import (
+	"bufio"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/gorilla/mux"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
 )
 
@@ -49,6 +52,308 @@ const (
 	// apiTokenMaxBodyBytes bounds the create request body.
 	apiTokenMaxBodyBytes = 32 << 10
 )
+
+// API token serving (M6-03b).
+const (
+	// apiTokenLabelPattern is the host-label shape of a host-delivered token:
+	// unpadded base64url, 22-64 characters (generated tokens are 43). The
+	// token host route is registered after the public-site host route, which
+	// matches exactly 22 characters, so a public id is never read as a token.
+	apiTokenLabelPattern = `[A-Za-z0-9_-]{22,64}`
+
+	// apiTokenPerMinuteLimit and apiTokenRateWindow are R7's per-token limit.
+	apiTokenPerMinuteLimit = 600
+	apiTokenRateWindow     = time.Minute
+
+	// apiTokenLastUsedInterval is R8: lastUsedAt is written at most once per
+	// minute, not on every request.
+	apiTokenLastUsedInterval = time.Minute
+
+	// apiTokenAuditEvery is R6: one audit row per this many requests per token.
+	apiTokenAuditEvery = 100
+
+	// apiTokenGrainHeader names the grain for an account-wide token (R3),
+	// since such a token has no grain of its own. It works for both delivery
+	// forms; a grain-scoped token refuses a header naming another grain.
+	apiTokenGrainHeader = "X-Tempest-Grain"
+
+	// CORS values for token hosts (R4). Token hosts are bearer-credential
+	// origins with no cookies, so a wildcard origin cannot leak a session.
+	// X-Tempest-Grain is included with the two headers R4 names so an
+	// account-wide token is usable from a browser preflight.
+	apiTokenCORSHeaders = "Authorization, Content-Type, " + apiTokenGrainHeader
+	apiTokenCORSMaxAge  = "600"
+	apiTokenCORSMethods = "GET, HEAD, POST, PUT, PATCH, DELETE, PROPFIND, " +
+		"PROPPATCH, MKCOL, COPY, MOVE, REPORT, LOCK, UNLOCK, ACL, OPTIONS"
+)
+
+// bearerTokenFromRequest extracts the token from an `Authorization: Bearer`
+// header. ok is true when the header uses the Bearer scheme (even with an
+// empty token, which is then refused by the normal auth path); a header with
+// another scheme or no Authorization header is not a bearer request.
+func bearerTokenFromRequest(req *http.Request) (token string, ok bool) {
+	auth := strings.TrimSpace(req.Header.Get("Authorization"))
+	if auth == "" {
+		return "", false
+	}
+	scheme, rest, _ := strings.Cut(auth, " ")
+	if !strings.EqualFold(scheme, "Bearer") {
+		return "", false
+	}
+	return strings.TrimSpace(rest), true
+}
+
+// apiTokenRequest is the result of authenticating one API token request.
+type authenticatedAPIToken struct {
+	token   database.APIToken
+	grainID types.GrainID
+	hashHex string
+}
+
+// authenticateAPIToken resolves the presented token and the grain it may
+// serve. It fails closed: a missing, revoked, expired, wrong-delivery,
+// disabled-account or unknown-grain token all yield ok == false with no
+// distinction, so the caller answers a bare 403 (Pitfall). A grain-scoped
+// token serves its own grain; an account-wide token requires the
+// X-Tempest-Grain header (R3). A token in the wrong delivery form is refused
+// here, never retried in the other form (R2).
+func (s *server) authenticateAPIToken(
+	req *http.Request,
+	tokenPlain, delivery string,
+) (authenticatedAPIToken, bool) {
+	if tokenPlain == "" {
+		return authenticatedAPIToken{}, false
+	}
+	hash := tokenutil.HashToken(tokenPlain)
+	now := time.Now()
+	tx, err := s.db.Begin()
+	if err != nil {
+		s.log.Error("authenticating API token: begin", "error", err,
+			"hashPrefix", apiTokenIDPrefix(hash))
+		return authenticatedAPIToken{}, false
+	}
+	defer tx.Rollback()
+
+	tok, err := tx.APITokenByHash(hash)
+	if err != nil {
+		if !errors.Is(err, database.ErrNoSuchAPIToken) {
+			s.log.Error("authenticating API token", "error", err,
+				"hashPrefix", apiTokenIDPrefix(hash))
+		}
+		return authenticatedAPIToken{}, false
+	}
+	if tok.Delivery != delivery || tok.Revoked() || tok.Expired(now) {
+		return authenticatedAPIToken{}, false
+	}
+	disabled, err := tx.AccountDisabled(tok.AccountID)
+	if err != nil || disabled {
+		if err != nil && !errors.Is(err, database.ErrNoSuchAccount) {
+			s.log.Error("authenticating API token: account", "error", err,
+				"hashPrefix", apiTokenIDPrefix(hash))
+		}
+		return authenticatedAPIToken{}, false
+	}
+
+	grainID := tok.GrainID
+	requestedGrain := types.GrainID(strings.TrimSpace(req.Header.Get(apiTokenGrainHeader)))
+	switch {
+	case grainID == "":
+		if requestedGrain == "" {
+			return authenticatedAPIToken{}, false
+		}
+		grainID = requestedGrain
+	case requestedGrain != "" && requestedGrain != grainID:
+		return authenticatedAPIToken{}, false
+	}
+	trashed, err := tx.GrainTrashed(grainID)
+	if err != nil || trashed {
+		if err != nil && !errors.Is(err, database.ErrNoSuchGrain) {
+			s.log.Error("authenticating API token: grain", "error", err,
+				"hashPrefix", apiTokenIDPrefix(hash))
+		}
+		return authenticatedAPIToken{}, false
+	}
+	return authenticatedAPIToken{token: tok, grainID: grainID, hashHex: apiTokenID(hash)}, true
+}
+
+// serveAPITokenHost is the handler for <token>.<root> (R1). Token hosts are
+// bearer-credential origins: no cookie is read or written, CORS is open for
+// browser callers (R4), and only the grain's WebSession is reachable.
+func (s *server) serveAPITokenHost(w http.ResponseWriter, req *http.Request, tokenLabel string) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	if req.Method == http.MethodOptions {
+		w.Header().Set("Access-Control-Allow-Headers", apiTokenCORSHeaders)
+		w.Header().Set("Access-Control-Max-Age", apiTokenCORSMaxAge)
+		w.Header().Set("Access-Control-Allow-Methods", apiTokenCORSMethods)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	s.serveAPIToken(w, req, tokenLabel, database.APITokenDeliveryHost)
+}
+
+// serveAPIToken validates the token, applies the rate limit, audit sample and
+// last-used throttle, and serves the request through the grain's WebSession
+// with the token's permissions (M6-03b R1-R8). Both delivery forms end here;
+// the root-host capnp API and the shell routes are never reachable through a
+// token.
+func (s *server) serveAPIToken(
+	w http.ResponseWriter,
+	req *http.Request,
+	tokenPlain, delivery string,
+) {
+	if req.URL.Path == "/_capnp-api" {
+		http.NotFound(w, req)
+		return
+	}
+	auth, ok := s.authenticateAPIToken(req, tokenPlain, delivery)
+	if !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	key := "apitoken:" + auth.hashHex
+	if !s.apiTokenLimiter.Allow(key) {
+		http.Error(w, "too many requests", http.StatusTooManyRequests)
+		return
+	}
+	s.touchAPIToken(auth.token.TokenHash, key)
+	s.recordAPITokenUse(auth, req)
+
+	var wsp webSessionParams
+	wsp.FromRequest(s.cfg.HTTP, req)
+	sess := session.GrainSession{
+		GrainID:   auth.grainID,
+		SessionID: []byte("apitoken:" + auth.hashHex),
+		AccountID: string(auth.token.AccountID),
+		TabID:     "apitoken-" + apiTokenIDPrefix(auth.token.TokenHash),
+	}
+	opts := webSessionOptions{}
+	if auth.token.GrainID != "" {
+		// A grain-scoped token's stored set is the authority (R1); an
+		// account-wide token has no fixed set and uses the live grant (R3).
+		opts.fixed = true
+		opts.permissions = auth.token.Permissions
+	}
+	ws, err := s.getWebSessionWithOptions(req.Context(), wsp, sess, opts)
+	if errors.Is(err, ErrGrainTrashed) || errors.Is(err, ErrNoAccess) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if err != nil {
+		s.log.Error("API token: opening web session", "error", err,
+			"hashPrefix", apiTokenIDPrefix(auth.token.TokenHash))
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	defer ws.Release()
+
+	// Strip the browser's cookies and the bearer credential before the app
+	// sees the request (R1/R5); the response writer strips any Set-Cookie
+	// the app tries to set.
+	appReq := req.Clone(req.Context())
+	appReq.Header.Del("Cookie")
+	appReq.Header.Del("Authorization")
+	ServeApp(ws, &stripSetCookieWriter{ResponseWriter: w}, appReq,
+		s.cfg.HTTP.RootDomain)
+}
+
+// touchAPIToken records the token's last use at most once per minute (R8).
+func (s *server) touchAPIToken(hash []byte, key string) {
+	if !s.apiTokenTouchLimiter.Allow(key) {
+		return
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		s.log.Error("updating API token last-used time: begin", "error", err,
+			"hashPrefix", apiTokenIDPrefix(hash))
+		return
+	}
+	defer tx.Rollback()
+	if err := tx.TouchAPIToken(hash, time.Now()); err != nil {
+		s.log.Error("updating API token last-used time", "error", err,
+			"hashPrefix", apiTokenIDPrefix(hash))
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		s.log.Error("updating API token last-used time: commit", "error", err,
+			"hashPrefix", apiTokenIDPrefix(hash))
+	}
+}
+
+// recordAPITokenUse writes one audit row per apiTokenAuditEvery requests for
+// a token (R6), bounding log volume. The row names the token's hash, never
+// the token, and the folded method and path, never a header.
+func (s *server) recordAPITokenUse(auth authenticatedAPIToken, req *http.Request) {
+	key := "apitoken:" + auth.hashHex
+	s.apiTokenUseMu.Lock()
+	s.apiTokenUses[key]++
+	n := s.apiTokenUses[key]
+	s.apiTokenUseMu.Unlock()
+	if n%apiTokenAuditEvery != 0 {
+		return
+	}
+	detail := truncateString(foldLine(req.Method+" "+req.URL.Path), 200)
+	tx, err := s.db.Begin()
+	if err != nil {
+		s.log.Error("auditing API token use: begin", "error", err,
+			"hashPrefix", apiTokenIDPrefix(auth.token.TokenHash))
+		return
+	}
+	defer tx.Rollback()
+	if err := s.writeAudit(tx, auth.token.AccountID,
+		auditActionAPITokenUse, auth.hashHex, detail); err != nil {
+		s.log.Error("auditing API token use", "error", err,
+			"hashPrefix", apiTokenIDPrefix(auth.token.TokenHash))
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		s.log.Error("auditing API token use: commit", "error", err,
+			"hashPrefix", apiTokenIDPrefix(auth.token.TokenHash))
+	}
+}
+
+// stripSetCookieWriter removes Set-Cookie from the response just before the
+// headers are committed, so an app WebSession cannot set a cookie on a token
+// request (R5). Flush and Hijack are forwarded so streaming responses and
+// websockets keep working.
+type stripSetCookieWriter struct {
+	http.ResponseWriter
+	wroteHeader bool
+}
+
+func (w *stripSetCookieWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+	w.Header().Del("Set-Cookie")
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *stripSetCookieWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.wroteHeader = true
+		w.Header().Del("Set-Cookie")
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *stripSetCookieWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *stripSetCookieWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("response writer does not support hijacking")
+	}
+	return h.Hijack()
+}
+
+func (w *stripSetCookieWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
 
 // apiTokenID returns the full hash hex, used as the token's id in routes and
 // audit rows. It is the sha256 of the token, not the token.
