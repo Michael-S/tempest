@@ -64,6 +64,9 @@ start.
 | `DEMO_KEEP_ACCOUNTS` | text | empty | no | Comma-separated account ids, handles, or email addresses that demo resets never delete. |
 | `DEMO_RESET_APPS` | bool | `false` | no | Also delete installed app packages during a demo reset. Off by default: packages stay installed and are made global. |
 | `OFFLINE_MODE` | bool | `false` | no | Refuse server-initiated outbound fetches and disable ACME unless `ACME_DIRECTORY_URL` is local. The server reads it live except for ACME at startup; the CLI reads it from env, env file, or database. See [Offline](offline.md). |
+| `APP_INDEX_URL` | text | empty | no | URL of the signed app-index JSON document. Empty disables the app index. The signature is an inline Ed25519 `"signature"` member (last) verified with `APP_INDEX_PUBLIC_KEY`. See [Offline](offline.md). |
+| `APP_INDEX_PUBLIC_KEY` | text | empty | no | Ed25519 public key (hex or base64) that verifies the app index. This is a trust root; changes are audited as `index.key`. It is a public key, so unlike secrets it is displayed normally in `/admin/settings`. |
+| `APP_INDEX_MIRROR_DIR` | text | empty | no | Local mirror directory. When set, the index is read from `<dir>/index.json` and icons from `<dir>/icons/<appId>.png`, even in offline mode. |
 
 ## Environment file format
 

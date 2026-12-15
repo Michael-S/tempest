@@ -309,6 +309,14 @@ func fetchMaybeMissing(u string, limit int64, allowMissing bool) ([]byte, error)
 	return body, nil
 }
 
+// DecodeSignature decodes a 64-byte Ed25519 signature from its raw bytes, hex,
+// or base64 (standard or URL-safe, padded or raw). It is exported so other
+// signed JSON documents (the app index, M6-01a) use the same encoding rules
+// as release manifests.
+func DecodeSignature(b []byte) ([]byte, error) {
+	return decodeSignature(b)
+}
+
 // decodeSignature decodes a 64-byte Ed25519 signature from its raw bytes, hex,
 // or base64 (standard or URL-safe, padded or raw). Surrounding whitespace (a
 // trailing newline in a .sig file) is ignored.
@@ -341,6 +349,15 @@ func decodeBase64Any(s string) ([]byte, error) {
 		}
 	}
 	return nil, errors.New("invalid base64")
+}
+
+// SplitInlineSignature extracts an appended inline "signature" member from a
+// signed JSON document. It is exported for the app index (M6-01a), which uses
+// the same signing convention as release manifests: the signed bytes are the
+// object up to the "signature" member (minus the separating comma) closed by
+// "}", and the member must be last.
+func SplitInlineSignature(body []byte) (signed, sig []byte, found bool, err error) {
+	return splitInlineSignature(body)
 }
 
 // splitInlineSignature extracts an appended inline "signature" member from a

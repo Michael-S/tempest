@@ -32,10 +32,13 @@ process environment, then `/etc/tempest/env`, then the database setting.
   private address. An existing stored certificate is still loaded and served.
   An environment variable / database setting that leaves the public Let's
   Encrypt URL in place therefore disables ACME with a logged warning.
-- **App index and URL installs:** the app market and install-by-URL flows are
-  not implemented in this release. When they land (`M6-01a` / `M6-01b`) they
-  will refuse or hide remote fetches in offline mode; until then there is no
-  remote index to gate. Nothing in the current server fetches an app index.
+- **App index and URL installs:** `APP_INDEX_URL` points at a signed app-index
+  JSON document; with `OFFLINE_MODE=true` and no `APP_INDEX_MIRROR_DIR`, the
+  server refuses to fetch it (the cached copy and the mirror are still served).
+  The Market UI and install-by-URL flows are not implemented in this release;
+  the backend routes are `GET /account/apps/index`, the proxied icon route, and
+  `POST /account/apps/index/refresh`. Local `.spk` upload and
+  `tempest install-package` work.
 
 Offline mode does not disable DNS resolution, SMTP, OAuth, or the browser's own
 access to the server; it only gates **server-initiated** outbound requests.
@@ -70,11 +73,17 @@ so the UI sees the package.
 
 ## Mirroring an app index
 
-There is no app-index fetch in this release, so there is no mirror directory to
-configure yet. `APP_INDEX_MIRROR_DIR` is planned for `M6-01a`. The intended
-air-gapped workflow is to copy the index and its `.spk` files with `rsync` to a
-local static server or directory, point the future setting at it, and use
-`tempest install-package` for any package that is not listed in the index.
+`APP_INDEX_MIRROR_DIR` points at a local directory containing:
+
+- `index.json` — the same signed index document served by `APP_INDEX_URL`;
+- `icons/<appId>.png` — one icon per app in the index.
+
+When it is set, the index and icons are read from the mirror instead of the
+network, including in offline mode, and are still verified with
+`APP_INDEX_PUBLIC_KEY`. Populate it with `rsync` from the index host (the
+signed `index.json`, the icons directory, and any `.spk` packages you want to
+serve); install packages locally with `tempest install-package` until the
+install-by-URL flow lands in `M6-01b`.
 
 ## Local DNS and TLS
 

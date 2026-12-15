@@ -14,6 +14,7 @@ import (
 	"zenhack.net/go/tempest/internal/common/appinfo"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/market"
 	"zenhack.net/go/tempest/internal/server/settings"
 )
 
@@ -323,7 +324,7 @@ func (s *server) handleAdminSettingsSave(w http.ResponseWriter, req *http.Reques
 		}
 	}
 
-	type change struct{ name, value string }
+	type change struct{ name, old, value string }
 	var changes []change
 	for _, name := range names {
 		if !settings.Known(name) {
@@ -357,7 +358,7 @@ func (s *server) handleAdminSettingsSave(w http.ResponseWriter, req *http.Reques
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		changes = append(changes, change{name: name, value: value})
+		changes = append(changes, change{name: name, old: current[name], value: value})
 	}
 	if len(changes) == 0 {
 		http.Redirect(w, req, "/admin/settings", http.StatusSeeOther)
@@ -388,6 +389,17 @@ func (s *server) handleAdminSettingsSave(w http.ResponseWriter, req *http.Reques
 			s.log.Error("admin settings: audit", "name", c.name, "error", err)
 			http.Error(w, "could not save the settings", http.StatusInternalServerError)
 			return
+		}
+		// R6: changing the index signing key is a trust-root change, so it
+		// gets its own audit row with old and new fingerprints.
+		if c.name == "APP_INDEX_PUBLIC_KEY" {
+			detail := fmt.Sprintf("old=%s new=%s",
+				market.KeyFingerprint(c.old), market.KeyFingerprint(c.value))
+			if err := s.writeAudit(tx, actor, auditActionIndexKey, c.name, detail); err != nil {
+				s.log.Error("admin settings: audit index key", "error", err)
+				http.Error(w, "could not save the settings", http.StatusInternalServerError)
+				return
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

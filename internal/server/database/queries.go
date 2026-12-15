@@ -266,6 +266,14 @@ func (tx Tx) CredentialPackages(cred types.Credential) ([]Package, error) {
 	if err != nil {
 		return nil, err
 	}
+	return tx.AccountPackages(accountID)
+}
+
+// AccountPackages returns the packages visible to accountID: packages the
+// account installed plus global packages (NULL ownerAccountId). Unlike
+// CredentialPackages it never creates an account; read paths that already
+// resolved the caller's session use it.
+func (tx Tx) AccountPackages(accountID types.AccountID) ([]Package, error) {
 	rows, err := tx.sqlTx.Query(
 		`SELECT `+packageColumns+` FROM packages
 		WHERE ownerAccountId IS NULL OR ownerAccountId = ?
@@ -273,18 +281,18 @@ func (tx Tx) CredentialPackages(cred types.Credential) ([]Package, error) {
 		accountID,
 	)
 	if err != nil {
-		return nil, exc.WrapError("CredentialPackages", err)
+		return nil, exc.WrapError("AccountPackages", err)
 	}
 	defer rows.Close()
 	var ret []Package
 	for rows.Next() {
 		pkg, err := scanPackage(rows)
 		if err != nil {
-			return nil, exc.WrapError("CredentialPackages", err)
+			return nil, exc.WrapError("AccountPackages", err)
 		}
 		ret = append(ret, pkg)
 	}
-	return ret, exc.WrapError("CredentialPackages", rows.Err())
+	return ret, exc.WrapError("AccountPackages", rows.Err())
 }
 
 // PackageWithUsage is one installed package plus how many grains reference it.

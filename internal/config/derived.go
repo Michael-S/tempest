@@ -39,4 +39,8 @@ const (
 	// AcmeDir holds the ACME account key and registration (account.key,
 	// account.json) and the persisted order-attempt log (attempts.json; M5-06).
 	AcmeDir = Localstatedir + "/sandstorm/acme"
+
+	// IndexDir holds the verified app-index cache (index.json, index.meta.json)
+	// and proxied icons (icons/<appId>.png; M6-01a).
+	IndexDir = Localstatedir + "/sandstorm/index"
 )

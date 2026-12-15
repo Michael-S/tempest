@@ -16,9 +16,15 @@ const redacted = "[REDACTED]"
 var secretSuffixes = []string{"_SECRET", "_PASSWORD", "_KEY"}
 
 // IsSecret reports whether name looks like a credential setting, i.e. it
-// ends in _SECRET, _PASSWORD or _KEY (case-insensitive).
+// ends in _SECRET, _PASSWORD or _KEY (case-insensitive). A public key is not
+// a credential: names ending in _PUBLIC_KEY are exempt even though they end
+// in _KEY (APP_INDEX_PUBLIC_KEY is a trust root an admin must be able to see
+// and edit in the settings page).
 func IsSecret(name string) bool {
 	upper := strings.ToUpper(name)
+	if strings.HasSuffix(upper, "_PUBLIC_KEY") {
+		return false
+	}
 	for _, suffix := range secretSuffixes {
 		if strings.HasSuffix(upper, suffix) {
 			return true

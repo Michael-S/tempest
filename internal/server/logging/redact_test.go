@@ -24,6 +24,8 @@ func TestIsSecret(t *testing.T) {
 		"BASE_URL",
 		"HTTPS_CERT_FILE",
 		"SECRETARY",
+		"APP_INDEX_PUBLIC_KEY",
+		"app_index_public_key",
 	} {
 		if IsSecret(name) {
 			t.Errorf("%s must not be treated as a secret", name)

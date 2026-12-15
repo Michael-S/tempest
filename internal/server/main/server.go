@@ -28,6 +28,7 @@ import (
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/embed"
 	"zenhack.net/go/tempest/internal/server/logging"
+	"zenhack.net/go/tempest/internal/server/market"
 	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/tempest/internal/server/settings"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
@@ -156,6 +157,13 @@ type server struct {
 	notifier     *notifier
 	notifyCancel context.CancelFunc
 	notifyDone   chan struct{}
+
+	// market fetches, verifies and caches the signed app index (M6-01a).
+	// marketCancel stops the 6-hour refresh loop and marketDone is closed
+	// when it exits, so Release can wait before closing the database.
+	market       *market.Service
+	marketCancel context.CancelFunc
+	marketDone   chan struct{}
 
 	// ipNet, ipDialer, ipLimits and ipConns back the IP network capability
 	// (M4-09b, ipnetwork.go). ipNet is M4-09a's policy built over the live
@@ -286,6 +294,13 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	scheduleCtx, scheduleCancel := context.WithCancel(context.Background())
 	s.scheduleCancel = scheduleCancel
 	go s.scheduleLoop(scheduleCtx)
+	// M6-01a: the app index refreshes every 6 hours. The loop starts at the
+	// first tick; a first request or a manual refresh fills the cache sooner.
+	s.market = market.New(s.settings, indexDir, nil)
+	marketCtx, marketCancel := context.WithCancel(context.Background())
+	s.marketCancel = marketCancel
+	s.marketDone = make(chan struct{})
+	go s.marketLoop(marketCtx)
 	return s
 }
 
@@ -667,6 +682,15 @@ func (s *server) Handler() http.Handler {
 	// package is visible (icons are per-user, like packages).
 	r.Host(s.cfg.HTTP.RootDomain).Path("/app-icon/{appId}/{size}").Methods("GET").
 		HandlerFunc(s.handleAppIcon)
+
+	// App index backend (M6-01a). JSON for the shell, a local icon proxy
+	// for <img>, and the manual refresh entry point (M6-01b's button).
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/apps/index").Methods("GET").
+		HandlerFunc(s.handleAppIndex)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/apps/index/refresh").Methods("POST").
+		HandlerFunc(s.handleAppIndexRefresh)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/apps/index/icon/{appId}").Methods("GET").
+		HandlerFunc(s.handleAppIndexIcon)
 
 	// Signup and invite management (M3-02). Both are plain HTML: the
 	// invitee may have no shell bundle cached, and the admin page is
@@ -1083,6 +1107,13 @@ func (s *server) Release() {
 		s.demoCancel()
 		<-s.demoDone
 		s.demoCancel = nil
+	}
+	// Stop the app-index refresh loop before the database closes (M6-01a):
+	// its settings source queries the settings table.
+	if s.marketCancel != nil {
+		s.marketCancel()
+		<-s.marketDone
+		s.marketCancel = nil
 	}
 	s.stayAwakes.close()
 	s.powerbox.releaseAll()
