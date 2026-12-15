@@ -22,6 +22,7 @@ import (
 	"zenhack.net/go/tempest/capnp/identity"
 	websession "zenhack.net/go/tempest/capnp/web-session"
 	"zenhack.net/go/tempest/internal/capnp/system"
+	"zenhack.net/go/tempest/internal/common/capnplimit"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/auth"
 	"zenhack.net/go/tempest/internal/server/container"
@@ -36,7 +37,6 @@ import (
 	"zenhack.net/go/util/orerr"
 	"zenhack.net/go/util/sync/mutex"
 	"zenhack.net/go/util/thunk"
-	websocketcapnp "zenhack.net/go/websocket-capnp"
 )
 
 type webSessionParams struct {
@@ -584,11 +584,9 @@ func (s *server) Handler() http.Handler {
 				return
 			}
 			http.Redirect(w, req, "/", http.StatusSeeOther)
-			// TODO:
-			// - Check if the credential is already linked to
-			//   an account.
-			//   - If so, check if it is usable for login
-			//   - If not, create one.
+			// loginWithCredential -> startSession -> CredentialAccount already
+			// links an existing account or creates a fresh visitor account
+			// for a credential it has not seen (M0-05/M3-01).
 		})
 
 	r.Host(s.cfg.HTTP.RootDomain).Path("/login/email/{token}").
@@ -695,7 +693,10 @@ func (s *server) Handler() http.Handler {
 			} else {
 				sess = userSess
 			}
-			codec, err := websocketcapnp.UpgradeHTTP(
+			// M6-06 R2: capnp-rpc messages from the browser are capped at
+			// 16 MiB and read with a 64 MiB traversal limit. The codec
+			// checks the websocket frame length before allocating it.
+			codec, err := capnplimit.UpgradeWebsocketHTTP(
 				ws.HTTPUpgrader{
 					Protocol: func(s string) bool {
 						return s == "capnp-rpc"

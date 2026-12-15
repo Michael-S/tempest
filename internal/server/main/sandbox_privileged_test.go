@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -574,4 +575,71 @@ func TestPidLimit(t *testing.T) {
 	n, err := strconv.ParseUint(current, 10, 64)
 	require.NoError(t, err)
 	assert.Greater(t, n, uint64(0), "the grain's tasks must be counted in pids.current")
+}
+
+// TestSandboxLauncherWaitpidEINTR covers M6-06 R3. The launcher installs no
+// signal handler, so a catchable signal cannot be delivered from outside to
+// force waitpid to return EINTR deterministically; this test does the next
+// best thing: it storms SIGSTOP/SIGCONT at the launcher while it is blocked in
+// waitpid, then kills the grain agent so init exits with the documented exit
+// status 2 ("grain agent exited"). Passing means the launcher neither hung nor
+// lost the status, and container.Wait accepted status 2 instead of panicking.
+func TestSandboxLauncherWaitpidEINTR(t *testing.T) {
+	requireSandboxEnvironment(t)
+	f := startSandbox(t)
+
+	status, raw := procStatus(t, f.pid)
+	launcherPid, err := strconv.Atoi(status["PPid"])
+	require.NoError(t, err, "reading the launcher pid; raw /proc/%d/status:\n%s", f.pid, raw)
+	require.Greater(t, launcherPid, 0)
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	var once sync.Once
+	stopStorm := func() {
+		once.Do(func() {
+			close(stop)
+			wg.Wait()
+		})
+	}
+	t.Cleanup(stopStorm)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			_ = unix.Kill(launcherPid, unix.SIGCONT)
+			_ = unix.Kill(launcherPid, unix.SIGSTOP)
+			time.Sleep(1 * time.Millisecond)
+			// Always resume before the stop check so the launcher is never
+			// left stopped if the storm ends here.
+			_ = unix.Kill(launcherPid, unix.SIGCONT)
+			select {
+			case <-stop:
+				return
+			case <-time.After(2 * time.Millisecond):
+			}
+		}
+	}()
+
+	// Give the storm a few rounds, then end the agent's life normally so the
+	// sandbox's init reaps it and exits 2.
+	time.Sleep(100 * time.Millisecond)
+	require.NoError(t, unix.Kill(f.agentPid, unix.SIGKILL))
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.ctr.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("container Wait hung after the agent exited (waitpid EINTR not handled?)")
+	}
+	stopStorm()
+
+	// The supervisor reaped the launcher; it must not be left behind.
+	_, statErr := os.Stat(fmt.Sprintf("/proc/%d", launcherPid))
+	assert.True(t, os.IsNotExist(statErr), "the launcher process must be reaped, not left behind")
 }

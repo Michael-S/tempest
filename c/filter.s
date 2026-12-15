@@ -2,9 +2,10 @@
 #include "constants.h"
 
 // Offsets to parts of `struct seccomp_data` (defined in
-// `linux/seccomp.h`). NOTE: this asumes a little-endian machine,
-// which is valid for x86_64 -- but we should sanity check this
-// if/when we port to other architectures.
+// `linux/seccomp.h`). NOTE: this assumes a little-endian machine,
+// which is checked at compile time in gen-clean-h.c. The Makefile also
+// refuses to build on non-x86_64 targets because this allowlist is
+// x86_64-specific (tempest_arm64_support.md).
 //
 #define OFF_NR 0 // The syscall number.
 #define OFF_ARCH 4 // The architecture for the syscall.
@@ -181,7 +182,9 @@ start:
     // machines, we'll want to pay attention to this list:
     jeq #SYS_arch_prctl, allow_near
 
-    // TODO: should we filter any of the flags for these?
+    // These are allowed with any flags. Filtering flags (for example
+    // rejecting W+X mmap/mprotect or unusual socket options) is a documented
+    // accepted risk in doc/hardening.md (M6-06 triage), not a TODO.
     jeq #SYS_madvise, allow_near
     jeq #SYS_mmap, allow_near
     jeq #SYS_mprotect, allow_near

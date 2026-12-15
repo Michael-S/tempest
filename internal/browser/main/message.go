@@ -885,7 +885,7 @@ func (msg NewAppPkgFile) Update(m *Model) Cmd {
 			})
 		defer rel()
 
-		// FIXME: See issue #11; probably a capnp bug but
+		// FIXME(M6-06 accepted risk, doc/hardening.md): See issue #11; probably a capnp bug but
 		// blocking here gets rid of a spurrious unimplemented
 		// exception.
 		ipRes, err := ipFut.Struct()

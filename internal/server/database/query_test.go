@@ -531,8 +531,8 @@ func addTestData(t *testing.T, tx Tx) {
 
 	packages := []Package{
 		{
-			ID: "abcdef",
-			// FIXME: Manifest
+			ID:       "abcdef",
+			Manifest: testManifest(t, 1, 0),
 		},
 	}
 

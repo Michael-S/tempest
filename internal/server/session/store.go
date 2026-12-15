@@ -23,8 +23,11 @@ type Store struct {
 }
 
 func GetKeys() (keys [][32]byte, err error) {
-	// TODO(M5-05b): add a --rotate-session-key command that shifts this file
-	// (slot 0 becomes slot 1) so NewStore's two-key window can be used.
+	// NOTE: rotation is manual: move the old current key (bytes 0-31) to
+	// slot 1 (bytes 32-63) in <localstatedir>/sandstorm/session-key by hand.
+	// A --rotate-session-key command was deferred in M5-05b and is recorded
+	// as an accepted risk in doc/hardening.md; NewStore's two-key window
+	// supports a manual rotation.
 	const path = config.Localstatedir + "/sandstorm/session-key"
 	data, err := os.ReadFile(config.Localstatedir + "/sandstorm/session-key")
 	if os.IsNotExist(err) {
@@ -44,8 +47,9 @@ func GetKeys() (keys [][32]byte, err error) {
 }
 
 // NewStore returns a Store that seals with keys[0] and can unseal with any of
-// keys. GetKeys returns two keys so a rotation can move the old current key to
-// slot 1; the CLI command that does the rotation is still a TODO (see M3-01).
+// keys. GetKeys returns two keys so a manual rotation can move the old current
+// key to slot 1 (the CLI rotation command was deferred in M5-05b; see
+// doc/hardening.md accepted risks).
 func NewStore(keys [][32]byte) Store {
 	if len(keys) == 0 {
 		panic("session.NewStore: no keys")

@@ -509,7 +509,8 @@ var initialSchemaStatements = []string{
 				-- accounts and rows written before the column existed.
 				emailNotifications INTEGER DEFAULT 1
 			)`,
-	// TODO: research SSO support libraries for Go.
+	// NOTE: LDAP/SAML/SSO are deferred out of the first release (plan decision
+	// 5); credentials.type is generic so a provider can be added later.
 	`CREATE TABLE IF NOT EXISTS credentials (
 				accountId VARCHAR NOT NULL REFERENCES accounts(id),
 				-- Whether this credential is sufficient for logging

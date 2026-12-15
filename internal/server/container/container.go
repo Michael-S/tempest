@@ -13,11 +13,11 @@ import (
 
 	"capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/rpc"
-	"capnproto.org/go/capnp/v3/rpc/transport"
 	"golang.org/x/sys/unix"
 	"log/slog"
 
 	"zenhack.net/go/tempest/capnp/grain"
+	"zenhack.net/go/tempest/internal/common/capnplimit"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/config"
 	"zenhack.net/go/tempest/internal/server/cgroup"
@@ -321,7 +321,9 @@ func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
 		"launcher-pid", launcherPid,
 		"grain-pid", grainPid,
 	)
-	trans := transport.NewStream(supervisorSock)
+	// M6-06 R2: capnp-rpc messages in both directions (server -> grain and
+	// grain -> server) are capped at 16 MiB with a 64 MiB traversal limit.
+	trans := capnplimit.NewStreamTransport(supervisorSock)
 	options := &rpc.Options{
 		BootstrapClient: capnp.Client(cmd.Api),
 	}
@@ -352,13 +354,26 @@ func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
 		// by the time the container is considered exited (Restart and
 		// backup wait on this before reusing the sandbox directory), and it
 		// closes the pipes those copiers read from.
+		//
+		// Exit status 2 is documented by c/sandbox-launcher.c as "the grain
+		// agent exited" (normal exit or crash); it is not a launcher
+		// failure. A signal-terminated init (the Kill path) exits 0; any
+		// other failure still panics.
 		if err := osCmd.Wait(); err != nil {
-			logging.Panic(cmd.Log, "Failed to wait() on launcher",
-				"error", err,
-				"grainID", cmd.GrainID,
-				"launcher-pid", launcherPid,
-				"grain-pid", grainPid,
-			)
+			if isGrainExitStatus(err) {
+				cmd.Log.Debug("grain agent exited",
+					"grainID", cmd.GrainID,
+					"launcher-pid", launcherPid,
+					"grain-pid", grainPid,
+				)
+			} else {
+				logging.Panic(cmd.Log, "Failed to wait() on launcher",
+					"error", err,
+					"grainID", cmd.GrainID,
+					"launcher-pid", launcherPid,
+					"grain-pid", grainPid,
+				)
+			}
 		}
 		cmd.Log.Debug("Wait()ed for launcher",
 			"pid", launcherPid,
@@ -374,6 +389,16 @@ func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
 		exited:    exited,
 		oomKills:  &oomKills,
 	}, nil
+}
+
+// isGrainExitStatus reports whether err from osCmd.Wait is the launcher's
+// documented exit status 2 ("the grain agent exited", normal exit or crash).
+// That is a grain lifetime event, not a launcher failure (M6-06 R3); a
+// signal-terminated init (the Kill path) exits 0, and any other status is
+// still treated as a fatal launcher error.
+func isGrainExitStatus(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 2
 }
 
 // reportCgroupExit logs the grain's memory.events oom_kill counters and

@@ -321,7 +321,7 @@ func (c sessionCtxImpl) ClaimRequest(ctx context.Context, p grain.SessionContext
 }
 
 func (sessionCtxImpl) FulfillRequest(context.Context, grain.SessionContext_fulfillRequest) error {
-	return exc.New(exc.Unimplemented, "sessionCtxImpl", "TODO")
+	return exc.New(exc.Unimplemented, "sessionCtxImpl", "fulfillRequest is not implemented")
 }
 
 func (c sessionCtxImpl) Activity(ctx context.Context, p grain.SessionContext_activity) error {

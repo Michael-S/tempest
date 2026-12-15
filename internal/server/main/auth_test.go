@@ -357,3 +357,28 @@ func TestEmailLinkStillWorks(t *testing.T) {
 	rec = withCookie(t, srv, "GET", "/login/email/"+token, nil)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
+
+// TestEmailLoginAddressValidation covers the M6-06 triage on
+// SendEmailAuthToken: only a bare address without control characters is
+// accepted, so a caller cannot inject a mail header or extra recipient.
+func TestEmailLoginAddressValidation(t *testing.T) {
+	good := []string{"person@example.com", "a.b+tag@sub.example.org"}
+	for _, in := range good {
+		out, err := sanitizeEmailLoginAddress(in)
+		assert.NoError(t, err, "input %q should be accepted", in)
+		assert.Equal(t, in, out)
+	}
+	bad := []string{
+		"",
+		"person@example.com\r\nBcc: victim@example.com",
+		"person@example.com\nBcc: victim@example.com",
+		"person@example.com\x00",
+		"Name <person@example.com>",
+		"person@example.com, victim@example.com",
+		"not an address",
+	}
+	for _, in := range bad {
+		_, err := sanitizeEmailLoginAddress(in)
+		assert.Error(t, err, "input %q should be rejected", in)
+	}
+}

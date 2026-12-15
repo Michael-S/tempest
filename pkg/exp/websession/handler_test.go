@@ -1,6 +1,7 @@
 package websession
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -513,4 +514,59 @@ func TestOversizeLockBodyRejected(t *testing.T) {
 
 	assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 	assert.Equal(t, "", srv.lockXML)
+}
+
+// TestReadNonStreamingBodyWithoutContentLengthCaps covers the M6-06 triage:
+// a body with no Content-Length over the cap is rejected, not
+// silently truncated, and one exactly at the cap is accepted.
+func TestReadNonStreamingBodyWithoutContentLengthCaps(t *testing.T) {
+	t.Parallel()
+
+	atCap := httptest.NewRequest("POST", "/", bytes.NewReader(make([]byte, maxNonStreamingBodySize)))
+	atCap.Header.Del("Content-Length")
+	body, err := readNonStreamingBody(httptest.NewRecorder(), atCap)
+	assert.Nil(t, err)
+	assert.Len(t, body, maxNonStreamingBodySize)
+
+	over := httptest.NewRequest("POST", "/", bytes.NewReader(make([]byte, maxNonStreamingBodySize+1)))
+	over.Header.Del("Content-Length")
+	_, err = readNonStreamingBody(httptest.NewRecorder(), over)
+	assert.NotNil(t, err)
+	if err != nil {
+		assert.True(t, errors.Is(err, errBodyTooLarge),
+			"error should wrap errBodyTooLarge so callers answer 413; got %v", err)
+	}
+}
+
+// TestETagValueValidation covers the M6-06 triage: an ETag value with
+// a quote or control character would produce an invalid header and is
+// refused; normal opaque-tag characters (including a complete weak tag)
+// still round-trip.
+func TestETagValueValidation(t *testing.T) {
+	t.Parallel()
+
+	newETag := func(value string, weak bool) websession.ETag {
+		_, seg := capnp.NewSingleSegmentMessage(nil)
+		etag, err := websession.NewRootETag(seg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := etag.SetValue(value); err != nil {
+			t.Fatal(err)
+		}
+		etag.SetWeak(weak)
+		return etag
+	}
+
+	for _, bad := range []string{"a\"b", "line\nbreak", "cr\r", "nul\x00", "space in tag", "del\x7f"} {
+		if _, err := eTagStr(newETag(bad, false)); err == nil {
+			t.Errorf("eTagStr(%q) succeeded, want an error", bad)
+		}
+	}
+	got, err := eTagStr(newETag("abc-123.45_6~7\x80", false))
+	assert.Nil(t, err)
+	assert.Equal(t, "\"abc-123.45_6~7\x80\"", got)
+	got, err = eTagStr(newETag("weak-tag", true))
+	assert.Nil(t, err)
+	assert.Equal(t, "W/\"weak-tag\"", got)
 }

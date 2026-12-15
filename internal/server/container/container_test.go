@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -56,4 +57,18 @@ func TestNoCgroupV2Degrades(t *testing.T) {
 
 	cmd := pkgCommand{Command: Command{GrainID: containerTestGrainID, Log: testLogger()}}
 	assert.Zero(t, cmd.reportCgroupExit())
+}
+
+// TestGrainExitStatusAcceptance covers M6-06 R3's exit-code contract in the
+// supervisor: exit status 2 ("grain agent exited") is a normal grain exit,
+// while a different non-zero status is still a launcher failure.
+func TestGrainExitStatusAcceptance(t *testing.T) {
+	err := exec.Command("sh", "-c", "exit 2").Run()
+	if err == nil {
+		t.Fatal("expected an exit status 2 error")
+	}
+	assert.True(t, isGrainExitStatus(err), "exit 2 is the documented grain-agent-exited status")
+	assert.False(t, isGrainExitStatus(nil), "no error is not a grain exit status")
+	assert.False(t, isGrainExitStatus(exec.Command("sh", "-c", "exit 1").Run()),
+		"exit 1 is a launcher setup/wait failure, not a grain exit")
 }

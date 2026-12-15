@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/mail"
 	"os"
 	"path/filepath"
 	"sort"
@@ -221,7 +222,7 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 				throw(fmt.Errorf("Restore not supported on system objects of type %v", oid.Which()))
 			}
 		} else {
-			throw(errors.New("TODO: implement ExternalApi.restore() for non-system objects"))
+			throw(errors.New("ExternalApi.restore() only restores system objects (share links); non-system objects are not supported"))
 		}
 	})
 }
@@ -241,6 +242,28 @@ type authenticatorImpl struct {
 	api externalApiImpl
 }
 
+// sanitizeEmailLoginAddress validates an address supplied over the
+// Authenticator capability before it is stored in the login token and
+// interpolated into the magic-link mail (M6-06 triage). The value must
+// be a bare RFC 5322 address with no display name or control characters, so
+// it cannot inject a header (CR/LF) or an extra recipient into the To: header
+// or SMTP envelope built by SendEmailAuthToken.
+func sanitizeEmailLoginAddress(raw string) (string, error) {
+	if raw == "" || len(raw) > 320 {
+		return "", errors.New("invalid email address")
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < 0x20 || raw[i] == 0x7f {
+			return "", errors.New("invalid email address")
+		}
+	}
+	addr, err := mail.ParseAddress(raw)
+	if err != nil || addr.Name != "" || addr.Address != raw {
+		return "", errors.New("invalid email address")
+	}
+	return addr.Address, nil
+}
+
 func (a authenticatorImpl) SendEmailAuthToken(ctx context.Context, p external.Authenticator_sendEmailAuthToken) error {
 	if a.api.server.demoModeEnabled() {
 		// R5: demo mode disables all email sending (M5-07).
@@ -250,12 +273,14 @@ func (a authenticatorImpl) SendEmailAuthToken(ctx context.Context, p external.Au
 	return exn.Try0(func(throw exn.Thrower) {
 		addr, err := p.Args().Address()
 		throw(err)
+		addr, err = sanitizeEmailLoginAddress(addr)
+		if err != nil {
+			throw(exc.New(exc.Failed, "Authenticator.sendEmailAuthToken", err.Error()))
+		}
 		db := a.api.server.db
 		tx, err := db.Begin()
 		throw(err)
 		defer tx.Rollback()
-
-		// FIXME: sanitize addr?
 
 		_, seg := capnp.NewSingleSegmentMessage(nil)
 		oid, err := system.NewRootSystemObjectId(seg)

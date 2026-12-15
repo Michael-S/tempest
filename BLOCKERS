@@ -1,10 +1,22 @@
 This file documents known issues that must be addressed before
 tempest should be relied upon.
 
+All items below are closed; their regression tests are named so a future
+change can check them. Remaining accepted risks are documented in
+`doc/hardening.md` (section "Accepted risks (M6-06 audit and FIXME triage)"),
+and `make check` runs `scripts/check-fixmes.sh` to keep new bare
+FIXME/TODO(security)/XXX markers out of the source tree.
+
 Absolute blockers:
 
-- [ ] Address all FIXME comments in the source code.
+- [x] Address all FIXME comments in the source code.
+      (M6-06: every marker triaged; fixed in code or listed as an accepted
+      risk in `doc/hardening.md` and `scripts/fixme-allowlist.txt`.)
 - [x] Load a seccomp-bpf filter in the sandbox launcher.
+      (M0-08; `TestSandboxDropsPrivileges`. `M6-06` adds the x86_64-only
+      build guard in `c/Makefile` and the little-endian compile-time check;
+      an ARM64 filter remains the port described in
+      `tempest_arm64_support.md`.)
 - [x] Set max file limits in sandbox setup (setrlimit(RLIMIT_NOFILE, ...)).
 - [x] Do some verification that sandbox-launcher actually
       properly drops privileges; right now this isn't well tested.
@@ -14,11 +26,18 @@ Absolute blockers:
       with writable `/var`, and a private pid namespace. Privileged run: see
       `M7-02`.)
 - [x] Do actual filtering of http traffic, rather than just passing everything through.
-- [ ] Memory limits on capnp connections
-  - [ ] from the outside
-  - [ ] from apps
-- [ ] Audit session implementation
-  - [ ] Sanity check cookies have proper attributes/aren't visible from js etc.
+- [x] Memory limits on capnp connections
+  - [x] from the outside
+        (`M6-06`: 16 MiB message cap, 64 MiB traversal limit and depth 64 on
+        `/_capnp-api`, with the websocket frame length checked before its
+        buffer is allocated; `TestCapnpMessageLimitRejectsOversize`,
+        `TestCapnpMessageLimitAppliesTraversalLimit`.)
+  - [x] from apps
+        (`M6-06`: the same limits on the grain RPC connection in both
+        directions; `TestCapnpMessageLimitRejectsOversize`,
+        `TestCapnpMessageLimitAllowsStreaming`.)
+- [x] Audit session implementation
+  - [x] Sanity check cookies have proper attributes/aren't visible from js etc.
   - [x] Make sure we're checking Origin headers and such everywhere we can to mitigate CSRF.
         (M0-07: `/_capnp-api` rejects a foreign `Origin` with 403 - that is where
         the ExternalApi and its subscribe-style callbacks are reached; every
@@ -28,4 +47,7 @@ Absolute blockers:
 Things that really *should* be dealt with, but aren't regressions from
 sandstorm:
 
-- [ ] Performance isolation with cgroups
+- [x] Performance isolation with cgroups
+      (M6-05a memory/CPU/PID limits and M6-05b disk quotas; privileged tests in
+      `internal/server/main/diskquota_privileged_test.go` and
+      `sandbox_privileged_test.go`.)

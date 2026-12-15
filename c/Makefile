@@ -1,4 +1,17 @@
 
+# The seccomp filter in filter.s is an x86_64 syscall allowlist (see
+# tempest_arm64_support.md). Fail the build with a clear message on other
+# architectures rather than building an unfiltered sandbox or a filter whose
+# audit arch and syscall numbers do not match. Override ARCH for tests or
+# cross-builds (e.g. make -C c ARCH=aarch64-linux-gnu).
+ARCH ?= $(shell $(CC) -dumpmachine 2>/dev/null || echo unknown)
+arch := $(firstword $(subst -, ,$(ARCH)))
+ifneq ($(arch),x86_64)
+ifneq ($(arch),amd64)
+$(error Unsupported architecture "$(ARCH)": tempest's sandbox seccomp filter is x86_64 only; port c/filter.s and c/gen-clean-h.c (see tempest_arm64_support.md) before building for another architecture)
+endif
+endif
+
 build_dir := ../_build
 exe := $(build_dir)/tempest-sandbox-launcher
 objects := sandbox-launcher.o

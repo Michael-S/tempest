@@ -29,6 +29,26 @@
  * namespace is printed to file descriptor #4, which is then closed; the caller should
  * send SIGKILL to this process to stop the grain, then wait on the sandbox launcher.
  *
+ * Exit status:
+ *
+ *   0  The sandbox's init was terminated by a signal (for example the
+ *      supervisor's Kill sends SIGKILL to the reported pid). This is the
+ *      normal stop path and is not a failure.
+ *   1  The launcher failed to set up the sandbox or to wait for its child;
+ *      the reason is printed to stderr. Fatal.
+ *   2  The grain agent exited (normally or by crashing): the sandbox's init
+ *      reaps the agent and always exits 2, and the launcher propagates that
+ *      status. tempest treats this as a grain exit, not a launcher failure.
+ *   2  In the --assign-project helper mode, 2 is a usage error (1 is a
+ *      syscall failure and 0 is success).
+ *
+ * The launcher deliberately never calls setuid()/setgid(): it is started by
+ * the server, which already runs as the unprivileged sandstorm user. The
+ * launcher's file capabilities (cap_sys_admin, cap_net_admin, cap_mknod) are
+ * only for sandbox setup and are dropped before exec'ing the agent, and the
+ * agent sees whatever uid/gid the server has. Running the server as root
+ * would give every grain root inside its namespace; see doc/hardening.md.
+ *
  * This program is written in C, rather than Go, because:
  *
  * 1. There have historically been many bugs and gotchas around multi-threaded
@@ -260,7 +280,12 @@ static void setup_cgroups(const char *grain_id, const char *memory_max,
 				base, strerror(errno));
 		return;
 	}
-	snprintf(dir, sizeof(dir), "%s/%s", base, grain_id);
+	int dir_len = snprintf(dir, sizeof(dir), "%s/%s", base, grain_id);
+	if (dir_len < 0 || (size_t)dir_len >= sizeof(dir)) {
+		fprintf(stderr, "tempest-sandbox-launcher: cgroup v2 setup failed "
+				"(cgroup path too long); starting grain without resource limits\n");
+		return;
+	}
 	if (mkdir(dir, 0755) != 0 && errno != EEXIST) {
 		fprintf(stderr, "tempest-sandbox-launcher: cgroup v2 setup failed "
 				"(creating %s: %s); starting grain without resource limits\n",
@@ -298,6 +323,28 @@ static void setup_cgroups(const char *grain_id, const char *memory_max,
 static struct sock_filter seccomp_filter[] = {
 #include "bpf_filter.h"
 };
+
+/* Write pid to the supervisor's pid fd (fd 4) and close it on every path.
+   fdopen takes ownership of fd; if it fails the descriptor is still open and
+   must be closed here. Returns 0 on success, -1 on failure. */
+static int report_grain_pid(int fd, pid_t pid) {
+	FILE *f = fdopen(fd, "w");
+	if (f == NULL) {
+		close(fd);
+		return -1;
+	}
+	int ok = 1;
+	if (fprintf(f, "%d", pid) < 0) {
+		ok = 0;
+	}
+	if (fflush(f) != 0) {
+		ok = 0;
+	}
+	if (fclose(f) != 0) {
+		ok = 0;
+	}
+	return ok ? 0 : -1;
+}
 
 static struct sock_fprog seccomp_fprog = (struct sock_fprog) {
 	.len = sizeof seccomp_filter / sizeof seccomp_filter[0],
@@ -550,18 +597,20 @@ int main(int argc, char **argv) {
 
 	/* Unshare basically all of the namespaces. We leave out user namespaces, since they
 	   aren't universally supported. */
-	/* TODO: make sure we're cleaning up the resources for each of these:
 
-	   - [ ] files
-	   - [ ] fs
-	   - [ ] cgroup
-	   - [ ] ipc
-	   - [ ] net
-	   - [ ] pid
-	   - [ ] uts
-	   - [ ] sysvsem
-
-	   */
+	/* Resource cleanup: there is nothing explicit to do for any of these.
+	   - files/fs: CLONE_FILES and CLONE_FS are unshared from the server's
+	     process; the launcher's own descriptors are closed before exec.
+	   - cgroup: the supervisor in internal/server/container removes
+	     /sys/fs/cgroup/tempest/<grain-id> after the launcher exits
+	     (container.reportCgroupExit); setup_cgroups removes the directory
+	     itself if it fails partway through.
+	   - ipc/net/uts/sysvsem: kernel objects in these namespaces are
+	     destroyed when the last process in the namespace exits.
+	   - pid: the sandbox's init reaps every descendant; the namespace is
+	     destroyed when init exits.
+	   - mount: the old root is detached by umount2(MNT_DETACH) after
+	     pivot_root below, and the mount namespace dies with the grain. */
 	REQUIRE(unshare(
 		CLONE_NEWNS |
 		CLONE_FILES |
@@ -726,39 +775,74 @@ int main(int argc, char **argv) {
 	   not keep CAP_SYS_ADMIN/CAP_NET_ADMIN/CAP_MKNOD around for the sandbox to
 	   signal. Nothing after this point needs any capability. This must happen
 	   before the seccomp filter goes in: the filter answers capset() with
-	   ENOSYS. */
+	   ENOSYS.
+
+	   There is deliberately no setuid()/setgid() here or earlier: the
+	   launcher is started by the unprivileged sandstorm server, so a grain
+	   already runs as that user; the file capabilities are only needed for
+	   namespace/mount/cgroup setup and are dropped here. glibc/libcap do not
+	   expose capset() without libcap-dev, so use the raw syscall. */
 	{
 		struct __user_cap_header_struct cap_hdr = {
 			.version = _LINUX_CAPABILITY_VERSION_3,
 			.pid = 0,
 		};
 		struct __user_cap_data_struct cap_data[2] = {{0}};
-		REQUIRE(capset(&cap_hdr, cap_data) == 0);
+		REQUIRE(syscall(SYS_capset, &cap_hdr, cap_data) == 0);
 	}
 
 	/* Install the seccomp filter: */
 	REQUIRE(syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &seccomp_fprog) == 0);
 
 	pid_t pid = fork();
-	REQUIRE(pid != -1);
+	if (pid == -1) {
+		/* The pid fd (#4) is still ours on this error path. */
+		close(4);
+		panic(__FILE__, __LINE__, "fork()");
+	}
 	if(pid != 0) {
 		/* parent. First log the pid, so tempest knows who to kill: */
-		FILE *f = fdopen(4, "w");
-		REQUIRE(f != NULL);
-		REQUIRE(fprintf(f, "%d", pid) >= 0);
-		REQUIRE(fflush(f) == 0);
+		if (report_grain_pid(4, pid) != 0) {
+			/* The supervisor never learned which process to kill;
+			   kill and reap the sandbox's init rather than leaving it
+			   running detached. report_grain_pid already closed fd 4. */
+			if (kill(pid, SIGKILL) != 0) {
+				perror("kill sandbox init");
+			}
+			int abort_status;
+			pid_t waited;
+			do {
+				waited = waitpid(pid, &abort_status, 0);
+			} while (waited == -1 && errno == EINTR);
+			return 1;
+		}
 
 		/* Close the remaining file descriptors. */
-		fclose(f);
 		close(1);
 		close(2);
 		close(3);
 		close(agent_fd);
 
+		/* Exit statuses are documented at the top of this file. Retry
+		   waitpid on EINTR (a signal with a handler, e.g. from a process
+		   supervisor, can interrupt it). */
 		int wstatus;
-		/* FIXME: handle failures from waitpid (EINTR mainly). */
-		waitpid(pid, &wstatus, 0);
-		return WEXITSTATUS(wstatus);
+		pid_t waited;
+		do {
+			waited = waitpid(pid, &wstatus, 0);
+		} while (waited == -1 && errno == EINTR);
+		if (waited == -1) {
+			perror("waitpid");
+			return 1;
+		}
+		if (WIFEXITED(wstatus)) {
+			return WEXITSTATUS(wstatus);
+		}
+		if (WIFSIGNALED(wstatus)) {
+			/* The normal Kill path: init was SIGKILLed. */
+			return 0;
+		}
+		return 1;
 	} else {
 		/* child. We're now pid 1 in the new pid namespace. We'll fork again, execing the
 		   agent in the child, and reaping processes in the parent. We can't have the
@@ -807,11 +891,14 @@ int main(int argc, char **argv) {
 			/* ...and start acting like init and reap processes: */
 			while(true) {
 				pid_t reaped_pid = wait(&status);
+				if(reaped_pid == -1 && errno == EINTR) {
+					continue;
+				}
 				if(reaped_pid == pid) {
-					/* The agent exited; stop. */
-					/* TODO: think about how to report this. right now
-					   we're exiting(2), which may be reasonable, but
-					   we should decide and document. */
+					/* The agent exited (normal exit or crash); stop.
+					   Exit 2 is the documented "agent exited" status
+					   that the launcher propagates to tempest; see the
+					   exit-status comment at the top of this file. */
 					exit(2);
 				}
 			}
@@ -820,7 +907,10 @@ int main(int argc, char **argv) {
 		/* We're the child. Reset the signal mask and launch the agent. */
 		REQUIRE(sigprocmask(SIG_UNBLOCK, &set, 0) == 0);
 
-		/* TODO: document what's going on here. */
+		/* Put the agent in its own session: it has no controlling
+		   terminal and cannot acquire one, and it is not in the
+		   launcher's process group/session, so a terminal or session
+		   signal aimed at the supervisor cannot reach the app. */
 		REQUIRE(setsid() != -1);
 		//REQUIRE(setpgid(0, 0) == 0);
 

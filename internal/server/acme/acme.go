@@ -32,15 +32,18 @@ func ConfigFromSettings(src settings.Source) (*Config, error) {
 		if providerName == "" {
 			throw(ErrNoProvider)
 		}
-		// XXX: this will always pull provider-specific options from the
-		// environment, even if src is not settings.Environ. Maybe we should
-		// pull this function out into a parameter we can dependency-inject:
+		// NOTE (M6-06): dns.NewDNSChallengeProviderByName reads the
+		// provider-specific credentials (e.g. ACME_DNS_* provider variables)
+		// from the process environment; lego has no API to inject them from
+		// the settings layer. doc/configure.md documents that DNS provider
+		// credentials must be in the process environment.
 		provider, err := dns.NewDNSChallengeProviderByName(providerName)
 		throw(err)
 		return &Config{
 			User: User{
 				Email: src.GetString("ACME_EMAIL"),
-				// TODO: fill in other fields.
+				// Email is the only user field lego's User interface needs;
+				// registration/key data is persisted separately below.
 			},
 			Directory: src.GetString("ACME_DIRECTORY_URL"),
 			Provider:  provider,

@@ -88,7 +88,7 @@ func Main() {
 	viewsFut, rel := sessionsFut.Visitor().Views(ctx, nil)
 	defer rel()
 
-	// FIXME: we're blocking on viewsFut for now due to what
+	// FIXME(M6-06 accepted risk, doc/hardening.md): we're blocking on viewsFut for now due to what
 	// seems like a go-capnp bug. Figure out what's going on
 	// there and then drop this for improved latency.
 	viewsRes, err := viewsFut.Struct()

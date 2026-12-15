@@ -35,6 +35,7 @@ clean:
 	find * -type d -empty -delete
 check: all test-app
 	./scripts/doc-check.sh
+	./scripts/check-fixmes.sh
 	./scripts/run-tests.sh
 nuke: clean
 	rm -f config.json

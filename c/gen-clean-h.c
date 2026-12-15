@@ -20,6 +20,15 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 
+// The BPF offsets in filter.s assume the little-endian layout of struct
+// seccomp_data. That holds for x86_64 and standard (little-endian) aarch64;
+// fail loudly on big-endian targets instead of silently reading the wrong
+// fields (tempest_arm64_support.md section 3.1).
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
+    __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "the seccomp filter assumes a little-endian architecture"
+#endif
+
 // error code constants:
 #include <errno.h>
 

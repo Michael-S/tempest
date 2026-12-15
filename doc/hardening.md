@@ -49,6 +49,18 @@ Inside the namespaces:
   removed after the container exits and `memory.events` `oom_kill` counts are
   logged. On a host without cgroup v2 the launcher logs one warning and runs the
   grain without limits.
+- the launcher reports its child's fate with documented exit statuses: `0`
+  when the sandbox's init was terminated by a signal (the supervisor's `Kill`
+  path), `1` on a launcher setup/wait failure (stderr explains), and `2` when
+  the grain agent exited on its own (normal exit or crash). The server treats
+  status 2 as a grain exit, not a launcher failure, and retries `waitpid` on
+  `EINTR`.
+- the seccomp filter (`c/filter.s`) is an x86_64 syscall allowlist. The
+  `c/Makefile` **refuses to build on non-x86_64 hosts** with a clear error
+  rather than shipping an unfiltered or non-matching sandbox, and the filter's
+  little-endian layout assumption is a compile-time error on big-endian
+  targets (`tempest_arm64_support.md`). An ARM64 filter is not implemented
+  yet; porting it is the work described in that document.
 
 The launcher validates package and grain ids and passes the app a capnp RPC
 socket over the supervisor channel; the server mediates sessions, permissions,
@@ -85,9 +97,15 @@ HTTP/WebSocket, email, and other platform capabilities.
   `/sys/fs/cgroup` is not writable by the launcher, grains run without
   memory/CPU/PID limits (one warning is logged). A malicious or runaway grain
   can still consume CPU/memory on a host without cgroup v2.
-- **capnp connection memory is unbounded.** Message/allocation limits for
-  capnp connections from outside and from apps are not enforced yet (planned in
-  `M6-06`); a hostile peer can make the server allocate large messages.
+- **Cap'n Proto RPC messages are capped at 16 MiB, with a 64 MiB traversal
+  limit and depth limit 64** on the browser websocket (`/_capnp-api`) and on
+  the grain's RPC connection in both directions (`M6-06`). The browser codec
+  checks the websocket frame length before allocating its buffer, so a hostile
+  frame cannot force a large allocation. A single message over 16 MiB is
+  refused and aborts its connection; streaming data (`Util.ByteStream`,
+  grain backup download, `spk` installs) travels as many small calls and is
+  not affected. The limits are per connection, not per-account quotas: a peer
+  can still open many connections or keep streams busy.
 - **No user namespace.** The security boundary relies on the server running as
   an unprivileged uid and on the launcher's file capabilities. Running the
   server as root gives grains root uid in their namespace; do not do it.
@@ -99,12 +117,54 @@ HTTP/WebSocket, email, and other platform capabilities.
   compatibility limit as much as a hardening measure.
 - **Seccomp is an allow/deny list, not a sandbox proof.** It blocks a curated
   set of syscalls; it is not a guarantee against all kernel attack surface.
+  The filter matches mostly by syscall number and does not filter syscall
+  arguments: `madvise`, `mmap`, `mprotect`, `recvfrom`/`recvmsg`/`sendmsg`/
+  `sendto` and `setsockopt` are allowed with any flags/options. Filtering
+  argument bits (for example rejecting `PROT_WRITE|PROT_EXEC` mappings or
+  unusual socket options) is a documented accepted risk from the `M6-06`
+  triage, not yet implemented.
 - **Sandbox startup needs real namespaces.** Container runtimes or kernels that
   block `unshare`, `mount`, or `pivot_root` cannot run grains; there is no
   fallback mode.
 - The systemd unit is deliberately permissive in two places the sandbox needs:
   `PrivateTmp=no` and `ProtectControlGroups=no`. Do not tighten those without
   changing the sandbox design.
+
+## Accepted risks (M6-06 audit and FIXME triage)
+
+`M6-06` triaged every `FIXME`, `TODO(security)` and `XXX` marker in Go and C
+sources. Fixed in that step: the launcher's `waitpid` `EINTR` handling and pid
+fd error paths, email-login address validation (no header injection), the
+websession non-streaming body cap (an undeclared-length body is rejected, not
+truncated), ETag value validation, and a test fixture that omitted its
+manifest. The markers that remain are accepted risks, listed in
+`scripts/fixme-allowlist.txt` and checked by `make check`
+(`scripts/check-fixmes.sh`):
+
+- `internal/browser/main/message.go`: the wasm shell blocks on the
+  `InstallPackage` result. It is a workaround for issue #11 (suspected go-capnp
+  bug); only install UI latency is affected, and no authority or data crosses
+  a trust boundary.
+- `internal/browser/main/main.go`: the wasm shell blocks on `viewsFut` for the
+  same reason; only shell start-up latency is affected.
+
+Other accepted risks from the same audit (no marker in code):
+
+- Seccomp does not filter syscall argument flags (`c/filter.s`), as described
+  under *Seccomp is an allow/deny list* above.
+- Session key rotation is manual: move the current key bytes to slot 1 of
+  `<localstatedir>/sandstorm/session-key` and restart; a
+  `--rotate-session-key` command was deferred in `M5-05b`.
+- ACME DNS-01 provider credentials (`ACME_DNS_*` and provider-specific
+  variables) are read by `lego` from the process environment only; they cannot
+  be stored through `/admin/settings`. This is documented in
+  [TLS](tls.md#automatic-certificates-with-acme-dns-01).
+- The shipped systemd unit sets `NoNewPrivs=yes`. With it, the kernel ignores
+  the launcher's file capabilities on exec, so namespace/mount/cgroup setup and
+  the `--assign-project` disk-quota helper cannot use `cap_sys_admin` unless the
+  service is run with it another way (for example as root, which is **not**
+  recommended). This conflict pre-dates `M6-06` and was left documented rather
+  than changed in that step; see the operational checklist above.
 
 ## Operational hardening checklist
 

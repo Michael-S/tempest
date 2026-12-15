@@ -547,8 +547,18 @@ func (h Handler) doNonStreamingPostLike(w http.ResponseWriter, req *http.Request
 func readNonStreamingBody(w http.ResponseWriter, req *http.Request) ([]byte, error) {
 	contentLength := req.Header.Get("Content-Length")
 	if contentLength == "" {
-		// FIXME: detect early EOF
-		return io.ReadAll(io.LimitReader(req.Body, maxNonStreamingBodySize))
+		// No Content-Length (chunked or unknown): read one byte past the
+		// cap so an oversize body is rejected, not silently truncated.
+		// io.ReadAll treats EOF as the normal end of an undeclared body,
+		// so there is no declared-length early EOF to detect here.
+		body, err := io.ReadAll(io.LimitReader(req.Body, maxNonStreamingBodySize+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(body) > maxNonStreamingBodySize {
+			return nil, fmt.Errorf("%w (max %v)", errBodyTooLarge, maxNonStreamingBodySize)
+		}
+		return body, nil
 	} else {
 		length, err := strconv.Atoi(req.Header.Get("Content-Length"))
 		if err != nil {
@@ -967,8 +977,16 @@ func eTagStr(etag websession.ETag) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// RFC 9110 etagc (0x21 / 0x23-0x7E / obs-text) excludes DQUOTE and
+	// control characters. Returning a raw value with a quote or CR/LF in it
+	// would produce an invalid header (or split it); reject it instead.
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if c < 0x21 || c == '"' || c == 0x7f {
+			return "", fmt.Errorf("invalid ETag value: byte 0x%02x is not allowed", c)
+		}
+	}
 	if etag.Weak() {
-		// FIXME: do we need to escape this?
 		return "W/\"" + value + "\"", nil
 	}
 	return "\"" + value + "\"", nil
