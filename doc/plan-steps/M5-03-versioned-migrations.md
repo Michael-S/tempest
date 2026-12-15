@@ -243,8 +243,9 @@ the adoption path it exercises is covered by `TestExistingDatabaseAdoptedAsV1`,
 which builds a full v1 database with data, deletes the version rows and
 re-migrates.
 
-`M5-04` implemented; next in plan order: **`M5-05a`** (release manifest and
-`check-update`), whose `M5-02`/`M5-03` dependencies are merged. R6 ("restore
+`M5-04` implemented; next in plan order was **`M5-05a`** (release manifest and
+`check-update`), whose `M5-02`/`M5-03` dependencies were merged — `M5-05a` has
+since been implemented. R6 ("restore
 must run migrations on the restored DB") is satisfied inside
 `backup.Restore`, which opens the restored file through `database.OpenSQL` and
 calls `database.Migrate`; `RestoreSummary.Migrated` reports whether the version

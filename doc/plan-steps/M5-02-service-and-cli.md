@@ -180,7 +180,8 @@ What exists now:
   exist; `logs [-f]` calls `journalctl -u tempest [-f]`; `version` prints
   `tempest <module version> (<vcs.revision>)`; `help` prints usage;
   `migrate` (M5-03), `backup` and `restore` (M5-04) are implemented;
-  `check-update` and `update` (M5-05) exit 1 with "not implemented yet";
+  `check-update` (M5-05a) was a stub at this commit and is since implemented;
+  `update` (M5-05b) still exits 1 with "not implemented yet";
   unknown commands print usage
   on stderr and exit 2. Child exit codes (e.g. `systemctl status` 3/some
   distributions 4) are preserved.

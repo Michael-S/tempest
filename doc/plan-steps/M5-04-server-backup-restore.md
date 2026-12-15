@@ -158,7 +158,8 @@ Code:
   `parseOwner`/`lookupID`, `openControlStopper` 301, `StopGrain` 314,
   `request` 326.
 - `cmd/tempest/main.go`: `backup`/`restore` dispatch; `check-update`/`update`
-  keep the not-implemented stub.
+  kept the not-implemented stub at this commit (`check-update` is since
+  implemented by `M5-05a`; `update` remains for `M5-05b`).
 - `go.mod`: `github.com/klauspost/compress` promoted to a direct dependency
   (zstd; it was already in the module graph).
 

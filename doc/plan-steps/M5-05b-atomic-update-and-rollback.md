@@ -12,6 +12,21 @@ Size: 3-4 days
 Applying an update safely needs a versioned layout, a DB backup, an atomic
 swap, a health check, and rollback.
 
+`M5-05a` is implemented. It ships `internal/server/update`:
+`FetchAndVerify(manifestURL string, key ed25519.PublicKey) (Manifest, error)`
+(detached `<url>.sig` sibling preferred, appended inline `"signature"` member
+accepted), `ReleaseKey()` (`TEMPEST_RELEASE_KEY` over the build-time pin
+`TEMPEST_BUILD_RELEASE_KEY`), `ResolveManifestURL(flagValue, channel)`
+(`--manifest-url` > `TEMPEST_MANIFEST_URL` > the build-time pin
+`TEMPEST_BUILD_MANIFEST_URL`; `{channel}` substituted; no default URL is baked
+in), `ParseVersion`/`Compare`, `Check(current, manifest) Report` and
+`Report.Notices`. `cmd/tempest check-update` is `checkUpdateCommand` in
+`cmd/tempest/check_update.go`; `update --check-only` can delegate to it. The
+health check is `GET /health` on the root host: 200 `{"status":"ok"}` while
+the database answers, 503 `{"status":"unavailable"}` otherwise.
+`cmd/tempest-release-key` (keygen/sign) produces signatures. `Manifest` has a
+single archive `sha256` and **no** per-file hash list — see R2.
+
 ## Goal
 
 `tempest update` verifies a manifest, backs up the DB, swaps the versioned
@@ -31,7 +46,11 @@ R2. `tempest update`:
      version)
    - refuse a major-version jump unless `--allow-major`
    - download to `<prefix>/lib/tempest/staging/<version>/`
-   - extract; verify the binaries' hashes against the manifest
+   - extract; verify the archive's `sha256` against the manifest. The `M5-05a`
+     manifest carries only that one archive digest, so verifying the binaries'
+     hashes needs a new manifest field (e.g. `files: {path: sha256}`), appended
+     to `Manifest` and checked by its `Validate` in this step; re-document the
+     manifest in `M5-05a`'s notes
    - take a DB backup (`M5-04`'s `internal/server/backup`:
      `backup.Backup(dest, opts)` with `ExcludeGrains: true`, called in-process,
      so no control socket is involved)
@@ -41,7 +60,8 @@ R2. `tempest update`:
      back and restart the old version, exit non-zero
    - keep the last two old versions, prune the rest
 R3. `tempest update --check-only` == `check-update`. `--yes` for non-interactive
-   runs.
+   runs. (`update --check-only` can call `checkUpdateCommand` from
+   `cmd/tempest/check_update.go` directly.)
 R4. Log everything to the journal; the updater must be safe to run from cron
    with `--check-only`, and must refuse to apply without `--yes` when stdin is
    not a TTY.

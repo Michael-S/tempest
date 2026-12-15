@@ -170,7 +170,7 @@ Deviations (numbered, as the skill asks):
 3. R7's `/health` carve-out was implemented although the route arrives with
    `M5-05a` (its R4). The redirect matcher skips `/health`, and
    `TestHealthNotRedirected` asserts both that and that the query string is
-   preserved. `M5-05a` must serve `/health` on the plain-HTTP listener (the
+   preserved. `M5-05a` now serves `/health` on the plain-HTTP listener (the
    redirect no longer swallows it).
 4. The step's `TestListenAddressIPv4`, `TestListenAddressIPv6Bracketed` and
    `TestListenAddressHostname` already exist as one table-driven

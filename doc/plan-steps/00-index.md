@@ -96,6 +96,7 @@ name; look the table up in the migration that creates it.
 | `M5-02` | implemented |
 | `M5-03` | implemented |
 | `M5-04` | implemented |
+| `M5-05a` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -964,8 +965,36 @@ Notes on ordering that differ from the plan's numbering:
   mapping. The R2 mutation (plain file copy instead of `VACUUM INTO`) could not be
   proven RED; every other new test was. `./scripts/run-tests.sh` and `make build`
   pass; the manual 3-grain restore-and-log-in DoD was not run (no installed
-  launcher, no browser). **`M5-05a` is next in plan order** (`M5-02` and `M5-03`
-  are merged). See `M5-04`'s Implementation notes.
+  launcher, no browser). `M5-05a` followed it (see its bullet below). See
+  `M5-04`'s Implementation notes.
+- `M5-05a` (release manifest, `check-update`, `/health`) is implemented and was
+  next in plan order once `M5-04` merged. `internal/server/update/` (new) holds
+  `Manifest` / `FetchAndVerify(url, key)` (Ed25519 over the exact fetched
+  bytes; detached `<url>.sig` sibling preferred, appended inline `"signature"`
+  member accepted), `ReleaseKey()` (`TEMPEST_RELEASE_KEY` over a build-time
+  pin; no key configured is an error), `ResolveManifestURL` (`--manifest-url` >
+  `TEMPEST_MANIFEST_URL` > build-time pin, `{channel}` substitution; **no
+  default release URL is baked in**, so an unconfigured check exits 2),
+  semver `ParseVersion`/`Compare`, and `Check`/`Report` (reports
+  `requires intermediate <minFromVersion>` and `major update needs
+  --allow-major`; enforcement is `M5-05b`). `cmd/tempest check-update` is
+  read-only: exit 0 when fetch and verification succeed (up to date or not),
+  1 on verify/key/channel-mismatch failure, 2 on usage errors;
+  `version --json` prints `{"version","commit","buildDate"}`.
+  `cmd/tempest-release-key` (new, built but not installed) is the keygen/sign
+  helper; `internal/make` now builds via `goBuildArgs` with `-ldflags` before
+  the package path, stamps `main.buildDate`, and passes
+  `TEMPEST_BUILD_RELEASE_KEY` / `TEMPEST_BUILD_MANIFEST_URL` into
+  `update.pinnedReleaseKey` / `pinnedManifestURL` when set (both empty today).
+  `GET /health` on the root host returns `{"status":"ok"}` 200 while
+  `database.DB.Ping(ctx)` (new) answers, `{"status":"unavailable"}` 503 after
+  the DB closes; DB ping only, no SMTP/cgroups; it closes `M5-01`'s `/health`
+  carve-out. No schema change (only the `Ping` wrapper), so no importer
+  mapping. `./scripts/run-tests.sh` and `make build` pass; the manual local
+  signed-manifest check ran. Note for `M5-05b`: the manifest has only the
+  archive `sha256` (no per-file hashes), so its R2 needs a new manifest field.
+  **`M5-05b` is next in plan order** (`Depends on: M5-05a, M5-04`; both
+  merged). See `M5-05a`'s Implementation notes.
 
 ## Step file template
 
