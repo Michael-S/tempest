@@ -23,6 +23,7 @@ type Config struct {
 	Prefix        string
 	ExecPrefix    string
 	Bindir        string
+	Libdir        string
 	Libexecdir    string
 	Localstatedir string
 
@@ -61,8 +62,10 @@ func (c *Config) ParseFlags(args []string, name string, errorHandling flag.Error
 	fs.StringVar(&c.Prefix, "prefix", "/usr/local", "install prefix")
 	fs.StringVar(&c.ExecPrefix, "exec-prefix", "", "executable prefix (default ${PREFIX})")
 	fs.StringVar(&c.Bindir, "bindir", "", "path for executables (default ${EXEC_PREFIX}/bin)")
+	fs.StringVar(&c.Libdir, "libdir", "",
+		`path for versioned program files (default "${PREFIX}/lib")`)
 	fs.StringVar(&c.Libexecdir, "libexecdir", "",
-		`path for helper commands (default "${PREFIX}/libexec")`)
+		`path for legacy helper commands (default "${PREFIX}/libexec")`)
 	fs.StringVar(&c.Localstatedir, "localstatedir", "",
 		`path to store run-time data (default "${PREFIX}/var/lib")`)
 	fs.StringVar(&c.SystemdDir, "systemd-dir", "",
@@ -84,7 +87,6 @@ func (c *Config) ParseFlags(args []string, name string, errorHandling flag.Error
 	fs.String("sysconfdir", "", "unused")
 	fs.String("sharedstatedir", "", "unused")
 	fs.String("runstatedir", "", "unused")
-	fs.String("libdir", "", "unused")
 	fs.String("includedir", "", "unused")
 	fs.String("oldincludedir", "", "unused")
 	fs.String("datarootdir", "", "unused")
@@ -109,6 +111,9 @@ func (c *Config) Normalize() {
 	}
 	if c.Bindir == "" {
 		c.Bindir = c.ExecPrefix + "/bin"
+	}
+	if c.Libdir == "" {
+		c.Libdir = c.Prefix + "/lib"
 	}
 	if c.Libexecdir == "" {
 		c.Libexecdir = c.Prefix + "/libexec"
@@ -181,11 +186,13 @@ func installExe(cfg Config, exe, dir, caps string) {
 	dstPathDir := destDir + dir + "/"
 	chkfatal(os.MkdirAll(dstPathDir, 0755))
 	dstPath := dstPathDir + exe
-	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_RDWR, 0750)
+	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0750)
 	chkfatal(err)
 	defer dst.Close()
 	_, err = io.Copy(dst, src)
 	chkfatal(err)
+	// OpenFile only applies the mode on create; make a reinstall keep 0750.
+	chkfatal(os.Chmod(dstPath, 0750))
 	chkfatal(os.Chown(dstPath, 0, getGid(cfg.Group)))
 	if caps != "" {
 		chkfatal(withMyOuts(exec.Command("setcap", caps, dstPath)).Run())
@@ -570,10 +577,22 @@ func run(args ...string) {
 		if opts.withSysvinit != nil {
 			c.WithSysvinit = *opts.withSysvinit
 		}
-		installExe(c, "tempest", c.Bindir, "cap_net_bind_service+ep")
-		installExe(c, "tempest-sandbox-launcher", c.Libexecdir+"/tempest",
+		// M5-05b R1: all three binaries live in the versioned directory
+		// <libdir>/tempest/<version>/; <bindir>/tempest is a stable symlink
+		// through <libdir>/tempest/current, which the updater swaps.
+		versionJSON, err := exec.Command("./_build/tempest", "version", "--json").Output()
+		chkfatal(err)
+		version, err := tempestVersionFromJSON(versionJSON)
+		chkfatal(err)
+		versionDir := c.tempestLibDir() + "/" + version
+		installExe(c, "tempest", versionDir, "cap_net_bind_service+ep")
+		installExe(c, "tempest-sandbox-launcher", versionDir,
 			"cap_sys_admin,cap_net_admin,cap_mknod+ep")
-		installExe(c, "tempest-grain-agent", c.Libexecdir+"/tempest", "")
+		installExe(c, "tempest-grain-agent", versionDir, "")
+		chkfatal(installSymlink(stagedPath(c.tempestLibDir()+"/current"), version))
+		binTarget, err := tempestBinLinkTarget(c)
+		chkfatal(err)
+		chkfatal(installSymlink(stagedPath(c.Bindir+"/tempest"), binTarget))
 		chkfatal(os.MkdirAll(stagedPath(c.Localstatedir+"/sandstorm/mnt"), 0755))
 
 		if warn := protectHomeWarning(c); warn != "" {

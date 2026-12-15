@@ -1,7 +1,9 @@
 // Package update implements the release manifest, its Ed25519 signature
 // verification, and the semver comparison behind `tempest check-update`
-// (M5-05a). It fetches and verifies; it never writes to disk. Applying an
-// update and rolling back is M5-05b.
+// (M5-05a). M5-05b adds the applying half in apply.go: download, extraction
+// with per-file hash checks, the pre-update backup, the atomic versioned
+// directory swap, the health check, rollback and pruning. Check-only paths
+// never write to disk.
 package update
 
 import (
@@ -18,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 	"time"
 )
@@ -87,6 +90,12 @@ type Manifest struct {
 	SHA256         string `json:"sha256"`
 	NotesURL       string `json:"notesUrl"`
 	PublishedAt    string `json:"publishedAt"`
+	// Files maps each archive-relative path (slash-separated, no leading
+	// slash or ".." component) to the hex SHA-256 of its contents (M5-05b
+	// R2). The manifest carries no per-file hashes before this field, so an
+	// applying updater verifies the binaries against this map after
+	// extracting them.
+	Files map[string]string `json:"files"`
 }
 
 // Validate checks that the manifest carries a usable version, channel,
@@ -114,7 +123,36 @@ func (m Manifest) Validate() error {
 	if !isSHA256Hex(m.SHA256) {
 		return errors.New("sha256 must be 64 hex digits")
 	}
+	if len(m.Files) == 0 {
+		return errors.New("missing files: the manifest must list the archive's file hashes")
+	}
+	for name, digest := range m.Files {
+		if !validArchivePath(name) {
+			return fmt.Errorf("files: invalid archive path %q (want a clean relative slash path)", name)
+		}
+		if !isSHA256Hex(digest) {
+			return fmt.Errorf("files: %s: sha256 must be 64 hex digits", name)
+		}
+	}
 	return nil
+}
+
+// validArchivePath reports whether name is a clean relative slash-separated
+// path that cannot escape the extraction directory: no leading slash, no
+// backslash, no "." or ".." components, and no empty component.
+func validArchivePath(name string) bool {
+	if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "\\") || strings.ContainsRune(name, 0) {
+		return false
+	}
+	if path.Clean(name) != name {
+		return false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func isSHA256Hex(s string) bool {

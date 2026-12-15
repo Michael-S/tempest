@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 
 	"capnproto.org/go/capnp/v3"
@@ -22,6 +23,21 @@ import (
 	"zenhack.net/go/util"
 	"zenhack.net/go/util/exn"
 )
+
+// sandboxLauncherPath returns the tempest-sandbox-launcher executable. Since
+// M5-05b the binaries live together in the versioned directory
+// (<prefix>/lib/tempest/<version>/), so the launcher is a sibling of the
+// running tempest binary. The old <libexecdir>/tempest location is kept as a
+// fallback for a binary run outside that layout (tests, _build).
+func sandboxLauncherPath() string {
+	if exe, err := os.Executable(); err == nil {
+		p := filepath.Join(filepath.Dir(exe), "tempest-sandbox-launcher")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return config.Libexecdir + "/tempest/tempest-sandbox-launcher"
+}
 
 // A Container is a reference to a running container/sandboxed grain.
 type Container struct {
@@ -168,7 +184,7 @@ func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
 		string(cmd.GrainID),
 	}, cmd.Args...)
 	osCmd := exec.Command(
-		config.Libexecdir+"/tempest/tempest-sandbox-launcher",
+		sandboxLauncherPath(),
 		args...,
 	)
 

@@ -21,6 +21,8 @@ type fakeCLI struct {
 	checkUpdateArgs []string
 	checkUpdateCode int
 	checkUpdateCall int
+	updateArgs      []string
+	updateCall      int
 	calls           [][]string
 	systemctlFound  bool
 	systemdRunning  bool
@@ -46,6 +48,12 @@ func (f *fakeCLI) checkUpdateCommand(stdout, stderr io.Writer, args []string) in
 	return f.checkUpdateCode
 }
 
+func (f *fakeCLI) updateCommand(stdout, stderr io.Writer, args []string) int {
+	f.updateCall++
+	f.updateArgs = args
+	return 0
+}
+
 func newFakeCLI() *fakeCLI {
 	return &fakeCLI{
 		systemctlFound: true,
@@ -64,6 +72,7 @@ func (f *fakeCLI) deps() cliDeps {
 		backup:      f.backupCommand,
 		restore:     f.restoreCommand,
 		checkUpdate: f.checkUpdateCommand,
+		update:      f.updateCommand,
 		lookPath: func(name string) (string, error) {
 			if name == "systemctl" && !f.systemctlFound {
 				return "", errors.New("not found")
@@ -231,20 +240,21 @@ func TestCLIDelegatesBackupAndRestore(t *testing.T) {
 	}
 }
 
-// TestCLIReservedSubcommandsReportNotImplemented checks that `update`, which
-// belongs to M5-05b, is still reserved and says so. `check-update` is
-// implemented as of M5-05a and covered by TestCLICheckUpdateDelegates.
-func TestCLIReservedSubcommandsReportNotImplemented(t *testing.T) {
-	for _, cmd := range []string{"update"} {
-		f := newFakeCLI()
-		var stdout, stderr bytes.Buffer
-		code := runCLI([]string{cmd}, &stdout, &stderr, f.deps())
-		if code != 1 {
-			t.Errorf("%s exit code = %d, want 1", cmd, code)
-		}
-		if !strings.Contains(stderr.String(), "not implemented yet") {
-			t.Errorf("%s stderr = %q, want a not-implemented message", cmd, stderr.String())
-		}
+// TestCLIUpdateDelegates checks that the `update` subcommand reaches the
+// updater with its arguments (M5-05b).
+func TestCLIUpdateDelegates(t *testing.T) {
+	f := newFakeCLI()
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"update", "--yes", "--allow-major"}, &stdout, &stderr, f.deps())
+	if code != 0 {
+		t.Fatalf("update exit code = %d, want 0 (stderr %q)", code, stderr.String())
+	}
+	want := []string{"--yes", "--allow-major"}
+	if !reflect.DeepEqual(f.updateArgs, want) {
+		t.Errorf("update args = %v, want %v", f.updateArgs, want)
+	}
+	if f.updateCall != 1 {
+		t.Errorf("update called %d times, want 1", f.updateCall)
 	}
 }
 

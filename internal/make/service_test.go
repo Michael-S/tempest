@@ -141,6 +141,8 @@ func TestUninstallKeepsDataByDefault(t *testing.T) {
 
 	touched := []string{
 		filepath.Join(c.Bindir, "tempest"),
+		filepath.Join(c.Libdir, "tempest/1.0.0/tempest"),
+		filepath.Join(c.Libdir, "tempest/current"),
 		filepath.Join(c.Libexecdir, "tempest/tempest-sandbox-launcher"),
 		filepath.Join(c.Libexecdir, "tempest/tempest-grain-agent"),
 		filepath.Join(c.SystemdDir, "tempest.service"),
@@ -266,5 +268,80 @@ func TestSysvinitScript(t *testing.T) {
 	}
 	if fi.Mode()&0111 == 0 {
 		t.Errorf("sysvinit script is not executable: mode %v", fi.Mode())
+	}
+}
+
+// TestSanitizeVersionDir: the installed version becomes a safe directory name
+// under <libdir>/tempest/ (M5-05b R1).
+func TestSanitizeVersionDir(t *testing.T) {
+	for in, want := range map[string]string{
+		"1.2.3":                 "1.2.3",
+		"v0.0.0-20261214+dirty": "v0.0.0-20261214+dirty",
+		"1.2.3-rc.1":            "1.2.3-rc.1",
+		"../escape":             ".._escape",
+		"a/b":                   "a_b",
+		"":                      "dev",
+		"  ":                    "dev",
+		".":                     "dev",
+		"..":                    "dev",
+	} {
+		if got := sanitizeVersionDir(in); got != want {
+			t.Errorf("sanitizeVersionDir(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestTempestVersionFromJSON(t *testing.T) {
+	got, err := tempestVersionFromJSON([]byte(`{"version":"1.2.3","commit":"abc","buildDate":"x"}`))
+	if err != nil || got != "1.2.3" {
+		t.Fatalf("tempestVersionFromJSON = %q, %v; want 1.2.3", got, err)
+	}
+	got, err = tempestVersionFromJSON([]byte(`{"version":"","commit":""}`))
+	if err != nil || got != "dev" {
+		t.Fatalf("empty version = %q, %v; want dev", got, err)
+	}
+	if _, err := tempestVersionFromJSON([]byte("not json")); err == nil {
+		t.Error("accepted invalid JSON")
+	}
+}
+
+// TestTempestBinLinkTarget: for the default layout the stable bin symlink is
+// ../lib/tempest/current/tempest, as R1 specifies.
+func TestTempestBinLinkTarget(t *testing.T) {
+	c := Config{Prefix: "/usr/local"}
+	c.Normalize()
+	got, err := tempestBinLinkTarget(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "../lib/tempest/current/tempest" {
+		t.Errorf("tempestBinLinkTarget = %q, want ../lib/tempest/current/tempest", got)
+	}
+}
+
+// TestInstallSymlinkReplacesExisting: installSymlink replaces a regular file
+// left by an older non-versioned install and is idempotent.
+func TestInstallSymlinkReplacesExisting(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bin", "tempest")
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("old binary"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	target := "../lib/tempest/current/tempest"
+	if err := installSymlink(path, target); err != nil {
+		t.Fatalf("installSymlink: %v", err)
+	}
+	if got, err := os.Readlink(path); err != nil || got != target {
+		t.Fatalf("readlink = %q, %v; want %q", got, err, target)
+	}
+	// Second install replaces the symlink in place.
+	if err := installSymlink(path, target); err != nil {
+		t.Fatalf("second installSymlink: %v", err)
+	}
+	if got, err := os.Readlink(path); err != nil || got != target {
+		t.Fatalf("readlink after reinstall = %q, %v; want %q", got, err, target)
 	}
 }

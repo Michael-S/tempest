@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -20,6 +21,10 @@ func stagedPath(path string) string {
 // breaks the pivot_root mount layout (M0-08). ReadWritePaths covers both the
 // sandbox data under <localstatedir>/sandstorm and the package-unpacking temp
 // directory under <localstatedir>/tmp/tempest.
+//
+// ExecStart is <bindir>/tempest, which since M5-05b is the stable symlink
+// ../lib/tempest/current/tempest; the updater swaps the "current" symlink and
+// the unit needs no change.
 func systemdUnit(c Config) string {
 	return fmt.Sprintf(`[Unit]
 Description=Tempest
@@ -220,12 +225,88 @@ func protectHomeWarning(c Config) string {
 		c.Localstatedir, c.SystemdDir)
 }
 
+// tempestLibDir returns the versioned program directory (M5-05b R1):
+// <libdir>/tempest/<version>/ holds the executables and "current" is a symlink
+// to the active version.
+func (c Config) tempestLibDir() string {
+	return c.Libdir + "/tempest"
+}
+
+// sanitizeVersionDir maps a version string to a safe path component for the
+// versioned layout. Anything outside [A-Za-z0-9._+-] becomes '_'; an empty or
+// dot-only name falls back to "dev".
+func sanitizeVersionDir(v string) string {
+	v = strings.TrimSpace(v)
+	var b strings.Builder
+	for _, r := range v {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r == '.', r == '_', r == '-', r == '+':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	name := b.String()
+	if name == "" || name == "." || name == ".." {
+		return "dev"
+	}
+	return name
+}
+
+// tempestVersionFromJSON parses `tempest version --json` and returns the
+// directory-safe version name `make install` uses.
+func tempestVersionFromJSON(data []byte) (string, error) {
+	var v struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return "", fmt.Errorf("parsing tempest version --json: %w", err)
+	}
+	return sanitizeVersionDir(v.Version), nil
+}
+
+// tempestBinLinkTarget returns the relative target for the stable
+// <bindir>/tempest symlink: for the default prefix,
+// ../lib/tempest/current/tempest (M5-05b R1).
+func tempestBinLinkTarget(c Config) (string, error) {
+	return filepath.Rel(c.Bindir, c.tempestLibDir()+"/current/tempest")
+}
+
+// installSymlink atomically points path at target, creating parent
+// directories and replacing an existing file or symlink at path.
+func installSymlink(path, target string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".symlink-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	tmp.Close()
+	if err := os.Remove(tmpName); err != nil {
+		return err
+	}
+	if err := os.Symlink(target, tmpName); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
 // uninstall removes installed program files and service definitions. With
 // purge it also deletes the data directory; otherwise it leaves the data in
 // place and reports where it is.
 func uninstall(c Config, purge bool, out io.Writer) error {
 	files := []string{
 		c.Bindir + "/tempest",
+		// Legacy M5-02 layout (before M5-05b versioned the binaries); kept
+		// so uninstalling an older install cleans them up too.
 		c.Libexecdir + "/tempest/tempest-sandbox-launcher",
 		c.Libexecdir + "/tempest/tempest-grain-agent",
 		c.SystemdDir + "/tempest.service",
@@ -237,6 +318,10 @@ func uninstall(c Config, purge bool, out io.Writer) error {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("removing %s: %w", f, err)
 		}
+	}
+	// The versioned directory tree: every version, "current", staging/.
+	if err := os.RemoveAll(stagedPath(c.tempestLibDir())); err != nil {
+		return fmt.Errorf("removing %s: %w", c.tempestLibDir(), err)
 	}
 
 	dataDir := c.Localstatedir + "/sandstorm"

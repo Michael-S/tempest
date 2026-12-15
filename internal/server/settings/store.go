@@ -47,6 +47,14 @@ func NewLayered(db Storage) *Layered {
 	return newLayered(os.Getenv, db)
 }
 
+// NewLayeredWithEnv is NewLayered with an injectable environment lookup. It
+// is for CLI callers (M5-05b's health-check probe) that must read the
+// service's environment from its EnvironmentFile rather than from their own
+// process environment.
+func NewLayeredWithEnv(env func(string) string, db Storage) *Layered {
+	return newLayered(env, db)
+}
+
 // newLayered is the test seam: env is consulted first and must return "" for
 // an unset variable (the same "empty means unset" contract as Environ).
 func newLayered(env func(string) string, db Storage) *Layered {

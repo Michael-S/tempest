@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -20,6 +21,11 @@ func testManifest() Manifest {
 		SHA256:         strings.Repeat("ab", 32),
 		NotesURL:       "https://releases.example.test/notes/1.2.3",
 		PublishedAt:    "2026-12-11T00:00:00Z",
+		Files: map[string]string{
+			"tempest":                  strings.Repeat("cd", 32),
+			"tempest-sandbox-launcher": strings.Repeat("ef", 32),
+			"tempest-grain-agent":      strings.Repeat("01", 32),
+		},
 	}
 }
 
@@ -83,7 +89,7 @@ func TestManifestSignatureVerified(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FetchAndVerify: %v", err)
 		}
-		if got != m {
+		if !reflect.DeepEqual(got, m) {
 			t.Errorf("manifest = %+v, want %+v", got, m)
 		}
 	})
@@ -142,7 +148,7 @@ func TestManifestSignatureVerified(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FetchAndVerify inline: %v", err)
 		}
-		if got != m {
+		if !reflect.DeepEqual(got, m) {
 			t.Errorf("manifest = %+v, want %+v", got, m)
 		}
 	})
@@ -464,6 +470,12 @@ func TestManifestValidate(t *testing.T) {
 		"missing url":        func(m *Manifest) { m.URL = "" },
 		"short sha256":       func(m *Manifest) { m.SHA256 = "abc" },
 		"non-hex sha256":     func(m *Manifest) { m.SHA256 = strings.Repeat("z", 64) },
+		"missing files":      func(m *Manifest) { m.Files = nil },
+		"empty files":        func(m *Manifest) { m.Files = map[string]string{} },
+		"bad file hash":      func(m *Manifest) { m.Files["tempest"] = "abc" },
+		"absolute file path": func(m *Manifest) { m.Files["/etc/passwd"] = strings.Repeat("ab", 32) },
+		"parent file path":   func(m *Manifest) { m.Files["../tempest"] = strings.Repeat("ab", 32) },
+		"unclean file path":  func(m *Manifest) { m.Files["./tempest"] = strings.Repeat("ab", 32) },
 	} {
 		m := testManifest()
 		mutate(&m)

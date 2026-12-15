@@ -27,6 +27,11 @@ func testManifest(channel string) update.Manifest {
 		SHA256:         strings.Repeat("a", 64),
 		NotesURL:       "https://releases.example.test/notes/1.2.4",
 		PublishedAt:    "2026-12-14T00:00:00Z",
+		Files: map[string]string{
+			"tempest":                  strings.Repeat("1", 64),
+			"tempest-sandbox-launcher": strings.Repeat("2", 64),
+			"tempest-grain-agent":      strings.Repeat("3", 64),
+		},
 	}
 }
 

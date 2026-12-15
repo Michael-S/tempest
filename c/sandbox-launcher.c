@@ -79,6 +79,9 @@
 /* prctl and associated constants */
 #include <sys/prctl.h>
 
+/* PATH_MAX */
+#include <limits.h>
+
 /* struct sock_fprog/sock_filter */
 #include <linux/filter.h>
 
@@ -144,6 +147,29 @@ static struct sock_fprog seccomp_fprog = (struct sock_fprog) {
 	.filter = &seccomp_filter[0],
 };
 
+/* Open the grain agent executable (M5-05b). Since the versioned layout
+ * keeps the launcher and the agent in the same directory
+ * (<prefix>/lib/tempest/<version>/), prefer the sibling of our own
+ * executable; fall back to the compiled-in legacy libexec path. */
+static int open_agent(void) {
+	char path[PATH_MAX];
+	ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - 1);
+	if (n > 0) {
+		path[n] = '\0';
+		char *slash = strrchr(path, '/');
+		if (slash != NULL) {
+			const char *name = "tempest-grain-agent";
+			if ((size_t)(slash - path) + 1 + strlen(name) + 1 <= sizeof(path)) {
+				strcpy(slash + 1, name);
+				int fd = open(path, O_RDONLY);
+				if (fd >= 0)
+					return fd;
+			}
+		}
+	}
+	return open(AGENT_PATH, O_RDONLY);
+}
+
 int main(int argc, char **argv) {
 	REQUIRE(argc >= 3);
 	require_valid_pkg_id(argv[1]);
@@ -153,7 +179,7 @@ int main(int argc, char **argv) {
 	const char *sandbox_id = argv[2];
 
 	/* Get an fd for the agent executable, which we'll execveat() once we're in the sandbox. */
-	int agent_fd = open(AGENT_PATH, O_RDONLY);
+	int agent_fd = open_agent();
 	REQUIRE(agent_fd >= 0);
 
 	/* Set it to close-on-exec, so we don't leak the fd into the sandbox. */
