@@ -109,6 +109,7 @@ name; look the table up in the migration that creates it.
 | `M6-05a` | implemented |
 | `M6-05b` | implemented |
 | `M6-06` | implemented |
+| `M7-01a` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -1116,7 +1117,7 @@ Notes on ordering that differ from the plan's numbering:
   `M6-01b` (also below) closed the install-by-URL route/UI gate with
   `TestOfflineModeHidesInstallByURL`. All of `M6-01b`'s dependencies
   (`M6-01a`, `M1-07`, `M1-08`, `M1-09`, `M1-10`) are implemented; `M6-02`,
-  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a` is next in plan order**.
+  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a` has since been implemented (below); `M7-01b` is next in plan order**.
   See `M5-07`'s Implementation notes.
 - `M5-08` (operational documentation) is implemented and was next in plan
   order once `M5-07` merged. It adds the MkDocs-compatible `doc/` pages
@@ -1136,7 +1137,7 @@ Notes on ordering that differ from the plan's numbering:
   pinned go-capnp). No schema change, so no importer mapping. The doc-check
   script passed (47 commands, 16 pages, 26/26 settings), `make build` and
   `./scripts/run-tests.sh -count=1` pass. `M6-01a`, `M6-01b`, `M6-02`,
-  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a` is next in plan order**. See `M5-08`'s
+  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a` has since been implemented (below); `M7-01b` is next in plan order**. See `M5-08`'s
   Implementation notes.
 - `M6-01a` (app-index backend) is implemented. It adds `APP_INDEX_URL`
   (default empty = disabled), `APP_INDEX_PUBLIC_KEY` and
@@ -1169,7 +1170,7 @@ Notes on ordering that differ from the plan's numbering:
   `make build` pass; the manual curl/kill-network DoD was not run (covered by
   the cached-serve and 304 tests). `M6-01b`, `M6-02`, `M6-03a` and `M6-03b`
   have since been implemented (below); `M6-04` is conditional (not scheduled),
-  `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a` is next in plan order**. See
+  `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a` has since been implemented (below); `M7-01b` is next in plan order**. See
   `M6-01a`'s Implementation notes.
 - `M6-01b` (Market UI and install by URL) is implemented and was next in plan
   order once `M6-01a` merged. It adds `POST /account/apps/install-url` (JSON
@@ -1206,7 +1207,7 @@ Notes on ordering that differ from the plan's numbering:
   (no browser/installed launcher), and the shell path was verified by reading.
   `doc/index.md`, `doc/offline.md` and `doc/develop/api-compat.md` were updated
   in a separate docs commit. `M6-02`, `M6-03a` and `M6-03b` have since been
-  implemented (below); **`M6-04` is conditional (not scheduled)**; `M6-05a`, `M6-05b` and `M6-06` are done (the last is below); **`M7-01a` is next in plan order** (`Depends on: M0-05, M1-02a/b, M1-03a/b, M2-03`; all implemented). See `M6-01b`'s Implementation notes.
+  implemented (below); **`M6-04` is conditional (not scheduled)**; `M6-05a`, `M6-05b` and `M6-06` are done (the last is below); **`M7-01a` has since been implemented (below); `M7-01b` is next in plan order** (`Depends on: M0-05, M1-02a/b, M1-03a/b, M2-03`; all implemented). See `M6-01b`'s Implementation notes.
 - `M6-02` (web publishing) is implemented and was next in plan order once
   `M6-01b` merged. **R1's premise was false**: neither `sandstorm_code` nor
   Tempest has `capnp/web-publishing.capnp` or a `WebPublishing` interface.
@@ -1240,7 +1241,7 @@ Notes on ordering that differ from the plan's numbering:
   `M6-05a`, 19 by `M6-05b`). The doc updates are in a separate commit per the user's
   request. `M6-03a` and `M6-03b` have since been implemented (below);
   **`M6-04` is conditional (not scheduled)**; `M6-05a` and `M6-05b` are done;
-  `M6-06` has since been implemented (below); **`M7-01a` is next in plan order**. See `M6-02`'s Implementation notes.
+  `M6-06` has since been implemented (below); **`M7-01a` has since been implemented (below); `M7-01b` is next in plan order**. See `M6-02`'s Implementation notes.
 - `M6-03a` (API token model and management) is implemented and was next in
   plan order once `M6-02` merged. Migration **17** adds `apiTokens`
   (`tokenHash` PK = raw sha256 of the token, `accountId`, nullable `grainId`,
@@ -1276,7 +1277,7 @@ Notes on ordering that differ from the plan's numbering:
   `./scripts/run-tests.sh -count=1` pass; the manual browser DoD was not run
   and the page was verified by reading. Next free migration version is **20**
   (18 was used by `M6-05a`, 19 by `M6-05b`).
-  `M6-03b` has since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a` is next in plan order**. See `M6-03a`'s Implementation notes.
+  `M6-03b` has since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a` has since been implemented (below); `M7-01b` is next in plan order**. See `M6-03a`'s Implementation notes.
 - `M6-03b` (API token serving) is implemented and was next in plan order once
   `M6-03a` merged. It adds the serving half in
   `internal/server/main/apitoken.go`: host tokens at `<token>.<root>`
@@ -1334,7 +1335,7 @@ Notes on ordering that differ from the plan's numbering:
   `TestCgroupCleanedUpOnExit`) but not run here; `cmd/test-app` gained
   `/allocate?bytes=N`. Migration 19 was later used by `M6-05b` (next free is
   **20**). See `M6-05a`'s Implementation notes. `M6-05b` is implemented
-  (below); `M6-06` has since been implemented (below); **`M7-01a` is next in plan order**.
+  (below); `M6-06` has since been implemented (below); **`M7-01a` has since been implemented (below); `M7-01b` is next in plan order**.
 - `M6-05b` (disk quotas for grains) is implemented. Migration **19** adds
   `grains.diskQuota` (TEXT, NULL = `DISK_QUOTA_BYTES` server default),
   `diskUsed`/`diskOverQuota` (INTEGER NOT NULL DEFAULT 0, written by the
@@ -1481,9 +1482,49 @@ Notes on ordering that differ from the plan's numbering:
   proven by eight compiling mutations. `make build`,
   `./scripts/run-tests.sh -count=1`, `scripts/doc-check.sh` and
   `scripts/check-fixmes.sh` pass; the privileged suite was not run. No database
-  schema change, so no importer mapping. **`M7-01a` is next in plan order**
-  (all its dependencies are implemented; `M6-04` stays conditional). See
-  `M6-06`'s Implementation notes.
+  schema change, so no importer mapping. **`M7-01a` has since been implemented
+  (below); `M7-01b` is next in plan order** (`M7-01a`'s dependencies were all
+  implemented; `M6-04` stays conditional). See `M6-06`'s Implementation notes.
+- `M7-01a` (e2e harness and core journeys) is implemented. `internal/e2e`
+  holds the harness (`New`, `LoginDev`, `InstallSPK`, `CreateGrain`,
+  `OpenGrain`, `Close`) and five parallel journey tests: install/open/`/whoami`,
+  share link -> B redeems -> one permission, revoked link -> B denied,
+  rename/trash/restore/permanent delete, and backup download -> restore ->
+  data intact. The server runs in-process through `servermain.NewForTest`
+  (`internal/server/main/dirs.go:79`, exported `Server` alias at `:22`); the
+  harness sets `Config.Dirs` (`internal/server/main/config.go:32`) to its temp
+  root so `t.Parallel()` is safe. `config.Localstatedir` and the derived dirs
+  are now variables with `config.SetLocalstatedir`
+  (`internal/config/derived.go:57`), `internal/make` generates them as `var`,
+  and `database.DBPath` is a function (`database.go:21`). **The app side is an
+  in-process test double** (`internal/e2e/app.go`, a `grain.MainView` +
+  `WebSession` injected with `Server.SetContainerFactories`): a clean-checkout
+  run is unprivileged and the C launcher's data paths are compile-time, so a
+  real sandbox cannot run here; the double derives bridge-equivalent
+  `X-Sandstorm-*` headers from the real `UserInfo` and serves `/whoami`, `/`
+  and `PUT`/`GET /note`. Real sandbox/bridge behaviour stays covered by the
+  `TEMPEST_PRIVILEGED_TESTS` suite. Other deviations: `LoginDev` seeds a
+  user-role dev account before the real `POST /login/dev` because a fresh login
+  creates a visitor; the design `clarify` call timed out, so the recommended
+  options were taken. Journey 3 revokes the link before B redeems, because
+  M2-03 deliberately leaves already-redeemed grants in place; the test asserts
+  redemption fails and B's grain request is denied. `InstallSPK` writes 512 KiB
+  chunks (16 MiB capnp message cap), though spk unpacking still dominates the
+  ~47 s suite. `scripts/run-e2e.sh` requires `_build/test-app.spk`, forwards
+  `go test` flags, and diffs `pgrep -f tempest-sandbox-launcher` before/after;
+  `make check` runs it after the unit suite. `doc/develop/testing.md` is new
+  and is now a required page in `scripts/doc-check.sh`; `doc/index.md` and
+  `mkdocs.yml` link it. Tests:
+  `TestJourneyInstallOpenWhoAmI`, `TestJourneyShareLinkOnePermission`,
+  `TestJourneyRevokeLinkDeniesB`, `TestJourneyRenameTrashRestoreDelete`,
+  `TestJourneyBackupRestoreDataIntact`, `TestHarnessUsesTempLocalstatedir`,
+  `TestHarnessCleanupLeavesNoProcesses`; RED spot-checked by mutating
+  attach-on-redeem and `Trash` (each failed its journey). `make build`,
+  `./scripts/run-tests.sh -count=1`, `./scripts/run-e2e.sh`,
+  `scripts/doc-check.sh` and `scripts/check-fixmes.sh` pass; no database schema
+  change, so no importer mapping. **`M7-01b` is next in plan order** (all its
+  dependencies are implemented; `M6-04` stays conditional). See `M7-01a`'s
+  Implementation notes.
 
 ## Step file template
 
