@@ -329,10 +329,12 @@ restricted (no CR/LF in any app-supplied header value, 5 MiB per attachment,
 10 MiB per message). An unconfigured relay answers "email is not configured on
 this server".
 
-`hintAddress` is accepted and discarded, and `getPublicId`/the schema's
-`obsolete*` methods answer `Unimplemented` with the step that owns them; they
-exist only because the session context must implement the whole
-`HackSessionContext` interface.
+`hintAddress` is accepted and discarded, and the schema's `obsolete*` methods
+answer `Unimplemented` with the step that owns them; they exist only because
+the session context must implement the whole `HackSessionContext` interface.
+`getPublicId` is implemented by M6-02: it allocates the grain's public id and
+the public host serves `/var/www` (static files only); see
+`doc/develop/api-compat.md`.
 
 ## IP network from the picker (M4-09b)
 

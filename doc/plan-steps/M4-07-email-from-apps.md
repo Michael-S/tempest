@@ -184,11 +184,13 @@ cover the same seam.
    display name, matching upstream. It therefore tells an app the owner's
    address even though `M4-01` deliberately keeps email out of
    `X-Sandstorm-User-*`. If that privacy trade-off is rejected, make it
-   `Unimplemented` like `getPublicId`.
+   `Unimplemented` like `getPublicId` was before `M6-02` implemented it.
 8. **Port 465.** `SendMailContext` mirrors `smtp.SendMail`: plain dial, then
    STARTTLS when the server offers it. Implicit TLS (SMTPS on 465) is not
    supported, as before; a 465-only relay must be fronted by a local relay.
-9. `getPublicId` stays `Unimplemented` naming `M6-02`; the `obsolete*`
+9. `getPublicId` stayed `Unimplemented` naming `M6-02` until `M6-02`
+   implemented it (web publishing: public id allocation plus static serving
+   from `sandbox/www`); the `obsolete*`
    methods report their removal (the token ones name `M6-03a`, the IP ones
    `M4-09`). They exist only because serving `HackSessionContext` requires
    the full method set.

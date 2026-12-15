@@ -111,6 +111,10 @@ tempest.example.com.    A    203.0.113.10
 Use `AAAA` records instead if you serve IPv6. An IP literal in `BASE_URL` is
 accepted for root-only testing, but per-grain subdomains cannot work with it.
 
+The same wildcard covers web-published sites (`<publicId>.<BASE_URL host>`,
+configured from the shell's **Published sites** page); no extra DNS record is
+needed.
+
 ## TLS
 
 For a quick test with a self-signed certificate (browsers will warn):

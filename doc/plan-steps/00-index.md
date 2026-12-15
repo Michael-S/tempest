@@ -103,6 +103,7 @@ name; look the table up in the migration that creates it.
 | `M5-08` | implemented |
 | `M6-01a` | implemented |
 | `M6-01b` | implemented |
+| `M6-02` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -785,7 +786,8 @@ Notes on ordering that differ from the plan's numbering:
   deadline; `SendMail` now uses it, so a hung relay no longer blocks an app
   RPC or a digest). `hintAddress` is accepted and discarded;
   `getUserAddress` returns the grain owner's primary verified email and
-  display name; `getPublicId` remains `Unimplemented` for `M6-02`, and the
+  display name; `getPublicId` was `Unimplemented` (naming `M6-02`) until
+  `M6-02` implemented it, and the
   schema's `obsolete*` methods report their removal. No schema change and no
   new ordinals, so no importer mapping. Tests:
   `internal/server/main/email_test.go` (`TestSendBuildsMime`,
@@ -1108,8 +1110,8 @@ Notes on ordering that differ from the plan's numbering:
   the app-index fetch gate and its `TestOfflineModeBlocksIndexFetch` test, and
   `M6-01b` (also below) closed the install-by-URL route/UI gate with
   `TestOfflineModeHidesInstallByURL`. All of `M6-01b`'s dependencies
-  (`M6-01a`, `M1-07`, `M1-08`, `M1-09`, `M1-10`) are implemented, and
-  **`M6-02` is next in plan order**.
+  (`M6-01a`, `M1-07`, `M1-08`, `M1-09`, `M1-10`) are implemented; `M6-02`
+  has since been implemented (below) and **`M6-03a` is next in plan order**.
   See `M5-07`'s Implementation notes.
 - `M5-08` (operational documentation) is implemented and was next in plan
   order once `M5-07` merged. It adds the MkDocs-compatible `doc/` pages
@@ -1129,7 +1131,8 @@ Notes on ordering that differ from the plan's numbering:
   pinned go-capnp). No schema change, so no importer mapping. The doc-check
   script passed (47 commands, 16 pages, 26/26 settings), `make build` and
   `./scripts/run-tests.sh -count=1` pass. `M6-01a` and `M6-01b` have since
-  been implemented (below); **`M6-02` is next in plan order.** See `M5-08`'s
+  been implemented (below) and `M6-02` too; **`M6-03a` is next in plan
+  order.** See `M5-08`'s
   Implementation notes.
 - `M6-01a` (app-index backend) is implemented. It adds `APP_INDEX_URL`
   (default empty = disabled), `APP_INDEX_PUBLIC_KEY` and
@@ -1160,8 +1163,9 @@ Notes on ordering that differ from the plan's numbering:
   `TestAppIndexHandlerServesNormalisedListAndIcon` and the `IsSecret` case;
   RED proven by seven mutations. `./scripts/run-tests.sh -count=1` and
   `make build` pass; the manual curl/kill-network DoD was not run (covered by
-  the cached-serve and 304 tests). `M6-01b` has since been implemented (below);
-  **`M6-02` is next in plan order.** See `M6-01a`'s Implementation notes.
+  the cached-serve and 304 tests). `M6-01b` has since been implemented (below)
+  and `M6-02` too (below); **`M6-03a` is next in plan order.** See `M6-01a`'s
+  Implementation notes.
 - `M6-01b` (Market UI and install by URL) is implemented and was next in plan
   order once `M6-01a` merged. It adds `POST /account/apps/install-url` (JSON
   `{"url","global"}` for the shell/user, response `{"packageId","appId",
@@ -1196,9 +1200,42 @@ Notes on ordering that differ from the plan's numbering:
   `./scripts/run-tests.sh -count=1` pass; the manual browser DoD was not run
   (no browser/installed launcher), and the shell path was verified by reading.
   `doc/index.md`, `doc/offline.md` and `doc/develop/api-compat.md` were updated
-  in a separate docs commit. **`M6-02` is next in plan order** (`Depends on:
-  M4-09b, M4-04c, M0-09`; all implemented). See `M6-01b`'s Implementation
-  notes.
+  in a separate docs commit. `M6-02` has since been implemented (below);
+  **`M6-03a` is next in plan order** (`Depends on: M3-09, M0-07`; both
+  implemented). See `M6-01b`'s Implementation notes.
+- `M6-02` (web publishing) is implemented and was next in plan order once
+  `M6-01b` merged. **R1's premise was false**: neither `sandstorm_code` nor
+  Tempest has `capnp/web-publishing.capnp` or a `WebPublishing` interface.
+  The design questions (mechanism, owner control, static vs proxied serving)
+  were put to the user in one `clarify` call and timed out, so the recommended
+  options were taken: `HackSessionContext.getPublicId` allocates a stable
+  22-character base64url id (never starting with `ui-`) and the host
+  `<publicId>.<root>` serves files straight from the grain's
+  `<grainsDir>/<id>/sandbox/www` (which is `/var/www` in the sandbox): no app
+  process, no `WebSession` proxy, no cookie or session unsealed, GET/HEAD
+  only. Migration **16** adds `publishedSites` with `publicId, grainId,
+  accountId, path, createdAt, revokedAt` plus `published` and `allowScripts`
+  and a unique index on `(grainId, path)`. `getPublicId` only allocates; the
+  grain owner explicitly publishes/unpublishes from the shell's Published
+  sites page (`#/published`) through `GET /account/published-sites`,
+  `POST /account/published-sites/publish` (also allocates if the app never
+  asked) and `POST /account/published-sites/{publicId}/unpublish`; unpublish
+  sets `revokedAt` and 404s immediately, and the purge loop deletes revoked
+  rows after 30 days. Serving sets `Cache-Control: public, max-age=60`, nosniff,
+  `Referrer-Policy: no-referrer`, and a CSP with `script-src 'none'`/`'self'`
+  (the owner's `allowScripts` checkbox); requests are rate-limited 1000/min per
+  public id and 100/min per IP (429), and traversal/symlink escapes and trashed
+  grains 404. `PermanentlyDeleteGrain`, `TransferGrains` and `DeleteAccount`
+  clean up the new rows. Legacy import maps Sandstorm's `grains.publicId` to a
+  published row (`published=1`, `allowScripts=1`, owner as `accountId`) with
+  `TestImportPublicId`; the `M7-05a` row is added. Deviations (all in its
+  Implementation notes): no new capnp schema, static serving, the two extra
+  columns, owner-chosen `allowScripts`, `TestRateLimit` renamed
+  `TestPublicHostRateLimit` (name collision), manual DoD not run. No new
+  ordinals were touched. Next free migration version is **17**. The doc
+  updates are in a separate commit per the user's request.
+  **`M6-03a` is next in plan order** (`Depends on: M3-09, M0-07`; both
+  implemented). See `M6-02`'s Implementation notes.
 
 ## Step file template
 

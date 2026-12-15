@@ -92,7 +92,11 @@ package has been run end to end on this host in this step.
   `backgroundActivity` paths work while direct identity mentions do not.
 - A renamed grain's title is not visible to the app (matching upstream
   Sandstorm's open TODO).
-- `getPublicId` is `Unimplemented` (planned with `M6-02` web publishing).
+- `getPublicId` is implemented (M6-02): it allocates a stable 22-character
+  public id and the host `<publicId>.<root>` serves static files from the
+  grain's `/var/www` (`sandbox/www`) after the owner publishes the grain.
+  Serving is static only (no app process, no `WebSession` proxy); HTML is not
+  parsed and scripts are blocked unless the owner enables them.
 - API tokens (`HackSessionContext.obsolete*`, token management/serving) are
   deferred to `M6-03a`/`M6-03b`; inbound email (`M6-04`) is not implemented.
   The signed app-index backend, the Market tab, and install-by-URL are

@@ -40,7 +40,11 @@ Do not expect these in this release; they are tracked in
 
 - LDAP/SAML login (`M3-06` is deferred; email, Google, and GitHub OAuth are
   implemented).
-- Web publishing (`M6-02`), API tokens (`M6-03`), and inbound email (`M6-04`).
+- API tokens (`M6-03`), and inbound email (`M6-04`). Web publishing (`M6-02`)
+  is implemented: apps write static files to `/var/www` in their sandbox, the
+  owner publishes the grain from the shell's **Published sites** page
+  (`#/published`), and `<publicId>.<BASE_URL host>` serves them without a
+  session.
 - cgroup resource limits and disk quotas (`M6-05`), and the further sandbox
   hardening in `M6-06`.
 - Payments, hosted app market services, Oasis/Blackrock orchestration, and

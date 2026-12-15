@@ -93,7 +93,8 @@ Offline deployments still need local DNS names:
 - `<BASE_URL host>` and `*.<BASE_URL host>` must resolve to the Tempest host
   (split-horizon DNS, `/etc/hosts` for a single machine, or a local resolver).
 - Grain UIs use `ui-<grainID>.<BASE_URL host>`; without the wildcard record the
-  root shell loads but grains fail to connect.
+  root shell loads but grains fail to connect. The same wildcard also serves
+  published sites at `<publicId>.<BASE_URL host>` (M6-02).
 - Issue a certificate for `root,*.root` with `tempest cert self-signed` or point
   `ACME_DIRECTORY_URL` at a local ACME server (allowed by offline mode). See
   [TLS](tls.md).
