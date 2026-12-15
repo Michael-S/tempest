@@ -153,4 +153,42 @@ const adminSettings: List(Setting) = [
     type = (bool = void),
     default = (bool = false),
   ),
+
+  ( # Enable demo mode (M5-07): the server deletes all user data on a
+    # schedule and shows a banner. It is off by default and must be turned
+    # on explicitly so it can never be enabled by accident.
+    name = "DEMO_MODE",
+    type = (bool = void),
+    default = (bool = false),
+  ),
+  ( # How often demo mode resets user data, as a Go duration string
+    # (e.g. "24h", "1m"). Read at startup.
+    name = "DEMO_RESET_INTERVAL",
+    type = (text = void),
+    default = (text = "24h"),
+  ),
+  ( # Banner text shown by the shell and the login/signup pages in demo
+    # mode, in addition to the "resets every ..." notice.
+    name = "DEMO_BANNER_TEXT",
+    type = (text = void),
+  ),
+  ( # Comma-separated account ids, handles or email addresses that demo
+    # resets must never delete. Admins that existed when the server started
+    # are kept automatically; this list keeps additional accounts too.
+    name = "DEMO_KEEP_ACCOUNTS",
+    type = (text = void),
+  ),
+  ( # Also uninstall every app package during a demo reset. Off by default:
+    # packages stay installed so the demo always has apps to try.
+    name = "DEMO_RESET_APPS",
+    type = (bool = void),
+    default = (bool = false),
+  ),
+  ( # Offline mode (M5-07): refuse server-initiated outbound fetches
+    # (update checks, the future app index) and disable ACME unless
+    # ACME_DIRECTORY_URL points at a local directory.
+    name = "OFFLINE_MODE",
+    type = (bool = void),
+    default = (bool = false),
+  ),
 ];

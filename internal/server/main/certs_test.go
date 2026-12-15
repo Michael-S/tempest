@@ -117,3 +117,42 @@ func TestRootHostnameStripsPort(t *testing.T) {
 	assert.Equal(t, "::1", rootHostname("[::1]:8443"))
 	assert.Equal(t, []string{"example.com", "*.example.com"}, certDomains("example.com"))
 }
+
+// TestOfflineModeDisablesACME covers M5-07 R6: with OFFLINE_MODE on, ACME is
+// disabled unless ACME_DIRECTORY_URL points at a local directory.
+func TestOfflineModeDisablesACME(t *testing.T) {
+	tmp := t.TempDir()
+	oldCerts, oldAcme := certsDir, acmeDir
+	certsDir = filepath.Join(tmp, "certs")
+	acmeDir = filepath.Join(tmp, "acme")
+	t.Cleanup(func() { certsDir, acmeDir = oldCerts, oldAcme })
+
+	// ACME_DNS_PROVIDER is invalid, but offline mode refuses ACME before the
+	// provider is constructed, so this is a plain disabled outcome.
+	src := fakeSource{
+		"BASE_URL":           "https://example.com",
+		"OFFLINE_MODE":       "true",
+		"ACME_DNS_PROVIDER":  "no-such-provider",
+		"ACME_DIRECTORY_URL": "https://acme-v02.api.letsencrypt.org/directory",
+	}
+	_, conf, acmeEnabled, err := configureTLS(testLogger(), src, HTTPConfig{RootDomain: "example.com"})
+	require.NoError(t, err)
+	assert.Nil(t, conf)
+	assert.False(t, acmeEnabled, "offline mode must disable ACME for a public directory")
+}
+
+func TestIsLocalACMEDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		url  string
+		want bool
+	}{
+		{"https://acme-v02.api.letsencrypt.org/directory", false},
+		{"https://localhost:14000/dir", true},
+		{"http://127.0.0.1:14000/dir", true},
+		{"http://192.168.1.10:14000/dir", true},
+		{"https://acme.internal.local/dir", true},
+		{"", false},
+	} {
+		assert.Equal(t, tc.want, isLocalACMEDirectory(tc.url), tc.url)
+	}
+}

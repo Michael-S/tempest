@@ -5,7 +5,9 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/url"
 	"path/filepath"
+	"strings"
 
 	"zenhack.net/go/tempest/internal/config"
 	"zenhack.net/go/tempest/internal/server/acme"
@@ -77,25 +79,31 @@ func setupCertificates(lg *slog.Logger, src settings.Source, httpCfg HTTPConfig)
 	}
 
 	acmeEnabled := false
-	acmeCfg, err := acme.ConfigFromSettings(src)
-	switch {
-	case err == nil:
-		acmeEnabled = true
-		acmeCfg.AccountKeyPath = filepath.Join(acmeDir, "account.key")
-		acmeCfg.RegistrationPath = filepath.Join(acmeDir, "account.json")
-		if src.GetString("ACME_EMAIL") == "" {
-			lg.Warn("ACME_DNS_PROVIDER is set without ACME_EMAIL; the ACME server has no contact address for expiry notices")
+	if src.GetBool("OFFLINE_MODE") && !isLocalACMEDirectory(src.GetString("ACME_DIRECTORY_URL")) {
+		// M5-07 R6: offline mode disables every outbound fetch, including
+		// ACME, unless the directory URL points at a local ACME server.
+		lg.Warn("offline mode is enabled; ACME is disabled unless ACME_DIRECTORY_URL points at a local directory")
+	} else {
+		acmeCfg, err := acme.ConfigFromSettings(src)
+		switch {
+		case err == nil:
+			acmeEnabled = true
+			acmeCfg.AccountKeyPath = filepath.Join(acmeDir, "account.key")
+			acmeCfg.RegistrationPath = filepath.Join(acmeDir, "account.json")
+			if src.GetString("ACME_EMAIL") == "" {
+				lg.Warn("ACME_DNS_PROVIDER is set without ACME_EMAIL; the ACME server has no contact address for expiry notices")
+			}
+			opts.Obtain = acmeCfg.Obtain
+		case errors.Is(err, acme.ErrNoProvider):
+			// ACME is not configured; a stored self-signed certificate may still
+			// be served.
+		default:
+			// A provider name that lego cannot construct (unknown name, missing
+			// credentials in the environment) must not crash the server: keep
+			// serving any stored certificate and say why (R5).
+			lg.Error("ACME configuration is invalid; automatic certificate management is disabled",
+				"error", err)
 		}
-		opts.Obtain = acmeCfg.Obtain
-	case errors.Is(err, acme.ErrNoProvider):
-		// ACME is not configured; a stored self-signed certificate may still
-		// be served.
-	default:
-		// A provider name that lego cannot construct (unknown name, missing
-		// credentials in the environment) must not crash the server: keep
-		// serving any stored certificate and say why (R5).
-		lg.Error("ACME configuration is invalid; automatic certificate management is disabled",
-			"error", err)
 	}
 
 	mgr := certtls.NewManager(opts)
@@ -103,4 +111,27 @@ func setupCertificates(lg *slog.Logger, src settings.Source, httpCfg HTTPConfig)
 		return nil, false
 	}
 	return mgr, acmeEnabled
+}
+
+// isLocalACMEDirectory reports whether an ACME directory URL points at a
+// local ACME server rather than the public internet. Offline mode allows ACME
+// only in that case (M5-07 R6). "Local" means a loopback or RFC 1918 address,
+// localhost, or a .local hostname.
+func isLocalACMEDirectory(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".local") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate()
+	}
+	return false
 }

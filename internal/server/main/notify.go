@@ -145,6 +145,11 @@ func (n *notifier) flush(now time.Time) {
 // Every skip path is silent; every SMTP failure is logged with the recipient
 // id and the provider's error, never the body or the credential.
 func (n *notifier) sendDigest(acct types.AccountID, now time.Time) {
+	// Demo mode never sends email (M5-07 R5): the feed is still available,
+	// but digests are dropped rather than queued forever.
+	if n.settings != nil && n.settings.GetBool("DEMO_MODE") {
+		return
+	}
 	n.mu.Lock()
 	last, sent := n.lastSent[acct]
 	n.mu.Unlock()

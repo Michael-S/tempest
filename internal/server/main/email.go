@@ -117,6 +117,12 @@ func (e emailSendPortImpl) Send(ctx context.Context, p email.EmailSendPort_send)
 		return exc.New(exc.Failed, "EmailSendPort.send",
 			"this session has no server to send email through")
 	}
+	// R5: demo mode disables all email sending (no SMTP abuse on a public
+	// resettable instance).
+	if e.server.demoModeEnabled() {
+		return exc.New(exc.Failed, "EmailSendPort.send",
+			"email sending is disabled in demo mode")
+	}
 	raw, err := p.Args().Email()
 	if err != nil {
 		return exc.WrapError("EmailSendPort.send", err)

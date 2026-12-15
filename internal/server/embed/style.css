@@ -153,6 +153,13 @@ body {
 	padding: 0.5em 1em;
 }
 
+/* Demo mode (M5-07): the banner explains that the instance resets. */
+.demo-banner {
+	background-color: var(--yellow-6);
+	color: var(--yellow-3);
+	padding: 0.5em 1em;
+}
+
 .grain-iframe {
 	height: 100%;
 	width: 100%;

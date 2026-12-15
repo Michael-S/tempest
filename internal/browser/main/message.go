@@ -733,6 +733,8 @@ func (msg LoginSessionResult) Update(m *Model) Cmd {
 	if err != nil {
 		return nil
 	}
+	m.DemoBannerText = sess.DemoBannerText
+	m.DemoResetInterval = sess.DemoResetInterval
 	if !sess.HasUser() {
 		// A visitor has no user session capability; there are no packages
 		// to list and calling ListPackages would hit a null client. The

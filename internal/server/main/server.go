@@ -167,6 +167,14 @@ type server struct {
 	ipDialer ipDialer
 	ipLimits *ipLimits
 	ipConns  *ipConnSet
+
+	// Demo mode (M5-07). demoMu guards demoRunning and demoKeepAdmins;
+	// demoCancel stops the reset loop and demoDone is closed when it exits.
+	demoMu         sync.Mutex
+	demoRunning    bool
+	demoKeepAdmins map[types.AccountID]struct{}
+	demoCancel     context.CancelFunc
+	demoDone       chan struct{}
 }
 
 // Server state that requires synchronization when accessed by multiple goroutines;
@@ -230,6 +238,8 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 		scheduleInterval: scheduleTick,
 		jobStagger:       jobStaggerDefault,
 		stayAwakes:       stayAwakes,
+		demoDone:         make(chan struct{}),
+		demoKeepAdmins:   make(map[types.AccountID]struct{}),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.purgeCancel = cancel
@@ -456,7 +466,12 @@ func (s *server) Handler() http.Handler {
 			if org, ok := s.resolveOrgHint(req.URL.Query().Get("org")); ok {
 				branding = s.brandingForOrg(org)
 			}
-			renderHTML(w, http.StatusOK, loginDevTmpl, loginDevData{Branding: branding})
+			banner, notice := s.demoPageBanner()
+			renderHTML(w, http.StatusOK, loginDevTmpl, loginDevData{
+				Branding:   branding,
+				DemoBanner: banner,
+				DemoNotice: notice,
+			})
 		})
 
 	r.Host(s.cfg.HTTP.RootDomain).Path("/login/dev").Methods("POST").
@@ -1056,12 +1071,18 @@ func (s *server) Release() {
 		<-s.scheduleDone
 		s.scheduleCancel = nil
 	}
-	// Same for the email notifier: a flush reads the database and may write
+	// Stop the email notifier: a flush reads the database and may write
 	// the last-sent map.
 	if s.notifyCancel != nil {
 		s.notifyCancel()
 		<-s.notifyDone
 		s.notifyCancel = nil
+	}
+	// Stop the demo reset loop before the database closes (M5-07).
+	if s.demoCancel != nil {
+		s.demoCancel()
+		<-s.demoDone
+		s.demoCancel = nil
 	}
 	s.stayAwakes.close()
 	s.powerbox.releaseAll()

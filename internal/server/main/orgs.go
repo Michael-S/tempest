@@ -852,7 +852,9 @@ func (s *server) signupBranding(tx database.Tx, req *http.Request, inviteEmail s
 }
 
 type loginDevData struct {
-	Branding *orgBranding
+	Branding   *orgBranding
+	DemoBanner string
+	DemoNotice string
 }
 
 var loginDevTmpl = template.Must(template.New("login-dev").Parse(`<!doctype html>
@@ -863,6 +865,8 @@ var loginDevTmpl = template.Must(template.New("login-dev").Parse(`<!doctype html
 <title>Log in{{if .Branding}} to {{.Branding.Name}}{{end}}</title>
 </head>
 <body>
+{{if .DemoBanner}}<div role="status" class="demo-banner"><strong>{{.DemoBanner}}</strong></div>{{end}}
+{{if .DemoNotice}}<div role="status" class="demo-banner">{{.DemoNotice}}</div>{{end}}
 {{if .Branding}}
 <div>
   {{if .Branding.LogoURL}}<p><img src="{{.Branding.LogoURL}}" alt="{{.Branding.Name}} logo" style="height:64px" /></p>{{end}}

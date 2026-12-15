@@ -57,6 +57,7 @@ type cliDeps struct {
 	restore        func(stdout, stderr io.Writer, args []string) int
 	checkUpdate    func(stdout, stderr io.Writer, args []string) int
 	update         func(stdout, stderr io.Writer, args []string) int
+	installPackage func(stdout, stderr io.Writer, args []string) int
 	cert           func(stdout, stderr io.Writer, args []string) int
 	lookPath       func(string) (string, error)
 	systemdRunning func() bool
@@ -66,14 +67,15 @@ type cliDeps struct {
 
 func defaultDeps() cliDeps {
 	return cliDeps{
-		serve:       servermain.Main,
-		migrate:     migrateCommand,
-		backup:      backupCommand,
-		restore:     restoreCommand,
-		checkUpdate: checkUpdateCommand,
-		update:      updateCommand,
-		cert:        certCommand,
-		lookPath:    exec.LookPath,
+		serve:          servermain.Main,
+		migrate:        migrateCommand,
+		backup:         backupCommand,
+		restore:        restoreCommand,
+		checkUpdate:    checkUpdateCommand,
+		update:         updateCommand,
+		installPackage: installPackageCommand,
+		cert:           certCommand,
+		lookPath:       exec.LookPath,
 		systemdRunning: func() bool {
 			fi, err := os.Stat("/run/systemd/system")
 			return err == nil && fi.IsDir()
@@ -106,6 +108,7 @@ Commands:
   restore PATH   restore from a backup
   check-update   check for a newer release (--channel, --manifest-url)
   update         update to the newest release (--check-only, --yes, --allow-major)
+  install-package FILE.spk  install an app package from a local file (offline installs)
   cert self-signed  generate a self-signed certificate for testing
   cert show      show the stored certificate (subject, SANs, expiry, issuer)
   help           show this help
@@ -185,6 +188,11 @@ func runCLI(args []string, stdout, stderr io.Writer, deps cliDeps) int {
 			deps.update = updateCommand
 		}
 		return deps.update(stdout, stderr, rest)
+	case "install-package":
+		if deps.installPackage == nil {
+			deps.installPackage = installPackageCommand
+		}
+		return deps.installPackage(stdout, stderr, rest)
 	case "cert":
 		if deps.cert == nil {
 			deps.cert = certCommand

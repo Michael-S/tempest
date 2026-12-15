@@ -315,6 +315,11 @@ func (tx Tx) DeleteAccount(accountID types.AccountID) error {
 		sql  string
 		args []any
 	}{
+		// M5-07: audit rows and setting edits keep no dangling reference to a
+		// deleted account (both columns are foreign keys). The rows stay for
+		// the audit trail; only the attribution is cleared.
+		{`UPDATE auditLog SET actorId = NULL WHERE actorId = ?`, []any{accountID}},
+		{`UPDATE settings SET updatedBy = NULL WHERE updatedBy = ?`, []any{accountID}},
 		{`UPDATE invites SET createdBy = NULL WHERE createdBy = ?`, []any{accountID}},
 		{`UPDATE invites SET usedBy = NULL WHERE usedBy = ?`, []any{accountID}},
 		{`DELETE FROM grants WHERE grantorId = ?`, []any{accountID}},

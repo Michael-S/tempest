@@ -94,6 +94,16 @@ func backupCommand(stdout, stderr io.Writer, args []string) int {
 	opts.Pause = pause
 	opts.StopGrains = stopGrains && !excludeGrains
 
+	// M5-07 R3: hold the shared backup lock for the whole backup so a demo
+	// reset cannot delete grains while they are being copied. The lock is
+	// released on exit (and by the kernel if this process dies).
+	lock, err := backup.AcquireLock(opts.SandstormDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "tempest: backup: %v\n", err)
+		return 1
+	}
+	defer lock.Release()
+
 	if opts.StopGrains {
 		stopper, err := openControlStopper(controlSocket)
 		if err != nil {

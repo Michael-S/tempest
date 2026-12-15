@@ -133,6 +133,12 @@ func Main() {
 		}
 		sessions.IsAdmin = res.IsAdmin()
 		sessions.IsAnonymous = res.IsAnonymous()
+		if v, err := res.DemoBannerText(); err == nil {
+			sessions.DemoBannerText = v
+		}
+		if v, err := res.DemoResetInterval(); err == nil {
+			sessions.DemoResetInterval = v
+		}
 		app.SendMessage(LoginSessionResult{
 			Result: orerr.New(sessions, nil),
 		})

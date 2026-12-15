@@ -412,6 +412,11 @@ func (s *server) handleAdminSMTPTest(w http.ResponseWriter, req *http.Request) {
 	if !s.checkCSRF(w, req, sess) {
 		return
 	}
+	// R5: demo mode disables all email sending (M5-07).
+	if s.demoModeEnabled() {
+		http.Error(w, "email sending is disabled in demo mode", http.StatusForbidden)
+		return
+	}
 	if !s.smtpLimiter.Allow(string(actor)) {
 		http.Error(w, "one test message per minute; wait and try again",
 			http.StatusTooManyRequests)

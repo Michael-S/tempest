@@ -124,7 +124,7 @@ func runUpdate(stdout, stderr io.Writer, args []string, deps updateDeps) int {
 		return 1
 	}
 
-	m, code := fetchVerifiedRelease(stderr, "update", *channel, *manifestURL)
+	m, code := fetchVerifiedRelease(stderr, "update", *channel, *manifestURL, *sandstormDir, *envFile)
 	if code != 0 {
 		return code
 	}

@@ -143,6 +143,9 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 		iframes = append(iframes, vnode)
 	}
 	contentNodes := make([]vdom.VNode, 0, len(iframes)+2)
+	if m.DemoBannerText != "" || m.DemoResetInterval != "" {
+		contentNodes = append(contentNodes, viewDemoBanner(m.DemoBannerText, m.DemoResetInterval))
+	}
 	if m.IsAnonymous() && session.Err() == nil {
 		// A guest opened a share link: say so, because the identity
 		// is local to this browser and the account-only pages are
@@ -1551,6 +1554,21 @@ func (m Model) sidebarNavLinks() []vdom.VNode {
 		)
 	}
 	return links
+}
+
+// viewDemoBanner renders the demo-mode banner (M5-07): the configured text
+// plus the reset cadence. Either part may be empty.
+func viewDemoBanner(text, interval string) vdom.VNode {
+	var kids []vdom.VNode
+	if text != "" {
+		kids = append(kids, h("strong", nil, nil, builder.T(text)))
+	}
+	if interval != "" {
+		kids = append(kids, h("div", nil, nil,
+			builder.T("This instance resets every "+interval+"."),
+		))
+	}
+	return h("div", a{"class": "demo-banner", "role": "status"}, nil, kids...)
 }
 
 // viewGuestBanner explains a share-link visitor's identity: it lives only in

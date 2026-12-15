@@ -170,6 +170,15 @@ struct Sessions {
   # tricked. The capability is per-connection; the server re-checks the role
   # on every admin call, so a demotion takes effect on the caller's next
   # request (their existing connection keeps working until they reload).
+
+  demoBannerText @5 :Text;
+  # Demo mode banner text (M5-07), from DEMO_BANNER_TEXT. Empty when demo
+  # mode is off or no banner text is configured.
+
+  demoResetInterval @6 :Text;
+  # Human-readable reset interval for the demo-mode notice, e.g. "24 hours".
+  # Empty when demo mode is off. The shell shows "This instance resets every
+  # <interval>" when this is non-empty.
 }
 
 interface AdminSession {

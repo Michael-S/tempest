@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"capnproto.org/go/capnp/v3"
+	"capnproto.org/go/capnp/v3/exc"
 	cpserver "capnproto.org/go/capnp/v3/server"
 	"zenhack.net/go/tempest/capnp/collection"
 	"zenhack.net/go/tempest/capnp/external"
@@ -61,6 +62,12 @@ func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalA
 		throw(err)
 		p.Go()
 
+		// M5-07: demo mode banner text and reset interval for the shell. Read
+		// before opening the transaction below: the layered settings source
+		// queries the database, and an in-memory SQLite test database gives
+		// a second connection its own empty schema.
+		bannerText, resetInterval := demoBannerInfo(api.server.settings)
+
 		tx, err := api.server.db.Begin()
 		throw(err)
 		defer tx.Rollback()
@@ -82,6 +89,8 @@ func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalA
 
 		results.SetIsAdmin(role.Encompasses(types.RoleAdmin))
 		results.SetIsAnonymous(api.userSession.IsAnonymous())
+		results.SetDemoBannerText(bannerText)
+		results.SetDemoResetInterval(resetInterval)
 
 		// M3-09: admin is a capability, not just a flag. It is set only for
 		// admins, and adminSessionImpl re-checks the role on every call.
@@ -231,6 +240,11 @@ type authenticatorImpl struct {
 }
 
 func (a authenticatorImpl) SendEmailAuthToken(ctx context.Context, p external.Authenticator_sendEmailAuthToken) error {
+	if a.api.server.demoModeEnabled() {
+		// R5: demo mode disables all email sending (M5-07).
+		return exc.New(exc.Failed, "Authenticator.sendEmailAuthToken",
+			"email sending is disabled in demo mode")
+	}
 	return exn.Try0(func(throw exn.Thrower) {
 		addr, err := p.Args().Address()
 		throw(err)

@@ -105,6 +105,9 @@ func lookupInvite(tx database.Tx, tokenHash []byte, now time.Time) (database.Inv
 func (s *server) handleSignupForm(w http.ResponseWriter, req *http.Request) {
 	token := mux.Vars(req)["token"]
 	tokenHash := inviteTokenHash(token)
+	// Read settings before the transaction: the layered source queries the
+	// database on its own connection (M5-07).
+	demoBanner, demoNotice := s.demoPageBanner()
 
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -119,12 +122,14 @@ func (s *server) handleSignupForm(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, msg, status)
 		return
 	}
-	renderHTML(w, status, signupTmpl, signupPageData{
-		Token:     token,
-		Role:      string(inv.Role),
-		Email:     inv.Email,
-		Providers: s.signupProviders(),
-		Branding:  s.signupBranding(tx, req, inv.Email),
+	s.renderSignup(w, status, signupPageData{
+		Token:      token,
+		Role:       string(inv.Role),
+		Email:      inv.Email,
+		Providers:  s.signupProviders(),
+		Branding:   s.signupBranding(tx, req, inv.Email),
+		DemoBanner: demoBanner,
+		DemoNotice: demoNotice,
 	})
 }
 
@@ -167,6 +172,8 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 	token := mux.Vars(req)["token"]
 	tokenHash := inviteTokenHash(token)
 	name := strings.TrimSpace(req.FormValue("name"))
+	// Read settings before the transaction (M5-07).
+	demoBanner, demoNotice := s.demoPageBanner()
 
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -184,22 +191,26 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 	branding := s.signupBranding(tx, req, inv.Email)
 
 	if name == "" {
-		renderHTML(w, http.StatusBadRequest, signupTmpl, signupPageData{
-			Token:    token,
-			Role:     string(inv.Role),
-			Email:    inv.Email,
-			Error:    "choose a name for your account",
-			Branding: branding,
+		s.renderSignup(w, http.StatusBadRequest, signupPageData{
+			Token:      token,
+			Role:       string(inv.Role),
+			Email:      inv.Email,
+			Error:      "choose a name for your account",
+			Branding:   branding,
+			DemoBanner: demoBanner,
+			DemoNotice: demoNotice,
 		})
 		return
 	}
 	if len(name) > 128 {
-		renderHTML(w, http.StatusBadRequest, signupTmpl, signupPageData{
-			Token:    token,
-			Role:     string(inv.Role),
-			Email:    inv.Email,
-			Error:    "that name is too long",
-			Branding: branding,
+		s.renderSignup(w, http.StatusBadRequest, signupPageData{
+			Token:      token,
+			Role:       string(inv.Role),
+			Email:      inv.Email,
+			Error:      "that name is too long",
+			Branding:   branding,
+			DemoBanner: demoBanner,
+			DemoNotice: demoNotice,
 		})
 		return
 	}
@@ -212,12 +223,14 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if existing != "" {
-		renderHTML(w, http.StatusBadRequest, signupTmpl, signupPageData{
-			Token:    token,
-			Role:     string(inv.Role),
-			Email:    inv.Email,
-			Error:    "you already have an account; log in instead",
-			Branding: branding,
+		s.renderSignup(w, http.StatusBadRequest, signupPageData{
+			Token:      token,
+			Role:       string(inv.Role),
+			Email:      inv.Email,
+			Error:      "you already have an account; log in instead",
+			Branding:   branding,
+			DemoBanner: demoBanner,
+			DemoNotice: demoNotice,
 		})
 		return
 	}
@@ -241,12 +254,14 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 		// where the credential appeared between the check and the insert.
 		// Any other failure is a real database error.
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-			renderHTML(w, http.StatusBadRequest, signupTmpl, signupPageData{
-				Token:    token,
-				Role:     string(inv.Role),
-				Email:    inv.Email,
-				Error:    "you already have an account; log in instead",
-				Branding: branding,
+			s.renderSignup(w, http.StatusBadRequest, signupPageData{
+				Token:      token,
+				Role:       string(inv.Role),
+				Email:      inv.Email,
+				Error:      "you already have an account; log in instead",
+				Branding:   branding,
+				DemoBanner: demoBanner,
+				DemoNotice: demoNotice,
 			})
 			return
 		}
@@ -335,12 +350,20 @@ type inviteCreatedData struct {
 }
 
 type signupPageData struct {
-	Token     string
-	Role      string
-	Email     string
-	Error     string
-	Providers []signupProvider
-	Branding  *orgBranding
+	Token      string
+	Role       string
+	Email      string
+	Error      string
+	Providers  []signupProvider
+	Branding   *orgBranding
+	DemoBanner string
+	DemoNotice string
+}
+
+// renderSignup renders the signup page. The demo banner fields are filled by
+// the caller before its transaction is open (see handleSignupForm).
+func (s *server) renderSignup(w http.ResponseWriter, status int, data signupPageData) {
+	renderHTML(w, status, signupTmpl, data)
 }
 
 // handleListInvites implements GET /admin/invites.
@@ -541,6 +564,10 @@ func (s *server) handleCreateInvite(w http.ResponseWriter, req *http.Request) {
 // emailInvite sends the invite link to addr. It returns a warning message for
 // the admin page; an empty string means the mail was handed to SMTP.
 func (s *server) emailInvite(addr, role, note, url string) string {
+	// R5: demo mode disables all email sending (no SMTP abuse).
+	if s.demoModeEnabled() {
+		return "email sending is disabled in demo mode; copy the invite link below and send it yourself"
+	}
 	// Read SMTP from the live settings source, not the startup Config: the
 	// SMTP settings are not restart-required (M3-07a), so an admin who fixes
 	// them on /admin/settings expects the next invite to use the new relay.
@@ -635,6 +662,8 @@ var signupTmpl = template.Must(template.New("signup").Parse(`<!doctype html>
 <title>Create your account</title>
 </head>
 <body>
+{{if .DemoBanner}}<div role="status" class="demo-banner"><strong>{{.DemoBanner}}</strong></div>{{end}}
+{{if .DemoNotice}}<div role="status" class="demo-banner">{{.DemoNotice}}</div>{{end}}
 {{if .Branding}}
 <div>
   {{if .Branding.LogoURL}}<p><img src="{{.Branding.LogoURL}}" alt="{{.Branding.Name}} logo" style="height:64px" /></p>{{end}}

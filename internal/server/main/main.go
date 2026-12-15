@@ -69,6 +69,13 @@ func Main() {
 	// installs one pair per registered provider.
 	srv.authRegistry.Load(srv.settings, lg, auth.GoogleFactory(), auth.GitHubFactory())
 
+	// Demo mode (M5-07): start the periodic reset job only when explicitly
+	// enabled. startDemoReset logs a warning so a demo instance is loud.
+	srv.startDemoReset()
+	if srv.offlineModeEnabled() {
+		lg.Info("OFFLINE_MODE enabled: server-initiated network fetches are disabled")
+	}
+
 	if cfg.HTTP.KeyFile != "" {
 		fi, err := os.Lstat(cfg.HTTP.KeyFile)
 		util.Chkfatal(err)

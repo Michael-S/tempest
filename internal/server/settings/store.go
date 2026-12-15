@@ -208,6 +208,11 @@ var restartRequiredSettings = map[string]bool{
 	"GITHUB_CLIENT_ID":     true,
 	"GITHUB_CLIENT_SECRET": true,
 	"OAUTH_REDIRECT_BASE":  true,
+	// Demo mode (M5-07): the reset job is started at startup and reads its
+	// interval then. OFFLINE_MODE is read per check, though ACME also reads
+	// it during startup TLS setup (a change applies on the next restart).
+	"DEMO_MODE":           true,
+	"DEMO_RESET_INTERVAL": true,
 }
 
 // RestartRequired reports whether a change to name only takes effect after a

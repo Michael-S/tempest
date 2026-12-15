@@ -63,6 +63,11 @@ type Model struct {
 	API           external.ExternalApi
 	LoginSessions maybe.Maybe[orerr.OrErr[Sessions]]
 
+	// Demo mode (M5-07): banner text and human-readable reset interval from
+	// external.Sessions. Both are empty when demo mode is off.
+	DemoBannerText    string
+	DemoResetInterval string
+
 	// Views is the visitor's grain keyring. It is retained so that a
 	// mutating action (e.g. a rename) can re-run Sync and refresh the
 	// grain list without reloading the page.
@@ -207,6 +212,11 @@ type Sessions struct {
 	// in. The shell shows a banner and hides the pages that need the user
 	// role; the server enforces both rules regardless.
 	IsAnonymous bool
+
+	// DemoBannerText and DemoResetInterval are copied from external.Sessions
+	// (M5-07). Both are empty when demo mode is off.
+	DemoBannerText    string
+	DemoResetInterval string
 }
 
 // HasUser reports whether the logged-in account has the user role. A visitor
