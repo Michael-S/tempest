@@ -1,11 +1,18 @@
 # Tempest
 
 Tempest is an experimental self-hosted web application platform and
-replacement for [Sandstorm](https://sandstorm.io). It runs sandboxed apps
+replacement for [Sandstorm](https://sandstorm.org). It runs sandboxed apps
 ("grains") behind a web shell with accounts, sharing, organizations, TLS,
 backup/restore, and signed in-place updates.
 
-This is a fork of zenhack's Tempest.
+This is a fork of zenhack's Tempest. My main goal is reaching feature
+parity with the original Sandstorm. Additional goals, in any order:
+
+- ARM64 support
+- A lighter weight front end, if possible
+- Builtin profiling of hosted applications for performance tuning
+- Support for additional init systems and operating systems besides
+  systemd and Linux
 
 ## Quick start
 
