@@ -58,6 +58,12 @@ const (
 	// index trust root (M6-01a R6). The row carries old/new fingerprints,
 	// never the key setting's full value.
 	auditActionIndexKey = "index.key"
+
+	// M6-03a: API token management. The target is the token's full hash hex
+	// (never the plaintext token); the detail carries the label, delivery,
+	// scope and expiry, never the token or its hash.
+	auditActionAPITokenCreate = "apitoken.create"
+	auditActionAPITokenRevoke = "apitoken.revoke"
 )
 
 type adminUserRow struct {

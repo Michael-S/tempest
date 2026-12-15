@@ -59,6 +59,8 @@ func (m Model) pageTitle() string {
 		return "Tempest - Activity"
 	case FocusPublishedSites:
 		return "Tempest - Published sites"
+	case FocusAPITokens:
+		return "Tempest - API tokens"
 	default:
 		return "Tempest"
 	}
@@ -125,6 +127,8 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 			content = m.viewActivity(ms)
 		case FocusPublishedSites:
 			content = m.viewPublishedSites(ms)
+		case FocusAPITokens:
+			content = m.viewAPITokens(ms)
 		default:
 			panic("Unknown focus value")
 		}
@@ -1549,6 +1553,9 @@ func (m Model) sidebarNavLinks() []vdom.VNode {
 		),
 		h("a", a{"href": "#/published"}, nil,
 			t(m.L10N, "Published sites"),
+		),
+		h("a", a{"href": "#/api-tokens"}, nil,
+			t(m.L10N, "API tokens"),
 		),
 		h("a", a{"href": "#/account/sessions"}, nil,
 			t(m.L10N, "Active sessions"),

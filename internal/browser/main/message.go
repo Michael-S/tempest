@@ -2035,6 +2035,11 @@ func (msg AccountSessionRevoked) Update(m *Model) Cmd {
 func (msg Navigate) Update(m *Model) Cmd {
 	loc := strings.TrimLeft(msg.Fragment, "/#")
 	loc = strings.TrimRight(loc, "/")
+	// The show-once token belongs to the API tokens page; leaving the page
+	// (or reloading the hash) must not keep displaying it from memory.
+	if loc != "api-tokens" {
+		m.APITokenShown = ""
+	}
 	if loc == "" {
 		m.CurrentFocus = InitialFocus
 	} else if loc == "apps" {
@@ -2052,6 +2057,9 @@ func (msg Navigate) Update(m *Model) Cmd {
 	} else if loc == "published" {
 		m.CurrentFocus = FocusPublishedSites
 		return LoadPublishedSites{}.Update(m)
+	} else if loc == "api-tokens" {
+		m.CurrentFocus = FocusAPITokens
+		return LoadAPITokens{}.Update(m)
 	} else if loc == "account/sessions" {
 		m.CurrentFocus = FocusAccountSessions
 		return LoadAccountSessions{}.Update(m)

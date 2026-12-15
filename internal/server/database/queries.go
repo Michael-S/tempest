@@ -908,6 +908,14 @@ func (tx Tx) PermanentlyDeleteGrain(grainID types.GrainID) error {
 	); err != nil {
 		return exc.WrapError("PermanentlyDeleteGrain: publishedSites", err)
 	}
+	// M6-03a: a grain-scoped API token names the grain; it must not outlive
+	// it. Account-wide tokens (grainId NULL) belong to the account and are
+	// removed by DeleteAccount instead.
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM apiTokens WHERE grainId = ?`, grainID,
+	); err != nil {
+		return exc.WrapError("PermanentlyDeleteGrain: apiTokens", err)
+	}
 	if _, err := tx.sqlTx.Exec(
 		`DELETE FROM grains WHERE id = ?`, grainID,
 	); err != nil {

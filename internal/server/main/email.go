@@ -767,17 +767,17 @@ func (c sessionCtxImpl) ObsoleteGetUiViewForEndpoint(context.Context, hacksessio
 
 func (c sessionCtxImpl) ObsoleteGenerateApiToken(context.Context, hacksession.HackSessionContext_obsoleteGenerateApiToken) error {
 	return exc.New(exc.Unimplemented, "HackSessionContext.obsoleteGenerateApiToken",
-		"generateApiToken() has been removed; API tokens arrive in M6-03a")
+		"generateApiToken() has been removed; create an API token from the account page instead")
 }
 
 func (c sessionCtxImpl) ObsoleteListApiTokens(context.Context, hacksession.HackSessionContext_obsoleteListApiTokens) error {
 	return exc.New(exc.Unimplemented, "HackSessionContext.obsoleteListApiTokens",
-		"listApiTokens() has been removed; API tokens arrive in M6-03a")
+		"listApiTokens() has been removed; API tokens are listed on the account page")
 }
 
 func (c sessionCtxImpl) ObsoleteRevokeApiToken(context.Context, hacksession.HackSessionContext_obsoleteRevokeApiToken) error {
 	return exc.New(exc.Unimplemented, "HackSessionContext.obsoleteRevokeApiToken",
-		"revokeApiToken() has been removed; API tokens arrive in M6-03a")
+		"revokeApiToken() has been removed; API tokens are revoked from the account page")
 }
 
 func (c sessionCtxImpl) ObsoleteGetIpNetwork(context.Context, hacksession.HackSessionContext_obsoleteGetIpNetwork) error {

@@ -47,6 +47,41 @@ var migrations = []Migration{
 	{Version: 14, Description: "activity.actorId", Up: addColumn("activity", "actorId", "VARCHAR")},
 	{Version: 15, Description: "activity.mentioned", Up: addColumn("activity", "mentioned", "INTEGER NOT NULL DEFAULT 0")},
 	{Version: 16, Description: "publishedSites", Up: upgradePublishedSites},
+	{Version: 17, Description: "apiTokens", Up: upgradeAPITokens},
+}
+
+// upgradeAPITokens creates the table behind API tokens (M6-03a).
+//
+// One row per token, keyed by the raw sha256 of the bearer token (only the
+// hash is stored; the plaintext is shown once at creation and never kept).
+// grainId NULL means account-wide: the token's permissions column is then an
+// empty string because the account's live permissions on the requested grain
+// are re-checked at request time (M6-03b). delivery selects the one request
+// shape the token accepts, host (<token>.<root>) or bearer (Authorization:
+// Bearer), chosen at creation.
+func upgradeAPITokens(tx *sql.Tx) error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS apiTokens (
+			tokenHash BLOB PRIMARY KEY NOT NULL,
+			accountId TEXT NOT NULL,
+			grainId TEXT,
+			label TEXT NOT NULL,
+			permissions VARCHAR NOT NULL,
+			delivery TEXT NOT NULL DEFAULT 'host',
+			createdAt INTEGER NOT NULL,
+			expiresAt INTEGER,
+			lastUsedAt INTEGER,
+			revokedAt INTEGER
+		)`,
+		`CREATE INDEX IF NOT EXISTS apiTokens_account ON apiTokens(accountId)`,
+		`CREATE INDEX IF NOT EXISTS apiTokens_grain ON apiTokens(grainId)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // upgradePublishedSites creates the table behind web publishing (M6-02).

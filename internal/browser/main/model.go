@@ -131,6 +131,21 @@ type Model struct {
 	PublishedSitesLoaded  bool
 	PublishedAllowScripts map[string]bool
 
+	// APITokens is the API tokens page (M6-03a): the caller's non-revoked
+	// tokens as returned by GET /account/api-tokens, plus the create form
+	// state. APITokenShown is the plaintext token from the last successful
+	// create response; it is set only from that response and cleared on
+	// dismiss or when navigating away (the server never lists it again).
+	APITokens           []APIToken
+	APITokensLoaded     bool
+	APITokenLabel       string
+	APITokenGrainID     string
+	APITokenExpiryDays  string
+	APITokenDelivery    string
+	APITokenPermissions []bool
+	APITokenShown       string
+	APITokenError       string
+
 	// AvatarVersion is bumped after an upload. Avatar URLs are stable and
 	// cached for an hour, so the page appends ?v=<version> to see the new
 	// bytes immediately.
@@ -339,6 +354,7 @@ const (
 	FocusAccountProfile
 	FocusActivity
 	FocusPublishedSites
+	FocusAPITokens
 
 	InitialFocus = FocusGrainList
 )

@@ -349,6 +349,11 @@ func (tx Tx) DeleteAccount(accountID types.AccountID) error {
 		// was deleted with it) or a stale row that must not keep the
 		// account alive as a foreign key.
 		{`DELETE FROM publishedSites WHERE accountId = ?`, []any{accountID}},
+		// M6-03a: API tokens are bearer credentials for the account (grain
+		// tokens for grains the account created the token on, and
+		// account-wide tokens); they must not outlive it. Grain-scoped rows
+		// are also removed by PermanentlyDeleteGrain when their grain goes.
+		{`DELETE FROM apiTokens WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM sturdyRefs WHERE ownerType = 'userkeyring' AND owner = ?`, []any{accountID}},
 		{`DELETE FROM credentials WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM sessions WHERE accountId = ?`, []any{accountID}},

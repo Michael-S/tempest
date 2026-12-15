@@ -695,6 +695,16 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/account/published-sites/{publicId}/unpublish").Methods("POST").
 		HandlerFunc(s.handleUnpublishSite)
 
+	// API tokens (M6-03a): the shell's API tokens page lists the caller's
+	// tokens, creates one (the plaintext token is returned once) and revokes
+	// by the token hash id. Serving requests with a token is M6-03b.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/api-tokens").Methods("GET").
+		HandlerFunc(s.handleAPITokenList)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/api-tokens").Methods("POST").
+		HandlerFunc(s.handleAPITokenCreate)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/api-tokens/{id}/revoke").Methods("POST").
+		HandlerFunc(s.handleAPITokenRevoke)
+
 	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/backup").Methods("GET").
 		HandlerFunc(s.handleGrainBackup)
 

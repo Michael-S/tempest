@@ -1,6 +1,7 @@
 package legacy
 
 import (
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -800,15 +801,39 @@ func decodeOwnerAccountID(v bson.RawValue) string {
 	return acc.StringValue()
 }
 
-// importApiTokens maps Sandstorm's apiTokens collection to named grants. A
-// token shared with a named user (owner.user.accountId) becomes one grants
-// row; webkey tokens (plain share links) are skipped because their token
-// cannot be recovered, and non-UiView tokens (objectId set) are not shares.
+// hasWebkeyOwner reports whether an apiToken's owner document is the webkey
+// variant ({"webkey": {...}} or {"webkey": null}), the shape of a token not
+// tied to a named user or a grain.
+func hasWebkeyOwner(v bson.RawValue) bool {
+	if v.Type != bsontype.EmbeddedDocument {
+		return false
+	}
+	elts, err := v.Document().Elements()
+	if err != nil {
+		return false
+	}
+	for _, e := range elts {
+		if e.Key() == "webkey" {
+			return true
+		}
+	}
+	return false
+}
+
+// importApiTokens maps Sandstorm's apiTokens collection to named grants and
+// to Tempest API tokens (M6-03a). A token shared with a named user
+// (owner.user.accountId) becomes one grants row; a webkey-owned token that
+// is not a share link (owner.webkey, forSharing false) becomes an apiTokens
+// row keyed by the raw sha256 decoded from Sandstorm's base64 `_id`, with
+// the creator from `accountId`, petname as label, permissions resolved from
+// roleAssignment, and delivery "bearer" (Sandstorm's host#token fragment form
+// is not a Tempest route). Webkey share links (forSharing true) remain the
+// accepted parity gap, and non-UiView tokens (objectId set) are not shares.
 //
 // This is the real sharing table in modern Sandstorm (the grains `users`
 // array only exists in older exports). Permissions come from roleAssignment,
-// resolved against the grain's cached ViewInfo; a share whose permissions
-// cannot be resolved is skipped with a note rather than guessed.
+// resolved against the grain's cached ViewInfo; a share or token whose
+// permissions cannot be resolved is skipped with a note rather than guessed.
 func importApiTokens(
 	snapshotDir string,
 	tx database.Tx,
@@ -826,16 +851,22 @@ func importApiTokens(
 			throw(err)
 
 			var (
-				grainID types.GrainID
-				grantee types.AccountID
-				grantor types.AccountID
-				note    string
-				ra      roleAssignment
-				created = now
-				skip    bool
+				grainID   types.GrainID
+				grantee   types.AccountID
+				grantor   types.AccountID
+				note      string
+				docID     string
+				ra        roleAssignment
+				created   = now
+				expiresAt time.Time
+				isWebkey  bool
+				isSharing bool
+				skip      bool
 			)
 			for _, e := range elts {
 				switch e.Key() {
+				case "_id":
+					docID = e.Value().StringValue()
 				case "grainId":
 					grainID = types.GrainID(e.Value().StringValue())
 				case "accountId":
@@ -845,6 +876,10 @@ func importApiTokens(
 				case "objectId":
 					// A capability the app saved, not a UiView share.
 					skip = true
+				case "forSharing":
+					if e.Value().Boolean() {
+						isSharing = true
+					}
 				case "revoked":
 					if e.Value().Boolean() {
 						skip = true
@@ -856,21 +891,76 @@ func importApiTokens(
 				case "trashed":
 					skip = true
 				case "expires":
-					if e.Value().Type == bson.TypeDateTime &&
-						time.UnixMilli(e.Value().DateTime()).Before(now) {
-						skip = true
+					if e.Value().Type == bson.TypeDateTime {
+						expiresAt = time.UnixMilli(e.Value().DateTime())
+						if expiresAt.Before(now) {
+							skip = true
+						}
 					}
 				case "created":
 					if e.Value().Type == bson.TypeDateTime {
 						created = time.UnixMilli(e.Value().DateTime())
 					}
 				case "owner":
+					isWebkey = hasWebkeyOwner(e.Value())
 					grantee = types.AccountID(decodeOwnerAccountID(e.Value()))
 				case "roleAssignment":
 					if r, ok := decodeRoleAssignment(e.Value()); ok {
 						ra = r
 					}
 				}
+			}
+			if isWebkey {
+				if skip || grainID == "" || isSharing {
+					return
+				}
+				// Sandstorm's _id is base64(sha256(token)); Tempest stores the
+				// raw digest, so a client holding the old token still matches.
+				hash, err := base64.StdEncoding.DecodeString(docID)
+				if err != nil || len(hash) != 32 {
+					return
+				}
+				creator := grantor
+				if creator == "" {
+					return
+				}
+				if _, err := tx.GrainOwner(grainID); err != nil {
+					return // grain was not imported
+				}
+				if _, err := tx.AccountByID(creator); err != nil {
+					return
+				}
+				perms, ok := ra.permissions(viewInfos[grainID])
+				if !ok {
+					fmt.Printf(
+						"TODO: skipping apiToken on grain %s: "+
+							"permissions cannot be resolved without cachedViewInfo\n",
+						grainID,
+					)
+					return
+				}
+				label := note
+				if label == "" {
+					label = "Imported Sandstorm API token"
+				}
+				tok := database.APIToken{
+					TokenHash:   hash,
+					AccountID:   creator,
+					GrainID:     grainID,
+					Label:       label,
+					Permissions: perms,
+					Delivery:    database.APITokenDeliveryBearer,
+					CreatedAt:   created,
+				}
+				if !expiresAt.IsZero() {
+					exp := expiresAt
+					tok.ExpiresAt = &exp
+				}
+				// A duplicate hash cannot occur in Sandstorm's collection
+				// (_id is its primary key), so a conflict means a malformed
+				// snapshot; failing loudly is better than silently dropping.
+				throw(tx.AddAPIToken(tok))
+				return
 			}
 			if skip || grainID == "" || grantee == "" {
 				return
