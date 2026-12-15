@@ -179,6 +179,11 @@ struct Sessions {
   # Human-readable reset interval for the demo-mode notice, e.g. "24 hours".
   # Empty when demo mode is off. The shell shows "This instance resets every
   # <interval>" when this is non-empty.
+
+  offlineMode @7 :Bool;
+  # True when OFFLINE_MODE is on (M5-07/M6-01b). Server-initiated fetches,
+  # including install-by-URL, are disabled; the shell hides URL-install
+  # controls and leaves .spk uploads as the install path.
 }
 
 interface AdminSession {

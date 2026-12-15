@@ -73,10 +73,11 @@ type UploadAvatar struct {
 // AvatarUploaded refreshes the profile so the new image URL is picked up.
 type AvatarUploaded struct{}
 
-// fetchProfileEndpoint runs a fetch against the profile endpoints and hands
-// the body to onBody on 2xx or a user-facing reason to onErr otherwise.
-// body may be js.Undefined() for a request without one.
-func fetchProfileEndpoint(
+// fetchJSONEndpoint runs a fetch against a same-origin JSON endpoint and
+// hands the body to onBody on 2xx or a user-facing reason to onErr otherwise.
+// body may be js.Undefined() for a request without one. It is shared by the
+// profile endpoints and the Market endpoints (M6-01b).
+func fetchJSONEndpoint(
 	method, path, contentType string,
 	body js.Value,
 	onBody func([]byte),
@@ -153,7 +154,7 @@ func accountProfileFromPayload(p accountProfilePayload) AccountProfile {
 
 func (msg LoadAccountProfile) Update(m *Model) Cmd {
 	return func(ctx context.Context, sendMsg func(Msg)) {
-		fetchProfileEndpoint("GET", "/account/profile", "", js.Undefined(),
+		fetchJSONEndpoint("GET", "/account/profile", "", js.Undefined(),
 			func(body []byte) {
 				var payload accountProfilePayload
 				if err := json.Unmarshal(body, &payload); err != nil {
@@ -205,7 +206,7 @@ func (msg SaveAccountProfile) Update(m *Model) Cmd {
 		return nil
 	}
 	return func(ctx context.Context, sendMsg func(Msg)) {
-		fetchProfileEndpoint("POST", "/account/profile", "application/json",
+		fetchJSONEndpoint("POST", "/account/profile", "application/json",
 			js.ValueOf(string(body)),
 			func(raw []byte) {
 				var payload accountProfilePayload
@@ -239,7 +240,7 @@ func (msg UploadAvatar) Update(m *Model) Cmd {
 	form.Call("append", "image", msg.File)
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		// No Content-Type: the browser must add the multipart boundary.
-		fetchProfileEndpoint("POST", "/account/avatar", "", form,
+		fetchJSONEndpoint("POST", "/account/avatar", "", form,
 			func(body []byte) {
 				sendMsg(AvatarUploaded{})
 			},

@@ -22,6 +22,7 @@ type sessionValidity struct {
 	User    bool
 	Admin   bool
 	IsAdmin bool
+	Offline bool
 }
 
 // getSessionValidity runs ExternalApi.getSessions for cred through a real
@@ -43,6 +44,7 @@ func getSessionValidity(t *testing.T, srv *server, store session.Store, cred typ
 		User:    capnp.Client(res.User()).IsValid(),
 		Admin:   capnp.Client(res.Admin()).IsValid(),
 		IsAdmin: res.IsAdmin(),
+		Offline: res.OfflineMode(),
 	}
 }
 

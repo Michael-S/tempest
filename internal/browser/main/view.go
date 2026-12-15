@@ -45,6 +45,8 @@ func (m Model) pageTitle() string {
 		return "Tempest - Trash"
 	case FocusApps:
 		return "Tempest - Apps"
+	case FocusMarket:
+		return "Tempest - Market"
 	case FocusLoadShared:
 		return "Tempest - Loading Shared Grain"
 	case FocusSharedLinks:
@@ -99,6 +101,8 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 			content = h("div", nil, nil, kids...)
 		case FocusApps:
 			content = m.viewApps(ms)
+		case FocusMarket:
+			content = m.viewMarket(ms)
 		case FocusOpenGrain:
 			if m.FocusedGrain == "" {
 				content = t(m.L10N, "Placeholder; select a grain.")
@@ -1514,6 +1518,9 @@ func (m Model) sidebarNavLinks() []vdom.VNode {
 	links := []vdom.VNode{
 		h("a", a{"href": "#/apps"}, nil,
 			t(m.L10N, "Apps"),
+		),
+		h("a", a{"href": "#/market"}, nil,
+			t(m.L10N, "Market"),
 		),
 		h("a", a{"href": "#/grains"}, nil,
 			t(m.L10N, "Grains"),

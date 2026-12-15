@@ -139,6 +139,7 @@ func Main() {
 		if v, err := res.DemoResetInterval(); err == nil {
 			sessions.DemoResetInterval = v
 		}
+		sessions.Offline = res.OfflineMode()
 		app.SendMessage(LoginSessionResult{
 			Result: orerr.New(sessions, nil),
 		})

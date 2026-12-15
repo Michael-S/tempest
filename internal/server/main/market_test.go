@@ -1,37 +1,45 @@
 package servermain
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"capnproto.org/go/capnp/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/ulikunitz/xz"
 
+	spkpkg "zenhack.net/go/tempest/capnp/package"
+	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/market"
 	"zenhack.net/go/tempest/internal/server/update"
 )
 
-// signedAppIndex builds a signed index with one app (app1) whose iconUrl is
-// iconURL.
-func signedAppIndex(t *testing.T, priv ed25519.PrivateKey, iconURL string) []byte {
+// signedAppIndexEntry builds a signed index with one app. appID, version,
+// packageURL and iconURL are all fields of the signed document.
+func signedAppIndexEntry(t *testing.T, priv ed25519.PrivateKey, appID, iconURL, packageURL, version string) []byte {
 	t.Helper()
 	canonical, err := json.Marshal(map[string]any{
 		"apps": []map[string]any{{
-			"appId":       "app1",
+			"appId":       appID,
 			"name":        "App One",
 			"tagline":     "A tagline",
 			"description": "A longer description",
 			"categories":  []string{"Tools"},
-			"version":     "1.0.0",
-			"packageUrl":  "https://example.test/app1.spk",
+			"version":     version,
+			"packageUrl":  packageURL,
 			"iconUrl":     iconURL,
 		}},
 	})
@@ -43,6 +51,13 @@ func signedAppIndex(t *testing.T, priv ed25519.PrivateKey, iconURL string) []byt
 	out = append(out, base64.StdEncoding.EncodeToString(sig)...)
 	out = append(out, '"', '}')
 	return out
+}
+
+// signedAppIndex builds a signed index with one app (app1) whose iconUrl is
+// iconURL.
+func signedAppIndex(t *testing.T, priv ed25519.PrivateKey, iconURL string) []byte {
+	t.Helper()
+	return signedAppIndexEntry(t, priv, "app1", iconURL, "https://example.test/app1.spk", "1.0.0")
 }
 
 func TestIndexKeyChangeAudited(t *testing.T) {
@@ -80,6 +95,7 @@ func TestAppIndexRoutesRequireSession(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{"GET", "/account/apps/index"},
 		{"POST", "/account/apps/index/refresh"},
+		{"POST", "/account/apps/install-url"},
 		{"GET", "/account/apps/index/icon/app1"},
 	} {
 		rec := serveHTTP(t, srv, httptest.NewRequest(tc.method, tc.path, nil))
@@ -147,4 +163,396 @@ func TestAppIndexHandlerServesNormalisedListAndIcon(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 	assert.True(t, strings.HasPrefix(rec.Header().Get("Content-Type"), "image/png"))
 	assert.Equal(t, icon, rec.Body.Bytes())
+}
+
+// useTestTLSInstallTransport makes install-by-URL trust the httptest TLS
+// certificate, and restores the production transport afterwards.
+func useTestTLSInstallTransport(t *testing.T, ts *httptest.Server) {
+	t.Helper()
+	old := installURLTransport
+	installURLTransport = ts.Client().Transport
+	t.Cleanup(func() { installURLTransport = old })
+}
+
+// marketUser creates a user-role account and returns its login cookie.
+func marketUser(t *testing.T, db database.DB, srv *server, name string) *http.Cookie {
+	t.Helper()
+	addTestAccountWithRole(t, db, types.AccountID("id_"+name), types.RoleUser, devCred(name))
+	cookie, _ := loginDev(t, srv, name, "")
+	return cookie
+}
+
+// jsonPostRequest builds a root-host JSON POST, optionally with a session.
+func jsonPostRequest(t *testing.T, path string, body any, cookie *http.Cookie) *http.Request {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	require.NoError(t, err)
+	req := httptest.NewRequest("POST", "http://example.com"+path, bytes.NewReader(raw))
+	req.Host = "example.com"
+	req.Header.Set("Content-Type", "application/json")
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	return req
+}
+
+func marketPackages(t *testing.T, db database.DB) []database.PackageWithUsage {
+	t.Helper()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	pkgs, err := tx.AllPackages()
+	require.NoError(t, err)
+	return pkgs
+}
+
+// tamperedSPKWithValidSignatureMessage returns a package whose signature
+// message is intact but whose archive bytes were changed: xz still decodes,
+// so the failure can only come from spk.Unpack's archive-hash/signature check.
+func tamperedSPKWithValidSignatureMessage(t *testing.T, spkPath string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(spkPath)
+	require.NoError(t, err)
+	require.Greater(t, len(raw), len(spkpkg.MagicNumber))
+	require.Equal(t, []byte(spkpkg.MagicNumber), raw[:len(spkpkg.MagicNumber)])
+
+	xr, err := xz.NewReader(bytes.NewReader(raw[len(spkpkg.MagicNumber):]))
+	require.NoError(t, err)
+	dec := capnp.NewDecoder(xr)
+	sigMsg, err := dec.Decode()
+	require.NoError(t, err)
+	archMsg, err := dec.Decode()
+	require.NoError(t, err)
+	seg, err := archMsg.Segment(0)
+	require.NoError(t, err)
+	data := seg.Data()
+	require.NotEmpty(t, data)
+	data[len(data)/2] ^= 0xff
+
+	var out bytes.Buffer
+	_, err = out.Write(spkpkg.MagicNumber)
+	require.NoError(t, err)
+	zw, err := xz.NewWriter(&out)
+	require.NoError(t, err)
+	enc := capnp.NewEncoder(zw)
+	require.NoError(t, enc.Encode(sigMsg))
+	require.NoError(t, enc.Encode(archMsg))
+	require.NoError(t, zw.Close())
+	return out.Bytes()
+}
+
+// TestInstallByURLVerifiesPackageSignature covers R1's installer reuse: a
+// valid signed .spk installs privately for the caller, and a package whose
+// archive no longer matches its signature is rejected by spk.Unpack without
+// adding a row.
+func TestInstallByURLVerifiesPackageSignature(t *testing.T) {
+	spkPath := testAppSPK(t)
+	overrideDataDirs(t)
+	t.Setenv("OFFLINE_MODE", "")
+	spkBytes, err := os.ReadFile(spkPath)
+	require.NoError(t, err)
+	tampered := tamperedSPKWithValidSignatureMessage(t, spkPath)
+
+	pkgSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bad.spk" {
+			_, _ = w.Write(tampered)
+			return
+		}
+		_, _ = w.Write(spkBytes)
+	}))
+	t.Cleanup(pkgSrv.Close)
+	useTestTLSInstallTransport(t, pkgSrv)
+
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	cookie := marketUser(t, db, srv, "alice")
+
+	rec := serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgSrv.URL + "/app.spk"}, cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var resp installURLResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.NotEmpty(t, resp.PackageID)
+	require.NotEmpty(t, resp.AppID)
+	assert.False(t, resp.Global)
+
+	pkgs := marketPackages(t, db)
+	require.Len(t, pkgs, 1)
+	assert.Equal(t, types.AccountID("id_alice"), pkgs[0].Owner,
+		"a non-global URL install belongs to the caller")
+	assert.Equal(t, resp.PackageID, string(pkgs[0].ID))
+
+	rec = serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgSrv.URL + "/bad.spk"}, cookie))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "body: %s", rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "package verification failed")
+	assert.Len(t, marketPackages(t, db), 1,
+		"a package that fails verification must not be added")
+}
+
+func TestInstallByURLRejectsHTTP(t *testing.T) {
+	t.Setenv("OFFLINE_MODE", "")
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	cookie := marketUser(t, db, srv, "alice")
+
+	rec := serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: "http://example.test/app.spk"}, cookie))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "must use https")
+}
+
+func TestInstallByURLNoCredentials(t *testing.T) {
+	t.Setenv("OFFLINE_MODE", "")
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	cookie := marketUser(t, db, srv, "alice")
+
+	rec := serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: "https://user:secret@example.test/app.spk"}, cookie))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "must not contain credentials")
+}
+
+func TestInstallByURLSizeLimit(t *testing.T) {
+	oldMax := installURLMaxSize
+	installURLMaxSize = 64
+	t.Cleanup(func() { installURLMaxSize = oldMax })
+	t.Setenv("OFFLINE_MODE", "")
+
+	pkgSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(bytes.Repeat([]byte("x"), 128))
+	}))
+	t.Cleanup(pkgSrv.Close)
+	useTestTLSInstallTransport(t, pkgSrv)
+
+	overrideDataDirs(t)
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	cookie := marketUser(t, db, srv, "alice")
+
+	rec := serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgSrv.URL + "/big.spk"}, cookie))
+	assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code, "body: %s", rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "too large")
+	assert.Empty(t, marketPackages(t, db))
+}
+
+func TestInstallByURLRedirectLimit(t *testing.T) {
+	t.Setenv("OFFLINE_MODE", "")
+	redirects := map[string]string{
+		"/r0": "/r1", "/r1": "/r2", "/r2": "/r3", "/r3": "/r4",
+		"/a0": "/a1", "/a1": "/a2", "/a2": "/a3",
+	}
+	pkgSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if next, ok := redirects[r.URL.Path]; ok {
+			http.Redirect(w, r, next, http.StatusFound)
+			return
+		}
+		if r.URL.Path == "/a3" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("body that should not be reached"))
+	}))
+	t.Cleanup(pkgSrv.Close)
+	useTestTLSInstallTransport(t, pkgSrv)
+
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	cookie := marketUser(t, db, srv, "alice")
+
+	// Four redirects exceed the limit.
+	rec := serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgSrv.URL + "/r0"}, cookie))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "body: %s", rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "too many redirects")
+
+	// Three redirects are followed, so the upstream 404 (not the redirect
+	// policy) is the failure.
+	rec = serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgSrv.URL + "/a0"}, cookie))
+	assert.Equal(t, http.StatusBadGateway, rec.Code, "body: %s", rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "404")
+	assert.NotContains(t, rec.Body.String(), "redirects")
+}
+
+// TestInstallByURLRoleChecks covers R1/R3's role rules without any network:
+// visitors cannot install at all, and only admins may pass global=true.
+func TestInstallByURLRoleChecks(t *testing.T) {
+	t.Setenv("OFFLINE_MODE", "")
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+
+	visitorCookie, _ := loginDev(t, srv, "visitor", "")
+	rec := serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: "https://example.test/app.spk"}, visitorCookie))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	userCookie := marketUser(t, db, srv, "alice")
+	rec = serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: "https://example.test/app.spk", Global: true}, userCookie))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), "admin role")
+
+	rec = serveHTTP(t, srv, formRequest(t, "/admin/apps/install-url",
+		url.Values{"url": {"https://example.test/app.spk"}}, userCookie))
+	assert.Equal(t, http.StatusForbidden, rec.Code,
+		"a non-admin must not reach the admin install form")
+}
+
+// TestMarketMarksInstalledVersion covers R2/R4 after an install: the listing
+// reports the caller's installed package version for the matching appId.
+func TestMarketMarksInstalledVersion(t *testing.T) {
+	oldIndexDir := indexDir
+	indexDir = t.TempDir()
+	t.Cleanup(func() { indexDir = oldIndexDir })
+	t.Setenv("OFFLINE_MODE", "")
+	t.Setenv("APP_INDEX_MIRROR_DIR", "")
+	overrideDataDirs(t)
+
+	db := openTestDB(t)
+	srv, store := newTestServer(t, db)
+	cred := devCred("alice")
+	addTestAccountWithRole(t, db, "id_alice", types.RoleUser, cred)
+	us := testUserSession(srv, store, cred)
+	pkgID := installTestApp(t, us, testAppSPK(t))
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	pkg, _, err := tx.PackageByID(types.ID[database.Package](pkgID))
+	require.NoError(t, err)
+	require.NoError(t, tx.Rollback())
+	require.NotEmpty(t, pkg.AppID)
+
+	pub, priv, err := update.GenerateKey()
+	require.NoError(t, err)
+	body := signedAppIndexEntry(t, priv, pkg.AppID, "https://example.test/icon.png",
+		"https://example.test/app.spk", "2.0.0")
+	indexSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(indexSrv.Close)
+	t.Setenv("APP_INDEX_URL", indexSrv.URL+"/index.json")
+	t.Setenv("APP_INDEX_PUBLIC_KEY", base64.StdEncoding.EncodeToString(pub))
+
+	cookie, _ := loginDev(t, srv, "alice", "")
+	rec := withCookie(t, srv, "GET", "/account/apps/index", cookie)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var got appIndexResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Len(t, got.Apps, 1)
+	assert.Equal(t, pkg.AppID, got.Apps[0].AppID)
+	assert.Equal(t, "2.0.0", got.Apps[0].LatestVersion)
+	assert.Equal(t, strconv.FormatUint(uint64(pkg.AppVersion), 10),
+		got.Apps[0].InstalledVersion)
+	assert.Equal(t, "/account/apps/index/icon/"+pkg.AppID, got.Apps[0].IconURL)
+}
+
+// TestMarketRefreshKeepsCacheOnFailure covers R5: a failed manual refresh
+// returns an error, and GET /account/apps/index keeps serving the cached list.
+func TestMarketRefreshKeepsCacheOnFailure(t *testing.T) {
+	oldIndexDir := indexDir
+	indexDir = t.TempDir()
+	t.Cleanup(func() { indexDir = oldIndexDir })
+	t.Setenv("OFFLINE_MODE", "")
+	t.Setenv("APP_INDEX_MIRROR_DIR", "")
+
+	pub, priv, err := update.GenerateKey()
+	require.NoError(t, err)
+	body := signedAppIndex(t, priv, "https://example.test/icon.png")
+	var fail atomic.Bool
+	indexSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "upstream down", http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(indexSrv.Close)
+	t.Setenv("APP_INDEX_URL", indexSrv.URL+"/index.json")
+	t.Setenv("APP_INDEX_PUBLIC_KEY", base64.StdEncoding.EncodeToString(pub))
+
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	cookie := marketUser(t, db, srv, "alice")
+
+	rec := withCookie(t, srv, "GET", "/account/apps/index", cookie)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var got appIndexResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Len(t, got.Apps, 1)
+	assert.Equal(t, "app1", got.Apps[0].AppID)
+
+	fail.Store(true)
+	rec = withCookie(t, srv, "POST", "/account/apps/index/refresh", cookie)
+	assert.Equal(t, http.StatusBadGateway, rec.Code, "body: %s", rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "error")
+
+	rec = withCookie(t, srv, "GET", "/account/apps/index", cookie)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	got = appIndexResponse{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Len(t, got.Apps, 1, "the cached list must survive a failed refresh")
+	assert.Equal(t, "app1", got.Apps[0].AppID)
+}
+
+// TestOfflineModeHidesInstallByURL covers R6: both install-by-URL routes refuse
+// in OFFLINE_MODE, the admin page omits the URL form, and GetSessions reports
+// offlineMode so the shell hides its URL-install controls.
+func TestOfflineModeHidesInstallByURL(t *testing.T) {
+	t.Setenv("OFFLINE_MODE", "true")
+	db := openTestDB(t)
+	srv, store := newTestServer(t, db)
+	adminCookie := adminClient(t, srv, "root")
+	userCookie := marketUser(t, db, srv, "alice")
+
+	rec := serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: "https://example.test/app.spk"}, userCookie))
+	assert.Equal(t, http.StatusForbidden, rec.Code, "body: %s", rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "offline")
+
+	rec = withCookie(t, srv, "GET", "/admin/apps", adminCookie)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	assert.NotContains(t, rec.Body.String(), "/admin/apps/install-url",
+		"the admin page must hide the URL-install form offline")
+	assert.Contains(t, rec.Body.String(), "Offline mode is enabled")
+
+	rec = serveHTTP(t, srv, adminForm(t, srv, "/admin/apps/install-url",
+		url.Values{"url": {"https://example.test/app.spk"}}, adminCookie))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	assert.True(t, getSessionValidity(t, srv, store, devCred("root")).Offline,
+		"GetSessions must tell the shell offline mode is on")
+}
+
+// TestAdminInstallByURLForm covers the server-rendered admin route: it installs
+// globally, redirects back to /admin/apps and writes an app.install audit row.
+func TestAdminInstallByURLForm(t *testing.T) {
+	spkPath := testAppSPK(t)
+	overrideDataDirs(t)
+	t.Setenv("OFFLINE_MODE", "")
+	spkBytes, err := os.ReadFile(spkPath)
+	require.NoError(t, err)
+	pkgSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(spkBytes)
+	}))
+	t.Cleanup(pkgSrv.Close)
+	useTestTLSInstallTransport(t, pkgSrv)
+
+	db, srv, adminCookie := newAdminServer(t)
+	rec := serveHTTP(t, srv, adminForm(t, srv, "/admin/apps/install-url",
+		url.Values{"url": {pkgSrv.URL + "/app.spk"}}, adminCookie))
+	require.Equal(t, http.StatusSeeOther, rec.Code, "body: %s", rec.Body.String())
+
+	pkgs := marketPackages(t, db)
+	require.Len(t, pkgs, 1)
+	assert.Equal(t, types.AccountID(""), pkgs[0].Owner,
+		"the admin route always installs globally")
+
+	rows := auditRows(t, db)
+	require.NotEmpty(t, rows)
+	assert.Equal(t, auditActionAppInstall, rows[0].Action)
+	assert.Equal(t, string(pkgs[0].ID), rows[0].Target)
+	assert.Contains(t, rows[0].Detail, "source=url")
 }

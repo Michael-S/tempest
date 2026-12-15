@@ -691,6 +691,11 @@ func (s *server) Handler() http.Handler {
 		HandlerFunc(s.handleAppIndexRefresh)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/account/apps/index/icon/{appId}").Methods("GET").
 		HandlerFunc(s.handleAppIndexIcon)
+	// Install-by-URL (M6-01b R1). The account route is the shell's JSON
+	// endpoint (user role, own install; admins may pass global=true); the
+	// admin route is the server-rendered form below.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/apps/install-url").Methods("POST").
+		HandlerFunc(s.handleAccountInstallURL)
 
 	// Signup and invite management (M3-02). Both are plain HTML: the
 	// invitee may have no shell bundle cached, and the admin page is
@@ -736,6 +741,8 @@ func (s *server) Handler() http.Handler {
 		HandlerFunc(s.handleAdminApps)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/apps/{id}/uninstall").Methods("POST").
 		HandlerFunc(s.handleAdminUninstallApp)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/apps/install-url").Methods("POST").
+		HandlerFunc(s.handleAdminInstallURL)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/settings").Methods("GET").
 		HandlerFunc(s.handleAdminSettings)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/settings").Methods("POST").

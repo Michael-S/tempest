@@ -153,6 +153,11 @@ type Model struct {
 	// same poll as the activity feed. The server owns the list; the model
 	// only drops an entry when a dismiss succeeds.
 	OngoingNotifications []OngoingNotification
+
+	// Market is the "Market" page's state (M6-01b): the normalized app index,
+	// search/category filters, refresh/install errors and the app currently
+	// being installed.
+	Market MarketState
 }
 
 // OngoingNotification is a plain-Go copy of external.OngoingNotificationInfo.
@@ -217,6 +222,10 @@ type Sessions struct {
 	// (M5-07). Both are empty when demo mode is off.
 	DemoBannerText    string
 	DemoResetInterval string
+
+	// Offline is copied from external.Sessions (M6-01b): OFFLINE_MODE is on,
+	// so the shell hides URL-install controls.
+	Offline bool
 }
 
 // HasUser reports whether the logged-in account has the user role. A visitor
@@ -288,6 +297,20 @@ func (m Model) IsAnonymous() bool {
 	return sessions.IsAnonymous
 }
 
+// IsOffline reports whether the server is in OFFLINE_MODE (M6-01b), so the
+// shell omits URL-install controls. The server still refuses the routes.
+func (m Model) IsOffline() bool {
+	res, ok := m.LoginSessions.Get()
+	if !ok {
+		return false
+	}
+	sessions, err := res.Get()
+	if err != nil {
+		return false
+	}
+	return sessions.Offline
+}
+
 type ServerAddr struct {
 	Host string
 	TLS  bool
@@ -298,6 +321,7 @@ type Focus int
 const (
 	FocusGrainList Focus = iota
 	FocusApps
+	FocusMarket
 	FocusOpenGrain
 	FocusShareGrain
 	FocusTrash

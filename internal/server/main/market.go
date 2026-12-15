@@ -2,9 +2,15 @@ package servermain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -12,6 +18,7 @@ import (
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/config"
 	"zenhack.net/go/tempest/internal/server/market"
+	"zenhack.net/go/tempest/internal/server/session"
 )
 
 // indexDir is the app-index cache root. It is a variable so tests can point
@@ -169,4 +176,310 @@ func (s *server) marketLoop(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// Install-by-URL (M6-01b R1). These are variables rather than constants so
+// tests can shrink the size limit or supply a transport that trusts an
+// httptest TLS server; production never reassigns them.
+var (
+	installURLMaxSize   int64             = 200 << 20 // 200 MiB
+	installURLTransport http.RoundTripper             // nil means http.DefaultTransport
+)
+
+const installURLMaxRedirects = 3
+
+// errTooManyInstallRedirects is returned by the redirect policy so a refused
+// redirect chain is distinguishable from a transport error. It never contains
+// the upstream URL (which may carry query parameters).
+var errTooManyInstallRedirects = errors.New("too many redirects (limit 3)")
+
+// installURLError carries the HTTP status a caller should report for a failed
+// URL install. Anything else is a server-side failure.
+type installURLError struct {
+	status int
+	msg    string
+}
+
+func (e *installURLError) Error() string { return e.msg }
+
+func installURLErr(status int, format string, args ...any) error {
+	return &installURLError{status: status, msg: fmt.Sprintf(format, args...)}
+}
+
+type installURLRequest struct {
+	URL    string `json:"url"`
+	Global bool   `json:"global"`
+}
+
+type installURLResponse struct {
+	PackageID  string `json:"packageId"`
+	AppID      string `json:"appId"`
+	AppVersion uint32 `json:"appVersion"`
+	Global     bool   `json:"global"`
+}
+
+// handleAccountInstallURL implements POST /account/apps/install-url: the
+// shell's install/update button and any user's own URL install. The caller
+// must hold the user role; a global install additionally requires admin.
+func (s *server) handleAccountInstallURL(w http.ResponseWriter, req *http.Request) {
+	sess, accountID, ok := s.requireSession(w, req)
+	if !ok {
+		return
+	}
+	if s.offlineModeEnabled() {
+		s.writeJSONError(w, http.StatusForbidden, "offline mode is enabled; installing packages from a URL is disabled")
+		return
+	}
+	var body installURLRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<20))
+	if err := dec.Decode(&body); err != nil {
+		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	resp, err := s.installFromURL(req.Context(), sess, accountID, body.URL, body.Global)
+	if err != nil {
+		s.writeInstallURLError(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, resp)
+}
+
+// handleAdminInstallURL implements POST /admin/apps/install-url: the
+// server-rendered admin form. It is CSRF-protected like every other admin
+// mutation and always installs for everyone (global=true).
+func (s *server) handleAdminInstallURL(w http.ResponseWriter, req *http.Request) {
+	sess, actor, ok := s.requireAdmin(w, req)
+	if !ok {
+		return
+	}
+	if !s.checkCSRF(w, req, sess) {
+		return
+	}
+	if s.offlineModeEnabled() {
+		http.Error(w, "offline mode is enabled; installing packages from a URL is disabled", http.StatusForbidden)
+		return
+	}
+	if err := req.ParseForm(); err != nil {
+		http.Error(w, "could not read the form", http.StatusBadRequest)
+		return
+	}
+	resp, err := s.installFromURL(req.Context(), sess, actor, req.PostFormValue("url"), true)
+	if err != nil {
+		status, msg := s.installURLErrorStatus(err)
+		http.Error(w, msg, status)
+		return
+	}
+	tx, err := s.db.Begin()
+	if err == nil {
+		detail := fmt.Sprintf("appId=%s version=%d source=url", resp.AppID, resp.AppVersion)
+		if auditErr := s.writeAudit(tx, actor, auditActionAppInstall, resp.PackageID, detail); auditErr != nil {
+			s.log.Error("admin install by url: audit", "error", auditErr)
+			tx.Rollback()
+		} else if err := tx.Commit(); err != nil {
+			s.log.Error("admin install by url: audit commit", "error", err)
+		}
+	} else {
+		s.log.Error("admin install by url: audit transaction", "error", err)
+	}
+	http.Redirect(w, req, "/admin/apps", http.StatusSeeOther)
+}
+
+// installFromURL validates, downloads and installs an .spk from rawURL. The
+// package bytes are streamed to a temp file and then handed to the existing
+// installStream, so signature verification, API-version checks, the global
+// role check and cleanup are the same as an uploaded package.
+func (s *server) installFromURL(
+	ctx context.Context,
+	sess session.UserSession,
+	accountID types.AccountID,
+	rawURL string,
+	global bool,
+) (installURLResponse, error) {
+	var resp installURLResponse
+	if s.offlineModeEnabled() {
+		return resp, installURLErr(http.StatusForbidden,
+			"offline mode is enabled; installing packages from a URL is disabled")
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return resp, err
+	}
+	role, err := tx.AccountRole(accountID)
+	tx.Rollback()
+	if err != nil {
+		return resp, err
+	}
+	if !role.Encompasses(types.RoleUser) {
+		return resp, installURLErr(http.StatusForbidden,
+			"installing an app requires the user role")
+	}
+	if global && !role.Encompasses(types.RoleAdmin) {
+		return resp, installURLErr(http.StatusForbidden,
+			"installing an app for everyone requires the admin role")
+	}
+
+	path, cleanup, err := s.fetchInstallPackage(ctx, rawURL)
+	if err != nil {
+		return resp, err
+	}
+	defer cleanup()
+
+	f, err := os.Open(path)
+	if err != nil {
+		return resp, err
+	}
+	defer f.Close()
+
+	us := userSessionImpl{visitor: visitorSessionImpl{externalApiImpl: externalApiImpl{
+		server:       s,
+		userSession:  sess,
+		sessionStore: s.sessionStore,
+	}}}
+	stream := startInstallStream(us, nil, f, global)
+	<-stream.ready
+	if stream.installErr != nil {
+		if errors.Is(stream.installErr, ErrInsufficientRole) {
+			return resp, installURLErr(http.StatusForbidden, "%s", stream.installErr.Error())
+		}
+		return resp, installURLErr(http.StatusBadRequest,
+			"could not install package: %s", stream.installErr.Error())
+	}
+
+	appVersion := uint32(0)
+	if manifest, err := stream.pkg.Manifest(); err == nil {
+		appVersion = manifest.AppVersion()
+	}
+	appID, _ := stream.pkg.AppId()
+	resp = installURLResponse{
+		PackageID:  string(stream.pkgID),
+		AppID:      appID,
+		AppVersion: appVersion,
+		Global:     global,
+	}
+	// The handler does not return the capability, so release the controller
+	// client installStream attached to keep it from leaking.
+	if ctrl := stream.pkg.Controller(); ctrl.IsValid() {
+		ctrl.Release()
+	}
+	return resp, nil
+}
+
+// fetchInstallPackage validates rawURL, downloads it to a temp file under
+// tempDir and returns the file path plus a cleanup func. Size is enforced
+// while streaming, never by buffering the package in memory.
+func (s *server) fetchInstallPackage(ctx context.Context, rawURL string) (string, func(), error) {
+	u, err := validateInstallURL(rawURL)
+	if err != nil {
+		return "", nil, installURLErr(http.StatusBadRequest, "%s", err.Error())
+	}
+
+	tr := installURLTransport
+	if tr == nil {
+		tr = http.DefaultTransport
+	}
+	client := &http.Client{
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > installURLMaxRedirects {
+				return errTooManyInstallRedirects
+			}
+			if !strings.EqualFold(req.URL.Scheme, "https") {
+				return errors.New("redirect to a non-https URL refused")
+			}
+			if req.URL.User != nil {
+				return errors.New("redirect with credentials in the URL refused")
+			}
+			return nil
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "", nil, installURLErr(http.StatusBadRequest, "invalid package URL")
+	}
+	req.Header.Set("User-Agent", "tempest-install-by-url/1")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		if errors.Is(err, errTooManyInstallRedirects) {
+			return "", nil, installURLErr(http.StatusBadRequest,
+				"too many redirects (limit %d)", installURLMaxRedirects)
+		}
+		return "", nil, installURLErr(http.StatusBadGateway,
+			"could not fetch package URL: %s", err.Error())
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", nil, installURLErr(http.StatusBadGateway,
+			"package URL answered %s", resp.Status)
+	}
+	if resp.ContentLength > installURLMaxSize {
+		return "", nil, installURLErr(http.StatusRequestEntityTooLarge,
+			"package is too large (limit %d bytes)", installURLMaxSize)
+	}
+	if err := os.MkdirAll(tempDir, 0700); err != nil {
+		return "", nil, err
+	}
+	f, err := os.CreateTemp(tempDir, "install-url-*.spk")
+	if err != nil {
+		return "", nil, err
+	}
+	path := f.Name()
+	cleanup := func() { os.Remove(path) }
+	n, copyErr := io.Copy(f, io.LimitReader(resp.Body, installURLMaxSize+1))
+	closeErr := f.Close()
+	if copyErr != nil {
+		cleanup()
+		return "", nil, installURLErr(http.StatusBadGateway,
+			"could not download package: %s", copyErr.Error())
+	}
+	if closeErr != nil {
+		cleanup()
+		return "", nil, closeErr
+	}
+	if n > installURLMaxSize {
+		cleanup()
+		return "", nil, installURLErr(http.StatusRequestEntityTooLarge,
+			"package is too large (limit %d bytes)", installURLMaxSize)
+	}
+	return path, cleanup, nil
+}
+
+// validateInstallURL enforces the URL rules of R1: HTTPS only, a host, and no
+// embedded credentials.
+func validateInstallURL(raw string) (*url.URL, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, errors.New("a package URL is required")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid package URL: %w", err)
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return nil, errors.New("package URL must use https")
+	}
+	if u.User != nil {
+		return nil, errors.New("package URL must not contain credentials")
+	}
+	if u.Host == "" {
+		return nil, errors.New("package URL must include a host")
+	}
+	return u, nil
+}
+
+// installURLErrorStatus maps an error to the HTTP status and user-facing
+// message shared by both install-by-URL handlers.
+func (s *server) installURLErrorStatus(err error) (int, string) {
+	var iue *installURLError
+	if errors.As(err, &iue) {
+		return iue.status, iue.msg
+	}
+	s.log.Error("install by url", "error", err)
+	return http.StatusInternalServerError, "could not install the package"
+}
+
+func (s *server) writeInstallURLError(w http.ResponseWriter, err error) {
+	status, msg := s.installURLErrorStatus(err)
+	s.writeJSONError(w, status, msg)
 }

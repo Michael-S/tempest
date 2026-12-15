@@ -67,6 +67,7 @@ func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalA
 		// queries the database, and an in-memory SQLite test database gives
 		// a second connection its own empty schema.
 		bannerText, resetInterval := demoBannerInfo(api.server.settings)
+		offlineMode := api.server.offlineModeEnabled()
 
 		tx, err := api.server.db.Begin()
 		throw(err)
@@ -91,6 +92,7 @@ func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalA
 		results.SetIsAnonymous(api.userSession.IsAnonymous())
 		results.SetDemoBannerText(bannerText)
 		results.SetDemoResetInterval(resetInterval)
+		results.SetOfflineMode(offlineMode)
 
 		// M3-09: admin is a capability, not just a flag. It is set only for
 		// admins, and adminSessionImpl re-checks the role on every call.

@@ -129,12 +129,14 @@ func (s *server) handleAdminApps(w http.ResponseWriter, req *http.Request) {
 	renderHTML(w, http.StatusOK, adminAppsTmpl, adminAppsData{
 		CSRFToken: csrfToken,
 		Apps:      rows,
+		Offline:   s.offlineModeEnabled(),
 	})
 }
 
 type adminAppsData struct {
 	CSRFToken string
 	Apps      []adminAppRow
+	Offline   bool
 }
 
 // handleAdminUninstallApp implements POST /admin/apps/{id}/uninstall.
@@ -523,6 +525,19 @@ var adminAppsTmpl = template.Must(template.New("admin-apps").Parse(`<!doctype ht
 <p><a href="/admin">Administration</a></p>
 <p>Every installed package, including apps installed for everyone. A package
 with grains cannot be uninstalled until those grains are deleted.</p>
+{{if .Offline}}
+<p>Offline mode is enabled; installing an app from a URL is disabled. Use
+<code>tempest install-package</code> or upload an <code>.spk</code> file
+from the shell's Apps page.</p>
+{{else}}
+<h2>Install from a URL</h2>
+<form action="/admin/apps/install-url" method="post">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  <label for="install-url">Package URL (HTTPS)</label>
+  <input id="install-url" name="url" type="url" required />
+  <button type="submit">Install for everyone</button>
+</form>
+{{end}}
 <table>
 <thead><tr>
   <th>App</th><th>Version</th><th>Package</th><th>Owner</th>

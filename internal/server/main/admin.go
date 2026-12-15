@@ -49,8 +49,11 @@ const (
 
 	// M3-07c surfaces.
 	auditActionAppUninstall = "app.uninstall"
-	auditActionSetting      = "setting.update"
-	auditActionSMTPTest     = "smtp.test"
+	// auditActionAppInstall records an admin install-by-URL (M6-01b). Its
+	// target is the installed package id.
+	auditActionAppInstall = "app.install"
+	auditActionSetting    = "setting.update"
+	auditActionSMTPTest   = "smtp.test"
 	// auditActionIndexKey records a change to APP_INDEX_PUBLIC_KEY, the app
 	// index trust root (M6-01a R6). The row carries old/new fingerprints,
 	// never the key setting's full value.

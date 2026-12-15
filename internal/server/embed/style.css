@@ -460,6 +460,29 @@ body {
 .app-card__versions {
 	color: var(--grey-4);
 }
+.app-card__tagline {
+	margin: 0;
+}
+.app-card__categories,
+.app-card__installed {
+	color: var(--grey-4);
+}
+.app-card__actions {
+	display: flex;
+	gap: var(--sz-8);
+}
+/* Market page (M6-01b): filters and offline notice above the app cards. */
+.market-actions,
+.market-controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sz-8);
+	margin-bottom: var(--sz-16);
+}
+.offline-notice {
+	color: var(--grey-4);
+}
 .app-card__create {
 	display: flex;
 	gap: var(--sz-8);

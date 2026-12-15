@@ -54,6 +54,10 @@ type RemovePackage struct {
 
 type ClearPackages struct{}
 
+// ReloadPackages asks the server for the package list again, e.g. after a
+// Market install, so the Apps page and app cards see the new package.
+type ReloadPackages struct{}
+
 // EditAppAction selects the manifest action used by the app's create button.
 // Key is an appinfo.App.Key (an appId, or a package id for a legacy app).
 type EditAppAction struct {
@@ -745,16 +749,42 @@ func (msg LoginSessionResult) Update(m *Model) Cmd {
 	// first ActivityResult schedules the next poll, so there is exactly one
 	// chain per page load.
 	loadActivity := LoadActivity{}.Update(m)
+	pkgs := listPackagesCommand(m)
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		// TODO: there's no actual reason to wait for the result before doing all this:
+		if loadActivity != nil {
+			go loadActivity(ctx, sendMsg)
+		}
+		if pkgs != nil {
+			pkgs(ctx, sendMsg)
+		}
+	}
+}
+
+// ReloadPackages re-runs the package listing for the current login session.
+func (msg ReloadPackages) Update(m *Model) Cmd {
+	return listPackagesCommand(m)
+}
+
+// listPackagesCommand returns a command that starts a ListPackages push for
+// the current login session, or nil when there is no user session to ask.
+func listPackagesCommand(m *Model) Cmd {
+	res, ok := m.LoginSessions.Get()
+	if !ok {
+		return nil
+	}
+	login, err := res.Get()
+	if err != nil || !login.HasUser() {
+		return nil
+	}
+	user := login.User.AddRef()
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer user.Release()
 		pusher := collection.Pusher_ServerToClient(pusher[types.ID[external.Package], external.Package]{
 			sendMsg: sendMsg,
 			hooks:   pkgPusher{},
 		})
-		if loadActivity != nil {
-			go loadActivity(ctx, sendMsg)
-		}
-		ret, rel := sess.User.ListPackages(context.Background(), func(p external.UserSession_listPackages_Params) error {
+		ret, rel := user.ListPackages(context.Background(), func(p external.UserSession_listPackages_Params) error {
 			p.SetInto(pusher)
 			return nil
 		})
@@ -2009,6 +2039,9 @@ func (msg Navigate) Update(m *Model) Cmd {
 		m.CurrentFocus = InitialFocus
 	} else if loc == "apps" {
 		m.CurrentFocus = FocusApps
+	} else if loc == "market" {
+		m.CurrentFocus = FocusMarket
+		return LoadMarket{}.Update(m)
 	} else if loc == "grains" {
 		m.CurrentFocus = FocusGrainList
 	} else if loc == "trash" {
