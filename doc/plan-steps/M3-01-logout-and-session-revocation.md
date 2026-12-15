@@ -223,8 +223,9 @@ What changed, and why:
 6. **Rotation (R6, partial).** `Store` now seals with `keys[0]` and unseals with
    any configured key, so rotating the key file (once the CLI exists) keeps
    pre-rotation cookies valid. The `--rotate-session-key` command is not
-   implemented; the TODO moved to `GetKeys` and is assigned to `M5-05b`, which
-   owns release/update tooling.
+   implemented; the TODO moved to `GetKeys`. It was noted as `M5-05b`'s at
+   this commit, but that step's Requirements do not include key rotation and
+   it did not implement it, so it remains an open gap.
 
 Deviations and deferred work:
 

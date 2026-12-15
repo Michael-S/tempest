@@ -125,7 +125,8 @@ What shipped:
 - `cmd/tempest`:
   - `check_update.go`: `checkUpdateCommand` (`check-update [--channel
     stable|beta] [--manifest-url URL]`); `cliDeps.checkUpdate` seam;
-    `check-update` no longer the reserved stub (`update` still is).
+    `check-update` no longer the reserved stub (`update` was then still a stub;
+    `M5-05b` implemented it).
   - `main.go`: `version [--json]`; `versionInfo{Version, Commit, BuildDate,
     Dirty}` with `readVersionInfo()` replacing `buildVersion()`;
     `backup.go` now calls `readVersionInfo().String()`; package-level
@@ -216,7 +217,8 @@ Tests added:
   `TestCheckUpdateNeedsReleaseKey`.
 - `cmd/tempest/main_test.go`: `TestCLICheckUpdateDelegates`,
   `TestCLIVersionJSON`, `TestVersionInfoString`;
-  `TestCLIReservedSubcommandsReportNotImplemented` now only covers `update`.
+  `TestCLIReservedSubcommandsReportNotImplemented` then only covered `update`
+  (replaced by `TestCLIUpdateDelegates` in `M5-05b`).
 - `cmd/tempest-release-key/main_test.go`: `TestKeygenAndSignRoundTrip`,
   `TestReleaseKeyCLIErrors`.
 - `internal/server/main/health_test.go`: `TestHealthEndpoint` (200 + JSON
@@ -249,10 +251,16 @@ manifest exited 1; `_build/tempest version --json` printed
 `{"version":"v0.0.0-...+dirty","commit":"d24ebf4c...","buildDate":
 "2026-12-15T02:08:56Z"}`.
 
-For `M5-05b`: the verified manifest carries **one** `sha256` for the archive
-and no per-file hash list, so `M5-05b` R2's "verify the binaries' hashes
-against the manifest" needs a new manifest field (append-only; `Manifest` in
-`internal/server/update/manifest.go` must gain it and `Validate` must check
-it). "Fails `M5-05a`'s health check" is `GET /health` on the root host
-returning 200. `update --check-only` can call `checkUpdateCommand` directly.
-`M5-05b` is next in plan order.
+For `M5-05b` (now implemented; see that step's Implementation notes): the
+verified manifest carries **one** `sha256` for the archive and no per-file hash
+list, so `M5-05b` R2's "verify the binaries' hashes against the manifest" added
+a manifest field: `Manifest.Files map[string]string` (`json:"files"`), mapping
+each archive-relative clean slash path to the hex SHA-256 of its contents.
+`Validate` now requires a non-empty `files` map with valid paths and 64-hex
+digests, so `check-update` also refuses a manifest without it. "Fails `M5-05a`'s
+health check" is `GET /health` on the root host returning 200.
+`update --check-only` calls `checkUpdateCommand` directly (shared
+`fetchVerifiedRelease`). The `Manifest` value now holds a map, so
+`update_test.go`'s equality checks use `reflect.DeepEqual`.
+`TestCLIReservedSubcommandsReportNotImplemented` was replaced by
+`TestCLIUpdateDelegates`. `M5-06` is next in plan order.

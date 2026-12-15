@@ -97,6 +97,7 @@ name; look the table up in the migration that creates it.
 | `M5-03` | implemented |
 | `M5-04` | implemented |
 | `M5-05a` | implemented |
+| `M5-05b` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -991,10 +992,55 @@ Notes on ordering that differ from the plan's numbering:
   the DB closes; DB ping only, no SMTP/cgroups; it closes `M5-01`'s `/health`
   carve-out. No schema change (only the `Ping` wrapper), so no importer
   mapping. `./scripts/run-tests.sh` and `make build` pass; the manual local
-  signed-manifest check ran. Note for `M5-05b`: the manifest has only the
-  archive `sha256` (no per-file hashes), so its R2 needs a new manifest field.
-  **`M5-05b` is next in plan order** (`Depends on: M5-05a, M5-04`; both
-  merged). See `M5-05a`'s Implementation notes.
+  signed-manifest check ran. `M5-05b` has since added `Manifest.Files`
+  (`json:"files"`, path -> sha256, required by `Validate`) for its R2; see
+  `M5-05b`'s bullet. **`M5-06` is next in plan order** (`Depends on: M5-01,
+  M3-07a`; both merged). See `M5-05a`'s Implementation notes.
+- `M5-05b` (atomic update apply and rollback) is implemented and was next in
+  plan order once `M5-05a` merged. `internal/server/update/apply.go` holds
+  `Apply(ctx, ApplyOptions)`: it enforces the running version being semver,
+  `minFromVersion` and `--allow-major`, downloads the `.tar.zst` to
+  `<prefix>/lib/tempest/staging/<version>/`, verifies the archive sha256 and
+  each file's sha256 against `Manifest.Files` (only the listed regular files
+  are accepted), writes the database-only backup
+  (`backup.Backup(dest, opts)` with `ExcludeGrains: true`, under
+  `<sandstormDir>/backups/pre-update-<old>-<UTC>.tar.zst`), stops the systemd
+  unit, renames the current version to `<version>.old`, renames staging into
+  place, swaps the `current` symlink atomically, starts the unit, polls
+  `GET /health` for 60s, rolls back on start/health failure (old dir and
+  symlink restored, old service started) and prunes `.old` dirs to the two
+  most recent. **Layout change (R1):** all three binaries live in
+  `<prefix>/lib/tempest/<version>/`; `container.go` resolves the launcher
+  beside `os.Executable()`, `c/sandbox-launcher.c` resolves the grain agent
+  beside `/proc/self/exe`, `<prefix>/bin/tempest` is the stable symlink
+  `../lib/tempest/current/tempest`, and `make install` derives the version
+  directory from the built binary's `version --json` (sanitized). The systemd
+  unit is unchanged (`ExecStart=<bindir>/tempest`, now through the symlink).
+  The manifest gained `Files map[string]string` (`json:"files"`), checked by
+  `Validate`. `cmd/tempest update` adds `--check-only` (delegates to
+  `check-update`), `--yes` (mandatory when stdin is not a terminal;
+  `isTerminal` uses `TCGETS` so `/dev/null` is refused), `--allow-major`, and
+  test/operator overrides `--prefix`, `--sandstorm-dir`, `--env-file`,
+  `--health-url`. The health probe reads the service env file + process env +
+  DB settings + defaults (`settings.NewLayeredWithEnv`), dials the first
+  `BIND_ADDRESS` entry (loopback for empty/wildcard) on `HTTP_PORT` with
+  `Host: <BASE_URL host>`. Decisions taken with the user: all three binaries
+  versioned, `make install` version from `version --json`, local settings-
+  derived health probe, owner/group copied from `current/tempest` + 0750 modes
+  + `setcap`, systemd-only service manager. Deviations: `--rotate-session-key`
+  mentioned in `M3-01` is not in this step's Requirements and was not
+  implemented (note corrected); `check-update` now refuses manifests without
+  `files`; the `M5-05a` `FetchAndVerify` tests use `reflect.DeepEqual` now that
+  `Manifest` holds a map. No database schema change, so no importer mapping.
+  Tests: the eight named in the step plus rollback-on-start-failure, archive
+  entry rejection, backup aborts, up-to-date, non-release refusal, missing
+  manifest binary, installed-version mismatch, CLI check-only/prompt/apply
+  paths, local health check/settings and probe-address/env-file helpers,
+  `TestIsTerminalRejectsDevNull`, and `internal/make` layout/symlink helpers;
+  RED proven by eight mutations. `./scripts/run-tests.sh -count=1` and
+  `make build` pass; the manual DoD was not run (no installed layout or
+  systemd on this host; the binary smoke check caught the `/dev/null` bug).
+  **`M5-06` is next in plan order.** See `M5-05b`'s Implementation notes.
 
 ## Step file template
 

@@ -159,7 +159,8 @@ Code:
   `request` 326.
 - `cmd/tempest/main.go`: `backup`/`restore` dispatch; `check-update`/`update`
   kept the not-implemented stub at this commit (`check-update` is since
-  implemented by `M5-05a`; `update` remains for `M5-05b`).
+  implemented by `M5-05a`; `update` is since implemented by `M5-05b`, which
+  also versioned the installed binaries under `<prefix>/lib/tempest/`).
 - `go.mod`: `github.com/klauspost/compress` promoted to a direct dependency
   (zstd; it was already in the module graph).
 
