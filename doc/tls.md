@@ -1,0 +1,153 @@
+# TLS and DNS
+
+Grain UIs are served from `ui-<grainID>.<BASE_URL host>`, so the certificate
+must cover both the root host and its wildcard (`root` and `*.root`). Wildcard
+certificates require **DNS-01**; HTTP-01 cannot issue a wildcard, and a
+certificate for only the root host makes every grain load with a TLS error.
+
+## DNS records
+
+Create DNS records for the root host and a wildcard, pointing at the server:
+
+```dns
+tempest.example.com.    A    203.0.113.10
+*.tempest.example.com.  A    203.0.113.10
+```
+
+Use `AAAA` if you serve IPv6. `BASE_URL` must be a DNS name, not an IP literal:
+the root routes can be tested with an IP literal but `ui-<id>.<host>` cannot.
+With a reverse proxy, these names point at the proxy.
+
+The DNS-01 challenge itself also needs the provider's API credentials; see
+below.
+
+## Automatic certificates with ACME (DNS-01)
+
+Set these in `/etc/tempest/env` and restart:
+
+```sh
+BASE_URL=https://tempest.example.com
+ACME_EMAIL=admin@example.com
+ACME_DNS_PROVIDER=cloudflare
+# Provider credentials, read by lego from the process environment:
+# CF_API_TOKEN=...
+```
+
+`ACME_DNS_PROVIDER` is a
+[lego DNS provider](https://go-acme.github.io/lego/dns/) name. The three ACME
+settings are restart-required. `ACME_DIRECTORY_URL` defaults to Let's Encrypt
+production (`https://acme-v02.api.letsencrypt.org/directory`); use the staging
+directory while testing to avoid rate limits:
+
+```sh
+ACME_DIRECTORY_URL=https://acme-staging-v02.api.letsencrypt.org/directory
+```
+
+**Provider credentials are environment-only.** lego reads its provider's
+credentials (for example `AWS_ACCESS_KEY_ID` for Route 53, or a provider-specific
+token) from the `tempest` process environment. Put them in `/etc/tempest/env`;
+putting them in `/admin/settings` or the database does not work.
+
+With ACME configured:
+
+- The first Ensure runs asynchronously at startup. On first boot with no
+  certificate, the HTTPS listener binds immediately and refuses handshakes
+  until issuance completes; plain HTTP keeps serving. No restart is needed once
+  the certificate is written.
+- The certificate and account are stored under
+  `<localstatedir>/sandstorm/certs/<root>/` and
+  `<localstatedir>/sandstorm/acme/` (see the store layout below).
+- Renewal runs every 12 hours and renews when fewer than 30 days remain. On a
+  failed renewal the existing valid certificate stays in place and the error is
+  logged.
+- At most 5 ACME orders per 24 hours are attempted; the count is persisted in
+  `acme/attempts.json`.
+- An invalid provider name or missing provider credentials log an error and
+  disable ACME rather than stopping the server.
+
+Offline mode (`OFFLINE_MODE=true`) disables ACME unless `ACME_DIRECTORY_URL`
+points at a local directory (`localhost`, `.local`, loopback or RFC 1918); see
+[Offline](offline.md).
+
+## Explicit certificate files
+
+Set both `HTTPS_CERT_FILE` and `HTTPS_KEY_FILE` in `/etc/tempest/env` to use a
+certificate you manage yourself (for example from `certbot` with a DNS-01 hook
+or your own CA). The key file must be readable only by its owner: Tempest
+refuses to start when group or other permission bits are set. An explicit pair
+takes precedence over a stored or ACME certificate.
+
+## Certificate store
+
+Automatic and self-signed certificates live under
+`<localstatedir>/sandstorm/certs/<root>/`, where `<root>` is the `BASE_URL`
+host with any port removed:
+
+- `cert.pem` — certificate chain
+- `key.pem` — private key, mode 0600
+- `meta.json` — domains, expiry, issuer (no secrets)
+
+The ACME account is persisted outside the store under
+`<localstatedir>/sandstorm/acme/`:
+
+- `account.key` — ACME account key, mode 0600
+- `account.json` — ACME account registration
+- `attempts.json` — persisted order attempts for the daily limit
+
+Whole-server backups include both `certs/` and `acme/` (see [Backup](backup.md)).
+
+## Self-signed certificates
+
+For testing, generate a 90-day ECDSA P-256 self-signed certificate for the root
+host and its wildcard:
+
+```sh
+sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempest cert self-signed
+```
+
+Pass `--hosts host1,host2` to override the SAN list, and `--sandstorm-dir DIR`
+to target a non-default data directory:
+
+```sh
+sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempest cert self-signed --hosts tempest.example.com,*.tempest.example.com
+```
+
+`tempest cert` reads `BASE_URL` from its process environment and the database
+(if one exists); it does not read `/etc/tempest/env`, hence the inline `env`.
+The store directory is derived from the `BASE_URL` host, so set it even when
+passing `--hosts`.
+
+Inspect the stored certificate:
+
+```sh
+sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempest cert show
+```
+
+It prints subject, SANs, expiry, and issuer. Browsers do not trust a self-signed
+certificate; accept the warning or add `cert.pem` to the client trust store.
+
+## Reverse proxy
+
+When a reverse proxy terminates TLS and forwards HTTP to Tempest:
+
+1. Point `BASE_URL` at the public HTTPS URL (or an equivalent public URL). If
+   the proxy exposes a different URL/port than `BASE_URL`, set
+   `OAUTH_REDIRECT_BASE` to the external base URL used for OAuth callbacks.
+2. Set `HTTP_PORT` to the port Tempest should listen on locally (for example
+   `8080`), and leave `HTTPS_CERT_FILE`/`HTTPS_KEY_FILE`/ACME unset if the proxy
+   owns TLS.
+3. Set `TRUST_PROXY=true`. This is **required**: without it Tempest ignores
+   `X-Forwarded-Proto` and `X-Forwarded-Host`, so host validation sees the
+   proxy's `Host` (often not the root domain and answered with 403), cookies do
+   not get the `Secure` flag correctly, redirects can point at the wrong scheme
+   or host, and OAuth/Origin checks compare the wrong values. Enable it only
+   when the proxy is the sole route to Tempest; if the HTTP port is directly
+   reachable, clients can spoof those headers.
+4. Have the proxy preserve `Host` (or send `X-Forwarded-Host` /
+   `X-Forwarded-Proto`) and support WebSocket upgrades on `/_capnp-api`, plus
+   request/response streaming for grain traffic. Do not strip `Origin`; the
+   server rejects a foreign `Origin` on the capability API and validates the
+   `Host` on every route.
+5. Forward both `*.example.com` and `example.com` to the same backend and pass
+   the original hostname through, so `ui-<grainID>.<host>` routes reach the
+   grain handler.

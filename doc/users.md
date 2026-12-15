@@ -1,0 +1,129 @@
+# Users, roles, invites, and organizations
+
+Tempest accounts have one of three roles:
+
+- **visitor** — can view and interact with grains shared with them; cannot
+  install apps or create grains, and cannot create sharing links unless they own
+  the grain.
+- **user** — can additionally install apps (privately for themselves), create
+  grains, and create sharing links.
+- **admin** — full server administration: the `/admin` pages, global package
+  installs, user management, organizations, and settings.
+
+A new account created by a plain dev login or an unredeemed invite falls back to
+`visitor`; an invite carries the role it was created with. Anonymous guests are
+visitor accounts with no login credential (see [Sharing](sharing.md)).
+
+## Login methods
+
+- **Dev login** at `/login/dev`: enter a dev name. Useful for testing; the name
+  is the credential. Dev accounts have no password.
+- **Email** when SMTP is configured: enter an email address on the login page
+  and click the emailed login link (`/login/email/<token>`). The link is
+  single-use and expires.
+- **Google / GitHub OAuth** when the client id and secret are configured:
+  buttons appear on the signup/login pages. Callback URLs are
+  `<OAUTH_REDIRECT_BASE or BASE_URL>/login/{google,github}/callback` and must
+  match the provider registration exactly. The OAuth settings are
+  restart-required.
+
+See [Configure](configure.md) for the SMTP and OAuth settings.
+
+## Invites
+
+Invites are single-use signup links. Each has a role, an optional note, an
+optional email address, and an optional expiry (the CLI default is 7 days; 0
+means never). The token is shown once; only its hash is stored.
+
+Create one from the CLI, for the bootstrapping admin or automation:
+
+```sh
+sudo -u sandstorm env BASE_URL=https://tempest.example.com ./_build/tempest-make-invite --role admin
+```
+
+Flags for `./_build/tempest-make-invite` are `--role visitor|user|admin`
+(default `user`), `--email ADDRESS`, `--note TEXT`, and `--expiry-days N`
+(default 7, 0 = never). The command prints the `/signup/<token>` URL; that URL
+is the only copy of the token.
+
+Admins can also create and revoke invites at `/admin/invites`. If SMTP is
+configured, creating an invite with an email address also sends the link (in
+demo mode email is disabled and the link is shown for manual copying). Revoking
+an unused invite makes its link stop working; an already-used invite is marked
+used.
+
+An invite link accepts a dev name on the signup form, or the invitee can
+continue with a configured OAuth provider with `?invite=` carried through the
+login state. An existing account signing in with a provider is linked by a
+verified email address when the email matches another credential; otherwise a
+new account is created with the invite's role.
+
+## Creating an account directly
+
+For development or recovery, `tempest-make-user` inserts an account and a login
+credential directly into the database:
+
+```sh
+./_build/tempest-make-user --type email --id alice@example.com --role user
+./_build/tempest-make-user --type dev --id 'Alice Dev Admin' --role admin
+```
+
+`--role` accepts `visitor`, `user`, or `admin`. For email accounts, the user
+signs in through the email login link; for dev accounts, through `/login/dev`
+with the same name. The binary is built into `_build/` by `make` and is not
+installed by `make install`.
+
+## Administering users
+
+Admins use `/admin` (linked from the shell's Administration nav item):
+
+- **Users** (`/admin/users`): search by exact email or handle, or by prefix for
+  role user and above; change a role, disable or enable an account, or delete
+  an account. Disabling blocks new logins and revokes all existing sessions
+  immediately. Role changes apply to the target's next page load/session check;
+  an open `AdminSession` call re-reads the role immediately.
+- **Delete user:** deleting offers two modes. **Transfer** moves the account's
+  grains to the acting admin; **delete** permanently purges the account's grains
+  (stopping containers first). Deleting also removes credentials, sessions,
+  keyring entries, grants in both directions, organization memberships, and
+  user-keyring sturdyRefs, and clears attribution on audit/settings rows and
+  invites (the invites themselves are kept). Deleting refuses while grains
+  remain unless you choose a grain mode.
+- **Audit log** (`/admin/audit`): every administrative mutation is recorded
+  with the actor, action, target, and detail. Admin forms require a per-session
+  CSRF token.
+- **Settings** (`/admin/settings`): effective configuration, source, live
+  edits, and an SMTP test (see [Configure](configure.md)).
+- **Apps** (`/admin/apps`): installed packages, grain counts, uninstall.
+
+## Organizations
+
+An organization groups accounts by a single verified email domain (for release
+1, one domain per organization; matching is exact and case-insensitive, so
+`a@sub.example.com` does not match `example.com`).
+
+- **Membership** is derived from verified email addresses: the `email` login
+  credential, or a provider-verified email applied at login. Membership is
+  synced at every login and backfilled for existing accounts at server startup.
+  A provider-only account joins on its next login. Removing a member in the
+  admin page records the removal and prevents the next login from re-adding
+  them; they keep their own grains and receive no automatic grant changes.
+- **Disallow outside collaboration:** when enabled on an organization, a grain
+  owned by a member cannot be granted to a non-member, sharing links cannot be
+  created for it, and links minted earlier stop redeeming for non-members
+  (checked at redemption). Guests are never members, so they get a "log in to
+  continue" refusal under this policy.
+- **Branding and terms:** admins upload a logo and splash image and set terms
+  of service / privacy policy URLs for the organization (`/admin/orgs`). The
+  public routes `/org/logo` and `/org/splash` serve the images; the signup and
+  dev-login pages show them when the invitee's email domain or an `?org=` hint
+  identifies the organization. Branding files live under
+  `<localstatedir>/sandstorm/orgs/`.
+- **Org admins:** in release 1, organization administration is performed by
+  server admins; there is no separate org-scoped admin role.
+
+Existing accounts are matched on the next login/startup backfill; changing an
+organization's domain does not retroactively remove existing members, and only
+new logins are matched against the new domain. See the parity notes in
+[Migrate from Sandstorm](migrate-from-sandstorm.md) for how imported organizations
+map.

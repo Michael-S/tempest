@@ -1,0 +1,109 @@
+# Hardening and sandbox model
+
+Tempest runs each grain's app process in a Linux sandbox created by
+`tempest-sandbox-launcher`. This page states honestly what the sandbox enforces
+today and what it does not.
+
+## How a grain is sandboxed
+
+The server runs as the unprivileged `sandstorm` user. The launcher binary
+carries file capabilities `cap_sys_admin,cap_net_admin,cap_mknod+ep` and does
+**not** call `setuid`/`setgid`: a grain inherits the server's uid/gid, so the
+server itself must never run as root.
+
+For each grain, the launcher creates a new set of namespaces:
+
+- mount (`CLONE_NEWNS`), PID (`CLONE_NEWPID`), network (`CLONE_NEWNET`), IPC
+  (`CLONE_NEWIPC`), UTS (`CLONE_NEWUTS`), cgroup (`CLONE_NEWCGROUP`), plus
+  `CLONE_FILES`, `CLONE_FS`, and `CLONE_SYSVSEM`.
+
+User namespaces (`CLONE_NEWUSER`) are deliberately **not** used (not universally
+available on supported hosts).
+
+Inside the namespaces:
+
+- mounts are made private; the package image is bind-mounted **read-only** at
+  the new root; the grain's own directory is bind-mounted at `/var` and is
+  writable (persistent across restarts); `/tmp` is a fresh 16 MiB tmpfs; `/dev`
+  is a tmpfs with null/zero/random/urandom remounted read-only;
+- only the host's `/proc/cpuinfo` is bind-mounted into `/proc` — there is no
+  procfs, so the app cannot see host processes or `/proc/self/status`;
+- `/` is swapped in with `pivot_root` and the old root is unmounted, so the
+  package image and the read-only root are the only filesystem visible;
+- the new network namespace has only loopback (`127.0.0.1` and `::1`); there is
+  no external network route unless the app is granted a network capability
+  (`M4-09b`);
+- the app process is `tempest-grain-agent` (or the manifest command under it)
+  started with only the manifest's environment plus the proxy variables added by
+  `sandstorm-http-bridge`. Nothing from the server's own environment is
+  inherited;
+- `PR_CAP_AMBIENT_CLEAR_ALL` and `PR_SET_NO_NEW_PRIVS` are set, the reaper drops
+  all capability sets with `capset()` before installing the seccomp filter, and
+  a seccomp-BPF filter (generated from `bpf_filter.h`) restricts syscalls;
+- `RLIMIT_NOFILE` is 1024 soft / 4096 hard.
+
+The launcher validates package and grain ids and passes the app a capnp RPC
+socket over the supervisor channel; the server mediates sessions, permissions,
+HTTP/WebSocket, email, and other platform capabilities.
+
+## What the sandbox protects against
+
+- An app reading or writing files outside its package image and its own `/var`
+  (the host filesystem is not mounted into the grain; `/` is a read-only image,
+  `/tmp` and `/dev` are isolated tmpfs).
+- An app seeing or signaling host processes (PID namespace, no procfs), host
+  IPC objects, or host network services (network namespace with loopback only,
+  no host route).
+- Privilege escalation via setuid binaries or ambient capabilities
+  (`NoNewPrivs`, capability sets cleared, restricted syscalls, server runs
+  unprivileged).
+- Request-header spoofing of identity: `X-Sandstorm-*` identity headers are
+  injected by the app-side bridge from the platform's `UserInfo`, and incoming
+  requests are filtered by a whitelist that does not include `x-sandstorm-*`
+  (only app-defined `x-sandstorm-app-*` headers pass).
+
+## Known limitations (be honest)
+
+- **No resource isolation yet.** There are no cgroup CPU/memory/IO limits and no
+  disk quota on grain data (planned in `M6-05a`/`M6-05b`). A malicious or
+  runaway grain can consume CPU, memory, PIDs, or disk while the server is
+  running.
+- **capnp connection memory is unbounded.** Message/allocation limits for
+  capnp connections from outside and from apps are not enforced yet (planned in
+  `M6-06`); a hostile peer can make the server allocate large messages.
+- **No user namespace.** The security boundary relies on the server running as
+  an unprivileged uid and on the launcher's file capabilities. Running the
+  server as root gives grains root uid in their namespace; do not do it.
+- **Host kernel is shared.** This is OS-level isolation, not a VM: kernel
+  vulnerabilities, side channels, and shared CPU/cache effects are not
+  defended against. Apply host kernel updates.
+- **No procfs/devices beyond a minimal set.** Apps that need `/proc/self`,
+  raw devices, or system binaries not in their package will not work; this is a
+  compatibility limit as much as a hardening measure.
+- **Seccomp is an allow/deny list, not a sandbox proof.** It blocks a curated
+  set of syscalls; it is not a guarantee against all kernel attack surface.
+- **Sandbox startup needs real namespaces.** Container runtimes or kernels that
+  block `unshare`, `mount`, or `pivot_root` cannot run grains; there is no
+  fallback mode.
+- The systemd unit is deliberately permissive in two places the sandbox needs:
+  `PrivateTmp=no` and `ProtectControlGroups=no`. Do not tighten those without
+  changing the sandbox design.
+
+## Operational hardening checklist
+
+- Run the service as the unprivileged `sandstorm` user; never as root.
+- Keep `NoNewPrivs=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, and the
+  `ReadWritePaths` limited to the two data directories from the installed unit.
+- Protect the data directory (`<localstatedir>/sandstorm`): it contains the
+  session-signing key, the database, all grain data, TLS keys, and ACME
+  credentials. Backups contain the same secrets; keep them mode 0600 and
+  offline.
+- Use HTTPS with a trusted wildcard certificate, set `TRUST_PROXY=true` only
+  when a proxy is the sole route, and keep the host validated.
+- Keep SMTP, OAuth, ACME provider credentials, and other secrets in the
+  mode-0640 `/etc/tempest/env` (owned root:sandstorm) rather than world-readable
+  files or the database UI.
+- Apply OS and kernel updates; run only signed `spk` packages you trust; apps
+  in a grain can still serve arbitrary HTTP content to their own viewers.
+- Restrict access to the local control socket and database: `control.sock` is
+  mode 0600 and accepts only the server's uid or root.

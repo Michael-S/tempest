@@ -1,0 +1,156 @@
+# Upgrade
+
+Tempest ships a signed release manifest and an in-place updater that keeps
+versioned binaries, takes a database backup, swaps the active version, checks
+`/health`, and rolls back on failure. A source install can also be upgraded by
+building and running `make install` again.
+
+## Release manifest and channels
+
+Channels are `stable` (default) and `beta`. A release manifest is JSON signed
+with Ed25519 over its exact bytes. The signature is either a detached sibling
+`<manifest-url>.sig` (preferred) or an appended inline `"signature"` member at
+the end of the JSON object. A bad signature, missing signature, channel
+mismatch, or malformed manifest is refused; there is no warning-only path.
+
+Manifest fields: `version`, `channel`, `minFromVersion` (optional), `url` of
+the `.tar.zst` release archive, `sha256`, `notesUrl`, `publishedAt`, and
+`files` (a required map of archive-relative path → hex sha256 for every file
+the updater will extract).
+
+Configuration:
+
+- `--manifest-url URL` or `TEMPEST_MANIFEST_URL` (a `{channel}` placeholder is
+  replaced with the requested channel). **No default manifest URL is baked
+  into the build**; with none configured, update commands exit 2 as a usage
+  error.
+- Release public key: `TEMPEST_RELEASE_KEY` (hex or base64 32-byte Ed25519
+  public key) overrides a key pinned at build time with
+  `TEMPEST_BUILD_RELEASE_KEY`. A release build may also pin
+  `TEMPEST_BUILD_MANIFEST_URL`. If no key is configured, verification fails
+  (exit 1) rather than trusting an unsigned manifest.
+- `tempest-release-key keygen` prints a public/private pair; `tempest-release-key
+  sign --key KEY MANIFEST` prints a hex signature. It is a build-tree release
+  tool (`_build/tempest-release-key`), not installed by `make install`.
+
+## Checking for updates
+
+`tempest check-update` is read-only, makes no writes, never restarts anything,
+and is safe from cron:
+
+```sh
+tempest check-update --channel stable
+tempest version --json
+```
+
+It prints whether the running version is up to date, the new version, and
+notices (`requires intermediate <minFromVersion>`,
+`major update needs --allow-major`), and prints the release notes URL when an
+update exists. Exit codes: 0 when fetch and verification succeed (up to date or
+not), 1 on fetch/verify/key/channel-mismatch failures, 2 on usage errors. A
+running version that is not semver (for example a `dev` build) is reported as
+not comparable and exits 0 for check-only.
+
+`check-update` accepts `--channel`, `--manifest-url`, `--sandstorm-dir` and
+`--env-file` (the last two only locate the stored/`env` `OFFLINE_MODE`
+setting). Offline mode refuses the check before any network request; see
+[Offline](offline.md).
+
+## Applying an update
+
+```sh
+sudo tempest update
+```
+
+or non-interactively (required when stdin is not a terminal; `/dev/null` is
+detected as non-TTY):
+
+```sh
+sudo tempest update --yes
+```
+
+Options: `--check-only` (same as `check-update`), `--yes`, `--allow-major`,
+`--channel stable|beta`, `--manifest-url URL`. Operator/test overrides:
+`--prefix`, `--sandstorm-dir`, `--env-file`, `--health-url`.
+
+The update sequence:
+
+1. Fetch and verify the signed manifest, check the channel, and enforce:
+   the running version must be semver; `minFromVersion` (refuses with the
+   required intermediate version); a major-version jump requires `--allow-major`;
+   every required binary must be listed in `files`.
+2. Download the `.tar.zst` to `<prefix>/lib/tempest/staging/<version>/` and
+   verify the archive's `sha256`. Extract only the regular files listed in
+   `files` (extra entries, symlinks, hardlinks, devices, path escapes, and
+   unexpected files are refused), then verify each file's `sha256`.
+3. Write a database-and-packages-only backup to
+   `<sandstormDir>/backups/pre-update-<oldVersion>-<UTC>.tar.zst`. A failed
+   backup aborts the update.
+4. Stop the `tempest` systemd unit, rename the current version directory to
+   `<version>.old`, rename staging into place, and atomically swap the
+   `<prefix>/lib/tempest/current` symlink.
+5. Start the unit and poll `GET /health` for up to 60 seconds.
+6. If start or the health check fails, move the failed directory to
+   `<version>.failed`, restore the old directory and `current` symlink, and
+   start the old version again. The command exits non-zero.
+7. On success, prune `.old` directories keeping the two most recent. The old
+   version is never deleted before the health check passes.
+
+The updater requires systemd: if `/run/systemd/system` is absent or `systemctl`
+is missing it refuses rather than killing a process tree it does not manage.
+
+The installed layout is:
+
+```
+<prefix>/bin/tempest -> ../lib/tempest/current/tempest
+<prefix>/lib/tempest/current -> <version>
+<prefix>/lib/tempest/<version>/{tempest,tempest-sandbox-launcher,tempest-grain-agent}
+```
+
+The `tempest-sandbox-launcher` and `tempest-grain-agent` resolve each other
+from the same versioned directory, so an update swaps all three together.
+
+## Database migrations
+
+Database migrations are versioned, ordered, and append-only. The server applies
+pending migrations at startup (`InitDB` uses `Migrate`). Before the first
+pending migration on a file-backed database, `Migrate` copies the database to
+`<path>.pre-v<N>.bak` with `VACUUM INTO`. A database whose recorded version is
+newer than the binary is refused (`ErrDatabaseNewer`) rather than modified:
+downgrading binaries across a migration is not supported; restore the database
+backup from the upgrade instead.
+
+Inspect or apply migrations explicitly:
+
+```sh
+tempest migrate --dry-run
+sudo tempest migrate
+tempest migrate --dry-run --db /path/to/sandstorm.sqlite3
+```
+
+`--dry-run` lists pending versions and exits 1 while any are pending; it makes
+no changes. Without it, every pending migration is applied and the final schema
+version is printed. Foreign-key enforcement is enabled on every Tempest database
+connection.
+
+If `minFromVersion` refuses your running version, upgrade to the named
+intermediate release first; migrations and manifest rules are forward-only.
+
+## Source upgrade
+
+Building and installing from source also uses the versioned layout:
+
+```sh
+git pull
+./configure
+make
+sudo make install
+sudo tempest restart
+```
+
+`make install` creates the new `<version>` directory and swaps `current`, leaving
+existing `.old` directories for rollback. It preserves an existing systemd unit
+unless `--force` is passed (`sudo make install ARGS=--force`). The `tempest`
+service must be restarted to load the new binaries. Back up first with
+`tempest backup` if you want a whole-server rollback point; `make install` does
+not take a backup.

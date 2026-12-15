@@ -1,0 +1,92 @@
+# Offline mode
+
+`OFFLINE_MODE=true` tells Tempest that the host has no outbound internet access.
+It gates server-initiated network fetches, disables public ACME, and pairs with
+local package installation. DNS and the wildcard record still have to be set up
+on your local network.
+
+## Enable it
+
+```sh
+OFFLINE_MODE=true
+```
+
+You can set it in `/etc/tempest/env` and restart, or in `/admin/settings` (the
+server reads it per check; ACME is configured at startup, so changing it for
+ACME requires a restart). The `tempest` CLI reads `OFFLINE_MODE` from the
+process environment, then `/etc/tempest/env`, then the database setting.
+
+## What it gates
+
+- **Update checks and updates:** `tempest check-update` and `tempest update`
+  refuse before resolving a manifest URL or making a request:
+
+  ```
+  tempest: check-update: offline mode is enabled; network access is disabled
+  ```
+
+  Exit status is 1. See [Upgrade](upgrade.md).
+- **ACME:** if `OFFLINE_MODE` is on, automatic certificate acquisition is
+  disabled unless `ACME_DIRECTORY_URL` points at a local ACME directory — a
+  `localhost` host, a `.local` hostname, or a loopback / RFC 1918 IPv4 or IPv6
+  private address. An existing stored certificate is still loaded and served.
+  An environment variable / database setting that leaves the public Let's
+  Encrypt URL in place therefore disables ACME with a logged warning.
+- **App index and URL installs:** the app market and install-by-URL flows are
+  not implemented in this release. When they land (`M6-01a` / `M6-01b`) they
+  will refuse or hide remote fetches in offline mode; until then there is no
+  remote index to gate. Nothing in the current server fetches an app index.
+
+Offline mode does not disable DNS resolution, SMTP, OAuth, or the browser's own
+access to the server; it only gates **server-initiated** outbound requests.
+
+## Install apps locally
+
+`tempest install-package FILE.spk` installs an `.spk` from a local file. With no
+owner flag it installs globally (visible to every account); `--account ID`
+installs privately for one account id and conflicts with `--global`.
+
+```sh
+tempest install-package test-app.spk
+tempest install-package --account id_account base64url_file.spk
+```
+
+Additional flags for an uninstalled or test layout:
+
+- `--global` — install for every account (the default);
+- `--account ID` — install privately for this account id;
+- `--sandstorm-dir DIR` — the server's data directory (default from the build's
+  localstatedir);
+- `--db PATH` — database path (default `<sandstorm-dir>/sandstorm.sqlite3`);
+- `--packages-dir DIR` — apps directory (default `<sandstorm-dir>/apps`);
+- `--temp-dir DIR` — unpack scratch directory (default
+  `<localstatedir>/tmp/tempest`).
+
+The command verifies the package with `spk.Unpack` and checks the manifest's
+declared app API range against the server's supported version (see
+[Packaging apps](develop/packaging.md)). It uses the database directly, so you
+can run it when the service is stopped; start or restart the service afterwards
+so the UI sees the package.
+
+## Mirroring an app index
+
+There is no app-index fetch in this release, so there is no mirror directory to
+configure yet. `APP_INDEX_MIRROR_DIR` is planned for `M6-01a`. The intended
+air-gapped workflow is to copy the index and its `.spk` files with `rsync` to a
+local static server or directory, point the future setting at it, and use
+`tempest install-package` for any package that is not listed in the index.
+
+## Local DNS and TLS
+
+Offline deployments still need local DNS names:
+
+- `<BASE_URL host>` and `*.<BASE_URL host>` must resolve to the Tempest host
+  (split-horizon DNS, `/etc/hosts` for a single machine, or a local resolver).
+- Grain UIs use `ui-<grainID>.<BASE_URL host>`; without the wildcard record the
+  root shell loads but grains fail to connect.
+- Issue a certificate for `root,*.root` with `tempest cert self-signed` or point
+  `ACME_DIRECTORY_URL` at a local ACME server (allowed by offline mode). See
+  [TLS](tls.md).
+
+If clients must trust a self-signed certificate, install the generated
+`cert.pem` into their trust store or use a certificate from your local CA.

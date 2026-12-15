@@ -1,0 +1,147 @@
+# Backup and restore
+
+There are two backup layers: a whole-server archive for disaster recovery and
+per-grain archives for individual documents.
+
+## Whole-server backup
+
+Run as the server user (or root) with the service running:
+
+```sh
+sudo -u sandstorm tempest backup /var/backups/tempest-$(date +%Y%m%dT%H%M%S).tar.zst
+```
+
+Useful flags:
+
+- `--stop-grains` (default true): ask the running server, over
+  `<localstatedir>/sandstorm/control.sock`, to stop each grain before copying
+  its directory and wait for it to exit. Only one grain stops at a time; the
+  next request restarts it. If no server answers the control socket, the
+  command warns and copies live data.
+- `--stop-grains=false`: copy live grain directories without stopping them.
+  This can capture half-written files and prints a warning.
+- `--pause 1s`: wait between grains to give the server idle gaps.
+- `--exclude-grains`: back up the database and packages only (fast
+  configuration backup).
+- `--prune-orphans`: skip `apps/<package-id>` directories with no database row.
+- `--sandstorm-dir DIR`, `--env-file PATH`, `--control-socket PATH`: overrides
+  for non-default layouts.
+
+The archive is written atomically (temporary file beside the destination, then
+renamed) and has mode 0600. It contains the session-signing key and all grain
+data, so treat it as a secret.
+
+### Archive layout
+
+`.tar.zst` archive entries:
+
+```
+tempest-backup.json         manifest: formatVersion, tempestVersion, created, hostname
+sandstorm.sqlite3           consistent SQLite snapshot (VACUUM INTO, not a live copy)
+session-key                 seals cookies; required for users to stay logged in
+env                         copy of the env file if it was readable (e.g. /etc/tempest/env)
+apps/<pkgID>/...            installed package images
+grains/<grainID>/sandbox/... grain data (the sandbox /var tree)
+acme/...                    ACME account key/registration/attempts, when present
+certs/...                   stored TLS certificates, when present
+```
+
+Not included:
+
+- `mnt/` (the sandbox bind-mount point; restore recreates it),
+- sockets (including `control.sock`) and other special files,
+- `backup.lock`,
+- package-unpack scratch under `<localstatedir>/tmp/tempest`,
+- runtime container state (containers are restarted lazily).
+
+The archive is only a Tempest backup: it is not a Sandstorm backup and does not
+contain MongoDB data.
+
+### Restore
+
+Stop the service first: restore refuses to run while the systemd unit is active,
+even with `--force`.
+
+```sh
+sudo tempest stop
+sudo tempest restore /var/backups/tempest-20261214T120000Z.tar.zst --force
+sudo tempest start
+```
+
+Restore behaviour:
+
+- Refuses if the target database already exists unless `--force` is passed.
+- Extracts to a staging directory beside the data directory, validates the
+  manifest (format version), checks that the database exists and passes
+  `PRAGMA integrity_check`, and rejects entries that escape the staging tree.
+  A corrupt or foreign archive leaves the live data untouched.
+- Moves the existing `<localstatedir>/sandstorm` aside to
+  `sandstorm.restore-<timestamp>` (never deletes it), then moves the restored
+  tree into place, recreates `mnt/`, and fixes ownership to the replaced
+  directory's owner (or `--owner user:group`).
+- Runs pending database migrations on the restored database, so a backup from an
+  older release is upgraded.
+- **Env-file rule:** the archive's `env` is written back to `--env-file`
+  (default `/etc/tempest/env`) only when that target file already exists.
+  Otherwise it remains at `<sandstormDir>/env`; the summary prints the path and
+  the operator decides whether to install it.
+- `--sandstorm-dir DIR`, `--env-file PATH`, `--owner user:group` override
+  defaults for non-standard layouts.
+
+The old `sandstorm.restore-<timestamp>` tree is left for you to remove after
+confirming the restore.
+
+## Grain backup and restore
+
+An owner or admin can download one grain without stopping the server:
+
+- `GET /grain/{id}/backup` streams `application/zip`; the shell exposes it as
+  **Download backup** in the grain menu. The container is stopped and waited for
+  before the walk and left stopped (the next request restarts it). Unknown
+  grains return 404, non-owners 403, trashed grains 410.
+- The zip contains `metadata` (a canonical, unframed capnp `grain.GrainInfo`
+  with appId, appVersion, title, owner identity, and the grain's keyring
+  accounts/login credentials) and `var/...` with the sandbox contents. Symlinks
+  are stored as links; sockets/FIFOs/devices are skipped; group/other write
+  bits are cleared.
+- This is Tempest's own format (`var/` + unframed metadata). It is **not**
+  directly compatible with Sandstorm's grain backup tool (`data/` + framed
+  metadata): a Sandstorm grain zip cannot be restored in Tempest, and vice
+  versa.
+
+Restore a grain through the shell or by posting the zip as a raw body to
+`POST /grain/restore`:
+
+```sh
+curl -X POST --cookie "$COOKIE" -H 'Content-Type: application/zip' \
+  --data-binary @grain-backup.zip https://tempest.example.com/grain/restore
+```
+
+The restoring caller becomes the sole owner of the new grain; sharing is not
+recreated from the metadata. The archive must name an appId that is installed
+on the server (archives with an empty appId are rejected with 400; an appId that
+is not installed is rejected with 409). The response is
+`{"id": "<new grain id>"}` with status 201.
+
+## Automatic pre-update grain backups
+
+When a user updates a grain to a newer version of its app (`UpdateApp`), the
+current grain is stopped and backed up first, before the `packageId` changes.
+The backup is written to:
+
+```
+<localstatedir>/sandstorm/backups/<grainID>-<UTC timestamp>.zip
+```
+
+in the same format as a grain download. If writing the backup fails, the update
+is aborted and the grain stays on the old version. These per-grain backups are
+not part of the whole-server archive; include the `backups/` directory in your
+own file-level retention if you want to keep them.
+
+## Database-only backups from `tempest update`
+
+`tempest update` writes a database-and-packages-only archive before swapping
+binaries, under `<sandstormDir>/backups/pre-update-<oldVersion>-<UTC>.tar.zst`
+(see [Upgrade](upgrade.md)). It is a normal `tempest restore`-able archive with
+no grain data and can also be used to roll the database back after a bad
+update.

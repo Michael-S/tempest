@@ -1,0 +1,23 @@
+site_name: Tempest
+docs_dir: doc
+
+nav:
+  - Home: index.md
+  - Install: install.md
+  - Configure: configure.md
+  - TLS: tls.md
+  - Users: users.md
+  - Sharing: sharing.md
+  - Backup: backup.md
+  - Upgrade: upgrade.md
+  - Migrate from Sandstorm: migrate-from-sandstorm.md
+  - Demo: demo.md
+  - Offline: offline.md
+  - Troubleshoot: troubleshoot.md
+  - Hardening: hardening.md
+  - Developer guide:
+      - Packaging apps: develop/packaging.md
+      - Debugging grains: develop/debugging.md
+      - API compatibility: develop/api-compat.md
+  - Roadmap: roadmap.md
+  - Powerbox design: powerbox.md

@@ -1,0 +1,145 @@
+# Troubleshoot
+
+## Logs
+
+The server logs structured text to stdout, which systemd sends to the journal:
+
+```sh
+tempest logs
+tempest logs -f
+journalctl -u tempest --since "30 min ago"
+```
+
+The logger runs at debug level; secrets whose setting names end in `_SECRET`,
+`_PASSWORD`, or `_KEY` are redacted as `[REDACTED]`.
+
+Each grain also has a bounded in-memory **debug log** of its stdout/stderr
+(including sandbox-launcher startup failures), shown in the shell's **Debug
+log** panel for the grain's owner or an admin. It keeps the last 1000 lines /
+256 KiB, survives a grain restart, is dropped when the grain is trashed or
+purged, and is lost on a server restart. Set `TEMPEST_LOG_STDIO=1` to also copy
+grain output to the server's stdout. See [Debugging grains](develop/debugging.md).
+
+## Top failures
+
+### Grain URLs do not resolve (`ui-*` DNS)
+
+The root shell loads but grains fail because grain UIs are served from
+`ui-<grainID>.<BASE_URL host>`. Check that:
+
+- `BASE_URL` is a DNS name, not an IP literal (an IP literal cannot have
+  `ui-*` subdomains; the server logs a warning at startup);
+- the root host and wildcard `*.<host>` A/AAAA records point at this server (or
+  at your reverse proxy);
+- the proxy forwards `*.<host>` and preserves the `Host` header;
+- `BIND_ADDRESS` and firewall rules allow the listener port.
+
+Test resolution from a client with `getent hosts ui-<id>.<host>` or `dig`.
+
+### Wildcard certificate missing or grain TLS errors
+
+A certificate for only the root host causes TLS errors on every grain. Grain
+hostnames require a wildcard SAN `*.<root>`. Wildcards require **DNS-01**;
+HTTP-01 cannot issue one. Check:
+
+- `tempest cert show` to see the stored certificate's SANs and expiry;
+- `ACME_DNS_PROVIDER` is set, the provider is valid, and its credentials are in
+  the process environment (`/etc/tempest/env`), never only in the database;
+- `ACME_DIRECTORY_URL` is the intended directory (staging vs production) and is
+  not disabled by `OFFLINE_MODE`;
+- the journal for `ACME configuration is invalid` or renewal errors; the
+  daily limit is 5 orders per 24 hours in `acme/attempts.json`;
+- for a manual/self-signed certificate, it was generated for the right
+  `BASE_URL` host (the store path is keyed by host) and includes `*.host`.
+
+If the service was started before the certificate existed, ensure the
+certificate is loaded at startup or let ACME complete its async first order.
+
+### A visitor cannot install an app or create a grain
+
+Visitors can only interact with grains shared with them. In a default dev
+login or an invite created without `--role`, new accounts can be visitors.
+Promote the account to `user` (or `admin`) at `/admin/users`, or create the
+invite with `--role user` or `--role admin`:
+
+```sh
+./_build/tempest-make-invite --role user
+```
+
+Admins can install globally; users can install packages privately for
+themselves. User uploads are private to the installer; a global install
+requires the admin role.
+
+### `unshare` denied / sandbox will not start
+
+The sandbox launcher creates mount, PID, network, IPC, UTS, cgroup, and
+sysvsem/fs/file namespaces and needs `CAP_SYS_ADMIN`, `CAP_NET_ADMIN`, and
+`CAP_MKNOD` on the launcher binary. Common causes:
+
+- `tempest-sandbox-launcher` lost its file capabilities (copied without them,
+  or installed on a filesystem mounted `nosuid`). Check:
+
+  ```sh
+  getcap /usr/local/lib/tempest/current/tempest-sandbox-launcher
+  ```
+
+  It should report `cap_sys_admin,cap_net_admin,cap_mknod=ep`. Re-run
+  `sudo make install` or set the capabilities with `setcap`.
+- The service is running in a container/VM whose seccomp or LSM policy blocks
+  `unshare`/`pivot_root`/`mount`. The sandbox has no user-namespace fallback;
+  nested/restricted environments must permit these calls.
+- The systemd unit must keep `ProtectControlGroups=no` and `PrivateTmp=no` (the
+  generated unit does); editing them back to `yes` breaks `CLONE_NEWCGROUP` or
+  the pivot-root mount layout.
+- The server must run as the unprivileged `sandstorm` user; file capabilities
+  apply to that user. Never run the server as root.
+
+Diagnose with the privileged suite (installed layout required):
+
+```sh
+sudo -u sandstorm -g sandstorm env TEMPEST_PRIVILEGED_TESTS=1 ./scripts/run-tests.sh -run Sandbox
+```
+
+### MongoDB version mismatch during import
+
+`_build/sandstorm-import-tool export` fails to connect or read data when the
+source Sandstorm database is still on MongoDB 2.6. Current Sandstorm requires
+MongoDB 7; run `sandstorm migrate-mongo` on the Sandstorm host first. The import
+tool cannot read a pre-migration 2.6 data directory directly. Also verify
+`--mongo-host`, `--mongo-port` (default 6081), and `--passwd-file` match the
+source install.
+
+## Other common failures
+
+- **HTTPS does not start:** no certificate pair, stored cert, or valid ACME
+  configuration (the server logs the reason). `HTTPS_KEY_FILE` must have no
+  group/other permission bits or startup refuses. Certificate files require
+  `BASE_URL` to be `https`.
+- **403 on every request behind a proxy:** set `TRUST_PROXY=true` and make sure
+  the proxy forwards the public `Host` or `X-Forwarded-Host`; without it host
+  validation rejects the proxy's host. See [TLS](tls.md).
+- **Forged/hostile `Origin` 403:** expected for a cross-origin `/_capnp-api`
+  request; browsers must reach the root origin.
+- **`tempest backup` warns "copying live data":** no server answered
+  `control.sock`; the service is stopped or the CLI is run as a different user
+  than the server. Run it as `sandstorm` while the service is running, or stop
+  the server and accept a cold copy.
+- **`tempest restore` refuses:** the systemd service is active (stop it first),
+  or the target database exists and `--force` was not passed.
+- **Email not delivered:** `SMTP_HOST`, `SMTP_PORT`, and `SMTP_USERNAME` must
+  all be set; implicit TLS on port 465 is not supported; in demo mode all email
+  is disabled. The admin SMTP test reports the relay's error verbatim.
+- **Server exits with database newer error:** the binary is older than the
+  database schema (`ErrDatabaseNewer`). Upgrade the binary; do not edit the
+  schema version. Restore a pre-upgrade backup if you must go back.
+- **Read-only file problems after `make install`:** the `sandstorm` user must
+  own `<localstatedir>/sandstorm` and write to `<localstatedir>/tmp/tempest`
+  (and the service's `ProtectSystem=strict` `ReadWritePaths` must include both).
+- **Demo mode data disappearing:** that is the configured reset; check
+  `DEMO_MODE`, `DEMO_RESET_INTERVAL`, and `DEMO_KEEP_ACCOUNTS`. A running
+  `tempest backup` suppresses a reset while it holds `backup.lock`.
+- **Imported users must log in again:** expected; sessions are not imported.
+
+For a refusal with a specific error, check `GET /health` (database liveness),
+the journal, and the per-grain debug log. The source tree's
+`doc/plan-steps/` Implementation notes record known gaps and design decisions.

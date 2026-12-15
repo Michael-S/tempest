@@ -34,6 +34,7 @@ clean:
 	find * -type f -name '*.cgr' -delete
 	find * -type d -empty -delete
 check: all test-app
+	./scripts/doc-check.sh
 	./scripts/run-tests.sh
 nuke: clean
 	rm -f config.json

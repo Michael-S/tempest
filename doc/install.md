@@ -1,0 +1,178 @@
+# Install
+
+This page installs Tempest on a Debian or Ubuntu host from a source checkout,
+using the systemd service, and creates the first administrator. Commands assume
+a checkout at the current directory and the default prefix `/usr/local`.
+
+## Prerequisites
+
+Build tools and libraries:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y build-essential git ca-certificates curl bison flex
+```
+
+Also required on `PATH`:
+
+- Go 1.27.5 or newer.
+- tinygo 0.45.0 or newer (requires Go 1.26+), or pass `--use-tinygo=false` to
+  `./configure` to build the web UI with the standard Go toolchain. If tinygo
+  reports a missing `wasm-opt`, install the `binaryen` package.
+- `capnp` (Cap'n Proto) version 1.0.1 or newer.
+- `capnpc-go`, matching `capnproto.org/go/capnp/v3` in `go.mod`, for example
+  `go install capnproto.org/go/capnp/v3/capnpc-go@latest`.
+- `bpf_asm`, from the Linux kernel source tree. Many distributions do not
+  package it; build it with:
+
+```sh
+curl -L https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.3.1.tar.xz -o linux.tar.xz
+tar -xf linux.tar.xz
+cd linux-*/tools/bpf
+make bpf_asm
+sudo install -Dm755 -o root -g root bpf_asm /usr/local/bin/bpf_asm
+cd -
+```
+
+`spk` (from a Sandstorm install or source tree) is only needed for
+`make test-app`, not for building or installing the server.
+
+The server's systemd unit runs as the unprivileged user `sandstorm` in group
+`sandstorm` by default. Create them before `make install`:
+
+```sh
+sudo groupadd --system sandstorm
+sudo useradd --system --gid sandstorm --home-dir /usr/local/var/lib/sandstorm --no-create-home --shell /usr/sbin/nologin sandstorm
+```
+
+If you choose different names, pass `--user NAME --group GROUP` to
+`./configure`.
+
+## Build and install
+
+```sh
+./configure
+make
+sudo make install
+```
+
+`make install` builds and installs:
+
+- the three server binaries (`tempest`, `tempest-sandbox-launcher`,
+  `tempest-grain-agent`) into `<prefix>/lib/tempest/<version>/`, with a
+  `current` symlink and a stable `<prefix>/bin/tempest` symlink;
+- the systemd unit `<prefix>/lib/systemd/system/tempest.service`;
+- an example environment file `/etc/tempest/env.example`.
+
+It does **not** create the `sandstorm` user, create `/etc/tempest/env`, or chown
+your data directories. Do the latter two now (substitute your `--prefix` and
+`--localstatedir` if you changed them; defaults are `/usr/local` and
+`/usr/local/var/lib`):
+
+```sh
+sudo install -d -o sandstorm -g sandstorm /usr/local/var/lib/sandstorm /usr/local/var/lib/tmp/tempest
+sudo chown -R sandstorm:sandstorm /usr/local/var/lib/sandstorm
+sudo install -m 0640 -o root -g sandstorm /etc/tempest/env.example /etc/tempest/env
+```
+
+The launcher carries the file capabilities
+`cap_sys_admin,cap_net_admin,cap_mknod+ep`; the `tempest` binary carries
+`cap_net_bind_service+ep` so it can bind ports 80 and 443 without root. Run the
+server as the unprivileged `sandstorm` user, never as root.
+
+## Configure the essentials
+
+Edit `/etc/tempest/env`. systemd's environment file format is one `KEY=VALUE`
+per line: no `export`, and no shell variable expansion. At minimum set:
+
+```sh
+BASE_URL=https://tempest.example.com
+```
+
+The defaults listen on all interfaces on ports 80 and 443; set `BIND_ADDRESS`,
+`HTTP_PORT`, or `HTTPS_PORT` if needed. See [Configure](configure.md) for every
+setting and [TLS](tls.md) for ACME and reverse-proxy details.
+
+Command-line tools such as `tempest cert` and `tempest-make-invite` read
+`BASE_URL` from the process environment or the stored database setting, not
+from `/etc/tempest/env`. Passing it inline with `env` is the simplest way to
+target the right host before the server has stored settings.
+
+## DNS
+
+Grain UIs are served from `ui-<grainID>.<BASE_URL host>`. Create both the root
+record and a wildcard record pointing at this host:
+
+```dns
+tempest.example.com.    A    203.0.113.10
+*.tempest.example.com.  A    203.0.113.10
+```
+
+Use `AAAA` records instead if you serve IPv6. An IP literal in `BASE_URL` is
+accepted for root-only testing, but per-grain subdomains cannot work with it.
+
+## TLS
+
+For a quick test with a self-signed certificate (browsers will warn):
+
+```sh
+sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempest cert self-signed
+```
+
+For a trusted wildcard certificate using ACME DNS-01, follow [TLS](tls.md). You
+can also supply `HTTPS_CERT_FILE` and `HTTPS_KEY_FILE` in `/etc/tempest/env`
+(the key must be owned by the server user and have mode 0600).
+
+## Start the service
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now tempest
+sudo tempest status
+```
+
+The `tempest` CLI wraps the service: `start`, `stop`, `restart`, `status`, and
+`logs [-f]`. Health is exposed at the root host:
+
+```sh
+curl -fsS https://tempest.example.com/health
+```
+
+It answers `{"status":"ok"}` (200) while the database answers, and
+`{"status":"unavailable"}` (503) otherwise.
+
+## Create the first administrator
+
+Invites are single-use signup links. Create one with the admin role:
+
+```sh
+sudo -u sandstorm env BASE_URL=https://tempest.example.com ./_build/tempest-make-invite --role admin
+```
+
+Open the printed `/signup/<token>` URL in a browser, choose a name, and sign
+in. The URL is the only copy of the token. Subsequent invites can be created
+and revoked in the web admin panel at `/admin/invites`.
+
+For scripted/dev account creation, `tempest-make-user` can add an account
+directly (see [Users](users.md)):
+
+```sh
+./_build/tempest-make-user --type dev --id 'Alice Dev Admin' --role admin
+```
+
+## Upgrading and uninstalling
+
+A source upgrade is the same build and install, followed by a restart; see
+[Upgrade](upgrade.md) for the signed in-place updater. To remove the service
+and binaries while keeping data:
+
+```sh
+sudo make uninstall
+```
+
+Pass `ARGS=--purge` to also delete `<localstatedir>/sandstorm` and
+`<localstatedir>/tmp/tempest`:
+
+```sh
+sudo make uninstall ARGS=--purge
+```
