@@ -1,0 +1,254 @@
+package database
+
+import (
+	"database/sql"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// openMigrateTestDB opens an on-disk database with the production DSN, so
+// foreign keys are enforced and the pre-migration backup has a file to write.
+func openMigrateTestDB(t *testing.T) (*sql.DB, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "test.sqlite3")
+	sqlDB, err := OpenSQL(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { sqlDB.Close() })
+	return sqlDB, path
+}
+
+func quietLog() *slog.Logger {
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+}
+
+// TestFreshDatabaseMigratesToLatest checks that a brand-new database ends up
+// at the newest version with the complete schema.
+func TestFreshDatabaseMigratesToLatest(t *testing.T) {
+	db, err := OpenPath(filepath.Join(t.TempDir(), "fresh.sqlite3"))
+	require.NoError(t, err)
+	defer db.Close()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+
+	var version int
+	require.NoError(t, tx.sqlTx.QueryRow(`SELECT MAX(version) FROM schemaVersion`).Scan(&version))
+	assert.Equal(t, LatestVersion(), version)
+
+	for _, table := range initialSchemaTables {
+		var n int
+		require.NoError(t, tx.sqlTx.QueryRow(
+			`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table,
+		).Scan(&n))
+		assert.Equal(t, 1, n, "table %s is missing", table)
+	}
+}
+
+// TestExistingDatabaseAdoptedAsV1 checks the upgrade path: a database created
+// before versioning existed has the full v1 schema but no schemaVersion rows.
+// It must be adopted (not replayed) and its data must survive.
+func TestExistingDatabaseAdoptedAsV1(t *testing.T) {
+	sqlDB, _ := openMigrateTestDB(t)
+	require.NoError(t, Migrate(sqlDB, quietLog()))
+
+	// Simulate a pre-M5-03 database: full schema, no version rows, data in it.
+	_, err := sqlDB.Exec(`DELETE FROM schemaVersion`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(`INSERT INTO settings(name, value, updatedAt) VALUES ('BASE_URL', 'https://old.example', 1)`)
+	require.NoError(t, err)
+
+	require.NoError(t, Migrate(sqlDB, quietLog()))
+
+	var version int
+	require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schemaVersion`).Scan(&version))
+	assert.Equal(t, LatestVersion(), version)
+
+	var value string
+	require.NoError(t, sqlDB.QueryRow(`SELECT value FROM settings WHERE name = 'BASE_URL'`).Scan(&value))
+	assert.Equal(t, "https://old.example", value, "adoption must not lose data")
+}
+
+// TestPendingMigrationAppliedInOrder checks that pending migrations run in
+// version order and each records its version.
+func TestPendingMigrationAppliedInOrder(t *testing.T) {
+	sqlDB, _ := openMigrateTestDB(t)
+	list := []Migration{
+		{Version: 1, Description: "create marker", Up: func(tx *sql.Tx) error {
+			_, err := tx.Exec(`CREATE TABLE marker (step INTEGER NOT NULL)`)
+			return err
+		}},
+		{Version: 2, Description: "second", Up: func(tx *sql.Tx) error {
+			_, err := tx.Exec(`INSERT INTO marker(step) VALUES (2)`)
+			return err
+		}},
+		{Version: 3, Description: "third", Up: func(tx *sql.Tx) error {
+			_, err := tx.Exec(`INSERT INTO marker(step) VALUES (3)`)
+			return err
+		}},
+	}
+	require.NoError(t, migrateList(sqlDB, quietLog(), list))
+
+	rows, err := sqlDB.Query(`SELECT step FROM marker ORDER BY step`)
+	require.NoError(t, err)
+	defer rows.Close()
+	var got []int
+	for rows.Next() {
+		var step int
+		require.NoError(t, rows.Scan(&step))
+		got = append(got, step)
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, []int{2, 3}, got)
+
+	var versions []int
+	rows2, err := sqlDB.Query(`SELECT version FROM schemaVersion ORDER BY version`)
+	require.NoError(t, err)
+	defer rows2.Close()
+	for rows2.Next() {
+		var v int
+		require.NoError(t, rows2.Scan(&v))
+		versions = append(versions, v)
+	}
+	require.NoError(t, rows2.Err())
+	assert.Equal(t, []int{1, 2, 3}, versions)
+
+	// The recorded version is the newest one in the list.
+	cur, _, err := PendingMigrations(sqlDB)
+	require.NoError(t, err)
+	assert.Equal(t, 3, cur)
+}
+
+// TestFailingMigrationRollsBack checks that a migration which errors leaves
+// its version unrecorded and its own changes rolled back, while earlier
+// migrations stay applied.
+func TestFailingMigrationRollsBack(t *testing.T) {
+	sqlDB, _ := openMigrateTestDB(t)
+	list := []Migration{
+		{Version: 1, Description: "good", Up: func(tx *sql.Tx) error {
+			_, err := tx.Exec(`CREATE TABLE good (id INTEGER NOT NULL)`)
+			return err
+		}},
+		{Version: 2, Description: "bad", Up: func(tx *sql.Tx) error {
+			if _, err := tx.Exec(`CREATE TABLE bad (id INTEGER NOT NULL)`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO does_not_exist VALUES (1)`)
+			return err
+		}},
+	}
+
+	err := migrateList(sqlDB, quietLog(), list)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "migration 2 (bad)")
+
+	var version int
+	require.NoError(t, sqlDB.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schemaVersion`).Scan(&version))
+	assert.Equal(t, 1, version)
+
+	var n int
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'bad'`,
+	).Scan(&n))
+	assert.Equal(t, 0, n, "the failed migration's table must be rolled back")
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'good'`,
+	).Scan(&n))
+	assert.Equal(t, 1, n, "the successful migration must stay applied")
+}
+
+// TestNewerDatabaseRefused checks that a database migrated by a newer binary
+// is refused instead of being written to.
+func TestNewerDatabaseRefused(t *testing.T) {
+	sqlDB, _ := openMigrateTestDB(t)
+	require.NoError(t, ensureSchemaVersionTable(sqlDB))
+	_, err := sqlDB.Exec(
+		`INSERT INTO schemaVersion(version, appliedAt, description) VALUES (?, 0, 'from the future')`,
+		LatestVersion()+1,
+	)
+	require.NoError(t, err)
+
+	err = Migrate(sqlDB, quietLog())
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ErrDatabaseNewer), "error %v does not wrap ErrDatabaseNewer", err)
+	assert.Contains(t, err.Error(), "newer than this binary")
+
+	_, _, err = PendingMigrations(sqlDB)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ErrDatabaseNewer))
+}
+
+// TestBackupCreatedBeforeMigration checks R6: a database with pending
+// migrations is copied to "<path>.pre-v<N>.bak" before anything is changed.
+func TestBackupCreatedBeforeMigration(t *testing.T) {
+	sqlDB, path := openMigrateTestDB(t)
+	require.NoError(t, Migrate(sqlDB, quietLog()))
+
+	backupPath := path + ".pre-v" + strconv.Itoa(LatestVersion()) + ".bak"
+	info, err := os.Stat(backupPath)
+	require.NoError(t, err, "expected a pre-migration backup at %s", backupPath)
+	assert.NotZero(t, info.Size())
+
+	// The backup is a usable database as it was before the pending migrations:
+	// no application tables and no recorded version (the version table itself
+	// is created before the backup so the backup is a complete SQLite file).
+	backup, err := OpenSQL(backupPath)
+	require.NoError(t, err)
+	defer backup.Close()
+	var n int
+	require.NoError(t, backup.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'packages'`,
+	).Scan(&n))
+	assert.Equal(t, 0, n, "the backup must be the database as it was before migrating")
+	require.NoError(t, backup.QueryRow(`SELECT COUNT(*) FROM schemaVersion`).Scan(&n))
+	assert.Equal(t, 0, n, "the backup must record no version")
+
+	// Nothing pending: no second backup is written.
+	require.NoError(t, os.Remove(backupPath))
+	require.NoError(t, Migrate(sqlDB, quietLog()))
+	_, err = os.Stat(backupPath)
+	assert.True(t, os.IsNotExist(err), "an up-to-date database must not be backed up")
+}
+
+// TestForeignKeysEnforced checks R8: the production DSN turns on foreign key
+// enforcement, references are checked, and ON DELETE CASCADE fires.
+func TestForeignKeysEnforced(t *testing.T) {
+	db, err := OpenPath(filepath.Join(t.TempDir(), "fk.sqlite3"))
+	require.NoError(t, err)
+	defer db.Close()
+
+	// A grain whose package does not exist is refused.
+	_, err = db.sqlDB.Exec(
+		`INSERT INTO grains(id, packageId, title, ownerId) VALUES ('g1', 'nopkg', 't', 'noaccount')`)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "FOREIGN KEY constraint failed")
+
+	// Seed the parents by hand: this test is about constraint enforcement,
+	// not about the query helpers.
+	_, err = db.sqlDB.Exec(`INSERT INTO accounts(id, role, profile) VALUES ('acc1', 'user', x'00')`)
+	require.NoError(t, err)
+	_, err = db.sqlDB.Exec(`INSERT INTO packages(id, manifest, ready) VALUES ('pkg1', x'00', 1)`)
+	require.NoError(t, err)
+	_, err = db.sqlDB.Exec(
+		`INSERT INTO grains(id, packageId, title, ownerId) VALUES ('g1', 'pkg1', 't', 'acc1')`)
+	require.NoError(t, err)
+	_, err = db.sqlDB.Exec(
+		`INSERT INTO sturdyRefs(sha256, ownerType, owner, grainId) VALUES (x'01', 'grain', 'g1', 'g1')`)
+	require.NoError(t, err)
+
+	// Deleting the grain cascades to the sturdyRef that points at it.
+	_, err = db.sqlDB.Exec(`DELETE FROM grains WHERE id = 'g1'`)
+	require.NoError(t, err)
+	var n int
+	require.NoError(t, db.sqlDB.QueryRow(
+		`SELECT COUNT(*) FROM sturdyRefs WHERE sha256 = x'01'`,
+	).Scan(&n))
+	assert.Equal(t, 0, n, "ON DELETE CASCADE did not fire")
+}

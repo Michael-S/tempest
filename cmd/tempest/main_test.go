@@ -12,6 +12,8 @@ import (
 
 type fakeCLI struct {
 	served         bool
+	migrateArgs    []string
+	migrateCode    int
 	calls          [][]string
 	systemctlFound bool
 	systemdRunning bool
@@ -25,6 +27,10 @@ func newFakeCLI() *fakeCLI {
 func (f *fakeCLI) deps() cliDeps {
 	return cliDeps{
 		serve: func() { f.served = true },
+		migrate: func(stdout, stderr io.Writer, args []string) int {
+			f.migrateArgs = args
+			return f.migrateCode
+		},
 		lookPath: func(name string) (string, error) {
 			if name == "systemctl" && !f.systemctlFound {
 				return "", errors.New("not found")
@@ -173,7 +179,7 @@ func TestCLIVersionPrintsVersion(t *testing.T) {
 }
 
 func TestCLIReservedSubcommandsReportNotImplemented(t *testing.T) {
-	for _, cmd := range []string{"migrate", "backup", "restore", "check-update", "update"} {
+	for _, cmd := range []string{"backup", "restore", "check-update", "update"} {
 		f := newFakeCLI()
 		var stdout, stderr bytes.Buffer
 		code := runCLI([]string{cmd}, &stdout, &stderr, f.deps())

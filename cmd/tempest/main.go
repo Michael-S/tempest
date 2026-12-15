@@ -16,6 +16,7 @@ import (
 // systemd.
 type cliDeps struct {
 	serve          func()
+	migrate        func(stdout, stderr io.Writer, args []string) int
 	lookPath       func(string) (string, error)
 	systemdRunning func() bool
 	runCommand     func(stdout, stderr io.Writer, name string, args ...string) error
@@ -25,6 +26,7 @@ type cliDeps struct {
 func defaultDeps() cliDeps {
 	return cliDeps{
 		serve:    servermain.Main,
+		migrate:  migrateCommand,
 		lookPath: exec.LookPath,
 		systemdRunning: func() bool {
 			fi, err := os.Stat("/run/systemd/system")
@@ -53,7 +55,7 @@ Commands:
   status         show the tempest systemd service status
   logs [-f]      show the service's journal log
   version        print the Tempest version
-  migrate        apply pending database migrations
+  migrate        apply pending migrations; --dry-run lists them
   backup PATH    back up the server
   restore PATH   restore from a backup
   check-update   check for a newer release
@@ -92,7 +94,12 @@ func runCLI(args []string, stdout, stderr io.Writer, deps cliDeps) int {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usageText)
 		return 0
-	case "migrate", "backup", "restore", "check-update", "update":
+	case "migrate":
+		if deps.migrate == nil {
+			deps.migrate = migrateCommand
+		}
+		return deps.migrate(stdout, stderr, rest)
+	case "backup", "restore", "check-update", "update":
 		// These subcommands are specified by later M5 steps; the names are
 		// reserved here so operators get a clear message instead of
 		// "unknown command".

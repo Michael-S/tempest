@@ -1,7 +1,6 @@
 package legacy
 
 import (
-	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -44,7 +43,7 @@ func (it iter) readValue() (bson.Raw, error) {
 
 func Import(sqlitePath, snapshotDir string) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		sqliteDB, err := sql.Open("sqlite3", sqlitePath)
+		sqliteDB, err := database.OpenSQL(sqlitePath)
 		throw(err)
 		db, err := database.InitDB(sqliteDB)
 		throw(err)

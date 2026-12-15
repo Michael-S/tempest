@@ -175,6 +175,20 @@ func writeManifest(t *testing.T, apps, id string, appVersion, minUpgradable uint
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "sandstorm-manifest"), buf.Bytes(), 0o600))
 }
 
+// importTestPackage makes the apps dir and the package document that a grain's
+// packageId must reference. Foreign keys are enforced now, so a grain whose
+// package has no row is rejected by the import; a real export always carries
+// the package (and its unpacked manifest) alongside the grains.
+func importTestPackage(t *testing.T, packageID string) bson.M {
+	t.Helper()
+	apps := t.TempDir()
+	oldApps := appsDir
+	appsDir = apps
+	t.Cleanup(func() { appsDir = oldApps })
+	writeManifest(t, apps, packageID, 1, 0)
+	return bson.M{"_id": packageID}
+}
+
 // TestImportPackagesCarryAppIdentity covers the M1-06 legacy-parity mapping:
 // the Mongo package document supplies appId and (when present) a timestamp,
 // and the manifest on disk supplies the version columns. Two packages with
@@ -310,8 +324,11 @@ func TestImportPackagesWithoutAppIdNeverUpdate(t *testing.T) {
 // Keyring.AttachGrain.
 func TestImportGrainAttachIsIdempotent(t *testing.T) {
 	snapshotDir := t.TempDir()
-	writeCollection(t, snapshotDir, "users")
-	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id": "id_alice", "type": "account", "signupKey": true,
+		"profile": bson.M{"name": "Alice", "handle": "alice"},
+	})
+	writeCollection(t, snapshotDir, "packages", importTestPackage(t, "pkg123"))
 	writeCollection(t, snapshotDir, "grains", bson.M{
 		"_id":       "grain123",
 		"packageId": "pkg123",
@@ -350,8 +367,11 @@ func TestImportGrainAttachIsIdempotent(t *testing.T) {
 // importGrains, this fails.
 func TestImportGrainsAreLive(t *testing.T) {
 	snapshotDir := t.TempDir()
-	writeCollection(t, snapshotDir, "users")
-	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id": "id_alice", "type": "account", "signupKey": true,
+		"profile": bson.M{"name": "Alice", "handle": "alice"},
+	})
+	writeCollection(t, snapshotDir, "packages", importTestPackage(t, "pkg123"))
 	writeCollection(t, snapshotDir, "grains", bson.M{
 		"_id":       "grain123",
 		"packageId": "pkg123",
@@ -646,4 +666,25 @@ func TestImportWithoutOrganization(t *testing.T) {
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
 	require.NoError(t, Import(sqlitePath, snapshotDir))
+}
+
+// TestImportMigratesToLatest covers M5-03's legacy-parity gate: the importer
+// runs the versioned migrations before it writes any rows, so an imported
+// database ends up at the same schema version as a migrated one.
+func TestImportMigratesToLatest(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users")
+	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "grains")
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	require.NoError(t, Import(sqlitePath, snapshotDir))
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer sqlDB.Close()
+
+	var version int
+	require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schemaVersion`).Scan(&version))
+	assert.Equal(t, database.LatestVersion(), version)
 }

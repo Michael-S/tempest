@@ -59,7 +59,7 @@ func TestImportGrantsFromApiTokens(t *testing.T) {
 			"profile":   bson.M{"name": "Carol", "handle": "carol"},
 		},
 	)
-	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "packages", importTestPackage(t, "pkg123"))
 	writeCollection(t, snapshotDir, "grains", bson.M{
 		"_id":       "grain123",
 		"packageId": "pkg123",
@@ -148,7 +148,7 @@ func TestImportGrantsFromLegacyUsers(t *testing.T) {
 			"profile": bson.M{"name": "Bob", "handle": "bob"},
 		},
 	)
-	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "packages", importTestPackage(t, "pkg123"))
 	writeCollection(t, snapshotDir, "grains", bson.M{
 		"_id":       "grain123",
 		"packageId": "pkg123",
