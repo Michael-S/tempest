@@ -166,11 +166,11 @@ Deviations and decisions:
    install/CLI/service code, and `scripts/doc-check.sh` verifies the settings
    and command inventory mechanically; the service/start commands themselves
    were not smoke-tested on a fresh VM.
-2. **Developer pages are a baseline, not the full M7-04 depth.** R1 lists
-   `doc/develop/*`; the pages document packaging, debugging, and the
-   compatibility matrix as they exist today. `M7-04` (still unimplemented)
-   expands them (sandbox-specific developer guide, `CONTRIBUTING.md`, deeper
-   packaging/API walkthroughs); its Context now states this.
+2. **Developer pages were a baseline, not the full M7-04 depth.** R1 lists
+   `doc/develop/*`; the pages documented packaging, debugging, and the
+   compatibility matrix as they existed then. `M7-04` (since implemented)
+   expanded them (sandbox-specific developer guide, `CONTRIBUTING.md`, deeper
+   packaging/API walkthroughs); its Context states this.
 3. **`doc/offline.md` documents app-index mirroring as planned, not available.**
    `APP_INDEX_MIRROR_DIR` and install-by-URL did not exist at this step; per
    the Pitfalls it was explicitly marked not yet implemented and

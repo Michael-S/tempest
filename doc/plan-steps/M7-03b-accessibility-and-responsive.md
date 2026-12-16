@@ -130,4 +130,5 @@ and on route change.
   `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
   pass; no database schema change, so `internal/server/database/legacy/import.go`
   and the `M7-05a` parity table are unchanged. Next free migration version is
-  **20**; next step in plan order is `M7-04`.
+  **20**; the next step in plan order was `M7-04` (since implemented); `M7-05a`
+  is next in plan order.
