@@ -176,6 +176,62 @@ func TestCapnpMessageLimitAllowsStreaming(t *testing.T) {
 		"the whole 20 MiB stream must arrive; got %d bytes", sink.total())
 }
 
+// TestWebsocketCodecStats covers M9-06 R2: Encode counts outgoing messages and
+// payload bytes, Decode counts incoming messages and frame payload bytes, and
+// a rejected oversize frame increments neither decoder success counter.
+func TestWebsocketCodecStats(t *testing.T) {
+	encBuf := &memRWC{}
+	enc := NewWebsocketCodec(encBuf, true)
+
+	msg1 := smallMessage(t)
+	size1, err := msg1.TotalSize()
+	require.NoError(t, err)
+	require.NoError(t, enc.Encode(msg1))
+
+	msg2 := smallMessage(t)
+	size2, err := msg2.TotalSize()
+	require.NoError(t, err)
+	require.NoError(t, enc.Encode(msg2))
+
+	encStats := enc.(*websocketCodec).Stats()
+	assert.Equal(t, uint64(2), encStats.OutMessages)
+	assert.Equal(t, uint64(size1+size2), encStats.OutBytes)
+	assert.Zero(t, encStats.InMessages)
+	assert.Zero(t, encStats.InBytes)
+
+	// Decode the two frames back from a fresh buffer.
+	decBuf := &memRWC{}
+	_, err = decBuf.Write(encBuf.Bytes())
+	require.NoError(t, err)
+	dec := NewWebsocketCodec(decBuf, true)
+	for i := 0; i < 2; i++ {
+		msg, err := dec.Decode()
+		require.NoError(t, err)
+		msg.Release()
+	}
+	decStats := dec.(*websocketCodec).Stats()
+	assert.Equal(t, uint64(2), decStats.InMessages)
+	assert.Equal(t, uint64(size1+size2), decStats.InBytes)
+	assert.Zero(t, decStats.OutMessages)
+	assert.Zero(t, decStats.OutBytes)
+
+	// A declared-oversize frame is rejected before reading or decoding and
+	// must not increment the success counters.
+	bad := &memRWC{}
+	require.NoError(t, ws.WriteHeader(bad, ws.Header{
+		Fin:    true,
+		OpCode: ws.OpBinary,
+		Length: int64(MaxMessageBytes) + 8<<20,
+	}))
+	badCodec := NewWebsocketCodec(bad, true)
+	_, err = badCodec.Decode()
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrMessageTooLarge)
+	badStats := badCodec.(*websocketCodec).Stats()
+	assert.Zero(t, badStats.InMessages)
+	assert.Zero(t, badStats.InBytes)
+}
+
 // Confirm the package's error values are distinct and the sentinel is wrapped
 // rather than replaced by the websocket header check.
 func TestOversizeErrorIsWrapped(t *testing.T) {

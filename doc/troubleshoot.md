@@ -48,9 +48,12 @@ the Prometheus output) rather than failing the command. In the JSON snapshot
 and Prometheus output, a `memory.max` of 0 means unlimited.
 
 The `prometheus` format emits stable metric names (`tempest_process_*`,
-`tempest_go_*`, `tempest_service_cgroup_*`, `tempest_*` counters) with no grain
-identifiers. It is suitable for a Prometheus node-exporter textfile collector;
-this release does not add an HTTP `/metrics` endpoint to the server.
+`tempest_go_*`, `tempest_service_cgroup_*`, `tempest_*` counters, and the
+`tempest_interface_*` interface-cost series) for a Prometheus node-exporter
+textfile collector; this release does not add an HTTP `/metrics` endpoint to
+the server. The process, Go, cgroup and Tempest-state series carry no grain
+identifiers; the interface section adds bounded per-grain proxy series labeled
+by the grain id (at most 1024 tracked grains, with overflow counted separately).
 
 ### Grain and server memory
 
@@ -77,6 +80,31 @@ PSS, RSS and private bytes, with summed PSS and RSS totals. PSS is the
 non-double-counted number; RSS is per-process only. Command lines are shown to
 admins only, are escaped, and are truncated; on a host without cgroup v2 the
 process table is shown as `cgroup unavailable`.
+
+### Interface serving cost
+
+`tempest stats` (table, JSON and Prometheus) and the "Interface serving cost
+(server process)" section of `/admin/resources` report the server-side cost of
+serving each client interface side: `shell` (root-host shell assets and
+root-host JSON/admin routes), `capnp-api` (the browser capnp websocket at
+`/_capnp-api`), `app-proxy` (grain UIs reverse-proxied under
+`ui-<grainID>.<root>`), and `other` (public sites, API-token hosts and rejected
+hosts). Each category counts HTTP requests, active requests, request-body bytes
+and response-body bytes; the browser capnp websocket also reports open
+connections and capnp messages/bytes, and app-proxy requests are tracked per
+grain in a bounded map (1024 grains by default, with an overflow bucket for
+requests beyond the cap).
+
+These numbers measure the server process's own work for each interface side,
+not browser-side memory. App-proxy websocket frame bytes and responses already
+hijacked from the HTTP writer are not counted, and a capnp connection's frame
+counters are added to the cumulative totals when that connection closes. The
+Prometheus series are `tempest_interface_requests_total`,
+`tempest_interface_active_requests`, `tempest_interface_request_bytes_total`,
+`tempest_interface_response_bytes_total`,
+`tempest_interface_capnp_connections_open`,
+`tempest_interface_capnp_messages_total`, `tempest_interface_capnp_bytes_total`,
+and the bounded `tempest_interface_grain_proxy_*` series.
 
 ## Top failures
 

@@ -160,6 +160,22 @@ func printStatsTable(w io.Writer, snap resourcemon.Snapshot) {
 	fmt.Fprintf(w, "  Grain sessions cached: %d\n", snap.Tempest.GrainSessionsCached)
 	fmt.Fprintf(w, "  Debug rings: %d\n", snap.Tempest.DebugRings)
 	fmt.Fprintf(w, "  Debug ring bytes: %s\n", humanBytes(snap.Tempest.DebugRingBytes))
+
+	fmt.Fprintln(w, "Interface serving cost (server process):")
+	for _, c := range snap.Interfaces.Categories {
+		fmt.Fprintf(w, "  %s: %d request(s), %d active, %s in / %s out\n",
+			c.Interface, c.Requests, c.Active,
+			humanBytes(uintToInt(c.RequestBytes)), humanBytes(uintToInt(c.ResponseBytes)))
+	}
+	fmt.Fprintf(w, "  capnp websockets open: %d, messages: %d in / %d out, bytes: %s in / %s out\n",
+		snap.Interfaces.Capnp.ConnectionsOpen, snap.Interfaces.Capnp.InMessages,
+		snap.Interfaces.Capnp.OutMessages,
+		humanBytes(uintToInt(snap.Interfaces.Capnp.InBytes)),
+		humanBytes(uintToInt(snap.Interfaces.Capnp.OutBytes)))
+	for _, g := range snap.Interfaces.Grains {
+		fmt.Fprintf(w, "  grain %s: %d request(s), %d active, %s response bytes\n",
+			g.GrainID, g.Requests, g.Active, humanBytes(uintToInt(g.ResponseBytes)))
+	}
 }
 
 func uintToInt(v uint64) int64 {

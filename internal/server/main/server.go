@@ -221,6 +221,11 @@ type server struct {
 	grainResourcesCancel   context.CancelFunc
 	grainResourcesDone     chan struct{}
 	grainResourcesInterval time.Duration
+
+	// interfaceMetrics holds the M9-06 per-interface request/byte counters.
+	// It is a value field with lazy map initialization so a minimal server
+	// value in a unit test is safe.
+	interfaceMetrics interfaceMetrics
 }
 
 // Server state that requires synchronization when accessed by multiple goroutines;
@@ -750,6 +755,18 @@ func (s *server) Handler() http.Handler {
 					"error", err)
 				return
 			}
+			// M9-06 R2: count the open connection while it lives and add its
+			// codec counters to the global totals when it ends. The codec's
+			// per-connection counters stay bounded; only the delta at close is
+			// recorded, so live frame bytes appear here on disconnect.
+			s.interfaceMetrics.capnpConnectionOpened()
+			defer func() {
+				var stats capnplimit.CodecStats
+				if sc, ok := codec.(interface{ Stats() capnplimit.CodecStats }); ok {
+					stats = sc.Stats()
+				}
+				s.interfaceMetrics.capnpConnectionClosed(stats)
+			}()
 			transport := transport.New(codec)
 			defer transport.Close()
 			// Event subscriptions live as long as the connection: the
@@ -944,7 +961,7 @@ func (s *server) Handler() http.Handler {
 	// router so it cannot be shadowed by a shell route of the same path. The
 	// token host route above is separate; a bearer header on a token host is
 	// not consulted (one delivery form per token).
-	return s.checkExternalHost(s.languageOverride(s.dispatchBearerToken(r)))
+	return s.observeInterfaces(s.checkExternalHost(s.languageOverride(s.dispatchBearerToken(r))))
 }
 
 // dispatchBearerToken routes requests that present an `Authorization: Bearer`

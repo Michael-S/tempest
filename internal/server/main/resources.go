@@ -47,5 +47,6 @@ func (s *server) Snapshot() resourcemon.Snapshot {
 		GoRuntime:     resourcemon.ReadGo(),
 		ServiceCgroup: collectServiceCgroup(),
 		Tempest:       counters,
+		Interfaces:    s.interfaceMetrics.snapshot(),
 	}
 }

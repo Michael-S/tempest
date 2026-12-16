@@ -2,6 +2,7 @@ package resourcemon
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -45,7 +46,80 @@ func Prometheus(s Snapshot) string {
 	gauge(&b, "tempest_debug_rings", "Number of retained per-grain debug log rings.", s.Tempest.DebugRings)
 	gauge(&b, "tempest_debug_ring_bytes", "Bytes of retained debug log text across all rings.", s.Tempest.DebugRingBytes)
 
+	emitInterfaceMetrics(&b, s.Interfaces)
+
 	return b.String()
+}
+
+// emitInterfaceMetrics writes the M9-06 interface-serving metrics. Label
+// values are escaped; per-grain lines are sorted by grain id so output is
+// deterministic.
+func emitInterfaceMetrics(b *strings.Builder, st InterfaceStats) {
+	metricHeader(b, "tempest_interface_requests_total",
+		"HTTP requests observed per client interface category.", "counter")
+	for _, c := range st.Categories {
+		labeledMetric(b, "tempest_interface_requests_total", "interface", c.Interface, c.Requests)
+	}
+	metricHeader(b, "tempest_interface_active_requests",
+		"Requests currently being served per client interface category.", "gauge")
+	for _, c := range st.Categories {
+		labeledMetric(b, "tempest_interface_active_requests", "interface", c.Interface, c.Active)
+	}
+	metricHeader(b, "tempest_interface_request_bytes_total",
+		"Request body bytes read per client interface category.", "counter")
+	for _, c := range st.Categories {
+		labeledMetric(b, "tempest_interface_request_bytes_total", "interface", c.Interface, c.RequestBytes)
+	}
+	metricHeader(b, "tempest_interface_response_bytes_total",
+		"Response body bytes written per client interface category.", "counter")
+	for _, c := range st.Categories {
+		labeledMetric(b, "tempest_interface_response_bytes_total", "interface", c.Interface, c.ResponseBytes)
+	}
+
+	gauge(b, "tempest_interface_capnp_connections_open",
+		"Open browser capnp API websocket connections.", st.Capnp.ConnectionsOpen)
+	metricHeader(b, "tempest_interface_capnp_messages_total",
+		"Capnp messages exchanged over browser websockets.", "counter")
+	labeledMetric(b, "tempest_interface_capnp_messages_total", "direction", "in", st.Capnp.InMessages)
+	labeledMetric(b, "tempest_interface_capnp_messages_total", "direction", "out", st.Capnp.OutMessages)
+	metricHeader(b, "tempest_interface_capnp_bytes_total",
+		"Capnp payload bytes exchanged over browser websockets.", "counter")
+	labeledMetric(b, "tempest_interface_capnp_bytes_total", "direction", "in", st.Capnp.InBytes)
+	labeledMetric(b, "tempest_interface_capnp_bytes_total", "direction", "out", st.Capnp.OutBytes)
+
+	grains := append([]InterfaceGrainStats(nil), st.Grains...)
+	sort.SliceStable(grains, func(i, j int) bool { return grains[i].GrainID < grains[j].GrainID })
+	metricHeader(b, "tempest_interface_grain_proxy_requests_total",
+		"Reverse-proxied app UI requests per tracked grain.", "counter")
+	for _, g := range grains {
+		labeledMetric(b, "tempest_interface_grain_proxy_requests_total", "grain", g.GrainID, g.Requests)
+	}
+	metricHeader(b, "tempest_interface_grain_proxy_active_requests",
+		"Reverse-proxied app UI requests currently being served per tracked grain.", "gauge")
+	for _, g := range grains {
+		labeledMetric(b, "tempest_interface_grain_proxy_active_requests", "grain", g.GrainID, g.Active)
+	}
+	metricHeader(b, "tempest_interface_grain_proxy_response_bytes_total",
+		"Reverse-proxied app UI response bytes per tracked grain.", "counter")
+	for _, g := range grains {
+		labeledMetric(b, "tempest_interface_grain_proxy_response_bytes_total", "grain", g.GrainID, g.ResponseBytes)
+	}
+}
+
+func metricHeader(b *strings.Builder, name, help, typ string) {
+	fmt.Fprintf(b, "# HELP %s %s\n", name, help)
+	fmt.Fprintf(b, "# TYPE %s %s\n", name, typ)
+}
+
+var prometheusLabelEscaper = strings.NewReplacer(
+	`\`, `\\`,
+	`"`, `\"`,
+	"\n", `\n`,
+)
+
+func labeledMetric(b *strings.Builder, name, labelName, labelValue string, value any) {
+	fmt.Fprintf(b, "%s{%s=\"%s\"} %v\n", name, labelName,
+		prometheusLabelEscaper.Replace(labelValue), value)
 }
 
 func gauge(b *strings.Builder, name, help string, value any) {

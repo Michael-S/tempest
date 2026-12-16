@@ -20,6 +20,7 @@ type Snapshot struct {
 	GoRuntime     GoStats            `json:"go"`
 	ServiceCgroup ServiceCgroupStats `json:"serviceCgroup"`
 	Tempest       TempestStats       `json:"tempest"`
+	Interfaces    InterfaceStats     `json:"interfaces"`
 }
 
 // Collect gathers the process, Go runtime and service cgroup stats and

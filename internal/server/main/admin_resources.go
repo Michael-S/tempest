@@ -9,6 +9,7 @@ import (
 
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/resourcemon"
 )
 
 // handleAdminResources implements GET /admin/resources (M9-04): a read-only
@@ -197,7 +198,65 @@ func (s *server) handleAdminResources(w http.ResponseWriter, req *http.Request) 
 		GrainCount: len(data.Grains),
 	}
 	data.HasSamples = len(data.Grains) > 0
+	data.Interfaces = buildAdminResourceInterfaces(snap.Interfaces)
 	renderHTML(req, w, http.StatusOK, adminResourcesTmpl, data)
+}
+
+// adminResourceInterfaceGrainCap bounds the per-grain rows shown on the page.
+// The snapshot carries up to the server's per-grain tracking cap (1024); the
+// page shows the busiest handful.
+const adminResourceInterfaceGrainCap = 20
+
+// buildAdminResourceInterfaces converts the snapshot's interface counters into
+// display rows. Categories keep their fixed order; per-grain rows are sorted by
+// requests descending (then grain id) and capped.
+func buildAdminResourceInterfaces(st resourcemon.InterfaceStats) adminResourcesInterfaces {
+	var out adminResourcesInterfaces
+	for _, c := range st.Categories {
+		out.Categories = append(out.Categories, adminResourcesInterfaceCategory{
+			Interface:     c.Interface,
+			Requests:      c.Requests,
+			Active:        c.Active,
+			RequestBytes:  formatByteCount(c.RequestBytes),
+			ResponseBytes: formatByteCount(c.ResponseBytes),
+		})
+	}
+	out.Capnp = adminResourcesCapnp{
+		ConnectionsOpen: st.Capnp.ConnectionsOpen,
+		InMessages:      st.Capnp.InMessages,
+		OutMessages:     st.Capnp.OutMessages,
+		InBytes:         formatByteCount(st.Capnp.InBytes),
+		OutBytes:        formatByteCount(st.Capnp.OutBytes),
+	}
+	out.Overflow = adminResourcesInterfaceOverflow{
+		Requests:      st.GrainProxyOverflow.Requests,
+		Active:        st.GrainProxyOverflow.Active,
+		RequestBytes:  formatByteCount(st.GrainProxyOverflow.RequestBytes),
+		ResponseBytes: formatByteCount(st.GrainProxyOverflow.ResponseBytes),
+	}
+	out.TrackedGrains = len(st.Grains)
+
+	grains := append([]resourcemon.InterfaceGrainStats(nil), st.Grains...)
+	sort.SliceStable(grains, func(i, j int) bool {
+		if grains[i].Requests != grains[j].Requests {
+			return grains[i].Requests > grains[j].Requests
+		}
+		return grains[i].GrainID < grains[j].GrainID
+	})
+	if len(grains) > adminResourceInterfaceGrainCap {
+		grains = grains[:adminResourceInterfaceGrainCap]
+	}
+	for _, g := range grains {
+		out.Grains = append(out.Grains, adminResourcesInterfaceGrain{
+			GrainID:       g.GrainID,
+			Requests:      g.Requests,
+			Active:        g.Active,
+			RequestBytes:  formatByteCount(g.RequestBytes),
+			ResponseBytes: formatByteCount(g.ResponseBytes),
+		})
+	}
+	out.HasGrains = len(out.Grains) > 0
+	return out
 }
 
 // formatByteCount renders a byte count in KiB or MiB, mirroring the shell's
@@ -225,6 +284,47 @@ type adminResourcesData struct {
 	Totals     adminResourceTotals
 	ByApp      []adminResourceAppRow
 	HasSamples bool
+	Interfaces adminResourcesInterfaces
+}
+
+type adminResourcesInterfaces struct {
+	Categories    []adminResourcesInterfaceCategory
+	Capnp         adminResourcesCapnp
+	Grains        []adminResourcesInterfaceGrain
+	Overflow      adminResourcesInterfaceOverflow
+	HasGrains     bool
+	TrackedGrains int
+}
+
+type adminResourcesInterfaceCategory struct {
+	Interface     string
+	Requests      uint64
+	Active        int64
+	RequestBytes  string
+	ResponseBytes string
+}
+
+type adminResourcesInterfaceGrain struct {
+	GrainID       string
+	Requests      uint64
+	Active        int64
+	RequestBytes  string
+	ResponseBytes string
+}
+
+type adminResourcesInterfaceOverflow struct {
+	Requests      uint64
+	Active        int64
+	RequestBytes  string
+	ResponseBytes string
+}
+
+type adminResourcesCapnp struct {
+	ConnectionsOpen int64
+	InMessages      uint64
+	OutMessages     uint64
+	InBytes         string
+	OutBytes        string
 }
 
 type adminResourcesServerSummary struct {
@@ -373,6 +473,60 @@ var adminResourcesTmpl = parsePage("admin-resources", `<!doctype html>
 {{else}}
 <p>{{T "admin.resources.empty"}}</p>
 {{end}}
+<h2>{{T "admin.resources.interface_heading"}}</h2>
+<p>{{T "admin.resources.interface_boundary"}}</p>
+<table>
+<thead><tr>
+  <th>{{T "admin.resources.col.interface"}}</th>
+  <th>{{T "admin.resources.col.requests"}}</th>
+  <th>{{T "admin.resources.col.active"}}</th>
+  <th>{{T "admin.resources.col.request_bytes"}}</th>
+  <th>{{T "admin.resources.col.response_bytes"}}</th>
+</tr></thead>
+<tbody>
+{{range .Interfaces.Categories}}
+<tr>
+  <td>{{.Interface}}</td>
+  <td>{{.Requests}}</td>
+  <td>{{.Active}}</td>
+  <td>{{.RequestBytes}}</td>
+  <td>{{.ResponseBytes}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+<h2>{{T "admin.resources.interface_capnp_heading"}}</h2>
+<ul>
+  <li>{{T "admin.resources.capnp_open"}}: {{.Interfaces.Capnp.ConnectionsOpen}}</li>
+  <li>{{T "admin.resources.capnp_messages"}}: {{.Interfaces.Capnp.InMessages}} / {{.Interfaces.Capnp.OutMessages}}</li>
+  <li>{{T "admin.resources.capnp_bytes"}}: {{.Interfaces.Capnp.InBytes}} / {{.Interfaces.Capnp.OutBytes}}</li>
+</ul>
+<h2>{{T "admin.resources.interface_grains_heading"}}</h2>
+{{if .Interfaces.HasGrains}}
+<table>
+<thead><tr>
+  <th>{{T "admin.col.grain"}}</th>
+  <th>{{T "admin.resources.col.requests"}}</th>
+  <th>{{T "admin.resources.col.active"}}</th>
+  <th>{{T "admin.resources.col.request_bytes"}}</th>
+  <th>{{T "admin.resources.col.response_bytes"}}</th>
+</tr></thead>
+<tbody>
+{{range .Interfaces.Grains}}
+<tr>
+  <td><code>{{.GrainID}}</code></td>
+  <td>{{.Requests}}</td>
+  <td>{{.Active}}</td>
+  <td>{{.RequestBytes}}</td>
+  <td>{{.ResponseBytes}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p>{{T "admin.resources.interface_no_grains"}}</p>
+{{end}}
+<p>{{T "admin.resources.interface_overflow" .Interfaces.TrackedGrains .Interfaces.Overflow.Requests .Interfaces.Overflow.Active .Interfaces.Overflow.ResponseBytes}}</p>
 <p>{{T "admin.resources.links_hint"}}</p>
 <p><a href="/admin/grains">{{T "admin.grains.title"}}</a></p>
 </body>

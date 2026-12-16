@@ -5,12 +5,23 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/rpc/transport"
 	"github.com/gobwas/ws"
 	"github.com/gobwas/ws/wsutil"
 )
+
+// CodecStats counts the capnp messages and payload bytes that have crossed one
+// websocket codec (M9-06 R2). Bytes are the capnp message / websocket frame
+// payload bytes, not the websocket header.
+type CodecStats struct {
+	InMessages  uint64
+	OutMessages uint64
+	InBytes     uint64
+	OutBytes    uint64
+}
 
 // websocketCodec is websocket-capnp's codec with a size check before the
 // payload buffer is allocated. websocket-capnp's Decode does
@@ -23,6 +34,13 @@ type websocketCodec struct {
 	wlock   sync.Mutex // held while writing to rwc
 	rwc     io.ReadWriteCloser
 	handler wsutil.ControlHandler
+
+	// Atomic so Decode (one reader goroutine) and Stats (a caller on
+	// connection teardown) never race and never take wlock.
+	inMessages  atomic.Uint64
+	outMessages atomic.Uint64
+	inBytes     atomic.Uint64
+	outBytes    atomic.Uint64
 }
 
 // NewWebsocketCodec returns a transport.Codec that sends each capnp message
@@ -58,7 +76,15 @@ func (c *websocketCodec) Encode(msg *capnp.Message) error {
 	if err != nil {
 		return err
 	}
-	_, err = msg.WriteTo(c.rwc)
+	n, err := msg.WriteTo(c.rwc)
+	// Count the payload bytes that actually reached the socket; a message is
+	// counted only when the whole encode succeeded.
+	if n > 0 {
+		c.outBytes.Add(uint64(n))
+	}
+	if err == nil {
+		c.outMessages.Add(1)
+	}
 	return err
 }
 
@@ -94,6 +120,11 @@ func (c *websocketCodec) Decode() (*capnp.Message, error) {
 				return nil, err
 			}
 			applyReadLimits(msg)
+			// Count only a frame that decoded and passed the size/traversal
+			// checks, so a rejected oversized or malformed frame never inflates
+			// the success counters.
+			c.inMessages.Add(1)
+			c.inBytes.Add(uint64(len(buf)))
 			return msg, nil
 		default:
 			c.wlock.Lock()
@@ -108,6 +139,17 @@ func (c *websocketCodec) Decode() (*capnp.Message, error) {
 
 func (c *websocketCodec) Close() error {
 	return c.rwc.Close()
+}
+
+// Stats returns a snapshot of the codec's cumulative message and payload-byte
+// counters. Safe to call concurrently with Encode and Decode.
+func (c *websocketCodec) Stats() CodecStats {
+	return CodecStats{
+		InMessages:  c.inMessages.Load(),
+		OutMessages: c.outMessages.Load(),
+		InBytes:     c.inBytes.Load(),
+		OutBytes:    c.outBytes.Load(),
+	}
 }
 
 // UpgradeWebsocketHTTP upgrades req to a websocket (mirroring

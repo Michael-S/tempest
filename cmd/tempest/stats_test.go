@@ -49,6 +49,17 @@ func statsTestSnapshot() resourcemon.Snapshot {
 			DebugRings:          3,
 			DebugRingBytes:      2048,
 		},
+		Interfaces: resourcemon.InterfaceStats{
+			Categories: []resourcemon.InterfaceCategoryStats{
+				{Interface: "shell", Requests: 5, Active: 0, RequestBytes: 10, ResponseBytes: 20},
+			},
+			Grains: []resourcemon.InterfaceGrainStats{
+				{GrainID: "abcdefghijklmnopqrstuv", Requests: 4, Active: 0, RequestBytes: 6, ResponseBytes: 7},
+			},
+			Capnp: resourcemon.InterfaceCapnpStats{
+				ConnectionsOpen: 1, InMessages: 2, OutMessages: 3, InBytes: 4, OutBytes: 5,
+			},
+		},
 	}
 }
 
@@ -112,6 +123,9 @@ func TestCLIStatsReadsControlSocketAndFormats(t *testing.T) {
 	assert.Contains(t, out, "Go heap")
 	assert.Contains(t, out, "12.0 MiB")
 	assert.Contains(t, out, "Containers running: 1")
+	assert.Contains(t, out, "Interface serving cost (server process):")
+	assert.Contains(t, out, "shell: 5 request(s), 0 active, 10 B in / 20 B out")
+	assert.Contains(t, out, "grain abcdefghijklmnopqrstuv: 4 request(s), 0 active, 7 B response bytes")
 
 	// JSON format emits one parseable line equal to the snapshot.
 	stdout.Reset()
@@ -122,6 +136,8 @@ func TestCLIStatsReadsControlSocketAndFormats(t *testing.T) {
 	var got resourcemon.Snapshot
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
 	assert.Equal(t, statsTestSnapshot().Tempest, got.Tempest)
+	assert.Equal(t, statsTestSnapshot().Interfaces, got.Interfaces,
+		"the JSON snapshot must include the interface section")
 	assert.Equal(t, int64(12*1024*1024), got.Process.RSSBytes)
 	assert.True(t, got.Time.Equal(statsTestSnapshot().Time))
 
@@ -132,6 +148,8 @@ func TestCLIStatsReadsControlSocketAndFormats(t *testing.T) {
 	require.Equal(t, 0, code, "stderr: %s", stderr.String())
 	assert.Contains(t, stdout.String(), "tempest_process_rss_bytes 12582912\n")
 	assert.Contains(t, stdout.String(), "tempest_containers_running 1\n")
+	assert.Contains(t, stdout.String(), `tempest_interface_requests_total{interface="shell"} 5`+"\n")
+	assert.Contains(t, stdout.String(), `tempest_interface_grain_proxy_requests_total{grain="abcdefghijklmnopqrstuv"} 4`+"\n")
 }
 
 func TestCLIStatsControlErrors(t *testing.T) {
