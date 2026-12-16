@@ -5,6 +5,7 @@ Plan item: M7.5 (part a of two; part b is `M7-05b`)
 Depends on: M5-03, M1-02a, M1-06, M1-07, M2-04, M3-01, M3-02, M3-04
 Blocks: M7-05b
 Size: 1-2 weeks
+Status: implemented (2026-12-16); see Implementation notes.
 
 ## Context
 
@@ -138,3 +139,73 @@ Credential type mapping: Sandstorm's `services` keys are `dev`, `email`,
 - The snapshot's `packages` documents may not carry `appId` in old exports.
   Detect and report; do not fabricate one (an app id is a signing key hash).
 - Import must not start containers.
+
+## Implementation notes
+
+- **Status/summary.** Implemented. `legacy.Import` now returns
+  `(Summary, error)`. `Summary` carries counts only — accounts (total and by
+  role), credentials (total plus a `CredentialTypes` map), packages, grains,
+  grants, invites, apiTokens, orgs and publishedSites — plus `Warnings
+  []string`; no credential, invite token or API token secret is ever placed in
+  it (R5). `cmd/sandstorm-import-tool import` prints the counts and warning
+  lines.
+- **Refusal (R4).** `internal/server/database/importtarget.go` adds
+  `database.ErrDatabaseNotEmpty` and `Tx.CheckImportTargetEmpty()`, which
+  scans every non-`schemaVersion` table for a row. `Import` checks at the
+  start (inside the transaction) and wraps any failure as
+  `refusing to import into <path>: database is not empty (...)`. Two imports
+  into two fresh databases produce equal summaries; a second import into the
+  same database is refused and leaves the rows untouched.
+- **Fixture (R2).** `internal/server/database/legacy/testdata/` holds
+  `snapshot/{users,packages,grains,apiTokens,signupKeys}` and
+  `apps/<pkgID>/sandstorm-manifest`. `testdata/make-fixture.sh` regenerates it
+  through `internal/server/database/legacy/fixturegen` (a small package with a
+  `make-fixture` command); documents are fixed `bson.D` values with fixed
+  timestamps, and `TestImportFixtureIsDeterministic` compares regenerated
+  bytes against the committed tree. Contents: 3 accounts (1 admin, 2 users)
+  with 5 credentials covering dev/email/Google/GitHub; 2 packages with
+  distinct appIds and manifest versions 2 and 5; 3 grains (one with a
+  `publicId`); Alpha is shared with Bob (`roleId` 0 → `[true,false,false]`)
+  and Carol (`allAccess` → `[true,true,true]`); one unused invite key; one
+  valid webkey API token.
+- **Reporting (R6, Pitfalls).** `decodeUser` records unknown
+  `services.<name>` entries; `importUsers` skips the credential and adds a
+  `Summary.Warnings` entry naming the service only (no identifier or secret).
+  The two existing `TODO` stdout prints for apiToken permissions that cannot
+  be resolved became warnings, and a package with no `appId` in the snapshot
+  now produces a warning instead of being imported silently (an app id is a
+  signing key hash and is never fabricated). The fixture has only supported
+  data, so `TestImportFixtureMatrix` asserts `Warnings` is empty.
+- **Tests.** `TestImportFixtureMatrix` (the full matrix: counts, roles,
+  profiles, credentials, package appIds/versions, grains, exact grant
+  permission sets, keyring visibility, redeemable invite, published site and
+  API token), `TestImportTwiceRefused`, `TestImportReportsUnknownCredentialService`,
+  `TestImportDoesNotStartContainers`, `TestImportFixtureIsDeterministic`;
+  `TestImportPackagesWithoutAppIdNeverUpdate` was extended to assert the two
+  missing-appId warnings. RED proven by five compiling mutations: disabling
+  the empty-target check, removing the unknown-service warning, altering the
+  fixture note, truncating `allAccess` permission resolution, and creating
+  the grains directory during import — each failed its named test. Fixture
+  regeneration was also run through `make-fixture.sh` and compared by sha256.
+- **Deviations.** (1) R2 requires "at least two users" and a shared grain
+  with two grantees; an owner plus two non-owner grantees needs three
+  accounts, so the fixture and matrix have 3 accounts (1 admin, 2 users) even
+  though the Definition of done's summary bullet says "2 accounts". (2)
+  "Grains openable (with the M0-05 fake container)" is asserted at the data
+  layer in the legacy package (grain row, keyring view, ready package,
+  `GrainAppInfo` join); starting a container stays covered by
+  `internal/server/main`'s fake-container tests. (3) The Design sketch's
+  `Options` parameter is not added: `Import(sqlitePath, snapshotDir string)
+  (Summary, error)`; dry-run/verification options belong to `M7-05b`. (4) R4's
+  "importing twice into a fresh DB works" is read as two separate fresh
+  databases (equal summaries); a repeat into the same database is refused,
+  the safer choice R4 offered. (5) `TestImportDoesNotStartContainers` puts a
+  decoy `tempest-sandbox-launcher` on `PATH` and asserts it never ran and no
+  grains directory was created, since the importer has no container seam to
+  observe.
+- **Verification.** `./scripts/run-tests.sh ./internal/server/database/legacy/`
+  (full suite), `make build`, `go vet` on the touched packages and
+  `gofmt -l` pass; fixture regeneration is byte-identical. No database schema
+  change, so no new migration and no `M7-05a` parity-table row; existing
+  import mappings are unchanged. Next free migration version is **20**; next
+  step in plan order is `M7-05b`.

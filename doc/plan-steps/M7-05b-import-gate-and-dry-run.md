@@ -8,7 +8,13 @@ Size: 3-5 days
 
 ## Context
 
-`M7-05a` makes the fixture import correctly and proves the matrix. The importer
+`M7-05a` makes the fixture import correctly and proves the matrix. It also
+already makes `legacy.Import` return `(Summary, error)` (counts and warnings,
+no secrets) and refuse a target database that holds rows
+(`database.ErrDatabaseNotEmpty`), and ships the deterministic fixture under
+`internal/server/database/legacy/testdata/`. This part adds the verification
+pass, dry-run, CLI surface and documentation gate; do not re-implement those.
+The importer
 still needs an operator-facing dry-run, a verification summary, migrations
 before import, and a documentation gate that matches the parity table.
 
@@ -57,7 +63,8 @@ the importer dropped something silently.
 
 ## Steps
 
-1. `internal/server/database/legacy`: `Summary`, `Verify`, skip warnings.
+1. `internal/server/database/legacy`: `Summary` and skip warnings already
+   exist from `M7-05a`; add `Verify` (expected counts from the snapshot).
 2. CLI: `--dry-run`, `--snapshot-dir`, migrations-first, exit codes.
 3. Docs: update `doc/migrate-from-sandstorm.md` to match the table.
 4. Tests.
