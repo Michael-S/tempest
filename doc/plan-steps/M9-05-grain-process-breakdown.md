@@ -272,5 +272,5 @@ Checks: `make build`, `./scripts/run-tests.sh -count=1`,
 pass (shellcheck not installed on this host). The manual real-sandbox check
 was not run (no installed launcher); the temp-proc/temp-cgroup tests cover
 the same code path. No database schema change, so the legacy importer and
-`M7-05a` parity table are untouched. Next step in plan order is `M9-06`
-(`Depends on: M9-01, M9-04`, both implemented).
+`M7-05a` parity table are untouched. `M9-06` has since been implemented
+(`Depends on: M9-01, M9-04`, both implemented), closing the plan.

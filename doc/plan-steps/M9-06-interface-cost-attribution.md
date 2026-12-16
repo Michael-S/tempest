@@ -5,7 +5,7 @@ Plan item: M9.6 (option C6 from `doc/resource-monitoring-options.md`)
 Depends on: M9-01 (snapshot/metrics transport), M9-04 (admin Resources page)
 Blocks: nothing
 Size: 2-3 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -290,3 +290,104 @@ are untouched. Interface counters are in-memory runtime state.
 - Keep the existing final handler wrapping order (host check, language
   override, bearer token dispatch, router) intact; insert only the outermost
   observer.
+
+## Implementation notes
+
+Implemented as the last step of M9 and of the plan (only `M6-04`, conditional,
+and the `M6-07` scope marker remain).
+
+- `internal/server/main/interfacemetrics.go` holds `interfaceCategory`
+  (`interfaceShell`, `interfaceCapnpAPI`, `interfaceAppProxy`,
+  `interfaceOther`; string values exactly `shell`, `capnp-api`, `app-proxy`,
+  `other`), the bounded `interfaceMetrics` struct, `classifyInterface`,
+  `validInterfaceGrainID`, `interfacePprofLabels`, `countingReadCloser`,
+  `interfaceResponseWriter` and `observeInterfaces`. `classifyInterface` is a
+  pure function taking `(rootHost, host, path)`; the middleware reads the host
+  through `HTTPConfig.externalRequest` before `checkExternalHost`, so a
+  rejected host is still counted as `other` and never used as a map key. Grain
+  ids are checked as exactly 22 base64url characters (explicit alphabet check,
+  because Go's base64 decoder ignores CR/LF). `Handler()` now returns
+  `s.observeInterfaces(s.checkExternalHost(s.languageOverride(
+  s.dispatchBearerToken(r))))` with the inner wrapping order unchanged.
+- `interfaceMetrics` is a **value field** on `server` (`s.interfaceMetrics`)
+  whose maps initialize lazily under its mutex, so a minimal `&server{}` in a
+  unit test is safe without `newServer` wiring. The per-grain cap is
+  `defaultInterfaceGrainCap` (1024); tests set the unexported `grainCap` field
+  to a small value before issuing requests. Requests for a new grain id beyond
+  the cap use an overflow counter set; once an id is tracked it keeps updating.
+- `resourcemon.InterfaceStats` (new `internal/server/resourcemon/interfaces.go`)
+  is added to `resourcemon.Snapshot` as `Interfaces` (JSON key `interfaces`,
+  R3's chosen option). It carries the four categories in fixed order, grains
+  sorted by grain id, a `grainProxyOverflow` counter set, and capnp totals.
+  `server.Snapshot()` fills it from `s.interfaceMetrics.snapshot()`. The
+  Prometheus formatter emits the `tempest_interface_*` series listed in R3
+  (counter/gauge types as appropriate) with a general label-escaping helper and
+  per-grain series sorted by grain id.
+- Capnp accounting: `capnplimit.websocketCodec` now has atomic `CodecStats`
+  counters and `Stats()`. Encode counts a message on success and the payload
+  bytes actually written; Decode counts a frame only after it decoded and
+  passed the size/traversal checks (oversize and malformed frames do not
+  increment success counters). The `/_capnp-api` handler increments the open
+  gauge after a successful upgrade and, on teardown, decrements it and adds
+  that connection's cumulative codec stats to the global totals (found with a
+  `Stats() capnplimit.CodecStats` type assertion, since the upgrade returns
+  `transport.Codec`). Live frame totals therefore appear when a connection
+  closes; `capnpOpen` shows it while connected.
+- `/admin/resources` gains the "Interface serving cost (server process)"
+  section: category table (requests/active/request bytes/response bytes),
+  capnp open/messages/bytes bullets, the busiest per-grain proxy rows and an
+  overflow line. The per-grain table is capped at 20 rows sorted by requests
+  descending (then grain id) while the snapshot keeps up to 1024. Fourteen new
+  `admin.resources.*` catalog keys were added to `en.json` via `go generate`.
+  The boundary note states these are server-side counts/bytes, not browser
+  memory, and that app-proxy websocket frame bytes are not counted.
+- `tempest stats` also prints an interface section in the `table` format (R3
+  required JSON and Prometheus); its JSON snapshot includes `interfaces`, and
+  the Prometheus output carries the `tempest_interface_*` series.
+- `doc/troubleshoot.md` documents the section and the metric names (R5; chosen
+  over `doc/develop/debugging.md`) and corrects the earlier "Prometheus output
+  has no grain identifiers" sentence now that bounded per-grain proxy series
+  exist.
+
+Deviations (all small, no requirement dropped):
+
+1. Constants are prefixed (`interfaceShell`, ... rather than bare `shell`); the
+   category string values are exactly as specified.
+2. `s.interfaceMetrics` is a lazily initialized value rather than a pointer
+   initialized in `newServer` (R1's Pitfall allows lazy init/nil-safety).
+3. The overflow bucket is exposed in the snapshot JSON and admin page but has
+   no Prometheus series of its own (R3 listed only tracked-grain series).
+4. `CodecStats` counts Decode after successful decode (the step allowed before
+   or after, asking to pick and document).
+5. The admin per-grain proxy table shows the top 20 rows by requests; the
+   snapshot retains the full bounded set.
+6. The request-body wrapper is installed only when `req.Body != nil`; `Close`
+   delegates to the original body.
+
+Tests: `TestClassifyInterface` (18 host/path cases),
+`TestObserveInterfacesCountsRequestsBytesAndActive` (category/grain totals,
+request and response bytes, active during handler, panic unwind, original body
+Close), `TestObserveInterfacesResponseWriterPreservesCapabilities`
+(Flusher/Hijacker/Unwrap delegation and unsupported-hijack error),
+`TestObserveInterfacesGrainMapBounded` (cap, overflow, existing entries),
+`TestInterfaceMetricsSnapshotAndPrometheus` (snapshot fields, metric names,
+labels, sorting), `TestInterfacePprofLabels` (component/grainID labels),
+`TestAdminResourcesShowsInterfaceCosts` (page section, boundary note, numbers,
+grain row, non-admin 403, no audit rows), and `TestWebsocketCodecStats` in
+`capnplimit` (encode/decode counters plus rejected oversize frame). The CLI
+`stats` test now also asserts the interface section in table, JSON and
+Prometheus formats. RED was proven by nine compiling mutations (capnp path
+classifier, active defer, response-byte count, grain map cap, pprof label,
+request-body wrap, Prometheus emission call, codec inbound message counter,
+admin data wiring).
+
+Checks: `make build`, `./scripts/run-tests.sh -count=1`, `scripts/doc-check.sh`,
+`scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass (shellcheck not
+installed on this host; ci-lint run after the code commit). The first full
+test run hit the pre-existing `TestConnectProxiesBytes` TempDir-cleanup flake,
+which passed standalone (`-count=3`) and on the rerun. The manual DoD (load the
+shell and an app, check `tempest stats --format prometheus` and the admin page)
+was not run — no installed launcher or browser on this host; it is covered by
+the middleware/formatting tests, the wrapper capability test, and the existing
+`ServeApp`/websocket tests that must still pass. No database schema change, so
+the legacy importer and `M7-05a` parity table are untouched.

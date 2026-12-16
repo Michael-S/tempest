@@ -128,7 +128,7 @@ name; look the table up in the migration that creates it.
 | `M9-03` | implemented |
 | `M9-04` | implemented |
 | `M9-05` | implemented |
-| `M9-06` | planned |
+| `M9-06` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -1993,8 +1993,9 @@ Notes on ordering that differ from the plan's numbering:
   `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
   pass; the manual dev-server/sandbox check was not run (fake-cgroup tests
   cover the path). **`M9-04` has since been implemented (below); `M9-05` has
-  also been implemented (below); `M9-06` is next in plan order** (`Depends
-  on: M9-01, M9-04`, both merged). See `M9-03`'s
+  also been implemented (below); `M9-06` has since been implemented too
+  (below), closing M9 and the plan** (`Depends on: M9-01, M9-04`, both
+  merged; no unconditional steps remain). See `M9-03`'s
   Implementation notes.
 - `M9-04` (admin resources overview page) is implemented and was next in plan
   order once `M9-03` merged. `database.AdminGrainRow`/`ListGrainsWithLimits`
@@ -2018,8 +2019,8 @@ Notes on ordering that differ from the plan's numbering:
   pass (the baseline's only failure was the pre-existing
   `TestConnectProxiesBytes` flake, green on the final run); the manual
   browser DoD was not run and the page is test-covered. **`M9-05` has since
-  been implemented (below); `M9-06` is next in plan order** (`Depends on:
-  M9-01, M9-04`, both merged). See `M9-04`'s Implementation notes.
+  been implemented (below); `M9-06` has since been implemented too (below),
+  closing the plan.** See `M9-04`'s Implementation notes.
 - `M9-05` (per-process memory breakdown inside a grain) is implemented and
   was next in plan order once `M9-04` merged. New host-tested
   `internal/server/resourcemon/processes.go` holds `ProcessUsage`,
@@ -2063,8 +2064,48 @@ Notes on ordering that differ from the plan's numbering:
   `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
   pass (shellcheck not installed); the manual real-sandbox check was not run
   (no installed launcher) and is covered by the temp-proc/temp-cgroup tests.
-  **`M9-06` is next in plan order** (`Depends on: M9-01, M9-04`, merged).
-  See `M9-05`'s Implementation notes.
+  **`M9-06` has since been implemented (below); it was the last step in the
+  plan.** See `M9-05`'s Implementation notes.
+- `M9-06` (server-side per-interface cost attribution) is implemented and was
+  the last step of M9 and of the plan (`M6-04` remains conditional and
+  unscheduled; `M6-07` is an out-of-scope scope marker). New host-tested
+  `internal/server/main/interfacemetrics.go`: `interfaceCategory` (`shell`,
+  `capnp-api`, `app-proxy`, `other`), bounded `interfaceMetrics` (a
+  lazily-initialized value field `s.interfaceMetrics`; 1024-entry per-grain map
+  with an overflow bucket; validated 22-char base64url grain ids),
+  `classifyInterface(rootHost, host, path)`, and the outermost
+  `observeInterfaces` middleware wired as
+  `s.observeInterfaces(s.checkExternalHost(...))`. It counts requests, active
+  requests, request-body bytes (counting `ReadCloser`) and response bytes
+  (wrapper preserving `Hijacker`/`Flusher`/`Unwrap`) and runs handlers under
+  `pprof` `component`/`grainID` labels (no pprof endpoint added).
+  `capnplimit.websocketCodec` gained atomic `CodecStats`/`Stats()`; the
+  `/_capnp-api` handler tracks `capnpOpen` and adds a connection's cumulative
+  messages/bytes to the global totals on close. `resourcemon.Snapshot` gained
+  `Interfaces InterfaceStats` (categories in fixed order, grains sorted by id,
+  `grainProxyOverflow`, capnp totals); Prometheus emits the
+  `tempest_interface_*` series (escaped labels), and `tempest stats` prints the
+  section in table/JSON/Prometheus. `/admin/resources` gains the "Interface
+  serving cost (server process)" section (category table, capnp bullets, top 20
+  per-grain rows, overflow line, boundary note) with 14 new `en.json` keys.
+  `doc/troubleshoot.md` documents the section and metrics and corrects the
+  earlier "no grain identifiers" wording. No database schema change, so the
+  legacy importer and `M7-05a` parity table are untouched. Tests:
+  `TestClassifyInterface`, `TestObserveInterfacesCountsRequestsBytesAndActive`,
+  `TestObserveInterfacesResponseWriterPreservesCapabilities`,
+  `TestObserveInterfacesGrainMapBounded`,
+  `TestInterfaceMetricsSnapshotAndPrometheus`, `TestInterfacePprofLabels`,
+  `TestAdminResourcesShowsInterfaceCosts`, `TestWebsocketCodecStats`, plus the
+  CLI stats assertions; RED proven by nine compiling mutations. `make build`,
+  `./scripts/run-tests.sh -count=1` (after the pre-existing
+  `TestConnectProxiesBytes` flake passed standalone),
+  `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
+  pass; the manual browser/installed-launcher DoD was not run. Deviations
+  (all small, in its Implementation notes): prefixed constant names, value
+  field instead of `newServer` init, no Prometheus series for the overflow
+  bucket, Decode counted after successful decode, admin page shows the top 20
+  grains, and `doc/troubleshoot.md` chosen over `doc/develop/debugging.md`.
+  See `M9-06`'s Implementation notes.
 
 ## M9 resource monitoring
 
@@ -2081,7 +2122,7 @@ C1-C5 were not selected; do not implement them as part of M9.
 | `M9-03` | `M9-03-grain-resource-sampler.md` | implemented | M9-02 |
 | `M9-04` | `M9-04-admin-resources-overview.md` | implemented | M9-01, M9-03 |
 | `M9-05` | `M9-05-grain-process-breakdown.md` | implemented | M9-04 |
-| `M9-06` | `M9-06-interface-cost-attribution.md` | planned | M9-01, M9-04 |
+| `M9-06` | `M9-06-interface-cost-attribution.md` | implemented | M9-01, M9-04 |
 
 ## Step file template
 

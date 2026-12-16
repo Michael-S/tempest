@@ -34,7 +34,7 @@ from the M9-01 snapshot and (b) the memory usage of grains, sorted by current
 memory, grouped by app/package, with current/peak/limit, anon/file, limit
 events and history summary. It is read-only, performs no writes/audits, works
 without cgroup v2 (shows unavailable notes), and is linked from `/admin`.
-M9-05 links to a per-grain process breakdown and M9-06 will add the
+M9-05 links to a per-grain process breakdown and M9-06 added the
 shell-vs-app-proxy server-side cost section.
 
 ## Requirements

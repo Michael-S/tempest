@@ -292,4 +292,4 @@ standalone; the final full run passed), `scripts/doc-check.sh`,
 dev-server/sandbox check was not run (no installed launcher); the fake-cgroup
 tests cover the same code path. **`M9-04` has since been implemented (its
 dependencies, M9-01 and M9-03, are merged); `M9-05` has also been implemented;
-`M9-06` is next in plan order.**
+`M9-06` has since been implemented too, closing the plan.**
