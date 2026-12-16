@@ -27,12 +27,17 @@ clean:
 	cd c && $(MAKE) clean
 	rm -rf _build
 	rm -f \
-		go/internal/server/embed/*.wasm \
-		c/config.h  \
-		go/internal/config/config.go
-	find * -type f -name '*.capnp.go' -delete
-	find * -type f -name '*.cgr' -delete
-	find * -type d -empty -delete
+		internal/server/embed/webui.wasm \
+		c/config.h \
+		internal/config/config.go
+	find . \( -path ./.git -o -path ./_build -o -path ./node_modules \) -prune -o \
+		-type f -name '*.capnp.go' -exec rm -f {} +
+	find . \( -path ./.git -o -path ./_build -o -path ./node_modules \) -prune -o \
+		-type f -name '*.cgr' -exec rm -f {} +
+	find . -depth \
+		\( -path ./.git -o -path './.git/*' -o -path ./_build -o -path './_build/*' \
+		-o -path ./node_modules -o -path './node_modules/*' \) -o \
+		-type d -empty -exec rmdir {} +
 check: all test-app
 	./scripts/doc-check.sh
 	./scripts/check-fixmes.sh
