@@ -5,7 +5,7 @@ Plan item: M8.3 (added 2026-12-16 from the Sandstorm `dev` baseline review)
 Depends on: M0-06, M2-01
 Blocks: nothing
 Size: 1 day
-Status: not started (added 2026-12-16); see Corrections in `00-index.md`.
+Status: implemented (2026-12-16); see Corrections in `00-index.md` and the Implementation notes below.
 
 ## Context
 
@@ -116,3 +116,80 @@ R6. Docs: add a line to `doc/develop/debugging.md` or `doc/index.md` (wherever
   old versions may have written another shape.
 - Grains can be trashed/deleted/shared-away between reloads; filter against
   the freshly synced keyring, never trust stored ids.
+
+## Implementation notes
+
+Implemented 2026-12-16; this was the last unimplemented step in the plan.
+
+- `internal/common/tabstate` (host-tested, run by `scripts/run-tests.sh`
+  through `./internal/common/...`) holds the pure rules: `Tab`/`State`
+  (`{id, path}` entries, focused id, `Version = 1`), `ValidGrainID`
+  (exactly 22-character unpadded base64url decoding to 16 bytes),
+  `normalizePath` (trims leading `/`, rejects control characters and paths
+  over `MaxPathLen = 2048`), `Sanitize` (dropping invalid entries, first
+  valid duplicate wins, cap `MaxTabs = 100`, focus kept only if it names a
+  surviving tab), `Encode`, `Decode` (rejects malformed, wrong-version,
+  wrong-shape or > `MaxBytes = 256 KiB` input by returning the zero state),
+  `Filter(s, visible)` (preserves order; drops focus if it did not survive),
+  `ChooseFocus(deepLink, s)` (deep link wins), and `ShouldSave(count)`
+  (`> 1`). `StorageKey = "tempest-open-grains"`.
+- Wasm plumbing lives in `internal/browser/main/tabstate.go`:
+  `localStorageGet`/`Set`/`Remove` wrap `js.Global()` calls in a recovered
+  closure because storage access throws on disabled/full storage;
+  `loadSavedTabs` returns the zero state on any failure; `persistOpenTabs`
+  saves the open grains in `GrainDomOrder` order (paths included) with
+  `m.FocusedGrain` when it is open, and removes the key when fewer than two
+  valid visible tabs are open; `installTabStatePersistence` registers the
+  `pagehide` listener (skips when `event.persisted`, else `flushTabState`
+  rewrites the cached JSON). A package variable keeps the `js.Func` alive.
+- Chosen save trigger: both. `persistOpenTabs` runs on every open-tab set,
+  focus or path change (`FocusGrain`, `FocusGrainPath`, `CloseGrain`) and
+  `pagehide` re-flushes the cached value, so an unreliable unload event
+  cannot lose a change. R2 allowed "save whenever the set changes"; the
+  pagehide path is kept as the last-chance flush.
+- Restore: `ResyncGrains`' command now sends `GrainsSynced{}` after a
+  successful grain sync (queued behind the pushed Upserts, so the model has
+  the full list). `GrainsSynced.Update` runs once (`Model.TabStateReady`),
+  filters the stored list against `m.Grains` before opening anything,
+  opens surviving tabs with `openGrainTab` (no focus, no usage poll, no
+  container for ids not in the visible keyring), and finally re-persists the
+  filtered list so stale ids are dropped and the >1 rule applies to what
+  survived. `persistOpenTabs` is disabled until `TabStateReady` so a deep
+  link that runs `FocusGrainPath` before the keyring arrives cannot erase the
+  saved list; a failed initial grain sync leaves storage untouched.
+- Deviations: (1) the saved focused tab is adopted only when the current
+  route is the default grain-list focus (`InitialFocus`). Any explicit hash
+  route (a `#/grain/<id>` deep link as R3 requires, but also
+  `#/share-grain/…`, `#/grain-settings/…` or another page) keeps its own
+  focus and only the other tabs are restored; broadening R3 from the grain
+  deep link alone prevents a reload of the grain settings page from bouncing
+  back to the grain. (2) The >1 rule counts valid, visible tabs (what is
+  actually saved) rather than raw `len(OpenGrains)`, so a deep link to a
+  foreign/deleted id cannot count as a second tab. (3) Stored tab order
+  follows `GrainDomOrder` (stable tab order); ids absent from `m.Grains` are
+  never saved. (4) No new user-facing copy was needed, so the catalog is
+  unchanged; six non-UI literals (`localStorage`, `getItem`, `setItem`,
+  `removeItem`, `pagehide`, `persisted`) were added to
+  `internal/browser/intl/string-allowlist.txt`. The `pagehide` listener is
+  registered, so `event.persisted` is checked in the browser; the rule itself
+  is trivial and untested on the host.
+- Tests: `TestTabStateRoundTrip`, `TestTabStateRejectsInvalid`,
+  `TestTabStateDedupes`, `TestTabStateOversized`, `TestTabStateFiltersVisible`,
+  `TestTabStatePreservesFocus`, `TestTabStateSaveRule` in
+  `internal/common/tabstate/tabstate_test.go`. RED was proven by ten
+  compiling mutations (dedupe, id length, path control characters, version
+  check, size limit, tab cap, visibility filter, focus filter, deep-link
+  precedence, save rule); the id-length and size-limit cases initially passed
+  under mutation, so the tests gained a newline-padded id and an oversize
+  valid document to make them bite.
+- Verification: `make build`, `./scripts/run-tests.sh -count=1`,
+  `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
+  pass. The manual browser check was not run (no installed launcher/browser
+  here); the wasm code is type-checked by `make build` and `ci-lint`'s
+  `GOOS=js GOARCH=wasm go vet` and was verified by reading. R6's doc line is
+  the new "Browser-local shell state" section in `doc/develop/debugging.md`,
+  added in the same commit. No database or capnp change, so the legacy
+  importer and `M7-05a` parity table are untouched.
+- Plan status: with `M8-03` done, every non-conditional step is implemented
+  (`M6-04` remains conditional/unscheduled, `M6-07` is a scope marker). No
+  further step file is next.

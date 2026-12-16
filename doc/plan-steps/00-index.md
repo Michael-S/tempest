@@ -122,7 +122,7 @@ name; look the table up in the migration that creates it.
 | `M7-05b` | implemented |
 | `M8-01` | implemented |
 | `M8-02` | implemented |
-| `M8-03` | not started (added 2026-12-16) |
+| `M8-03` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -1884,8 +1884,42 @@ Notes on ordering that differ from the plan's numbering:
   mutations. No schema change, so no importer mapping; the `M7-05a` parity row
   notes the capability UI is runtime state. `make build`,
   `./scripts/run-tests.sh -count=1`, `scripts/doc-check.sh` and
-  `scripts/ci-lint.sh` pass. Next unimplemented step in plan order is
-  **`M8-03`** (its dependencies are merged). See `M8-02`'s Implementation notes.
+  `scripts/ci-lint.sh` pass. Next unimplemented step in plan order was
+  **`M8-03`** (its dependencies were merged; it has since been implemented
+  below). See `M8-02`'s Implementation notes.
+- `M8-03` (restore open grain tabs after reload) is implemented and was the
+  last unimplemented step in the plan. New host-tested
+  `internal/common/tabstate` (`Tab`/`State` JSON with `Version = 1`,
+  `ValidGrainID`, `Sanitize`, `Encode`, `Decode`, `Filter`, `ChooseFocus`,
+  `ShouldSave`, `StorageKey = "tempest-open-grains"`) holds the bounded
+  100-entry / 2048-char-path validation, dedupe, visibility filter and >1
+  rule. `internal/browser/main/tabstate.go` adds try/catch-style
+  (`recover`-wrapped) `localStorage` helpers, `persistOpenTabs` (called on
+  every open/focus/path change), a `pagehide` listener skipping
+  `event.persisted`, and `openGrainTab`. `ResyncGrains` now sends
+  `GrainsSynced{}` after a successful grain sync; its one-time handler
+  restores the saved tabs that are still in `Model.Grains`, adopts the saved
+  focus only when the route is the default grain list (an explicit hash deep
+  link or another page keeps its focus), never starts containers for
+  invisible ids, and re-persists the filtered list. `persistOpenTabs` is
+  disabled until `TabStateReady` so a deep link loading before the keyring
+  cannot erase the stored list. Six non-UI literals were added to
+  `string-allowlist.txt` and `doc/develop/debugging.md` gained a
+  "Browser-local shell state" section (R6). Deviations (all in its
+  Implementation notes): focus adoption restricted to the default route (not
+  just a grain deep link), the >1 rule counts valid visible tabs, tab order
+  follows `GrainDomOrder`, and the manual browser DoD was not run (no
+  browser/installed launcher; wasm type-checked by `make build` and verified
+  by reading). Tests: `TestTabStateRoundTrip`, `TestTabStateRejectsInvalid`,
+  `TestTabStateDedupes`, `TestTabStateOversized`,
+  `TestTabStateFiltersVisible`, `TestTabStatePreservesFocus`,
+  `TestTabStateSaveRule`; RED proven by ten compiling mutations. No
+  database/capnp change, so the legacy importer and `M7-05a` parity table are
+  untouched. `make build`, `./scripts/run-tests.sh -count=1`,
+  `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
+  pass. Every non-conditional step is now implemented (`M6-04` remains
+  conditional/unscheduled; `M6-07` is a scope marker). See `M8-03`'s
+  Implementation notes.
 
 ## Step file template
 
