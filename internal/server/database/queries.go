@@ -745,6 +745,9 @@ func (tx Tx) GrainInfo(grainID types.GrainID) (GrainInfo, error) {
 	result.ID = grainID
 	row := tx.sqlTx.QueryRow("SELECT title, ownerId FROM grains WHERE id = ?", grainID)
 	err := row.Scan(&result.Title, &result.Owner)
+	if err == sql.ErrNoRows {
+		return result, ErrNoSuchGrain
+	}
 	return result, exc.WrapError("GrainInfo", err)
 }
 

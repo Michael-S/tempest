@@ -906,6 +906,9 @@ func (s *server) Handler() http.Handler {
 		HandlerFunc(s.handleAdminGrains)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/grains/{id}/limits").Methods("POST").
 		HandlerFunc(s.handleAdminGrainLimits)
+	// Per-grain process breakdown (M9-05). Read-only diagnostic; no CSRF token.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/grains/{id}/resources").Methods("GET").
+		HandlerFunc(s.handleAdminGrainResources)
 
 	// Resource overview (M9-04). Read-only admin page; no CSRF token.
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/resources").Methods("GET").

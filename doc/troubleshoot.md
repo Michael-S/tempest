@@ -70,6 +70,14 @@ RSS; do not add them to the server's process RSS. Per-grain limits are edited
 at `/admin/grains`. On a host without cgroup v2 the page still renders and
 shows `unavailable` / `not yet sampled` instead of grain numbers.
 
+Each grain link on that page opens `/admin/grains/<id>/resources`, which shows
+the grain's latest memory sample and a live per-process breakdown of its cgroup
+(launcher/init, grain agent, HTTP bridge and app) by PID, name, command line,
+PSS, RSS and private bytes, with summed PSS and RSS totals. PSS is the
+non-double-counted number; RSS is per-process only. Command lines are shown to
+admins only, are escaped, and are truncated; on a host without cgroup v2 the
+process table is shown as `cgroup unavailable`.
+
 ## Top failures
 
 ### Grain URLs do not resolve (`ui-*` DNS)

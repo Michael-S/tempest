@@ -335,7 +335,7 @@ var adminResourcesTmpl = parsePage("admin-resources", `<!doctype html>
 <tbody>
 {{range .Grains}}
 <tr>
-  <td>{{.Title}} <code>{{.ID}}</code></td>
+  <td><a href="/admin/grains/{{.ID}}/resources">{{.Title}}</a> <code>{{.ID}}</code></td>
   <td>{{.OwnerName}}</td>
   <td>{{.AppLabel}}</td>
   <td>{{if .Pending}}{{T "admin.resources.status_pending"}}{{else if .Final}}{{T "admin.resources.status_final"}}{{else if .Running}}{{T "admin.resources.status_running"}}{{else}}{{T "admin.resources.status_stopped"}}{{end}}</td>
