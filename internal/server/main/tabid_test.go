@@ -96,6 +96,34 @@ func TestTabIDRejectsGarbage(t *testing.T) {
 		"the replacement for garbage must itself be a valid id, got %q", sess.TabID)
 }
 
+// TestInitRejectsInvalidSID covers an unsealable sandstorm-sid: the handler
+// must stop at the 401 instead of falling through to set a grain session
+// cookie and redirect.
+func TestInitRejectsInvalidSID(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+
+	req := httptest.NewRequest(
+		"GET",
+		"http://ui-abc.example.com/_sandstorm-init?sandstorm-sid=not-a-valid-token&path=%2F",
+		nil,
+	)
+	req.Host = "ui-abc.example.com"
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Empty(t, rec.Header().Get("Location"), "a rejected init must not redirect")
+
+	var zero session.GrainSession
+	for _, c := range rec.Result().Cookies() {
+		assert.NotEqual(t, zero.CookieName(), c.Name,
+			"a rejected init must not set the grain session cookie")
+	}
+	assert.NotContains(t, rec.Body.String(), "<a href=",
+		"the body must be the 401 message, not a redirect page")
+}
+
 // openGrainSession calls getWebSession for grain123 as its owner, with the
 // given tab id, using a fake container.
 func openGrainSession(t *testing.T, srv *server, tabID string) capnp.Client {

@@ -462,11 +462,12 @@ func (s *server) Handler() http.Handler {
 					Data:       query.Get("sandstorm-sid"),
 				})
 				if err != nil {
-					w.WriteHeader(http.StatusUnauthorized)
+					http.Error(w, "invalid session token", http.StatusUnauthorized)
 					s.log.Debug("Access to grain UI denied.",
 						"error", err,
 						"reason", "unsealing sandstorm-sid failed",
 					)
+					return
 				}
 				// The shell puts the browser tab's id in the query. A
 				// missing or malformed value gets a fresh id rather than
