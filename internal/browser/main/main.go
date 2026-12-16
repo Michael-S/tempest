@@ -66,6 +66,9 @@ func Main() {
 	// event is forwarded raw; the model validates event.origin against the
 	// grain iframes it knows (powerbox.PowerboxMessageEvent).
 	js.Global().Call("addEventListener", "message", powerboxMessageListener(app.SendMessage))
+	// Open grain tabs are persisted in localStorage (M8-03): saved whenever
+	// the set/focus/path changes, and flushed once more on pagehide.
+	installTabStatePersistence()
 	go app.Run(ctx, body)
 
 	// Install the Escape/Tab keyboard handlers for the shell's modals

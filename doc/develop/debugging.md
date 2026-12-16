@@ -41,6 +41,22 @@ stdout; set `TEMPEST_LOG_STDIO=1` in the environment to tee it there as well
 launcher's own lines begin with `tempest-sandbox-launcher:` or `FATAL:`; a
 grain whose app never answers usually explains itself there.
 
+## Browser-local shell state
+
+The shell keeps two pieces of state in browser storage under the root origin;
+neither is sent to the server or included in a backup:
+
+- `sessionStorage["tempest-tab-id"]`: the per-tab id passed to grain iframes
+  as `sandstorm-tab` (and from there `X-Sandstorm-Tab-Id`).
+- `localStorage["tempest-open-grains"]`: the open grain tabs (ids and in-grain
+  paths) plus the focused tab. It is written whenever the open-tab set, focus
+  or path changes and flushed on `pagehide` (skipped when the event is a
+  bfcache freeze). Only **more than one** open grain is saved; with zero or one
+  the key is removed. On reload the shell restores the saved tabs that are
+  still visible in the keyring, never starting a container for the others, and
+  an explicit `#/grain/<id>` deep link wins the focus. A malformed or
+  unreadable value is ignored. Clearing site data removes it.
+
 ## `X-Sandstorm-*` headers
 
 Real app bundles run under `sandstorm-http-bridge`, which derives request

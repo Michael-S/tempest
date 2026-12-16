@@ -18,6 +18,7 @@ import (
 	"zenhack.net/go/tempest/capnp/util"
 	"zenhack.net/go/tempest/internal/browser/intl"
 	"zenhack.net/go/tempest/internal/common/powerbox"
+	"zenhack.net/go/tempest/internal/common/tabstate"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/pkg/exp/util/bytestream"
 	"zenhack.net/go/util/exn"
@@ -302,6 +303,11 @@ type SetViews struct {
 // ResyncGrains re-runs the keyring Sync, refreshing the grain list from the
 // server. Send it after a mutating action (e.g. a rename).
 type ResyncGrains struct{}
+
+// GrainsSynced is sent after a successful ResyncGrains snapshot has been
+// pushed. The first one restores the saved open-grain tabs (M8-03); later
+// ones are ignored.
+type GrainsSynced struct{}
 
 // EditGrainTitle updates the local draft of a grain's new title.
 type EditGrainTitle struct {
@@ -784,6 +790,7 @@ func (msg CloseGrain) Update(m *Model) Cmd {
 		}
 		m.GrainDomOrder.Remove(g.DomIndex)
 	}
+	persistOpenTabs(m)
 	return nil
 }
 
@@ -1593,8 +1600,9 @@ func (msg SetTrashedViews) Update(m *Model) Cmd {
 }
 
 // syncGrains runs one keyring Sync into a pusher that feeds the model. It
-// blocks until the server has pushed the full snapshot.
-func syncGrains(ctx context.Context, views external.UiView_Keyring, hooks pusherHooks[types.GrainID, external.UiView], sendMsg func(Msg)) {
+// blocks until the server has pushed the full snapshot and reports whether
+// the sync completed without an error.
+func syncGrains(ctx context.Context, views external.UiView_Keyring, hooks pusherHooks[types.GrainID, external.UiView], sendMsg func(Msg)) bool {
 	syncFut, rel := views.Sync(ctx, func(p collection.Puller_sync_Params) error {
 		p.SetInto(collection.Pusher_ServerToClient(pusher[types.GrainID, external.UiView]{
 			sendMsg: sendMsg,
@@ -1605,7 +1613,9 @@ func syncGrains(ctx context.Context, views external.UiView_Keyring, hooks pusher
 	defer rel()
 	if _, err := syncFut.Struct(); err != nil {
 		sendMsg(NewError{Err: err})
+		return false
 	}
+	return true
 }
 
 func (msg RestoreBackupFile) Update(m *Model) Cmd {
@@ -1664,11 +1674,65 @@ func (msg ResyncGrains) Update(m *Model) Cmd {
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		defer views.Release()
 		defer trashed.Release()
-		syncGrains(ctx, views, grainPusher{}, sendMsg)
+		ok := syncGrains(ctx, views, grainPusher{}, sendMsg)
 		if capnp.Client(trashed).IsValid() {
 			syncGrains(ctx, trashed, trashedGrainPusher{}, sendMsg)
 		}
+		if ok {
+			// Queued after every Upsert pushed by the sync, so the model has
+			// the full grain list when GrainsSynced is processed.
+			sendMsg(GrainsSynced{})
+		}
 	}
+}
+
+// GrainsSynced restores the persisted open-grain tabs after the initial
+// keyring snapshot is in the model (M8-03 R3). It runs once: later resyncs
+// (a rename, a trash) carry the same flag and do nothing.
+func (msg GrainsSynced) Update(m *Model) Cmd {
+	if m.TabStateReady {
+		return nil
+	}
+	m.TabStateReady = true
+
+	visible := make(map[string]bool, len(m.Grains))
+	for id := range m.Grains {
+		visible[string(id)] = true
+	}
+	// Filter against the freshly synced keyring before using any stored id;
+	// a grain trashed, deleted or unshared while the page was closed must
+	// not produce a tab or a request.
+	saved := tabstate.Filter(loadSavedTabs(), visible)
+	for _, tab := range saved.Tabs {
+		id := types.GrainID(tab.ID)
+		if _, ok := m.OpenGrains[id]; ok {
+			// A deep link already opened this grain; keep its path.
+			continue
+		}
+		m.openGrainTab(id, tab.Path)
+	}
+
+	// An explicit hash route (a grain deep link, the share dialog, another
+	// page) owns the focus. Only the default grain-list focus adopts the
+	// saved focused tab.
+	var cmd Cmd
+	if m.CurrentFocus == InitialFocus {
+		if target := types.GrainID(tabstate.ChooseFocus("", saved)); target != "" {
+			path := ""
+			for _, tab := range saved.Tabs {
+				if tab.ID == string(target) {
+					path = tab.Path
+					break
+				}
+			}
+			m.FocusGrainPath(target, path)
+			cmd = startGrainUsage(m, target)
+		}
+	}
+	// The filtered list replaces the stored one, so stale ids are dropped
+	// and the >1 rule applies to what actually survived.
+	persistOpenTabs(m)
+	return cmd
 }
 
 func (msg EditGrainTitle) Update(m *Model) Cmd {
@@ -2391,6 +2455,7 @@ func (m *Model) FocusGrain(grainID types.GrainID) {
 	og.UsageEpoch++
 	og.UsagePolling = false
 	m.OpenGrains[grainID] = og
+	persistOpenTabs(m)
 }
 
 // FocusGrainPath opens a grain at a location within it. Activity items carry
@@ -2401,6 +2466,7 @@ func (m *Model) FocusGrainPath(grainID types.GrainID, path string) {
 	og := m.OpenGrains[grainID]
 	og.Path = strings.TrimLeft(path, "/")
 	m.OpenGrains[grainID] = og
+	persistOpenTabs(m)
 }
 
 func eatPrefix(s *string, prefix string) (ok bool) {

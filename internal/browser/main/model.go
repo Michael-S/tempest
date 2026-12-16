@@ -31,6 +31,12 @@ type Model struct {
 	OpenGrains map[types.GrainID]OpenGrain
 	Packages   map[types.ID[external.Package]]external.Package
 
+	// TabStateReady is set once the initial grain sync has completed and the
+	// saved open-grain tabs have been restored (M8-03). Before that,
+	// persistOpenTabs does nothing so a deep link loading before the keyring
+	// cannot erase the stored list.
+	TabStateReady bool
+
 	// Apps is the Apps page's view of Packages: installed versions grouped
 	// by appId (legacy packages with no appId group by package id). It is
 	// rebuilt by refreshApps whenever Packages changes.
