@@ -472,7 +472,14 @@ type RestoreBackupFile struct {
 	File js.Value
 }
 
-// The URL has changed. We never send this one explicitly from UI code; instead
+// ToggleSidebar collapses/expands the narrow-layout navigation (M7-03b R6).
+type ToggleSidebar struct{}
+
+// EscapeKey is sent by the modal keydown handler when the user presses Escape;
+// Update closes the topmost dialog.
+type EscapeKey struct{}
+
+// Navigate is the URL has changed. We never send this one explicitly from UI code; instead
 // we set up an event listener for the "hashchange" event in our main function.
 // All of our URLs start with #, so this covers everything.
 type Navigate struct {
@@ -516,6 +523,37 @@ type OfferResolved struct {
 
 func (msg NewError) Update(m *Model) Cmd {
 	m.Errors = append(m.Errors, msg.Err)
+	return nil
+}
+
+func (msg ToggleSidebar) Update(m *Model) Cmd {
+	m.SidebarCollapsed = !m.SidebarCollapsed
+	return nil
+}
+
+// EscapeKey closes the topmost dialog, mirroring its own close button: the
+// offer queue advances, the powerbox picker is cancelled, and the share dialog
+// navigates back to the grain page.
+func (msg EscapeKey) Update(m *Model) Cmd {
+	if len(m.Offers) > 0 {
+		offer := m.Offers[0]
+		return AcceptOffer{
+			Token:   offer.Token,
+			GrainID: offer.GrainID,
+			Action:  "dismiss",
+		}.Update(m)
+	}
+	if m.PowerboxRequest != nil {
+		return PowerboxCancelRequest{}.Update(m)
+	}
+	if m.CurrentFocus == FocusShareGrain {
+		id := m.FocusedGrain
+		return func(_ context.Context, _ func(Msg)) {
+			if id != "" {
+				navigate("#/grain/" + string(id))
+			}
+		}
+	}
 	return nil
 }
 

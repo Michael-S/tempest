@@ -68,6 +68,10 @@ func Main() {
 	js.Global().Call("addEventListener", "message", powerboxMessageListener(app.SendMessage))
 	go app.Run(ctx, body)
 
+	// Install the Escape/Tab keyboard handlers for the shell's modals
+	// (M7-03b R1/R2).
+	installA11yKeyHandler(app.SendMessage)
+
 	conn, api := getCapnpApi(ctx)
 	defer api.Release()
 	defer conn.Close()

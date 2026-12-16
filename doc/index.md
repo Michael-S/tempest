@@ -35,6 +35,7 @@ This directory is the operator and developer documentation. Start with
 | [Testing](develop/testing.md) | unit tests, the privileged sandbox suite, and the M7-01a end-to-end harness |
 | [Continuous integration](develop/ci.md) | CI jobs, the privileged runner VM, failure artifacts, nightly real-app tests |
 | [Internationalization](develop/i18n.md) | translation catalog, key conventions, extraction gate, adding a locale |
+| [Accessibility](develop/accessibility.md) | keyboard and screen-reader support, contrast gate, responsive layout, manual audit checklist |
 
 ## Not yet implemented
 

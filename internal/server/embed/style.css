@@ -29,12 +29,13 @@
 
 	/** Accents **/
 	/* each of these will have shades 1-7, but I'm choosing them as I go. */
-	--red-3: hsl(0 70% 50%);
-	--red-6: hsl(0 13% 50%);
+	--red-3: hsl(0 60% 38%);
+	--red-6: hsl(0 45% 35%);
 
+	--green-3: hsl(120 60% 18%);
 	--green-6: #ddffdd;
 
-	--yellow-3: hsl(60 100% 24%);
+	--yellow-3: hsl(60 100% 18%);
 	--yellow-6: hsl(60 100% 83.3%);
 
 	/*** Size Pallet ***/
@@ -76,8 +77,11 @@
 
 	/**** Light color profile: ****/
 	--error-bgcolor: var(--red-3);
-	--success-bgcolor: var(--green-3);
-	--warning-bgcolor: var(--yellow-3);
+	--error-color: var(--grey-9);
+	--success-bgcolor: var(--green-6);
+	--success-color: var(--green-3);
+	--warning-bgcolor: var(--yellow-6);
+	--warning-color: var(--yellow-3);
 
 	--sidebar-bgcolor: var(--grey-8);
 	--sidebar-bgcolor-active-tab: var(--grey-9);
@@ -88,6 +92,8 @@
 
 	--default-content-bgcolor: var(--grey-8);
 	--default-content-color: var(--grey-1);
+	--muted-color: var(--grey-3);
+	--focus-color: hsl(210 100% 35%);
 
 	--modal-bgcolor: var(--grey-2-a);
 	--modal-content-bgcolor: var(--grey-9);
@@ -96,8 +102,11 @@
 @media(prefers-color-scheme: dark) {
 	:root {
 		--error-bgcolor: var(--red-6);
-		--success-bgcolor: var(--green-6);
+		--error-color: var(--grey-9);
+		--success-bgcolor: var(--green-3);
+		--success-color: var(--green-6);
 		--warning-bgcolor: var(--yellow-6);
+		--warning-color: var(--yellow-3);
 
 		--sidebar-bgcolor: var(--grey-2);
 		--sidebar-bgcolor-active-tab: var(--grey-1);
@@ -108,15 +117,30 @@
 
 		--default-content-bgcolor: var(--grey-2);
 		--default-content-color: var(--grey-9);
+		--muted-color: var(--grey-7);
+		--focus-color: hsl(210 100% 78%);
 
 		--modal-bgcolor: var(--grey-7-a);
 		--modal-content-bgcolor: var(--grey-2);
 	}
 }
 
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
 body {
 	margin: 0px;
 	padding: 0px;
+}
+
+/* M7-03b R1: every interactive element gets a visible focus ring in both
+ * themes; :focus-visible avoids showing it on mouse clicks. */
+:focus-visible {
+	outline: var(--sz-2) solid var(--focus-color);
+	outline-offset: var(--sz-2);
 }
 
 .close-button {
@@ -131,8 +155,9 @@ body {
 	border: var(--sz-0);
 	margin-left: var(--sz-4);
 }
-.close-button:hover {
-	border: var(--sz-1) solid var(--grey-9);
+.close-button:hover,
+.close-button:focus-visible {
+	border: var(--sz-1) solid var(--focus-color);
 	border-radius: var(--sz-2);
 }
 
@@ -142,21 +167,22 @@ body {
 
 .error-notice {
 	background-color: var(--error-bgcolor);
+	color: var(--error-color);
 }
 
 /* A guest identity (M2-05) is not an error, so it does not use the error
  * palette: the banner sits at the top of the content area and explains why
  * the account-only pages are absent. */
 .guest-banner {
-	background-color: var(--yellow-6);
-	color: var(--yellow-3);
+	background-color: var(--warning-bgcolor);
+	color: var(--warning-color);
 	padding: 0.5em 1em;
 }
 
 /* Demo mode (M5-07): the banner explains that the instance resets. */
 .demo-banner {
-	background-color: var(--yellow-6);
-	color: var(--yellow-3);
+	background-color: var(--warning-bgcolor);
+	color: var(--warning-color);
 	padding: 0.5em 1em;
 }
 
@@ -173,23 +199,53 @@ body {
 	display: flex;
 	flex-direction: column;
 	height: 100vh;
-	width: 100vw;
+	width: 100%;
+	max-width: 100vw;
 	font-family: sans-serif;
 }
 .main-ui__content {
 	flex: 1;
 	height: 100%;
+	min-width: 0;
 	border: none;
+	overflow-wrap: anywhere;
 }
 .main-ui__main {
 	display: flex;
 	flex-direction: row;
 	flex: 1;
+	min-width: 0;
+	min-height: 0;
 }
 .main-ui__sidebar {
 	background-color: var(--sidebar-bgcolor);
 	color: var(--sidebar-color);
 	width: var(--sz-192);
+	flex: none;
+}
+.main-ui__sidebar-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sz-8);
+}
+.main-ui__sidebar-header h1 {
+	margin: var(--sz-8);
+}
+.main-ui__sidebar-nav {
+	display: block;
+}
+/* The menu toggle is only shown in the narrow layout (M7-03b R6). */
+.nav-toggle {
+	display: none;
+}
+
+.nav-links a,
+.open-grain-tab__title,
+.account-session__revoke,
+.share-dialog,
+.app-card {
+	min-width: 0;
 }
 
 .modal-dialog {
@@ -302,6 +358,8 @@ body {
 	color: var(--red-3);
 }
 .debug-log-line--empty {
+	/* The debug log panel is always light (grey-9 background), so it uses
+	 * grey-4 rather than the theme-dependent muted colour. */
 	color: var(--grey-4);
 	font-style: italic;
 }
@@ -321,7 +379,7 @@ body {
 }
 .grain-update-badge--unavailable,
 .update-unavailable {
-	color: var(--grey-4);
+	color: var(--muted-color);
 	font-style: italic;
 }
 
@@ -370,7 +428,7 @@ body {
 }
 .share-link__warning,
 .share-dialog__no-permissions {
-	color: var(--grey-4);
+	color: var(--muted-color);
 }
 
 /* Powerbox offer dialog (M4-04b): one capability an app wants to hand the
@@ -388,7 +446,7 @@ body {
 	font-weight: bold;
 }
 .offer-dialog__description {
-	color: var(--grey-4);
+	color: var(--muted-color);
 }
 .offer-dialog__actions {
 	display: flex;
@@ -420,7 +478,7 @@ body {
 .shared-link__permissions,
 .shared-link__created,
 .shared-links__help {
-	color: var(--grey-4);
+	color: var(--muted-color);
 }
 .shared-link__revoke {
 	margin-left: auto;
@@ -451,21 +509,21 @@ body {
 	margin: 0;
 }
 .app-card__marketing-version {
-	color: var(--grey-4);
+	color: var(--muted-color);
 }
 .app-card__description {
 	margin: 0;
 	white-space: pre-line;
 }
 .app-card__versions {
-	color: var(--grey-4);
+	color: var(--muted-color);
 }
 .app-card__tagline {
 	margin: 0;
 }
 .app-card__categories,
 .app-card__installed {
-	color: var(--grey-4);
+	color: var(--muted-color);
 }
 .app-card__actions {
 	display: flex;
@@ -481,7 +539,7 @@ body {
 	margin-bottom: var(--sz-16);
 }
 .offline-notice {
-	color: var(--grey-4);
+	color: var(--muted-color);
 }
 .app-card__create {
 	display: flex;
@@ -511,7 +569,7 @@ body {
 	margin: var(--sz-8) 0;
 }
 .account-sessions__help {
-	color: var(--grey-4);
+	color: var(--muted-color);
 }
 .account-sessions__list {
 	list-style: none;
@@ -531,7 +589,7 @@ body {
 .account-session__address,
 .account-session__created,
 .account-session__seen {
-	color: var(--grey-4);
+	color: var(--muted-color);
 }
 .account-session__current {
 	font-style: italic;
@@ -539,3 +597,84 @@ body {
 .account-session__revoke {
 	margin-left: auto;
 }
+
+/* M7-03b R6: narrow layout (360x640 target). The sidebar becomes a top bar
+ * whose navigation collapses behind the menu toggle, and every panel stacks
+ * at full width so nothing scrolls horizontally. */
+@media (max-width: 640px) {
+	.main-ui {
+		height: auto;
+		min-height: 100vh;
+	}
+	.main-ui__main {
+		flex-direction: column;
+	}
+	.main-ui__sidebar {
+		width: 100%;
+	}
+	.nav-toggle {
+		display: inline-block;
+		margin: var(--sz-8);
+	}
+	.main-ui__sidebar--collapsed .main-ui__sidebar-nav {
+		display: none;
+	}
+	.nav-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--sz-8);
+	}
+	.modal-dialog {
+		position: fixed;
+		inset: 0;
+		padding: var(--sz-8);
+		overflow-y: auto;
+	}
+	.modal-dialog__popup {
+		width: 100%;
+		max-width: 100%;
+		max-height: calc(100vh - var(--sz-16));
+		padding: var(--sz-16);
+		border-radius: var(--sz-8);
+		overflow-y: auto;
+	}
+	.share-dialog,
+	.offer-dialog {
+		min-width: 0;
+		width: 100%;
+		max-width: 100%;
+	}
+	.share-link {
+		flex-wrap: wrap;
+	}
+	.share-link__url {
+		width: 100%;
+		flex: 1 1 100%;
+	}
+	.app-card__heading,
+	.app-card__actions,
+	.app-card__create {
+		flex-wrap: wrap;
+	}
+	.app-icon {
+		max-width: 100%;
+	}
+	.main-ui__content img {
+		max-width: 100%;
+	}
+}
+
+/* M7-03b R5: respect prefers-reduced-motion; animations and transitions are
+ * reduced to their end state rather than removed, so state still updates. */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+}
+
+/* vim: set ts=8 sw=8 noet : */

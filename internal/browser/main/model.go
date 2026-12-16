@@ -79,6 +79,10 @@ type Model struct {
 
 	LoginForm LoginForm
 
+	// SidebarCollapsed is the narrow-layout top-bar navigation state
+	// (M7-03b R6); wide screens ignore it because the nav is always shown.
+	SidebarCollapsed bool
+
 	// Share is the state of the open "share access" dialog. Only one is open
 	// at a time; CurrentFocus == FocusShareGrain selects whether it renders.
 	Share ShareDialog

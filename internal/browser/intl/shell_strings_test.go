@@ -86,6 +86,77 @@ func TestNoHardcodedStringsInShell(t *testing.T) {
 	}
 }
 
+// TestIconsHaveAriaLabels is the M7-03b R2 gate: every icon-only button (the
+// .close-button controls, whose visible text is hidden by CSS and whose image
+// is the hover/close icon) must carry an aria-label so screen readers get an
+// accessible name. It walks the shell AST for the attribute maps.
+func TestIconsHaveAriaLabels(t *testing.T) {
+	repoRoot := filepath.Join("..", "..", "..")
+	dir := filepath.Join(repoRoot, "internal/browser/main")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	var offenders []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatalf("parsing %s: %v", name, err)
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			lit, ok := node.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			isIconButton := false
+			hasAriaLabel := false
+			for _, elt := range lit.Elts {
+				kv, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				key, ok := stringLiteralValue(kv.Key)
+				if !ok {
+					continue
+				}
+				if key == "aria-label" {
+					hasAriaLabel = true
+				}
+				if key == "class" {
+					if class, ok := stringLiteralValue(kv.Value); ok && strings.Contains(class, "close-button") {
+						isIconButton = true
+					}
+				}
+			}
+			if isIconButton && !hasAriaLabel {
+				offenders = append(offenders, fset.Position(lit.Pos()).String()+": close-button without aria-label")
+			}
+			return true
+		})
+	}
+	if len(offenders) > 0 {
+		t.Fatalf("icon-only buttons must have aria-label (M7-03b R2):\n%s", strings.Join(offenders, "\n"))
+	}
+}
+
+func stringLiteralValue(expr ast.Expr) (string, bool) {
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	value, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		return "", false
+	}
+	return value, true
+}
+
 func loadStringAllowlist(t *testing.T, path string) map[string]bool {
 	t.Helper()
 	data, err := os.ReadFile(path)

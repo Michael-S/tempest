@@ -172,24 +172,44 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 	}
 	contentNodes = append(contentNodes, iframes...)
 
+	sidebarClass := "main-ui__sidebar"
+	if m.SidebarCollapsed {
+		sidebarClass += " main-ui__sidebar--collapsed"
+	}
 	mainUiNodes := []vdom.VNode{
 		h("div", a{"class": "main-ui__main"}, nil,
-			h("div", a{"class": "main-ui__sidebar"}, nil,
-				h("h1", nil, nil,
-					h("a", a{"href": "#"}, nil,
-						t(m.L10N, "common.tempest"),
+			h("div", a{"class": sidebarClass}, nil,
+				h("div", a{"class": "main-ui__sidebar-header"}, nil,
+					h("h1", nil, nil,
+						h("a", a{"href": "#"}, nil,
+							t(m.L10N, "common.tempest"),
+						),
+					),
+					// R6: in the narrow layout the sidebar is a top bar and
+					// this toggle collapses its navigation. Hidden on wide
+					// screens by CSS (the nav is always shown there).
+					h("button", a{
+						"type":          "button",
+						"class":         "nav-toggle",
+						"aria-label":    m.L10N.T("nav.toggle_label"),
+						"aria-expanded": strconv.FormatBool(!m.SidebarCollapsed),
+						"aria-controls": "main-sidebar-nav",
+					}, e{"click": ms.Event(ToggleSidebar{})},
+						t(m.L10N, "nav.menu"),
 					),
 				),
-				viewNavLinks(m.sidebarNavLinks()...),
-				// Logout is a same-origin form post: SameSite=Strict keeps the
-				// cookie on the request, and the server redirects to the root,
-				// which reloads the shell without a session.
-				h("form", a{"action": "/logout", "method": "post", "class": "logout-form"}, nil,
-					h("button", a{"type": "submit"}, nil, t(m.L10N, "auth.logout")),
-				),
-				h("h2", nil, nil, t(m.L10N, "nav.grains")),
-				h("nav", nil, nil,
-					h("ul", a{"class": "nav-links"}, nil, activeGrainNodes...),
+				h("div", a{"id": "main-sidebar-nav", "class": "main-ui__sidebar-nav"}, nil,
+					viewNavLinks(m.sidebarNavLinks()...),
+					// Logout is a same-origin form post: SameSite=Strict keeps the
+					// cookie on the request, and the server redirects to the root,
+					// which reloads the shell without a session.
+					h("form", a{"action": "/logout", "method": "post", "class": "logout-form"}, nil,
+						h("button", a{"type": "submit"}, nil, t(m.L10N, "auth.logout")),
+					),
+					h("h2", nil, nil, t(m.L10N, "nav.grains")),
+					h("nav", nil, nil,
+						h("ul", a{"class": "nav-links"}, nil, activeGrainNodes...),
+					),
 				),
 			),
 			h("div", a{"class": "main-ui__content"}, nil, contentNodes...),
@@ -212,6 +232,10 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 	if dialog, ok := m.viewPowerboxRequestDialog(ms); ok {
 		mainUiNodes = append(mainUiNodes, dialog)
 	}
+
+	// Track modal open/close transitions for focus trapping and trigger
+	// restoration (M7-03b R2).
+	syncModalFocus(m)
 
 	return h("body", nil, nil,
 		h("div", a{"class": "main-ui"}, nil, mainUiNodes...),
@@ -285,11 +309,15 @@ func (m Model) viewPowerboxRequestDialog(ms tea.MessageSender[Model]) (vdom.VNod
 
 	content := h("div", a{"class": "powerbox-request"}, nil, kids...)
 	closeBtn := h("button",
-		a{"class": "close-button"},
+		a{
+			"type":       "button",
+			"class":      "close-button",
+			"aria-label": m.L10N.T("powerbox.cancel_request"),
+		},
 		e{"click": &onCancel},
 		t(m.L10N, "powerbox.cancel_request"),
 	)
-	return viewModal(content, closeBtn), true
+	return viewModal(m.L10N.T("powerbox.select_capability"), content, closeBtn), true
 }
 
 // viewNetworkCandidate renders the platform's IP network candidate (M4-09b):
@@ -397,8 +425,24 @@ func (m Model) viewOfferDialog(ms tea.MessageSender[Model]) (vdom.VNode, bool) {
 	kids = append(kids, h("div", a{"class": "offer-dialog__actions"}, nil, buttons...))
 
 	content := h("div", a{"class": "offer-dialog"}, nil, kids...)
-	closeBtn := actionButton("close-button", t(m.L10N, "offer.dismiss_close"), "dismiss")
-	return viewModal(content, closeBtn), true
+	onDismiss := func(vdom.Event) any {
+		ms.Send(AcceptOffer{
+			Token:   offer.Token,
+			GrainID: offer.GrainID,
+			Action:  "dismiss",
+		})
+		return nil
+	}
+	closeBtn := h("button",
+		a{
+			"type":       "button",
+			"class":      "close-button",
+			"aria-label": m.L10N.T("offer.dismiss_close"),
+		},
+		e{"click": &onDismiss},
+		t(m.L10N, "offer.dismiss_close"),
+	)
+	return viewModal(title, content, closeBtn), true
 }
 
 // viewShareGrainDialog renders the share dialog: the app's roles and
@@ -417,7 +461,11 @@ func (m Model) viewShareGrainDialog(ms tea.MessageSender[Model]) vdom.VNode {
 		return nil
 	}
 	closeBtn := h("button",
-		a{"class": "close-button"},
+		a{
+			"type":       "button",
+			"class":      "close-button",
+			"aria-label": m.L10N.T("share.close"),
+		},
 		e{"click": &onClose},
 		t(m.L10N, "share.close"),
 	)
@@ -438,7 +486,7 @@ func (m Model) viewShareGrainDialog(ms tea.MessageSender[Model]) vdom.VNode {
 	default:
 		content = viewShareForm(m.L10N, ms, id, grain, dialog)
 	}
-	return viewModal(content, closeBtn)
+	return viewModal(m.L10N.T("share.title", grain.Title), content, closeBtn)
 }
 
 // viewShareForm renders the permission picker. Obsolete permissions are hidden
@@ -976,10 +1024,17 @@ func copyTextToClipboard(text string) {
 }
 
 // viewModal renders a modal dialog; the argument is centered over a semi-transparent
-// background covering the parent element.
-func viewModal(dialog, closeBtn vdom.VNode) vdom.VNode {
-	return h("div", a{"class": "modal-dialog"}, nil,
-		h("div", a{"class": "modal-dialog__popup"},
+// background covering the parent element. title is the accessible name of the
+// dialog (R2); the overlay carries role="dialog" and aria-modal so screen
+// readers announce it as a modal.
+func viewModal(title string, dialog, closeBtn vdom.VNode) vdom.VNode {
+	return h("div", a{
+		"class":      "modal-dialog",
+		"role":       "dialog",
+		"aria-modal": "true",
+		"aria-label": title,
+	}, nil,
+		h("div", a{"class": "modal-dialog__popup", "tabindex": "-1"},
 			nil,
 			h("div", a{"class": "modal-dialog__content"}, nil, dialog),
 			h("div", a{"class": "modal-dialog__close"}, nil, closeBtn),
@@ -1374,7 +1429,11 @@ func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID
 			builder.T(grain.Title),
 		),
 		h("button",
-			a{"class": "close-button"},
+			a{
+				"type":       "button",
+				"class":      "close-button",
+				"aria-label": l10n.T("grain.close"),
+			},
 			e{"click": ms.Event(CloseGrain{ID: id})},
 			t(l10n, "grain.close"),
 		),
@@ -1936,9 +1995,15 @@ func viewGrainIframe(m Model, id types.GrainID) vdom.VNode {
 	if !m.CurrentFocus.HasGrain() || m.FocusedGrain != id {
 		class += " grain-iframe--inactive"
 	}
+	// R3: name the grain in the iframe title for screen readers.
+	titleName := grain.Title
+	if titleName == "" {
+		titleName = string(id)
+	}
 	return h("iframe", a{
 		"src":   grainUrl.String(),
 		"class": class,
+		"title": m.L10N.T("grain.iframe_title", titleName),
 	}, nil)
 }
 

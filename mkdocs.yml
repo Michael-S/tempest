@@ -22,5 +22,6 @@ nav:
       - Testing: develop/testing.md
       - Continuous integration: develop/ci.md
       - Internationalization: develop/i18n.md
+      - Accessibility: develop/accessibility.md
   - Roadmap: roadmap.md
   - Powerbox design: powerbox.md
