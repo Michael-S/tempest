@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"html/template"
 	"image"
 	"image/draw"
 	_ "image/jpeg"
@@ -334,7 +333,7 @@ func (s *server) handleAdminOrgs(w http.ResponseWriter, req *http.Request) {
 			Logo:    logo,
 		})
 	}
-	renderHTML(w, http.StatusOK, adminOrgsTmpl, data)
+	renderHTML(req, w, http.StatusOK, adminOrgsTmpl, data)
 }
 
 // handleAdminCreateOrg implements POST /admin/orgs.
@@ -482,7 +481,7 @@ func (s *server) handleAdminOrg(w http.ResponseWriter, req *http.Request) {
 			Removed:     m.Removed,
 		})
 	}
-	renderHTML(w, http.StatusOK, adminOrgTmpl, data)
+	renderHTML(req, w, http.StatusOK, adminOrgTmpl, data)
 }
 
 // handleAdminUpdateOrg implements POST /admin/orgs/{id}.
@@ -874,62 +873,61 @@ type loginDevData struct {
 	DemoNotice string
 }
 
-var loginDevTmpl = template.Must(template.New("login-dev").Parse(`<!doctype html>
+var loginDevTmpl = parsePage("login-dev", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Log in{{if .Branding}} to {{.Branding.Name}}{{end}}</title>
+<title>{{T "login_page.log_in"}}{{if .Branding}} {{T "login_page.to_brand" .Branding.Name}}{{end}}</title>
 </head>
 <body>
 {{if .DemoBanner}}<div role="status" class="demo-banner"><strong>{{.DemoBanner}}</strong></div>{{end}}
 {{if .DemoNotice}}<div role="status" class="demo-banner">{{.DemoNotice}}</div>{{end}}
 {{if .Branding}}
 <div>
-  {{if .Branding.LogoURL}}<p><img src="{{.Branding.LogoURL}}" alt="{{.Branding.Name}} logo" style="height:64px" /></p>{{end}}
+  {{if .Branding.LogoURL}}<p><img src="{{.Branding.LogoURL}}" alt="{{T "login_page.brand_logo_alt" .Branding.Name}}" style="height:64px" /></p>{{end}}
   <p>{{.Branding.Name}}</p>
   {{if .Branding.SplashURL}}<p><img src="{{.Branding.SplashURL}}" alt="" style="max-width:100%" /></p>{{end}}
   <p>
-    {{if .Branding.TOSURL}}<a href="{{.Branding.TOSURL}}">Terms of service</a>{{end}}
-    {{if .Branding.PrivacyURL}}<a href="{{.Branding.PrivacyURL}}">Privacy policy</a>{{end}}
+    {{if .Branding.TOSURL}}<a href="{{.Branding.TOSURL}}">{{T "common.terms"}}</a>{{end}}
+    {{if .Branding.PrivacyURL}}<a href="{{.Branding.PrivacyURL}}">{{T "common.privacy"}}</a>{{end}}
   </p>
 </div>
 {{end}}
-<h1>Log in</h1>
+<h1>{{T "login_page.log_in"}}</h1>
 <form action="/login/dev" method="post">
-  <p><label for="name">Dev account name</label> <input id="name" name="name" /></p>
-  <p><button type="submit">Submit</button></p>
+  <p><label for="name">{{T "login_page.dev_name"}}</label> <input id="name" name="name" /></p>
+  <p><button type="submit">{{T "common.submit"}}</button></p>
 </form>
 </body>
 </html>
-`))
+`)
 
 // Templates -----------------------------------------------------------------
 
-var adminOrgsTmpl = template.Must(template.New("admin-orgs").Parse(`<!doctype html>
+var adminOrgsTmpl = parsePage("admin-orgs", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Organizations</title>
+<title>{{T "nav.organizations"}}</title>
 </head>
 <body>
-<h1>Organizations</h1>
-<p><a href="/admin">Administration</a></p>
-<p>An organization is identified by one email domain. Anyone who logs in with a
-verified address at that domain joins it automatically.</p>
+<h1>{{T "nav.organizations"}}</h1>
+<p><a href="/admin">{{T "nav.administration"}}</a></p>
+<p>{{T "admin.orgs.explain"}}</p>
 
-<h2>Create an organization</h2>
+<h2>{{T "admin.orgs.create_title"}}</h2>
 <form action="/admin/orgs" method="post">
   <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
-  <p><label for="name">Name</label> <input id="name" name="name" required /></p>
-  <p><label for="domain">Email domain</label> <input id="domain" name="domain" placeholder="example.com" required /></p>
-  <p><button type="submit">Create</button></p>
+  <p><label for="name">{{T "common.name"}}</label> <input id="name" name="name" required /></p>
+  <p><label for="domain">{{T "admin.org.field.domain"}}</label> <input id="domain" name="domain" placeholder="{{T "admin.org.domain_placeholder"}}" required /></p>
+  <p><button type="submit">{{T "admin.orgs.create_button"}}</button></p>
 </form>
 
-<h2>Existing organizations</h2>
+<h2>{{T "admin.orgs.existing"}}</h2>
 <table>
-<thead><tr><th></th><th>Name</th><th>Domain</th><th>Members</th><th>Outside collaboration</th></tr></thead>
+<thead><tr><th></th><th>{{T "common.name"}}</th><th>{{T "admin.org.field.domain"}}</th><th>{{T "admin.org.col.members"}}</th><th>{{T "admin.org.col.outside"}}</th></tr></thead>
 <tbody>
 {{range .Orgs}}
 <tr>
@@ -937,18 +935,18 @@ verified address at that domain joins it automatically.</p>
   <td><a href="/admin/orgs/{{.ID}}">{{.Name}}</a></td>
   <td><code>{{.Domain}}</code></td>
   <td>{{.Members}}</td>
-  <td>{{if .Policy}}disallowed{{else}}allowed{{end}}</td>
+  <td>{{if .Policy}}{{T "admin.orgs.policy_disallowed"}}{{else}}{{T "admin.orgs.policy_allowed"}}{{end}}</td>
 </tr>
 {{else}}
-<tr><td colspan="5">No organizations yet.</td></tr>
+<tr><td colspan="5">{{T "admin.orgs.empty"}}</td></tr>
 {{end}}
 </tbody>
 </table>
 </body>
 </html>
-`))
+`)
 
-var adminOrgTmpl = template.Must(template.New("admin-org").Parse(`<!doctype html>
+var adminOrgTmpl = parsePage("admin-org", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
@@ -957,44 +955,41 @@ var adminOrgTmpl = template.Must(template.New("admin-org").Parse(`<!doctype html
 </head>
 <body>
 <h1>{{.Org.Name}}</h1>
-<p><a href="/admin/orgs">Organizations</a></p>
-{{if .SplashURL}}<p><img src="{{.SplashURL}}" alt="Splash image" style="max-width:100%" /></p>{{end}}
+<p><a href="/admin/orgs">{{T "nav.organizations"}}</a></p>
+{{if .SplashURL}}<p><img src="{{.SplashURL}}" alt="{{T "admin.org.splash_alt"}}" style="max-width:100%" /></p>{{end}}
 
-<h2>Settings</h2>
+<h2>{{T "admin.org.settings"}}</h2>
 <form action="/admin/orgs/{{.Org.ID}}" method="post">
   <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
-  <p><label for="name">Name</label> <input id="name" name="name" value="{{.Org.Name}}" required /></p>
-  <p><label for="domain">Email domain</label> <input id="domain" name="domain" value="{{.Org.Domain}}" required /></p>
-  <p><label for="tosUrl">Terms of service URL</label> <input id="tosUrl" name="tosUrl" value="{{.Org.TOSURL}}" /></p>
-  <p><label for="privacyUrl">Privacy policy URL</label> <input id="privacyUrl" name="privacyUrl" value="{{.Org.PrivacyURL}}" /></p>
+  <p><label for="name">{{T "common.name"}}</label> <input id="name" name="name" value="{{.Org.Name}}" required /></p>
+  <p><label for="domain">{{T "admin.org.field.domain"}}</label> <input id="domain" name="domain" value="{{.Org.Domain}}" required /></p>
+  <p><label for="tosUrl">{{T "admin.org.field.tos"}}</label> <input id="tosUrl" name="tosUrl" value="{{.Org.TOSURL}}" /></p>
+  <p><label for="privacyUrl">{{T "admin.org.field.privacy"}}</label> <input id="privacyUrl" name="privacyUrl" value="{{.Org.PrivacyURL}}" /></p>
   <p>
     <label><input type="checkbox" name="disallowOutsideCollaboration" {{if .PolicyOn}}checked{{end}} />
-    Disallow collaboration with users outside this organization</label>
+    {{T "admin.org.field.disallow_outside"}}</label>
   </p>
-  <p><button type="submit">Save settings</button></p>
+  <p><button type="submit">{{T "admin.org.save"}}</button></p>
 </form>
-<p>Changing the domain does not remove existing members: membership is per
-account, and new logins at the new domain join from then on.</p>
+<p>{{T "admin.org.domain_note"}}</p>
 
-<h2>Branding</h2>
-<p>{{if .LogoURL}}<img src="{{.LogoURL}}" alt="Logo" style="height:48px" />{{else}}No logo uploaded.{{end}}</p>
+<h2>{{T "admin.org.branding"}}</h2>
+<p>{{if .LogoURL}}<img src="{{.LogoURL}}" alt="{{T "admin.org.logo_alt"}}" style="height:48px" />{{else}}{{T "admin.org.no_logo"}}{{end}}</p>
 <form action="/admin/orgs/{{.Org.ID}}/logo" method="post" enctype="multipart/form-data">
   <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
-  <p><label for="logo">Logo (PNG, JPEG or WebP)</label> <input id="logo" name="image" type="file" accept="image/png,image/jpeg,image/webp" required /></p>
-  <p><button type="submit">Upload logo</button></p>
+  <p><label for="logo">{{T "admin.org.logo_label"}}</label> <input id="logo" name="image" type="file" accept="image/png,image/jpeg,image/webp" required /></p>
+  <p><button type="submit">{{T "admin.org.upload_logo"}}</button></p>
 </form>
 <form action="/admin/orgs/{{.Org.ID}}/splash" method="post" enctype="multipart/form-data">
   <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
-  <p><label for="splash">Splash image (PNG, JPEG or WebP)</label> <input id="splash" name="image" type="file" accept="image/png,image/jpeg,image/webp" required /></p>
-  <p><button type="submit">Upload splash</button></p>
+  <p><label for="splash">{{T "admin.org.splash_label"}}</label> <input id="splash" name="image" type="file" accept="image/png,image/jpeg,image/webp" required /></p>
+  <p><button type="submit">{{T "admin.org.upload_splash"}}</button></p>
 </form>
 
-<h2>Members ({{.MemberCount}})</h2>
-<p>Members join automatically from their verified email domain. Removing a
-member keeps their grains and grants; it only stops them counting as a member
-for sharing, and the next login will not re-add them.</p>
+<h2>{{T "admin.org.members" .MemberCount}}</h2>
+<p>{{T "admin.org.members_help"}}</p>
 <table>
-<thead><tr><th>ID</th><th>Name</th><th>Handle</th><th>Email</th><th>Joined</th><th>Status</th><th></th></tr></thead>
+<thead><tr><th>{{T "admin.col.id"}}</th><th>{{T "common.name"}}</th><th>{{T "profile.handle"}}</th><th>{{T "admin.col.email"}}</th><th>{{T "admin.col.joined"}}</th><th>{{T "admin.col.status"}}</th><th></th></tr></thead>
 <tbody>
 {{range .Members}}
 <tr>
@@ -1003,27 +998,26 @@ for sharing, and the next login will not re-add them.</p>
   <td>{{.Handle}}</td>
   <td>{{.Email}}</td>
   <td>{{.JoinedAt}}</td>
-  <td>{{if .Removed}}removed{{else}}member{{end}}</td>
+  <td>{{if .Removed}}{{T "admin.org.removed"}}{{else}}{{T "admin.org.member"}}{{end}}</td>
   <td>{{if not .Removed}}
     <form action="/admin/orgs/{{$.Org.ID}}/members/{{.ID}}/remove" method="post">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
-      <button type="submit">Remove</button>
+      <button type="submit">{{T "common.remove"}}</button>
     </form>
   {{end}}</td>
 </tr>
 {{else}}
-<tr><td colspan="7">No members yet. Members join when they log in with a verified address at this domain.</td></tr>
+<tr><td colspan="7">{{T "admin.org.members_empty"}}</td></tr>
 {{end}}
 </tbody>
 </table>
 
-<h2>Delete this organization</h2>
-<p>Deleting removes the organization and its membership list. Grains, grants and
-accounts are untouched.</p>
+<h2>{{T "admin.org.delete_title"}}</h2>
+<p>{{T "admin.org.delete_help"}}</p>
 <form action="/admin/orgs/{{.Org.ID}}/delete" method="post">
   <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
-  <p><button type="submit">Delete organization</button></p>
+  <p><button type="submit">{{T "admin.org.delete_button"}}</button></p>
 </form>
 </body>
 </html>
-`))
+`)

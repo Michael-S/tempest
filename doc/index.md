@@ -34,6 +34,7 @@ This directory is the operator and developer documentation. Start with
 | [API compatibility](develop/api-compat.md) | compatibility matrix and known gaps |
 | [Testing](develop/testing.md) | unit tests, the privileged sandbox suite, and the M7-01a end-to-end harness |
 | [Continuous integration](develop/ci.md) | CI jobs, the privileged runner VM, failure artifacts, nightly real-app tests |
+| [Internationalization](develop/i18n.md) | translation catalog, key conventions, extraction gate, adding a locale |
 
 ## Not yet implemented
 

@@ -2,7 +2,6 @@ package servermain
 
 import (
 	"errors"
-	"html/template"
 	"net/http"
 	"strings"
 	"time"
@@ -32,6 +31,7 @@ func installAuthRoutes(r *mux.Router, root string, reg *auth.Registry, s *server
 // short-lived cookie, and redirects to the provider.
 func (s *server) beginAuth(p auth.Provider) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
+		l10n := requestL10N(req)
 		// An invite link may start a provider flow (/login/google?invite=...).
 		// The token rides in the sealed state cookie, never in an
 		// attacker-readable query parameter on the callback.
@@ -40,20 +40,20 @@ func (s *server) beginAuth(p auth.Provider) http.HandlerFunc {
 		st, err := auth.NewState(inviteToken)
 		if err != nil {
 			s.log.Error("auth: generating login state", "provider", p.Type(), "error", err)
-			authErrorPage(w, http.StatusInternalServerError, "could not start login")
+			authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.start_failed"))
 			return
 		}
 		target, err := p.LoginURL(st)
 		if err != nil {
 			s.log.Error("auth: building provider URL", "provider", p.Type(), "error", err)
-			authErrorPage(w, http.StatusInternalServerError, "could not start login")
+			authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.start_failed"))
 			return
 		}
 		if err := auth.WriteStateCookie(
 			s.sessionStore, w, p.Type(), st, time.Now(), s.cfg.HTTP.isHTTPS(req),
 		); err != nil {
 			s.log.Error("auth: writing state cookie", "provider", p.Type(), "error", err)
-			authErrorPage(w, http.StatusInternalServerError, "could not start login")
+			authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.start_failed"))
 			return
 		}
 		http.Redirect(w, req, target, http.StatusFound)
@@ -64,6 +64,7 @@ func (s *server) beginAuth(p auth.Provider) http.HandlerFunc {
 // validate the callback, resolves the account, and starts a session.
 func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
+		l10n := requestL10N(req)
 		t := p.Type()
 		now := time.Now()
 		isHTTPS := s.cfg.HTTP.isHTTPS(req)
@@ -71,13 +72,13 @@ func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 		st, issuedAt, err := auth.ReadStateCookie(s.sessionStore, req, t)
 		if err != nil {
 			s.log.Debug("auth: callback without state cookie", "provider", t, "error", err)
-			authErrorPage(w, http.StatusBadRequest, err.Error())
+			authErrorPage(req, w, http.StatusBadRequest, err.Error())
 			return
 		}
 		auth.ClearStateCookie(w, t, isHTTPS)
 		if err := auth.CheckState(st, issuedAt, req.URL.Query().Get("state"), now); err != nil {
 			s.log.Debug("auth: state check failed", "provider", t, "error", err)
-			authErrorPage(w, http.StatusBadRequest, err.Error())
+			authErrorPage(req, w, http.StatusBadRequest, err.Error())
 			return
 		}
 
@@ -90,7 +91,7 @@ func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 			if errors.As(err, &pe) && pe.Cause != nil {
 				s.log.Debug("auth: provider callback detail", "provider", t, "cause", pe.Cause)
 			}
-			authErrorPage(w, http.StatusUnauthorized, "login failed: "+err.Error())
+			authErrorPage(req, w, http.StatusUnauthorized, l10n.T("login_error.failed_detail", err.Error()))
 			return
 		}
 		if string(res.Credential.Type) != t || res.Credential.ScopedID == "" {
@@ -99,7 +100,7 @@ func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 				"credentialType", res.Credential.Type,
 				"hasScopedId", res.Credential.ScopedID != "",
 			)
-			authErrorPage(w, http.StatusInternalServerError, "login failed")
+			authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.failed"))
 			return
 		}
 
@@ -108,21 +109,21 @@ func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 			var le *loginError
 			if errors.As(err, &le) {
 				s.log.Debug("auth: login refused", "provider", t, "error", le.msg)
-				authErrorPage(w, le.status, le.msg)
+				authErrorPage(req, w, le.status, le.msg)
 				return
 			}
 			if errors.Is(err, errAccountDisabled) {
 				s.log.Debug("auth: login refused, account disabled", "provider", t)
-				authErrorPage(w, http.StatusForbidden, err.Error())
+				authErrorPage(req, w, http.StatusForbidden, err.Error())
 				return
 			}
 			s.log.Error("auth: recording login", "provider", t, "error", err)
-			authErrorPage(w, http.StatusInternalServerError, "could not complete login")
+			authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.complete_failed"))
 			return
 		}
 		if err := session.WriteCookie(s.sessionStore, w, sess, isHTTPS); err != nil {
 			s.log.Error("auth: writing session cookie", "provider", t, "error", err)
-			authErrorPage(w, http.StatusInternalServerError, "could not complete login")
+			authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.complete_failed"))
 			return
 		}
 		http.Redirect(w, req, "/", http.StatusSeeOther)
@@ -248,7 +249,7 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 		default:
 			return session.UserSession{}, &loginError{
 				status: http.StatusConflict,
-				msg:    "an account with this email already exists; log in with email and link this provider from account settings",
+				msg:    requestL10N(req).T("login_error.provider_exists"),
 			}
 		}
 	}
@@ -289,7 +290,7 @@ func (s *server) loginWithInvite(
 	now time.Time,
 ) (session.UserSession, error) {
 	tokenHash := inviteTokenHash(inviteToken)
-	inv, status, msg := lookupInvite(tx, tokenHash, now)
+	inv, status, msg := lookupInvite(requestL10N(req), tx, tokenHash, now)
 	if status != http.StatusOK {
 		return session.UserSession{}, &loginError{status: status, msg: msg}
 	}
@@ -315,12 +316,12 @@ func (s *server) loginWithInvite(
 		case errors.Is(err, database.ErrInviteUsed):
 			return session.UserSession{}, &loginError{
 				status: http.StatusGone,
-				msg:    "this invite has already been used",
+				msg:    requestL10N(req).T("invites.used_msg"),
 			}
 		case errors.Is(err, database.ErrInviteExpired):
 			return session.UserSession{}, &loginError{
 				status: http.StatusGone,
-				msg:    "this invite has expired",
+				msg:    requestL10N(req).T("invites.expired_msg"),
 			}
 		default:
 			return session.UserSession{}, err
@@ -341,27 +342,29 @@ func isUniqueCredentialError(err error) bool {
 
 // authErrorPage renders the plain-HTML failure page for a login. It carries a
 // link back to / and never a stack trace.
-func authErrorPage(w http.ResponseWriter, status int, msg string) {
+func authErrorPage(req *http.Request, w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = loginErrorTmpl.Execute(w, msg)
+	if tmpl, err := loginErrorTmpl.Clone(); err == nil {
+		_ = tmpl.Funcs(templateFuncMap(requestL10N(req))).Execute(w, msg)
+	}
 }
 
-var loginErrorTmpl = template.Must(template.New("login-error").Parse(`<!doctype html>
+var loginErrorTmpl = parsePage("login-error", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Login failed</title>
+<title>{{T "login_page.failed_title"}}</title>
 </head>
 <body>
-<h1>Login failed</h1>
+<h1>{{T "login_page.failed_title"}}</h1>
 <p role="alert">{{.}}</p>
-<p><a href="/">Back to Tempest</a></p>
+<p><a href="/">{{T "common.back_to_tempest"}}</a></p>
 </body>
 </html>
-`))
+`)
 
 // loginWithCredential records a session for cred and sets the cookie. It is
 // the shared tail of the dev and email login handlers, which have no provider

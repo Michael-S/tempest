@@ -44,7 +44,16 @@ else
     echo "ci-lint: shellcheck not installed; skipping (CI installs it)" >&2
 fi
 
-# 4. Bare-FIXME allowlist gate.
+# 4. Translation catalog: go generate must be a no-op and every key used by
+# the shell or a server template must be in en.json (and vice versa).
+(cd internal/browser/intl && go generate ./...)
+if ! git diff --exit-code -- internal/browser/intl/locales/en.json; then
+    echo "ci-lint: internal/browser/intl/locales/en.json is not normalized; run go generate ./internal/browser/intl/..." >&2
+    exit 1
+fi
+go run ./internal/browser/intl/cmd/intlgen -root . -check
+
+# 5. Bare-FIXME allowlist gate.
 ./scripts/check-fixmes.sh
 
 echo "ci-lint: OK"

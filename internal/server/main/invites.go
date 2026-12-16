@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"zenhack.net/go/tempest/capnp/identity"
+	"zenhack.net/go/tempest/internal/browser/intl"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
@@ -83,19 +84,19 @@ func (s *server) requireAdmin(w http.ResponseWriter, req *http.Request) (session
 // redeemed, with the HTTP status and message to use otherwise. The caller
 // may call it again inside the write transaction: the second read is the one
 // that matters for the atomicity guarantee.
-func lookupInvite(tx database.Tx, tokenHash []byte, now time.Time) (database.Invite, int, string) {
+func lookupInvite(l10n intl.L10N, tx database.Tx, tokenHash []byte, now time.Time) (database.Invite, int, string) {
 	inv, err := tx.InviteByToken(tokenHash)
 	if errors.Is(err, database.ErrNoSuchInvite) {
-		return database.Invite{}, http.StatusNotFound, "this invite link is not valid"
+		return database.Invite{}, http.StatusNotFound, l10n.T("invites.invalid_link")
 	}
 	if err != nil {
-		return database.Invite{}, http.StatusInternalServerError, "could not look up this invite"
+		return database.Invite{}, http.StatusInternalServerError, l10n.T("invites.lookup_failed")
 	}
 	if inv.Used() {
-		return inv, http.StatusGone, "this invite has already been used"
+		return inv, http.StatusGone, l10n.T("invites.used_msg")
 	}
 	if inv.Expired(now) {
-		return inv, http.StatusGone, "this invite has expired"
+		return inv, http.StatusGone, l10n.T("invites.expired_msg")
 	}
 	return inv, http.StatusOK, ""
 }
@@ -117,12 +118,12 @@ func (s *server) handleSignupForm(w http.ResponseWriter, req *http.Request) {
 	}
 	defer tx.Rollback()
 
-	inv, status, msg := lookupInvite(tx, tokenHash, time.Now())
+	inv, status, msg := lookupInvite(requestL10N(req), tx, tokenHash, time.Now())
 	if status != http.StatusOK {
 		http.Error(w, msg, status)
 		return
 	}
-	s.renderSignup(w, status, signupPageData{
+	s.renderSignup(req, w, status, signupPageData{
 		Token:      token,
 		Role:       string(inv.Role),
 		Email:      inv.Email,
@@ -183,7 +184,7 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 	}
 	defer tx.Rollback()
 
-	inv, status, msg := lookupInvite(tx, tokenHash, time.Now())
+	inv, status, msg := lookupInvite(requestL10N(req), tx, tokenHash, time.Now())
 	if status != http.StatusOK {
 		http.Error(w, msg, status)
 		return
@@ -191,7 +192,7 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 	branding := s.signupBranding(tx, req, inv.Email)
 
 	if name == "" {
-		s.renderSignup(w, http.StatusBadRequest, signupPageData{
+		s.renderSignup(req, w, http.StatusBadRequest, signupPageData{
 			Token:      token,
 			Role:       string(inv.Role),
 			Email:      inv.Email,
@@ -203,7 +204,7 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if len(name) > 128 {
-		s.renderSignup(w, http.StatusBadRequest, signupPageData{
+		s.renderSignup(req, w, http.StatusBadRequest, signupPageData{
 			Token:      token,
 			Role:       string(inv.Role),
 			Email:      inv.Email,
@@ -223,7 +224,7 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if existing != "" {
-		s.renderSignup(w, http.StatusBadRequest, signupPageData{
+		s.renderSignup(req, w, http.StatusBadRequest, signupPageData{
 			Token:      token,
 			Role:       string(inv.Role),
 			Email:      inv.Email,
@@ -254,7 +255,7 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 		// where the credential appeared between the check and the insert.
 		// Any other failure is a real database error.
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-			s.renderSignup(w, http.StatusBadRequest, signupPageData{
+			s.renderSignup(req, w, http.StatusBadRequest, signupPageData{
 				Token:      token,
 				Role:       string(inv.Role),
 				Email:      inv.Email,
@@ -362,8 +363,8 @@ type signupPageData struct {
 
 // renderSignup renders the signup page. The demo banner fields are filled by
 // the caller before its transaction is open (see handleSignupForm).
-func (s *server) renderSignup(w http.ResponseWriter, status int, data signupPageData) {
-	renderHTML(w, status, signupTmpl, data)
+func (s *server) renderSignup(req *http.Request, w http.ResponseWriter, status int, data signupPageData) {
+	renderHTML(req, w, status, signupTmpl, data)
 }
 
 // handleListInvites implements GET /admin/invites.
@@ -372,7 +373,7 @@ func (s *server) handleListInvites(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	data, err := s.inviteListData()
+	data, err := s.inviteListData(requestL10N(req))
 	if err != nil {
 		s.log.Error("listing invites", "error", err)
 		http.Error(w, "could not list invites", http.StatusInternalServerError)
@@ -385,11 +386,11 @@ func (s *server) handleListInvites(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	data.CSRFToken = csrfToken
-	renderHTML(w, http.StatusOK, inviteListTmpl, data)
+	renderHTML(req, w, http.StatusOK, inviteListTmpl, data)
 }
 
 // inviteListData reads the invites and formats them for the admin page.
-func (s *server) inviteListData() (inviteListData, error) {
+func (s *server) inviteListData(l10n intl.L10N) (inviteListData, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return inviteListData{}, err
@@ -411,7 +412,7 @@ func (s *server) inviteListData() (inviteListData, error) {
 		case inv.Expired(now):
 			status = "expired"
 		}
-		expires := "never"
+		expires := l10n.T("invites.never")
 		if !inv.ExpiresAt.IsZero() {
 			expires = inv.ExpiresAt.UTC().Format(time.RFC3339)
 		}
@@ -426,14 +427,14 @@ func (s *server) inviteListData() (inviteListData, error) {
 		rows = append(rows, inviteRow{
 			ID:        id,
 			IDPrefix:  inviteIDPrefix(id),
-			Role:      string(inv.Role),
+			Role:      roleLabel(l10n, string(inv.Role)),
 			Note:      inv.Note,
 			Email:     inv.Email,
 			CreatedAt: inv.CreatedAt.UTC().Format(time.RFC3339),
 			ExpiresAt: expires,
 			CreatedBy: createdBy,
 			UsedBy:    usedBy,
-			Status:    status,
+			Status:    inviteStatusLabel(l10n, status),
 			CanRevoke: status == "live",
 		})
 	}
@@ -548,7 +549,7 @@ func (s *server) handleCreateInvite(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
-	list, err := s.inviteListData()
+	list, err := s.inviteListData(requestL10N(req))
 	if err == nil {
 		data.Invites = list.Invites
 	}
@@ -558,7 +559,7 @@ func (s *server) handleCreateInvite(w http.ResponseWriter, req *http.Request) {
 		// link the admin must copy. 502 tells a script this needs attention.
 		status = http.StatusBadGateway
 	}
-	renderHTML(w, status, inviteListTmpl, data)
+	renderHTML(req, w, status, inviteListTmpl, data)
 }
 
 // emailInvite sends the invite link to addr. It returns a warning message for
@@ -647,112 +648,115 @@ func (s *server) handleRevokeInvite(w http.ResponseWriter, req *http.Request) {
 // renderHTML writes tmpl with data. Encoding errors can only come from
 // values that cannot fail to decode, so they are logged rather than turned
 // into a second status code.
-func renderHTML(w http.ResponseWriter, status int, tmpl *template.Template, data any) {
+func renderHTML(req *http.Request, w http.ResponseWriter, status int, tmpl *template.Template, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Add("Vary", "Accept-Language, Cookie")
 	w.WriteHeader(status)
-	_ = tmpl.Execute(w, data)
+	if cloned, err := tmpl.Clone(); err == nil {
+		_ = cloned.Funcs(templateFuncMap(requestL10N(req))).Execute(w, data)
+	}
 }
 
-var signupTmpl = template.Must(template.New("signup").Parse(`<!doctype html>
+var signupTmpl = parsePage("signup", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Create your account</title>
+<title>{{T "signup.title"}}</title>
 </head>
 <body>
 {{if .DemoBanner}}<div role="status" class="demo-banner"><strong>{{.DemoBanner}}</strong></div>{{end}}
 {{if .DemoNotice}}<div role="status" class="demo-banner">{{.DemoNotice}}</div>{{end}}
 {{if .Branding}}
 <div>
-  {{if .Branding.LogoURL}}<p><img src="{{.Branding.LogoURL}}" alt="{{.Branding.Name}} logo" style="height:64px" /></p>{{end}}
-  <p>You are joining <strong>{{.Branding.Name}}</strong>.</p>
+  {{if .Branding.LogoURL}}<p><img src="{{.Branding.LogoURL}}" alt="{{T "login_page.brand_logo_alt" .Branding.Name}}" style="height:64px" /></p>{{end}}
+  <p>{{T "signup.joining_prefix"}} <strong>{{.Branding.Name}}</strong>.</p>
   {{if .Branding.SplashURL}}<p><img src="{{.Branding.SplashURL}}" alt="" style="max-width:100%" /></p>{{end}}
   {{if or .Branding.TOSURL .Branding.PrivacyURL}}
   <p>
-    {{if .Branding.TOSURL}}<a href="{{.Branding.TOSURL}}">Terms of service</a>{{end}}
-    {{if .Branding.PrivacyURL}}<a href="{{.Branding.PrivacyURL}}">Privacy policy</a>{{end}}
+    {{if .Branding.TOSURL}}<a href="{{.Branding.TOSURL}}">{{T "common.terms"}}</a>{{end}}
+    {{if .Branding.PrivacyURL}}<a href="{{.Branding.PrivacyURL}}">{{T "common.privacy"}}</a>{{end}}
   </p>
   {{end}}
 </div>
 {{end}}
-<h1>Create your account</h1>
+<h1>{{T "signup.title"}}</h1>
 {{if .Error}}<p role="alert"><strong>{{.Error}}</strong></p>{{end}}
-<p>This invite grants the <strong>{{.Role}}</strong> role.</p>
+<p>{{T "signup.grants_role_prefix"}} <strong>{{.Role}}</strong> {{T "signup.grants_role_suffix"}}</p>
 <form action="/signup/{{.Token}}" method="post">
   <p>
-    <label for="name">Name</label>
+    <label for="name">{{T "common.name"}}</label>
     <input id="name" name="name" autocomplete="username" required />
   </p>
-  <p><button type="submit">Create account</button></p>
+  <p><button type="submit">{{T "signup.create_button"}}</button></p>
 </form>
 {{if .Providers}}
-<p>Or create your account with:</p>
+<p>{{T "signup.or_providers"}}</p>
 <ul>
-{{range .Providers}}  <li><a href="/login/{{.Type}}?invite={{$.Token}}">Continue with {{.Label}}</a></li>
+{{range .Providers}}  <li><a href="/login/{{.Type}}?invite={{$.Token}}">{{T "signup.continue_with" .Label}}</a></li>
 {{end}}</ul>
 {{end}}
-<p>Already have an account? <a href="/login/dev">Log in</a>.</p>
+<p>{{T "signup.have_account"}} <a href="/login/dev">{{T "login_page.log_in"}}</a>.</p>
 </body>
 </html>
-`))
+`)
 
-var inviteListTmpl = template.Must(template.New("invites").Parse(`<!doctype html>
+var inviteListTmpl = parsePage("invites", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Invites</title>
+<title>{{T "invites.title"}}</title>
 </head>
 <body>
-<h1>Invites</h1>
+<h1>{{T "invites.title"}}</h1>
 {{if .Created}}
 <div>
-  <h2>Invite created</h2>
-  <p>Send this link to the invitee. It is shown only once.</p>
+  <h2>{{T "invites.created"}}</h2>
+  <p>{{T "invites.created_help"}}</p>
   <p><code>{{.Created.URL}}</code></p>
-  <p>Role: {{.Created.Role}}{{if .Created.Note}} — {{.Created.Note}}{{end}}</p>
-  <p>Expires: {{.Created.Expires}}</p>
+  <p>{{T "invites.role"}} {{.Created.Role}}{{if .Created.Note}} — {{.Created.Note}}{{end}}</p>
+  <p>{{T "invites.expires"}} {{.Created.Expires}}</p>
   {{range .Created.Warnings}}<p role="alert"><strong>{{.}}</strong></p>{{end}}
 </div>
 {{end}}
 
-<h2>Create an invite</h2>
+<h2>{{T "invites.create_title"}}</h2>
 <form action="/admin/invites" method="post">
   <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
   <p>
-    <label for="role">Role</label>
+    <label for="role">{{T "share.role"}}</label>
     <select id="role" name="role">
-      <option value="visitor">visitor</option>
-      <option value="user" selected>user</option>
-      <option value="admin">admin</option>
+      <option value="visitor">{{T "admin.role.visitor"}}</option>
+      <option value="user" selected>{{T "admin.role.user"}}</option>
+      <option value="admin">{{T "admin.role.admin"}}</option>
     </select>
   </p>
   <p>
-    <label for="note">Note</label>
+    <label for="note">{{T "share.note"}}</label>
     <input id="note" name="note" />
   </p>
   <p>
-    <label for="email">Email (optional)</label>
+    <label for="email">{{T "invites.email_optional"}}</label>
     <input id="email" name="email" type="email" />
   </p>
   <p>
-    <label for="expiryDays">Expires in days (0 = never)</label>
+    <label for="expiryDays">{{T "invites.expiry_label"}}</label>
     <input id="expiryDays" name="expiryDays" type="number" min="0" max="3650" value="7" />
   </p>
   <p>
     <label><input type="checkbox" name="confirmAdmin" value="yes" />
-    I understand an admin invite creates another administrator</label>
+    {{T "invites.confirm_admin"}}</label>
   </p>
-  <p><button type="submit">Create invite</button></p>
+  <p><button type="submit">{{T "invites.create_button"}}</button></p>
 </form>
 
-<h2>Existing invites</h2>
+<h2>{{T "invites.existing"}}</h2>
 <table>
 <thead><tr>
-  <th>ID</th><th>Role</th><th>Note</th><th>Email</th><th>Created</th>
-  <th>Expires</th><th>Created by</th><th>Status</th><th>Used by</th><th></th>
+  <th>{{T "admin.col.id"}}</th><th>{{T "admin.col.role"}}</th><th>{{T "share.note"}}</th><th>{{T "admin.col.email"}}</th><th>{{T "admin.col.created"}}</th>
+  <th>{{T "admin.col.expires"}}</th><th>{{T "invites.col_created_by"}}</th><th>{{T "admin.col.status"}}</th><th>{{T "invites.col_used_by"}}</th><th></th>
 </tr></thead>
 <tbody>
 {{range .Invites}}
@@ -769,16 +773,16 @@ var inviteListTmpl = template.Must(template.New("invites").Parse(`<!doctype html
   <td>{{if .CanRevoke}}
     <form action="/admin/invites/{{.ID}}/revoke" method="post">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
-      <button type="submit">Revoke</button>
+      <button type="submit">{{T "common.revoke"}}</button>
     </form>
   {{end}}</td>
 </tr>
 {{else}}
-<tr><td colspan="10">No invites yet.</td></tr>
+<tr><td colspan="10">{{T "invites.empty"}}</td></tr>
 {{end}}
 </tbody>
 </table>
-<p><a href="/">Back to Tempest</a></p>
+<p><a href="/">{{T "common.back_to_tempest"}}</a></p>
 </body>
 </html>
-`))
+`)

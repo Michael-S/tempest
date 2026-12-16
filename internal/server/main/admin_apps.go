@@ -3,7 +3,6 @@ package servermain
 import (
 	"errors"
 	"fmt"
-	"html/template"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -60,6 +59,7 @@ func (s *server) handleAdminApps(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	l10n := s.requestL10N(req)
 	// Read the package list before starting the write-free transaction below:
 	// an in-memory SQLite database gives every connection its own tables, so
 	// two transactions must not be open at once.
@@ -117,7 +117,7 @@ func (s *server) handleAdminApps(w http.ResponseWriter, req *http.Request) {
 		}
 		if pkg.Owner == "" {
 			row.Owner = "everyone"
-			row.OwnerName = "global"
+			row.OwnerName = l10n.T("admin.apps.global")
 		} else {
 			row.OwnerName = ownerNames[pkg.Owner]
 		}
@@ -126,7 +126,7 @@ func (s *server) handleAdminApps(w http.ResponseWriter, req *http.Request) {
 		}
 		rows = append(rows, row)
 	}
-	renderHTML(w, http.StatusOK, adminAppsTmpl, adminAppsData{
+	renderHTML(req, w, http.StatusOK, adminAppsTmpl, adminAppsData{
 		CSRFToken: csrfToken,
 		Apps:      rows,
 		Offline:   s.offlineModeEnabled(),
@@ -282,7 +282,7 @@ func (s *server) handleAdminSettings(w http.ResponseWriter, req *http.Request) {
 		}
 		rows = append(rows, row)
 	}
-	renderHTML(w, http.StatusOK, adminSettingsTmpl, adminSettingsData{
+	renderHTML(req, w, http.StatusOK, adminSettingsTmpl, adminSettingsData{
 		CSRFToken: csrfToken,
 		Rows:      rows,
 		SMTPHost:  s.settings.GetString("SMTP_HOST"),
@@ -495,12 +495,12 @@ func (s *server) handleAdminSMTPTest(w http.ResponseWriter, req *http.Request) {
 	}
 
 	status := http.StatusOK
-	message := "Test message sent to " + addr + "."
+	message := s.requestL10N(req).T("admin.smtp_test.sent", addr)
 	if sendErr != nil {
 		status = http.StatusBadGateway
 		message = sendErr.Error()
 	}
-	renderHTML(w, status, adminSMTPTestTmpl, adminSMTPTestData{
+	renderHTML(req, w, status, adminSMTPTestTmpl, adminSMTPTestData{
 		To:      addr,
 		Message: message,
 		Failed:  sendErr != nil,
@@ -513,35 +513,32 @@ type adminSMTPTestData struct {
 	Failed  bool
 }
 
-var adminAppsTmpl = template.Must(template.New("admin-apps").Parse(`<!doctype html>
+var adminAppsTmpl = parsePage("admin-apps", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Apps</title>
+<title>{{T "nav.apps"}}</title>
 </head>
 <body>
-<h1>Apps</h1>
-<p><a href="/admin">Administration</a></p>
-<p>Every installed package, including apps installed for everyone. A package
-with grains cannot be uninstalled until those grains are deleted.</p>
+<h1>{{T "nav.apps"}}</h1>
+<p><a href="/admin">{{T "nav.administration"}}</a></p>
+<p>{{T "admin.apps.explain"}}</p>
 {{if .Offline}}
-<p>Offline mode is enabled; installing an app from a URL is disabled. Use
-<code>tempest install-package</code> or upload an <code>.spk</code> file
-from the shell's Apps page.</p>
+<p>{{T "admin.apps.offline_notice"}}</p>
 {{else}}
-<h2>Install from a URL</h2>
+<h2>{{T "admin.apps.install_url_title"}}</h2>
 <form action="/admin/apps/install-url" method="post">
   <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
-  <label for="install-url">Package URL (HTTPS)</label>
+  <label for="install-url">{{T "admin.apps.url_label"}}</label>
   <input id="install-url" name="url" type="url" required />
-  <button type="submit">Install for everyone</button>
+  <button type="submit">{{T "apps.install_global"}}</button>
 </form>
 {{end}}
 <table>
 <thead><tr>
-  <th>App</th><th>Version</th><th>Package</th><th>Owner</th>
-  <th>Installed</th><th>Grains</th><th>Actions</th>
+  <th>{{T "admin.col.app"}}</th><th>{{T "admin.col.version"}}</th><th>{{T "admin.col.package"}}</th><th>{{T "admin.col.owner"}}</th>
+  <th>{{T "admin.col.installed"}}</th><th>{{T "nav.grains"}}</th><th>{{T "admin.col.actions"}}</th>
 </tr></thead>
 <tbody>
 {{range .Apps}}
@@ -556,37 +553,37 @@ from the shell's Apps page.</p>
     {{if .CanUninstall}}
     <form action="/admin/apps/{{.ID}}/uninstall" method="post">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
-      <button type="submit">Uninstall</button>
+      <button type="submit">{{T "admin.apps.uninstall"}}</button>
     </form>
-    {{else}}in use{{end}}
+    {{else}}{{T "admin.apps.in_use"}}{{end}}
   </td>
 </tr>
 {{else}}
-<tr><td colspan="7">No apps are installed.</td></tr>
+<tr><td colspan="7">{{T "admin.apps.empty"}}</td></tr>
 {{end}}
 </tbody>
 </table>
 </body>
 </html>
-`))
+`)
 
-var adminSettingsTmpl = template.Must(template.New("admin-settings").Parse(`<!doctype html>
+var adminSettingsTmpl = parsePage("admin-settings", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Settings</title>
+<title>{{T "admin.settings.title"}}</title>
 </head>
 <body>
-<h1>Settings</h1>
-<p><a href="/admin">Administration</a></p>
-{{if .SMTPHost}}<p>SMTP is configured (host <code>{{.SMTPHost}}</code>).</p>{{else}}<p>SMTP is not configured.</p>{{end}}
+<h1>{{T "admin.settings.title"}}</h1>
+<p><a href="/admin">{{T "nav.administration"}}</a></p>
+{{if .SMTPHost}}<p>{{T "admin.settings.smtp_configured" .SMTPHost}}</p>{{else}}<p>{{T "admin.settings.smtp_missing"}}</p>{{end}}
 <form action="/admin/settings" method="post">
 <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
 <table>
 <thead><tr>
-  <th>Setting</th><th>Value</th><th>Type</th><th>Default</th>
-  <th>Source</th><th>Notes</th>
+  <th>{{T "admin.col.setting"}}</th><th>{{T "admin.col.value"}}</th><th>{{T "admin.col.type"}}</th><th>{{T "admin.col.default"}}</th>
+  <th>{{T "admin.col.source"}}</th><th>{{T "admin.col.notes"}}</th>
 </tr></thead>
 <tbody>
 {{range .Rows}}
@@ -596,54 +593,54 @@ var adminSettingsTmpl = template.Must(template.New("admin-settings").Parse(`<!do
   {{if .Stale}}<code>{{.Value}}</code>
   {{else if .Secret}}
     <input type="password" name="{{.Name}}" value="" autocomplete="new-password" />
-    {{if .Set}}<code>&lt;set&gt;</code>{{else}}<em>unset</em>{{end}}
+    {{if .Set}}<code>&lt;set&gt;</code>{{else}}<em>{{T "admin.settings.unset"}}</em>{{end}}
   {{else}}
     <input type="text" name="{{.Name}}" value="{{.Value}}" />
   {{end}}
   </td>
   <td>{{.Type}}</td>
   <td>{{if .Default}}<code>{{.Default}}</code>{{else}}—{{end}}</td>
-  <td>{{if .Stale}}stale{{else}}{{.Origin}}{{end}}</td>
+  <td>{{if .Stale}}{{T "admin.settings.stale"}}{{else}}{{.Origin}}{{end}}</td>
   <td>
-    {{if .Stale}}no longer in the schema; read-only{{end}}
-    {{if .RestartRequired}}takes effect after a restart{{end}}
-    {{if .Secret}}write-only: a blank field leaves it unchanged{{end}}
+    {{if .Stale}}{{T "admin.settings.stale_note"}}{{end}}
+    {{if .RestartRequired}}{{T "admin.settings.restart_note"}}{{end}}
+    {{if .Secret}}{{T "admin.settings.secret_note"}}{{end}}
   </td>
 </tr>
 {{end}}
 </tbody>
 </table>
-<p><button type="submit">Save changes</button></p>
+<p><button type="submit">{{T "admin.settings.save"}}</button></p>
 </form>
-<h2>Send a test email</h2>
+<h2>{{T "admin.settings.smtp_title"}}</h2>
 <form action="/admin/smtp-test" method="post">
   <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
   <p>
-    <label for="smtp-to">Recipient</label>
+    <label for="smtp-to">{{T "admin.settings.recipient"}}</label>
     <input id="smtp-to" name="to" type="email" required />
-    <button type="submit">Send</button>
+    <button type="submit">{{T "admin.settings.send"}}</button>
   </p>
 </form>
 </body>
 </html>
-`))
+`)
 
-var adminSMTPTestTmpl = template.Must(template.New("admin-smtp-test").Parse(`<!doctype html>
+var adminSMTPTestTmpl = parsePage("admin-smtp-test", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>SMTP test</title>
+<title>{{T "admin.smtp_test.title"}}</title>
 </head>
 <body>
-<h1>SMTP test</h1>
+<h1>{{T "admin.smtp_test.title"}}</h1>
 {{if .Failed}}
-<p role="alert"><strong>The relay rejected the message:</strong></p>
+<p role="alert"><strong>{{T "admin.smtp_test.rejected"}}</strong></p>
 <pre>{{.Message}}</pre>
 {{else}}
 <p>{{.Message}}</p>
 {{end}}
-<p><a href="/admin/settings">Back to settings</a></p>
+<p><a href="/admin/settings">{{T "admin.smtp_test.back"}}</a></p>
 </body>
 </html>
-`))
+`)

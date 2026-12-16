@@ -213,7 +213,7 @@ func (m Model) powerboxRequestFromEvent(event js.Value) (PowerboxRequestReceived
 			// The query is malformed. Answering with an error is better
 			// than silence: the app is waiting for a reply.
 			req.Query = nil
-			postPowerboxError(req.Source, req.Origin, req.RpcID, "the app sent a malformed powerbox query")
+			postPowerboxError(req.Source, req.Origin, req.RpcID, m.L10N.T("powerbox.malformed_query"))
 			return zero, false
 		}
 		req.Query = decoded
@@ -234,13 +234,13 @@ func (m Model) grainIDForSubdomain(subdomain string) (types.GrainID, bool) {
 // Update shows the picker for a validated request.
 func (msg PowerboxRequestReceived) Update(m *Model) Cmd {
 	if len(msg.Query) == 0 {
-		postPowerboxError(msg.Source, msg.Origin, msg.RpcID, "the app did not say what kind of capability it is looking for")
+		postPowerboxError(msg.Source, msg.Origin, msg.RpcID, m.L10N.T("powerbox.no_capability_kind"))
 		return nil
 	}
 	if m.PowerboxRequest != nil {
 		// One request on screen at a time. Refuse the second one with a
 		// reply so its app does not hang waiting for the token.
-		postPowerboxError(msg.Source, msg.Origin, msg.RpcID, "another app is already asking for a capability; finish that request first")
+		postPowerboxError(msg.Source, msg.Origin, msg.RpcID, m.L10N.T("powerbox.busy"))
 		return nil
 	}
 	state := PowerboxRequestState{
@@ -335,7 +335,7 @@ func (msg PowerboxSelectRequest) Update(m *Model) Cmd {
 	}
 	grain, ok := m.Grains[msg.GrainID]
 	if !ok || !capnp.Client(grain.Controller).IsValid() {
-		postPowerboxError(req.Source, req.Origin, req.RpcID, "that grain is no longer available")
+		postPowerboxError(req.Source, req.Origin, req.RpcID, m.L10N.T("powerbox.grain_gone"))
 		m.PowerboxRequest = nil
 		return nil
 	}
@@ -348,6 +348,7 @@ func (msg PowerboxSelectRequest) Update(m *Model) Cmd {
 	requestingGrain := req.GrainID
 	source, origin, rpcID := req.Source, req.Origin, req.RpcID
 	m.PowerboxRequest = nil
+	l10n := m.L10N
 
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		defer api.Release()
@@ -355,7 +356,7 @@ func (msg PowerboxSelectRequest) Update(m *Model) Cmd {
 
 		desc, err := powerbox.DecodeDescriptor(descriptor)
 		if err != nil {
-			postPowerboxError(source, origin, rpcID, "internal error preparing the request")
+			postPowerboxError(source, origin, rpcID, l10n.T("powerbox.prepare_failed"))
 			return
 		}
 		fut, rel := api.BeginPowerboxRequest(ctx, func(p external.ExternalApi_beginPowerboxRequest_Params) error {
@@ -376,7 +377,7 @@ func (msg PowerboxSelectRequest) Update(m *Model) Cmd {
 		}
 		token, err := res.Token()
 		if err != nil {
-			postPowerboxError(source, origin, rpcID, "internal error minting the request token")
+			postPowerboxError(source, origin, rpcID, l10n.T("powerbox.mint_failed"))
 			sendMsg(PowerboxRequestSent{Err: err})
 			return
 		}
@@ -405,7 +406,7 @@ func (msg PowerboxGrantNetworkRequest) Update(m *Model) Cmd {
 	}
 	hosts := powerbox.ParseHostList(req.Hosts)
 	if len(hosts) == 0 {
-		m.Errors = append(m.Errors, errPowerboxNoHosts)
+		m.Errors = append(m.Errors, errors.New(m.L10N.T("powerbox.no_hosts")))
 		return nil
 	}
 
@@ -415,6 +416,7 @@ func (msg PowerboxGrantNetworkRequest) Update(m *Model) Cmd {
 	requestingGrain := req.GrainID
 	source, origin, rpcID := req.Source, req.Origin, req.RpcID
 	m.PowerboxRequest = nil
+	l10n := m.L10N
 
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		defer api.Release()
@@ -443,7 +445,7 @@ func (msg PowerboxGrantNetworkRequest) Update(m *Model) Cmd {
 		}
 		token, err := res.Token()
 		if err != nil {
-			postPowerboxError(source, origin, rpcID, "internal error minting the request token")
+			postPowerboxError(source, origin, rpcID, l10n.T("powerbox.mint_failed"))
 			sendMsg(PowerboxRequestSent{Err: err})
 			return
 		}
@@ -459,7 +461,7 @@ func (msg PowerboxCancelRequest) Update(m *Model) Cmd {
 		return nil
 	}
 	m.PowerboxRequest = nil
-	postPowerboxError(req.Source, req.Origin, req.RpcID, "the user cancelled the request")
+	postPowerboxError(req.Source, req.Origin, req.RpcID, m.L10N.T("powerbox.cancelled"))
 	return nil
 }
 
@@ -490,17 +492,3 @@ func postPowerboxError(source js.Value, origin string, rpcID js.Value, message s
 	reply.Set("error", message)
 	source.Call("postMessage", reply, origin)
 }
-
-// errPowerboxNoCandidates is the message the picker shows when nothing the
-// user holds matches. Identity capabilities are not a candidate source in
-// release 1 (R2), which is the common reason an app sees this.
-var errPowerboxNoCandidates = errors.New(
-	"no capability of yours matches this request; identity requests are not supported yet",
-)
-
-// errPowerboxNoHosts is shown when the user presses Grant without naming a
-// host. An unrestricted IpNetwork is never granted (M4-09b R3), so there is
-// nothing to send.
-var errPowerboxNoHosts = errors.New(
-	"type at least one host (separated by commas or spaces) before granting network access",
-)

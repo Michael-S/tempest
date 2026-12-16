@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.." || exit 1
 go test "$@" \
 	./internal/server/... \
 	./internal/common/... \
+	./internal/browser/intl/... \
 	./internal/make/... \
 	./pkg/... \
 	./cmd/tempest/... \

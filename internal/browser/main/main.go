@@ -140,6 +140,9 @@ func Main() {
 			sessions.DemoResetInterval = v
 		}
 		sessions.Offline = res.OfflineMode()
+		if v, err := res.Locale(); err == nil {
+			sessions.Locale = v
+		}
 		app.SendMessage(LoginSessionResult{
 			Result: orerr.New(sessions, nil),
 		})

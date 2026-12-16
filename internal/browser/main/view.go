@@ -29,8 +29,8 @@ type (
 	e = builder.E
 )
 
-func t(l10n intl.L10N, f intl.L10NString, args ...string) vdom.VNode {
-	return builder.T(l10n.Fmt(f, args...))
+func t(l10n intl.L10N, key string, args ...any) vdom.VNode {
+	return builder.T(l10n.T(key, args...))
 }
 
 var dummyNode = h("div", a{"class": "dummy-node"}, nil)
@@ -38,31 +38,31 @@ var dummyNode = h("div", a{"class": "dummy-node"}, nil)
 func (m Model) pageTitle() string {
 	switch m.CurrentFocus {
 	case FocusOpenGrain, FocusShareGrain:
-		return "Tempest - " + m.Grains[m.FocusedGrain].Title
+		return m.L10N.T("title.grain", m.Grains[m.FocusedGrain].Title)
 	case FocusGrainList:
-		return "Tempest - Grains"
+		return m.L10N.T("title.grains")
 	case FocusTrash:
-		return "Tempest - Trash"
+		return m.L10N.T("title.trash")
 	case FocusApps:
-		return "Tempest - Apps"
+		return m.L10N.T("title.apps")
 	case FocusMarket:
-		return "Tempest - Market"
+		return m.L10N.T("title.market")
 	case FocusLoadShared:
-		return "Tempest - Loading Shared Grain"
+		return m.L10N.T("title.loading_shared")
 	case FocusSharedLinks:
-		return "Tempest - Shared links"
+		return m.L10N.T("title.shared_links")
 	case FocusAccountSessions:
-		return "Tempest - Active sessions"
+		return m.L10N.T("title.active_sessions")
 	case FocusAccountProfile:
-		return "Tempest - Account profile"
+		return m.L10N.T("title.account_profile")
 	case FocusActivity:
-		return "Tempest - Activity"
+		return m.L10N.T("title.activity")
 	case FocusPublishedSites:
-		return "Tempest - Published sites"
+		return m.L10N.T("title.published_sites")
 	case FocusAPITokens:
-		return "Tempest - API tokens"
+		return m.L10N.T("title.api_tokens")
 	default:
-		return "Tempest"
+		return m.L10N.T("title.default")
 	}
 }
 
@@ -77,7 +77,7 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 	content := dummyNode
 	session, loginReady := m.LoginSessions.Get()
 	if !loginReady {
-		content = t(m.L10N, "Loading...")
+		content = t(m.L10N, "common.loading")
 	} else if session.Err() != nil {
 		// TODO: deferrentiate between disconnects/failures. Or maybe just
 		// tweak the API to return all this info in-band?
@@ -93,7 +93,7 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 			for _, kv := range kvs {
 				grainNodes = append(
 					grainNodes,
-					viewGrain(ms, kv.Key, kv.Value),
+					viewGrain(m.L10N, ms, kv.Key, kv.Value),
 				)
 			}
 			kids := []vdom.VNode{viewNavLinks(grainNodes...)}
@@ -109,14 +109,14 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 			content = m.viewMarket(ms)
 		case FocusOpenGrain:
 			if m.FocusedGrain == "" {
-				content = t(m.L10N, "Placeholder; select a grain.")
+				content = t(m.L10N, "grains.placeholder")
 			}
 		case FocusShareGrain:
 			content = m.viewShareGrainDialog(ms)
 		case FocusTrash:
 			content = m.viewTrash(ms)
 		case FocusLoadShared:
-			content = t(m.L10N, "Loading...")
+			content = t(m.L10N, "common.loading")
 		case FocusSharedLinks:
 			content = m.viewSharedLinks(ms)
 		case FocusAccountSessions:
@@ -156,13 +156,13 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 	}
 	contentNodes := make([]vdom.VNode, 0, len(iframes)+2)
 	if m.DemoBannerText != "" || m.DemoResetInterval != "" {
-		contentNodes = append(contentNodes, viewDemoBanner(m.DemoBannerText, m.DemoResetInterval))
+		contentNodes = append(contentNodes, viewDemoBanner(m.L10N, m.DemoBannerText, m.DemoResetInterval))
 	}
 	if m.IsAnonymous() && session.Err() == nil {
 		// A guest opened a share link: say so, because the identity
 		// is local to this browser and the account-only pages are
 		// hidden rather than broken.
-		contentNodes = append(contentNodes, viewGuestBanner())
+		contentNodes = append(contentNodes, viewGuestBanner(m.L10N))
 	}
 	contentNodes = append(contentNodes, content)
 	// Ongoing notifications (M4-06b) sit above the page: the app is still
@@ -177,7 +177,7 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 			h("div", a{"class": "main-ui__sidebar"}, nil,
 				h("h1", nil, nil,
 					h("a", a{"href": "#"}, nil,
-						t(m.L10N, "Tempest"),
+						t(m.L10N, "common.tempest"),
 					),
 				),
 				viewNavLinks(m.sidebarNavLinks()...),
@@ -185,9 +185,9 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 				// cookie on the request, and the server redirects to the root,
 				// which reloads the shell without a session.
 				h("form", a{"action": "/logout", "method": "post", "class": "logout-form"}, nil,
-					h("button", a{"type": "submit"}, nil, t(m.L10N, "Log out")),
+					h("button", a{"type": "submit"}, nil, t(m.L10N, "auth.logout")),
 				),
-				h("h2", nil, nil, t(m.L10N, "Grains")),
+				h("h2", nil, nil, t(m.L10N, "nav.grains")),
 				h("nav", nil, nil,
 					h("ul", a{"class": "nav-links"}, nil, activeGrainNodes...),
 				),
@@ -240,9 +240,9 @@ func (m Model) viewPowerboxRequestDialog(ms tea.MessageSender[Model]) (vdom.VNod
 		return nil
 	}
 	var kids []vdom.VNode
-	kids = append(kids, h("h2", nil, nil, t(m.L10N, "Select a capability")))
+	kids = append(kids, h("h2", nil, nil, t(m.L10N, "powerbox.select_capability")))
 	kids = append(kids, h("p", a{"class": "powerbox-request__from"}, nil,
-		t(m.L10N, "%0 is asking for access to a capability.", requestingTitle)))
+		t(m.L10N, "share.requesting_capability", requestingTitle)))
 
 	switch {
 	case req.Error != "":
@@ -250,7 +250,7 @@ func (m Model) viewPowerboxRequestDialog(ms tea.MessageSender[Model]) (vdom.VNod
 			builder.T(req.Error)))
 	case len(req.Candidates) == 0:
 		kids = append(kids, h("p", a{"class": "powerbox-request__empty"}, nil,
-			builder.T(errPowerboxNoCandidates.Error())))
+			t(m.L10N, "powerbox.no_candidates")))
 	default:
 		var rows []vdom.VNode
 		for _, candidate := range req.Candidates {
@@ -279,7 +279,7 @@ func (m Model) viewPowerboxRequestDialog(ms tea.MessageSender[Model]) (vdom.VNod
 	kids = append(kids, h("div", a{"class": "powerbox-request__actions"}, nil,
 		h("button", a{"type": "button", "class": "powerbox-request__cancel"},
 			e{"click": &onCancel},
-			t(m.L10N, "Cancel"),
+			t(m.L10N, "common.cancel"),
 		),
 	))
 
@@ -287,7 +287,7 @@ func (m Model) viewPowerboxRequestDialog(ms tea.MessageSender[Model]) (vdom.VNod
 	closeBtn := h("button",
 		a{"class": "close-button"},
 		e{"click": &onCancel},
-		t(m.L10N, "cancel request"),
+		t(m.L10N, "powerbox.cancel_request"),
 	)
 	return viewModal(content, closeBtn), true
 }
@@ -312,22 +312,22 @@ func (m Model) viewNetworkCandidate(ms tea.MessageSender[Model], candidate Power
 	}
 	return h("li", a{"class": "powerbox-request__candidate powerbox-request__candidate--network"}, nil,
 		h("p", a{"class": "powerbox-request__network-title"}, nil,
-			t(m.L10N, "this server's network")),
+			t(m.L10N, "powerbox.network_title")),
 		h("p", a{"class": "powerbox-request__network-explain"}, nil,
-			t(m.L10N, "The app will be able to open TCP connections to the hosts you list, and to nothing else. Separate hosts with commas or spaces.")),
+			t(m.L10N, "powerbox.network_explain")),
 		h("input", a{
 			"type":        "text",
 			"class":       "powerbox-request__hosts",
 			"name":        "hosts",
 			"value":       hosts,
-			"placeholder": m.L10N.Fmt("e.g. example.com, 2001:db8::1"),
+			"placeholder": m.L10N.T("powerbox.network_placeholder"),
 		}, e{
 			"input": events.OnInput(func(value string) {
 				ms.Send(EditPowerboxHosts{NewValue: value})
 			}),
 		}),
 		h("button", grantAttrs, e{"click": &onGrant},
-			t(m.L10N, "Grant network access")),
+			t(m.L10N, "powerbox.grant_network")),
 	)
 }
 
@@ -353,10 +353,10 @@ func (m Model) viewOfferDialog(ms tea.MessageSender[Model]) (vdom.VNode, bool) {
 		title = m.Grains[types.GrainID(offer.GrainID)].Title
 	}
 	if title == "" {
-		title = m.L10N.Fmt("Offered item")
+		title = m.L10N.T("offer.default_title")
 	}
 
-	actionButton := func(class string, label intl.L10NString, action string) vdom.VNode {
+	actionButton := func(class string, label vdom.VNode, action string) vdom.VNode {
 		onClick := func(vdom.Event) any {
 			ms.Send(AcceptOffer{
 				Token:   offer.Token,
@@ -368,7 +368,7 @@ func (m Model) viewOfferDialog(ms tea.MessageSender[Model]) (vdom.VNode, bool) {
 		return h("button",
 			a{"type": "button", "class": class},
 			e{"click": &onClick},
-			t(m.L10N, label),
+			label,
 		)
 	}
 
@@ -385,19 +385,19 @@ func (m Model) viewOfferDialog(ms tea.MessageSender[Model]) (vdom.VNode, bool) {
 	}
 
 	buttons := []vdom.VNode{
-		actionButton("offer-dialog__add", "Add to my grain list", "add"),
+		actionButton("offer-dialog__add", t(m.L10N, "offer.add"), "add"),
 	}
 	if offer.GrainID != "" {
-		buttons = append(buttons, actionButton("offer-dialog__open", "Open in new tab", "open"))
+		buttons = append(buttons, actionButton("offer-dialog__open", t(m.L10N, "offer.open"), "open"))
 	}
 	buttons = append(buttons,
-		actionButton("offer-dialog__save", "Save for later", "save"),
-		actionButton("offer-dialog__dismiss", "Dismiss", "dismiss"),
+		actionButton("offer-dialog__save", t(m.L10N, "offer.save"), "save"),
+		actionButton("offer-dialog__dismiss", t(m.L10N, "common.dismiss"), "dismiss"),
 	)
 	kids = append(kids, h("div", a{"class": "offer-dialog__actions"}, nil, buttons...))
 
 	content := h("div", a{"class": "offer-dialog"}, nil, kids...)
-	closeBtn := actionButton("close-button", "dismiss offer", "dismiss")
+	closeBtn := actionButton("close-button", t(m.L10N, "offer.dismiss_close"), "dismiss")
 	return viewModal(content, closeBtn), true
 }
 
@@ -419,7 +419,7 @@ func (m Model) viewShareGrainDialog(ms tea.MessageSender[Model]) vdom.VNode {
 	closeBtn := h("button",
 		a{"class": "close-button"},
 		e{"click": &onClose},
-		t(m.L10N, "close sharing"),
+		t(m.L10N, "share.close"),
 	)
 	var content vdom.VNode
 	switch {
@@ -429,11 +429,11 @@ func (m Model) viewShareGrainDialog(ms tea.MessageSender[Model]) vdom.VNode {
 		// An empty permission list means "unknown" here, not "the app
 		// declares none": the grain has never run.
 		content = h("div", a{"class": "share-dialog"}, nil,
-			h("h2", nil, nil, t(m.L10N, "Share %0", grain.Title)),
+			h("h2", nil, nil, t(m.L10N, "share.title", grain.Title)),
 			h("p", nil, nil,
-				t(m.L10N, "Open the grain once to see its sharing options.")),
+				t(m.L10N, "share.not_run")),
 			h("p", nil, nil,
-				t(m.L10N, "The app's permission list is fetched the first time the grain runs.")),
+				t(m.L10N, "share.not_run_help")),
 		)
 	default:
 		content = viewShareForm(m.L10N, ms, id, grain, dialog)
@@ -452,13 +452,13 @@ func viewShareForm(
 	dialog ShareDialog,
 ) vdom.VNode {
 	kids := []vdom.VNode{
-		h("h2", nil, nil, t(l10n, "Share %0", grain.Title)),
+		h("h2", nil, nil, t(l10n, "share.title", grain.Title)),
 	}
 
 	if n := len(grain.ViewInfo.Permissions); n == 0 {
 		// R7: the app declares no permissions, so there is nothing to pick.
 		kids = append(kids, h("p", a{"class": "share-dialog__no-permissions"}, nil,
-			t(l10n, "This app does not define permissions; recipients get full access.")))
+			t(l10n, "share.no_permissions_full")))
 	} else {
 		kids = append(kids, viewShareRoleSelect(l10n, ms, grain, dialog))
 
@@ -481,12 +481,12 @@ func viewShareForm(
 	kids = append(kids,
 		h("div", a{"class": "share-note"},
 			nil,
-			h("label", a{"for": "share-note"}, nil, t(l10n, "Note")),
+			h("label", a{"for": "share-note"}, nil, t(l10n, "share.note")),
 			h("input", a{
 				"id":          "share-note",
 				"name":        "share-note",
 				"maxlength":   strconv.Itoa(maxShareNoteLen),
-				"placeholder": l10n.Fmt("e.g. for the design team"),
+				"placeholder": l10n.T("share.note_placeholder"),
 				"value":       dialog.Note,
 			}, e{
 				"input": events.OnInput(func(v string) {
@@ -507,7 +507,7 @@ func viewShareForm(
 	kids = append(kids,
 		h("button", buttonAttrs,
 			e{"click": ms.Event(ConfirmShare{ID: id})},
-			t(l10n, "Create link"),
+			t(l10n, "share.create_link"),
 		),
 	)
 	return h("div", a{"class": "share-dialog"}, nil, kids...)
@@ -525,16 +525,16 @@ func viewSharePeople(
 	dialog ShareDialog,
 ) vdom.VNode {
 	kids := []vdom.VNode{
-		h("h3", a{"class": "share-people__heading"}, nil, t(l10n, "People")),
+		h("h3", a{"class": "share-people__heading"}, nil, t(l10n, "share.people")),
 	}
 
 	switch {
 	case !dialog.GrantsLoaded:
 		kids = append(kids, h("p", a{"class": "share-people__loading"}, nil,
-			t(l10n, "Loading...")))
+			t(l10n, "common.loading")))
 	case len(dialog.Grants) == 0:
 		kids = append(kids, h("p", a{"class": "share-people__empty"}, nil,
-			t(l10n, "No one else has access yet.")))
+			t(l10n, "share.no_people")))
 	default:
 		var rows []vdom.VNode
 		for _, grant := range dialog.Grants {
@@ -557,7 +557,7 @@ func viewSharePeople(
 					builder.T(describeGrant(l10n, grain, grant.Permissions))),
 				h("button", removeAttrs,
 					e{"click": ms.Event(RemoveGrant{ID: id, AccountID: grant.AccountID})},
-					t(l10n, "Remove"),
+					t(l10n, "common.remove"),
 				),
 			))
 		}
@@ -569,7 +569,7 @@ func viewSharePeople(
 	kids = append(kids, h("input", a{
 		"id":          "share-add-person",
 		"name":        "share-add-person",
-		"placeholder": l10n.Fmt("Add a person by email or handle"),
+		"placeholder": l10n.T("share.add_placeholder"),
 		"value":       dialog.AddQuery,
 	}, e{
 		"input": events.OnInput(func(v string) {
@@ -609,7 +609,7 @@ func describeGrant(l10n intl.L10N, grain Grain, perms []bool) string {
 	n := len(grain.ViewInfo.Permissions)
 	if n == 0 {
 		// The app declares no permissions: anyone shared gets full access.
-		return l10n.Fmt("Full access")
+		return l10n.T("share.full_access")
 	}
 	var names []string
 	held := false
@@ -628,16 +628,16 @@ func describeGrant(l10n intl.L10N, grain Grain, perms []bool) string {
 				label = def.Name
 			}
 			if label == "" {
-				label = l10n.Fmt("Permission %0", strconv.Itoa(i+1))
+				label = l10n.T("share.permission_index", strconv.Itoa(i+1))
 			}
 			names = append(names, label)
 		}
 	}
 	if !held {
-		return l10n.Fmt("No permissions")
+		return l10n.T("share.no_permissions")
 	}
 	if all {
-		return l10n.Fmt("Full access")
+		return l10n.T("share.full_access")
 	}
 	return strings.Join(names, ", ")
 }
@@ -654,11 +654,11 @@ func viewShareRoleSelect(
 ) vdom.VNode {
 	var options []vdom.VNode
 	options = append(options, shareRoleOption(
-		l10n, "Full access (same as me)", ShareRoleFullAccess, dialog.Role,
+		l10n, l10n.T("share.role_full"), ShareRoleFullAccess, dialog.Role,
 	))
 	if dialog.Role == ShareRoleCustom {
 		options = append(options, shareRoleOption(
-			l10n, "Custom selection", ShareRoleCustom, dialog.Role,
+			l10n, l10n.T("share.role_custom"), ShareRoleCustom, dialog.Role,
 		))
 	}
 	for i, role := range grain.ViewInfo.Roles {
@@ -670,7 +670,7 @@ func viewShareRoleSelect(
 			label = role.Title
 		}
 		if label == "" {
-			label = l10n.Fmt("Role %0", strconv.Itoa(i+1))
+			label = l10n.T("share.role_index", strconv.Itoa(i+1))
 		}
 		options = append(options, shareRoleOption(l10n, label, i, dialog.Role))
 	}
@@ -684,7 +684,7 @@ func viewShareRoleSelect(
 	}
 	return h("div", a{"class": "share-role"},
 		nil,
-		h("label", a{"for": "share-role"}, nil, t(l10n, "Role")),
+		h("label", a{"for": "share-role"}, nil, t(l10n, "share.role")),
 		h("select", a{"id": "share-role", "name": "share-role"},
 			e{"change": &onChange},
 			options...,
@@ -716,7 +716,7 @@ func viewSharePermissionRow(
 		label = perm.Name
 	}
 	if label == "" {
-		label = l10n.Fmt("Permission %0", strconv.Itoa(index+1))
+		label = l10n.T("share.permission_index", strconv.Itoa(index+1))
 	}
 	attrs := a{
 		"type":  "checkbox",
@@ -743,25 +743,24 @@ func viewSharePermissionRow(
 	)
 }
 
-// shareExpiryOptions is the fixed lifetime menu from M2-01 R4.
-var shareExpiryOptions = []struct {
-	Label   intl.L10NString
-	Seconds uint32
-}{
-	{"never", 0},
-	{"1 day", 24 * 60 * 60},
-	{"7 days", 7 * 24 * 60 * 60},
-	{"30 days", 30 * 24 * 60 * 60},
-}
-
+// viewShareExpirySelect renders the fixed lifetime menu from M2-01 R4.
 func viewShareExpirySelect(l10n intl.L10N, ms tea.MessageSender[Model], dialog ShareDialog) vdom.VNode {
+	shareExpiryOptions := []struct {
+		Label   vdom.VNode
+		Seconds uint32
+	}{
+		{t(l10n, "share.expiry_never"), 0},
+		{t(l10n, "share.expiry_1day"), 24 * 60 * 60},
+		{t(l10n, "share.expiry_7days"), 7 * 24 * 60 * 60},
+		{t(l10n, "share.expiry_30days"), 30 * 24 * 60 * 60},
+	}
 	var options []vdom.VNode
 	for _, opt := range shareExpiryOptions {
 		attrs := a{"value": strconv.FormatUint(uint64(opt.Seconds), 10)}
 		if opt.Seconds == dialog.Expiry {
 			attrs["selected"] = ""
 		}
-		options = append(options, h("option", attrs, nil, t(l10n, opt.Label)))
+		options = append(options, h("option", attrs, nil, opt.Label))
 	}
 	onChange := func(e vdom.Event) any {
 		seconds, err := strconv.ParseUint(e.Value.Get("target").Get("value").String(), 10, 32)
@@ -773,7 +772,7 @@ func viewShareExpirySelect(l10n intl.L10N, ms tea.MessageSender[Model], dialog S
 	}
 	return h("div", a{"class": "share-expiry"},
 		nil,
-		h("label", a{"for": "share-expiry"}, nil, t(l10n, "Link expires")),
+		h("label", a{"for": "share-expiry"}, nil, t(l10n, "share.link_expires")),
 		h("select", a{"id": "share-expiry", "name": "share-expiry"},
 			e{"change": &onChange},
 			options...,
@@ -791,9 +790,9 @@ func viewShareLink(l10n intl.L10N, grain Grain, dialog ShareDialog) vdom.VNode {
 		return nil
 	}
 	kids := []vdom.VNode{
-		h("h2", nil, nil, t(l10n, "Link created")),
+		h("h2", nil, nil, t(l10n, "share.link_created")),
 		h("p", nil, nil,
-			t(l10n, "Copy the link below and send it to the people you want to share %0 with.", grain.Title)),
+			t(l10n, "share.copy_hint", grain.Title)),
 		h("div", a{"class": "share-link"},
 			nil,
 			h("input", a{
@@ -804,14 +803,14 @@ func viewShareLink(l10n intl.L10N, grain Grain, dialog ShareDialog) vdom.VNode {
 			}, nil),
 			h("button", a{"type": "button", "class": "share-link__copy"},
 				e{"click": &onCopy},
-				t(l10n, "Copy link"),
+				t(l10n, "share.copy_link"),
 			),
 		),
 		h("p", a{"class": "share-link__warning"}, nil,
-			t(l10n, "For security, this link is only shown once. You can revoke it later from the shared links list.")),
+			t(l10n, "share.single_show_warning")),
 	}
 	if dialog.Note != "" {
-		kids = append(kids, h("p", nil, nil, t(l10n, "Note: %0", dialog.Note)))
+		kids = append(kids, h("p", nil, nil, t(l10n, "share.note_value", dialog.Note)))
 	}
 	return h("div", a{"class": "share-dialog"}, nil, kids...)
 }
@@ -821,27 +820,27 @@ func viewShareLink(l10n intl.L10N, grain Grain, dialog ShareDialog) vdom.VNode {
 // and creation date. The token string is not stored, so there is deliberately
 // no "copy link" control here (R2/Pitfalls).
 func (m Model) viewSharedLinks(ms tea.MessageSender[Model]) vdom.VNode {
-	header := h("h2", nil, nil, t(m.L10N, "Shared links"))
+	header := h("h2", nil, nil, t(m.L10N, "nav.shared_links"))
 	if !m.HasUser() {
 		return h("div", a{"class": "shared-links"}, nil,
 			header,
-			t(m.L10N, "Your account is a visitor; ask an admin to grant the user role before sharing."),
+			t(m.L10N, "share.visitor_notice"),
 		)
 	}
 	help := []vdom.VNode{
 		h("p", a{"class": "shared-links__help"}, nil,
-			t(m.L10N, "For security, the full link is only shown when it is created.")),
+			t(m.L10N, "share.full_only_once")),
 		h("p", a{"class": "shared-links__help"}, nil,
-			t(m.L10N, "Revoking a link stops new people from using it. It does not remove access that someone already redeemed.")),
+			t(m.L10N, "share.revoke_help")),
 	}
 	if !m.SharingLinksLoaded {
 		return h("div", a{"class": "shared-links"}, nil,
-			append([]vdom.VNode{header, t(m.L10N, "Loading...")}, help...)...)
+			append([]vdom.VNode{header, t(m.L10N, "common.loading")}, help...)...)
 	}
 	if len(m.SharingLinks) == 0 {
 		return h("div", a{"class": "shared-links"}, nil,
 			append([]vdom.VNode{header,
-				t(m.L10N, "No links have been created for this grain."),
+				t(m.L10N, "share.no_links"),
 			}, help...)...)
 	}
 	var sections []vdom.VNode
@@ -884,18 +883,14 @@ func viewSharingLinkRow(
 ) vdom.VNode {
 	note := token.Note
 	if note == "" {
-		note = l10n.Fmt("(no note)")
+		note = l10n.T("share.no_note")
 	}
-	created := l10n.Fmt("unknown")
+	created := l10n.T("common.unknown")
 	if !token.Created.IsZero() {
 		created = token.Created.Local().Format("2006-01-02")
 	}
 	onRevoke := func(vdom.Event) any {
-		msg := l10n.Fmt(
-			"Revoke the link \"%0\" for %1? People who already opened it keep access.",
-			note,
-			grainTitle,
-		)
+		msg := l10n.T("share.revoke_confirm", note, grainTitle)
 		if js.Global().Call("confirm", msg).Bool() {
 			ms.Send(RevokeSharingToken{ID: grainID, TokenID: token.ID})
 		}
@@ -906,10 +901,10 @@ func viewSharingLinkRow(
 		h("span", a{"class": "shared-link__permissions"}, nil,
 			builder.T(sharePermissionSummary(l10n, grain, token.Permissions))),
 		h("span", a{"class": "shared-link__created"}, nil,
-			t(l10n, "created %0", created)),
+			t(l10n, "share.created_at", created)),
 		h("button", a{"type": "button", "class": "shared-link__revoke"},
 			e{"click": &onRevoke},
-			t(l10n, "Revoke"),
+			t(l10n, "common.revoke"),
 		),
 	)
 }
@@ -926,10 +921,10 @@ func sharePermissionSummary(l10n intl.L10N, grain Grain, perms []bool) string {
 		}
 	}
 	if n == 0 {
-		return l10n.Fmt("No permissions")
+		return l10n.T("share.no_permissions")
 	}
 	if !grain.ViewInfoKnown {
-		return l10n.Fmt("%0 permissions", strconv.Itoa(n))
+		return l10n.T("share.permission_count", n)
 	}
 	var names []string
 	for i, granted := range perms {
@@ -937,7 +932,7 @@ func sharePermissionSummary(l10n intl.L10N, grain Grain, perms []bool) string {
 			continue
 		}
 		if i >= len(grain.ViewInfo.Permissions) {
-			names = append(names, l10n.Fmt("unknown permission"))
+			names = append(names, l10n.T("share.unknown_permission"))
 			continue
 		}
 		perm := grain.ViewInfo.Permissions[i]
@@ -946,7 +941,7 @@ func sharePermissionSummary(l10n intl.L10N, grain Grain, perms []bool) string {
 			label = perm.Name
 		}
 		if label == "" {
-			label = l10n.Fmt("Permission %0", strconv.Itoa(i+1))
+			label = l10n.T("share.permission_index", strconv.Itoa(i+1))
 		}
 		names = append(names, label)
 	}
@@ -996,16 +991,16 @@ func viewModal(dialog, closeBtn vdom.VNode) vdom.VNode {
 // with its browser, address and timestamps, plus revoke controls. Session ids
 // are only shown as a short prefix, so a screenshot is not a credential.
 func (m Model) viewAccountSessions(ms tea.MessageSender[Model]) vdom.VNode {
-	header := h("h2", nil, nil, t(m.L10N, "Active sessions"))
+	header := h("h2", nil, nil, t(m.L10N, "nav.active_sessions"))
 	help := h("p", a{"class": "account-sessions__help"}, nil,
-		t(m.L10N, "Revoking a session logs that device out on its next request. Other devices keep working."))
+		t(m.L10N, "sessions.revoke_help"))
 	if !m.AccountSessionsLoaded {
 		return h("div", a{"class": "account-sessions"}, nil,
-			header, t(m.L10N, "Loading..."))
+			header, t(m.L10N, "common.loading"))
 	}
 	if len(m.AccountSessions) == 0 {
 		return h("div", a{"class": "account-sessions"}, nil,
-			header, t(m.L10N, "No active sessions."))
+			header, t(m.L10N, "sessions.empty"))
 	}
 	var rows []vdom.VNode
 	hasOthers := false
@@ -1022,7 +1017,7 @@ func (m Model) viewAccountSessions(ms tea.MessageSender[Model]) vdom.VNode {
 	}
 	if hasOthers {
 		onRevokeAll := func(vdom.Event) any {
-			msg := m.L10N.Fmt("Log out all sessions except this one?")
+			msg := m.L10N.T("sessions.revoke_all_confirm")
 			if js.Global().Call("confirm", msg).Bool() {
 				ms.Send(RevokeAllAccountSessions{})
 			}
@@ -1031,7 +1026,7 @@ func (m Model) viewAccountSessions(ms tea.MessageSender[Model]) vdom.VNode {
 		nodes = append(nodes,
 			h("button", a{"type": "button", "class": "account-sessions__revoke-all"},
 				e{"click": &onRevokeAll},
-				t(m.L10N, "Log out all other sessions"),
+				t(m.L10N, "sessions.revoke_all"),
 			),
 		)
 	}
@@ -1043,12 +1038,12 @@ func (m Model) viewAccountSessions(ms tea.MessageSender[Model]) vdom.VNode {
 func viewAccountSessionRow(l10n intl.L10N, ms tea.MessageSender[Model], sess AccountSession) vdom.VNode {
 	browser := sess.UserAgent
 	if browser == "" {
-		browser = l10n.Fmt("unknown browser")
+		browser = l10n.T("sessions.unknown_browser")
 	}
 	parts := []vdom.VNode{
 		h("span", a{"class": "account-session__browser"}, nil, builder.T(browser)),
 		h("span", a{"class": "account-session__id"}, nil,
-			t(l10n, "session %0", sess.IDPrefix)),
+			t(l10n, "sessions.session_id", sess.IDPrefix)),
 	}
 	if sess.RemoteAddr != "" {
 		parts = append(parts,
@@ -1057,21 +1052,21 @@ func viewAccountSessionRow(l10n intl.L10N, ms tea.MessageSender[Model], sess Acc
 	if !sess.CreatedAt.IsZero() {
 		parts = append(parts,
 			h("span", a{"class": "account-session__created"}, nil,
-				t(l10n, "signed in %0", sess.CreatedAt.Local().Format("2006-01-02 15:04"))))
+				t(l10n, "sessions.signed_in", sess.CreatedAt.Local().Format("2006-01-02 15:04"))))
 	}
 	if !sess.LastSeenAt.IsZero() {
 		parts = append(parts,
 			h("span", a{"class": "account-session__seen"}, nil,
-				t(l10n, "last seen %0", sess.LastSeenAt.Local().Format("2006-01-02 15:04"))))
+				t(l10n, "sessions.last_seen", sess.LastSeenAt.Local().Format("2006-01-02 15:04"))))
 	}
 	if sess.Current {
 		parts = append(parts,
 			h("span", a{"class": "account-session__current"}, nil,
-				t(l10n, "This device")))
+				t(l10n, "sessions.this_device")))
 		return h("li", a{"class": "account-session account-session--current"}, nil, parts...)
 	}
 	onRevoke := func(vdom.Event) any {
-		msg := l10n.Fmt("Log out session %0?", sess.IDPrefix)
+		msg := l10n.T("sessions.revoke_confirm", sess.IDPrefix)
 		if js.Global().Call("confirm", msg).Bool() {
 			ms.Send(RevokeAccountSession{ID: sess.ID})
 		}
@@ -1080,7 +1075,7 @@ func viewAccountSessionRow(l10n intl.L10N, ms tea.MessageSender[Model], sess Acc
 	parts = append(parts,
 		h("button", a{"type": "button", "class": "account-session__revoke"},
 			e{"click": &onRevoke},
-			t(l10n, "Revoke"),
+			t(l10n, "common.revoke"),
 		),
 	)
 	return h("li", a{"class": "account-session"}, nil, parts...)
@@ -1091,7 +1086,7 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 	// offering controls that would fail against a null capability.
 	if !m.HasUser() {
 		return h("div", a{"class": "visitor-notice"}, nil,
-			t(m.L10N, "Your account is a visitor; ask an admin to grant the user role before installing or creating apps."),
+			t(m.L10N, "apps.visitor_notice"),
 		)
 	}
 
@@ -1108,7 +1103,7 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 		// through the shell's translation catalog (see M7-03).
 		title := app.Title
 		if app.Unknown || title == "" {
-			title = m.L10N.Fmt("unknown app")
+			title = m.L10N.T("apps.unknown")
 		}
 
 		// The icon is served from the manifest by the server. A legacy
@@ -1148,7 +1143,7 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 			versions[i] = strconv.FormatUint(uint64(installed.Version), 10)
 		}
 		card = append(card, h("div", a{"class": "app-card__versions"}, nil,
-			t(m.L10N, "Installed versions: %0", strings.Join(versions, ", "))))
+			t(m.L10N, "apps.installed_versions", strings.Join(versions, ", "))))
 
 		// One control creates a grain from the newest installed version,
 		// using the manifest action selected in the dropdown.
@@ -1164,7 +1159,7 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 					attrs["selected"] = "selected"
 				}
 				options = append(options, h("option", attrs, nil,
-					builder.T(appActionLabel(action))))
+					builder.T(m.appActionLabel(action))))
 			}
 			appKey := app.Key
 			newestPkgID := types.ID[external.Package](app.Packages[0].ID)
@@ -1185,7 +1180,7 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 					e{"change": &onActionChange}, options...),
 				h("button", a{"type": "button"},
 					e{"click": &onCreate},
-					t(m.L10N, "Create new grain")),
+					t(m.L10N, "apps.create_grain")),
 			))
 		}
 
@@ -1199,8 +1194,8 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 				// Naming the app makes the confirmation unambiguous;
 				// the count of blocking grains is known only to the
 				// server, which reports it inline if refused.
-				msg := m.L10N.Fmt(
-					"Uninstall %0? Its grains are not deleted; trash and permanently delete them first.",
+				msg := m.L10N.T(
+					"apps.uninstall_confirm",
 					title,
 				)
 				if js.Global().Call("confirm", msg).Bool() {
@@ -1208,7 +1203,7 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 				}
 				return nil
 			}
-			uninstallLabel := m.L10N.Fmt("Uninstall version %0", version)
+			uninstallLabel := m.L10N.T("apps.uninstall_version", version)
 			card = append(card,
 				h("button", a{"type": "button", "class": "app-uninstall"},
 					e{"click": &onUninstall},
@@ -1247,7 +1242,7 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 		h("label",
 			a{"for": "package"},
 			nil,
-			t(m.L10N, "upload new app")),
+			t(m.L10N, "apps.upload")),
 		h("input",
 			a{"type": "file", "name": "package"},
 			e{"change": &onPkgChange},
@@ -1270,7 +1265,7 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 			h("label",
 				a{"for": "install-global"},
 				nil,
-				t(m.L10N, "Install for everyone")),
+				t(m.L10N, "apps.install_global")),
 			h("input",
 				globalAttrs,
 				e{"change": &onGlobalChange},
@@ -1285,14 +1280,14 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 // appActionLabel names one manifest action in the create dropdown. The
 // manifest's title is preferred; nounPhrase ("spreadsheet") reads naturally
 // with a "New" prefix when an app only provides that.
-func appActionLabel(action appinfo.Action) string {
+func (m Model) appActionLabel(action appinfo.Action) string {
 	if action.Title != "" {
 		return action.Title
 	}
 	if action.NounPhrase != "" {
-		return "New " + action.NounPhrase
+		return m.L10N.T("apps.new_action", action.NounPhrase)
 	}
-	return "New grain"
+	return m.L10N.T("apps.new_grain")
 }
 
 func (lf LoginForm) View(l10n intl.L10N, ms tea.MessageSender[Model]) vdom.VNode {
@@ -1304,7 +1299,7 @@ func (lf LoginForm) View(l10n intl.L10N, ms tea.MessageSender[Model]) vdom.VNode
 
 		return h("div", nil, nil,
 			h("label", a{"for": "token"}, nil,
-				t(l10n, "Login token"),
+				t(l10n, "login.token"),
 			),
 			h("input",
 				a{"name": "token", "value": lf.TokenInput},
@@ -1316,7 +1311,7 @@ func (lf LoginForm) View(l10n intl.L10N, ms tea.MessageSender[Model]) vdom.VNode
 			h("button",
 				submitAttrs,
 				e{"click": ms.Event(SubmitEmailToken{})},
-				t(l10n, "Log In"),
+				t(l10n, "login.log_in"),
 			),
 		)
 	} else {
@@ -1326,11 +1321,11 @@ func (lf LoginForm) View(l10n intl.L10N, ms tea.MessageSender[Model]) vdom.VNode
 		}
 		return h("div", nil, nil,
 			h("label", a{"for": "address"}, nil,
-				t(l10n, "Email address for login"),
+				t(l10n, "login.email_address"),
 			),
 			h("input", a{
 				"name":        "address",
-				"placeholder": l10n.Fmt("e.g. alice@example.com"),
+				"placeholder": l10n.T("login.email_placeholder"),
 				"value":       lf.EmailInput,
 			}, e{
 				"input": events.OnInput(func(value string) {
@@ -1340,7 +1335,7 @@ func (lf LoginForm) View(l10n intl.L10N, ms tea.MessageSender[Model]) vdom.VNode
 			h("button",
 				submitAttrs,
 				e{"click": ms.Event(SubmitEmailLogin{})},
-				t(l10n, "Send token"),
+				t(l10n, "login.send_token"),
 			),
 		)
 	}
@@ -1350,13 +1345,13 @@ func viewLoginForm(l10n intl.L10N, lf LoginForm, ms tea.MessageSender[Model]) vd
 	return h("div", nil, nil,
 		h("form", a{"action": "/login/dev", "method": "post"}, nil,
 			h("label", a{"for": "name"}, nil,
-				t(l10n, "Dev account login"),
+				t(l10n, "login.dev_account"),
 			),
 			h("input", a{
 				"name":        "name",
-				"placeholder": "e.g. Alice Dev Admin",
+				"placeholder": l10n.T("login.dev_placeholder"),
 			}, nil),
-			h("button", a{"type": "submit"}, nil, t(l10n, "Submit")),
+			h("button", a{"type": "submit"}, nil, t(l10n, "common.submit")),
 		),
 		lf.View(l10n, ms),
 	)
@@ -1381,7 +1376,7 @@ func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID
 		h("button",
 			a{"class": "close-button"},
 			e{"click": ms.Event(CloseGrain{ID: id})},
-			t(l10n, "Close Grain"),
+			t(l10n, "grain.close"),
 		),
 	)
 	kids := []vdom.VNode{titleRow}
@@ -1389,7 +1384,7 @@ func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID
 		kids = append(kids, viewOpenGrainMenu(l10n, ms, id, grain, canShare))
 		kids = append(kids, viewRenameForm(l10n, ms, id, grain.RenameInput))
 		if og.UsageLoaded {
-			kids = append(kids, viewGrainUsagePanel(og))
+			kids = append(kids, viewGrainUsagePanel(l10n, og))
 		}
 		if og.DebugLogOpen {
 			kids = append(kids, viewDebugLogPanel(l10n, og))
@@ -1402,7 +1397,7 @@ func viewOpenGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID
 // limits (M6-05a R5). The numbers come from the server's periodic getUsage
 // poll; when cgroup v2 is unavailable the panel says so and shows the
 // configured limits that would apply.
-func viewGrainUsagePanel(og OpenGrain) vdom.VNode {
+func viewGrainUsagePanel(l10n intl.L10N, og OpenGrain) vdom.VNode {
 	u := og.Usage
 	formatBytes := func(n uint64) string {
 		const mib = 1024 * 1024
@@ -1411,51 +1406,52 @@ func viewGrainUsagePanel(og OpenGrain) vdom.VNode {
 		}
 		return fmt.Sprintf("%d KiB", n/1024)
 	}
-	memLimit := "unlimited"
+	unlimited := l10n.T("grain.unlimited")
+	memLimit := unlimited
 	if u.MemoryMax != 0 {
 		memLimit = formatBytes(u.MemoryMax)
 	}
-	cpuLimit := "unlimited"
+	cpuLimit := unlimited
 	if u.CPUMaxQuota != 0 && u.CPUMaxPeriod != 0 {
 		pct := float64(u.CPUMaxQuota) * 100 / float64(u.CPUMaxPeriod)
 		cpuLimit = fmt.Sprintf("%.0f%%", pct)
 	}
-	pidsLimit := "unlimited"
+	pidsLimit := unlimited
 	if u.PidsMax != 0 {
 		pidsLimit = strconv.FormatUint(u.PidsMax, 10)
 	}
-	diskLimit := "unlimited"
+	diskLimit := unlimited
 	if u.DiskQuotaBytes != 0 {
 		diskLimit = formatBytes(u.DiskQuotaBytes)
 	}
-	diskRow := "Disk: " + formatBytes(u.DiskUsedBytes) + " / " + diskLimit
+	diskRow := l10n.T("grain.disk_usage", formatBytes(u.DiskUsedBytes), diskLimit)
 	if u.DiskOverQuota {
 		if u.DiskQuotaEnforced {
-			diskRow += " (over quota: hard limit enforced)"
+			diskRow += l10n.T("grain.disk_over_hard")
 		} else {
-			diskRow += " (over quota: new sessions and app writes refused)"
+			diskRow += l10n.T("grain.disk_over_soft")
 		}
 	} else if !u.DiskQuotaEnforced {
-		diskRow += " (size check)"
+		diskRow += l10n.T("grain.disk_size_check")
 	}
 	cpuUsed := fmt.Sprintf("%.1fs", float64(u.CPUUsageUsec)/1e6)
 	var rows []vdom.VNode
 	if !u.Available {
 		rows = append(rows, h("div", a{"class": "grain-usage__unavailable"}, nil,
-			builder.T("cgroup v2 is unavailable; showing configured limits, no live usage.")))
+			builder.T(l10n.T("grain.cgroup_unavailable"))))
 	}
 	rows = append(rows,
 		h("div", a{"class": "grain-usage__row"}, nil,
-			builder.T("Memory: "+formatBytes(u.MemoryCurrent)+" / "+memLimit)),
+			builder.T(l10n.T("grain.memory_usage", formatBytes(u.MemoryCurrent), memLimit))),
 		h("div", a{"class": "grain-usage__row"}, nil,
-			builder.T("CPU: "+cpuUsed+" used / "+cpuLimit)),
+			builder.T(l10n.T("grain.cpu_usage", cpuUsed, cpuLimit))),
 		h("div", a{"class": "grain-usage__row"}, nil,
-			builder.T("PIDs: "+strconv.FormatUint(u.PidsCurrent, 10)+" / "+pidsLimit)),
+			builder.T(l10n.T("grain.pids_usage", strconv.FormatUint(u.PidsCurrent, 10), pidsLimit))),
 		h("div", a{"class": "grain-usage__row"}, nil,
 			builder.T(diskRow)),
 	)
 	return h("div", a{"class": "grain-usage"}, nil,
-		append([]vdom.VNode{h("h3", nil, nil, builder.T("Resource usage"))}, rows...)...,
+		append([]vdom.VNode{h("h3", nil, nil, builder.T(l10n.T("grain.resource_usage")))}, rows...)...,
 	)
 }
 
@@ -1485,7 +1481,7 @@ func viewDebugLogPanel(l10n intl.L10N, og OpenGrain) vdom.VNode {
 	}
 	if len(rows) == 0 {
 		rows = []vdom.VNode{h("div", a{"class": "debug-log-line debug-log-line--empty"},
-			nil, t(l10n, "No output yet."))}
+			nil, t(l10n, "grain.no_output"))}
 	}
 	logText := copy.String()
 	onCopy := func(vdom.Event) any {
@@ -1506,10 +1502,10 @@ func viewDebugLogPanel(l10n intl.L10N, og OpenGrain) vdom.VNode {
 	scrollDebugLogToBottom()
 	return h("div", a{"class": "debug-log-panel"}, nil,
 		h("div", a{"class": "debug-log-panel__header"}, nil,
-			h("h3", nil, nil, t(l10n, "Debug log")),
+			h("h3", nil, nil, t(l10n, "grain.debug_log")),
 			h("button", a{"type": "button", "class": "debug-log-panel__copy"},
 				e{"click": &onCopy},
-				t(l10n, "Copy"),
+				t(l10n, "common.copy"),
 			),
 		),
 		h("div", a{"class": "debug-log-output"}, nil, rows...),
@@ -1540,7 +1536,7 @@ func viewRenameForm(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainI
 	return h("div", a{"class": "rename-grain-form"}, nil,
 		h("input", a{
 			"name":        "title",
-			"placeholder": l10n.Fmt("New title"),
+			"placeholder": l10n.T("grain.rename_placeholder"),
 			"value":       value,
 		}, e{
 			"input": events.OnInput(func(v string) {
@@ -1549,7 +1545,7 @@ func viewRenameForm(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainI
 		}),
 		h("button", buttonAttrs,
 			e{"click": ms.Event(RenameGrain{ID: id, Title: value})},
-			t(l10n, "Rename"),
+			t(l10n, "grain.rename"),
 		),
 	)
 }
@@ -1574,7 +1570,7 @@ func viewRestoreBackupForm(l10n intl.L10N, ms tea.MessageSender[Model]) vdom.VNo
 	}
 	return h("div", a{"class": "restore-backup-form"}, nil,
 		h("label", a{"for": "grain-backup"}, nil,
-			t(l10n, "Restore a grain from a backup file")),
+			t(l10n, "grains.restore_placeholder")),
 		h("input", a{
 			"type":   "file",
 			"name":   "grain-backup",
@@ -1589,16 +1585,16 @@ func viewRestoreBackupForm(l10n intl.L10N, ms tea.MessageSender[Model]) vdom.VNo
 func (m Model) sidebarNavLinks() []vdom.VNode {
 	links := []vdom.VNode{
 		h("a", a{"href": "#/apps"}, nil,
-			t(m.L10N, "Apps"),
+			t(m.L10N, "nav.apps"),
 		),
 		h("a", a{"href": "#/market"}, nil,
-			t(m.L10N, "Market"),
+			t(m.L10N, "nav.market"),
 		),
 		h("a", a{"href": "#/grains"}, nil,
-			t(m.L10N, "Grains"),
+			t(m.L10N, "nav.grains"),
 		),
 		h("a", a{"href": "#/trash"}, nil,
-			t(m.L10N, "Trash (%0)", strconv.Itoa(len(m.TrashedGrains))),
+			t(m.L10N, "nav.trash_count", strconv.Itoa(len(m.TrashedGrains))),
 		),
 	}
 	if m.IsAnonymous() {
@@ -1610,22 +1606,22 @@ func (m Model) sidebarNavLinks() []vdom.VNode {
 		// unread count, so a screen reader reads the same number the badge
 		// shows.
 		h("a", a{"href": "#/activity", "class": "activity-bell"}, nil,
-			t(m.L10N, "Activity (%0)", strconv.Itoa(m.UnreadActivity)),
+			t(m.L10N, "nav.activity_count", strconv.Itoa(m.UnreadActivity)),
 		),
 		h("a", a{"href": "#/sharing"}, nil,
-			t(m.L10N, "Shared links"),
+			t(m.L10N, "nav.shared_links"),
 		),
 		h("a", a{"href": "#/published"}, nil,
-			t(m.L10N, "Published sites"),
+			t(m.L10N, "nav.published_sites"),
 		),
 		h("a", a{"href": "#/api-tokens"}, nil,
-			t(m.L10N, "API tokens"),
+			t(m.L10N, "nav.api_tokens"),
 		),
 		h("a", a{"href": "#/account/sessions"}, nil,
-			t(m.L10N, "Active sessions"),
+			t(m.L10N, "nav.active_sessions"),
 		),
 		h("a", a{"href": "#/account/profile"}, nil,
-			t(m.L10N, "Account profile"),
+			t(m.L10N, "nav.account_profile"),
 		),
 	)
 	// The admin panel is server-rendered plain HTML (it must work without
@@ -1634,7 +1630,7 @@ func (m Model) sidebarNavLinks() []vdom.VNode {
 	if m.HasAdmin() {
 		links = append(links,
 			h("a", a{"href": "/admin"}, nil,
-				t(m.L10N, "Administration"),
+				t(m.L10N, "nav.administration"),
 			),
 		)
 	}
@@ -1643,14 +1639,14 @@ func (m Model) sidebarNavLinks() []vdom.VNode {
 
 // viewDemoBanner renders the demo-mode banner (M5-07): the configured text
 // plus the reset cadence. Either part may be empty.
-func viewDemoBanner(text, interval string) vdom.VNode {
+func viewDemoBanner(l10n intl.L10N, text, interval string) vdom.VNode {
 	var kids []vdom.VNode
 	if text != "" {
 		kids = append(kids, h("strong", nil, nil, builder.T(text)))
 	}
 	if interval != "" {
 		kids = append(kids, h("div", nil, nil,
-			builder.T("This instance resets every "+interval+"."),
+			builder.T(l10n.T("demo.reset_banner", interval)),
 		))
 	}
 	return h("div", a{"class": "demo-banner", "role": "status"}, nil, kids...)
@@ -1660,9 +1656,9 @@ func viewDemoBanner(text, interval string) vdom.VNode {
 // this browser, and the account-only pages are hidden rather than broken.
 // There is no generic login page yet (M3-05), so the banner links nowhere; an
 // invite or a provider URL still works.
-func viewGuestBanner() vdom.VNode {
+func viewGuestBanner(l10n intl.L10N) vdom.VNode {
 	return h("div", a{"class": "guest-banner", "role": "status"}, nil,
-		builder.T("You are browsing as a guest. Your guest identity lives only in this browser; sharing and account settings require a login."),
+		builder.T(l10n.T("guest.banner")),
 	)
 }
 
@@ -1680,8 +1676,7 @@ func viewOpenGrainMenu(l10n intl.L10N, ms tea.MessageSender[Model], id types.Gra
 		// so the control would only produce an error. The server enforces
 		// the rule regardless.
 		items = append(items, viewOpenGrainMenuItem(
-			l10n,
-			"Share access",
+			t(l10n, "grain.share_access"),
 			"share",
 			"#/share-grain/"+string(id),
 		))
@@ -1708,14 +1703,14 @@ func viewUpdateGrainMenuItem(l10n intl.L10N, ms tea.MessageSender[Model], id typ
 		return h("span",
 			a{"class": "open-grain-menu-item update-unavailable"},
 			nil,
-			t(l10n, "Cannot update from v%0 to v%1",
+			t(l10n, "grain.update_unavailable",
 				strconv.FormatUint(uint64(grain.AppVersion), 10),
 				strconv.FormatUint(uint64(grain.UpdateAppVersion), 10)),
 		)
 	}
 	onUpdate := func(vdom.Event) any {
-		msg := l10n.Fmt(
-			"Update %0 from v%1 to v%2? The app will restart and its data is kept.",
+		msg := l10n.T(
+			"grain.update_confirm",
 			grain.Title,
 			strconv.FormatUint(uint64(grain.AppVersion), 10),
 			strconv.FormatUint(uint64(grain.UpdateAppVersion), 10),
@@ -1728,7 +1723,7 @@ func viewUpdateGrainMenuItem(l10n intl.L10N, ms tea.MessageSender[Model], id typ
 	return h("button",
 		a{"class": "open-grain-menu-item open-grain-menu-update-item"},
 		e{"click": &onUpdate},
-		t(l10n, "Update app to v%0",
+		t(l10n, "grain.update_to",
 			strconv.FormatUint(uint64(grain.UpdateAppVersion), 10)),
 	)
 }
@@ -1739,7 +1734,7 @@ func viewDebugLogMenuItem(l10n intl.L10N, ms tea.MessageSender[Model], id types.
 	return h("button",
 		a{"class": "open-grain-menu-item open-grain-menu-debug-log-item"},
 		e{"click": ms.Event(ToggleDebugLog{ID: id})},
-		t(l10n, "Debug log"),
+		t(l10n, "grain.debug_log"),
 	)
 }
 
@@ -1748,8 +1743,8 @@ func viewDebugLogMenuItem(l10n intl.L10N, ms tea.MessageSender[Model], id types.
 // loses it; the grain's data on disk is untouched.
 func viewRestartGrainMenuItem(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, title string) vdom.VNode {
 	onRestart := func(vdom.Event) any {
-		msg := l10n.Fmt(
-			"Restart %0? Unsaved state in the app will be lost.",
+		msg := l10n.T(
+			"grain.restart_confirm",
 			title,
 		)
 		if js.Global().Call("confirm", msg).Bool() {
@@ -1760,7 +1755,7 @@ func viewRestartGrainMenuItem(l10n intl.L10N, ms tea.MessageSender[Model], id ty
 	return h("button",
 		a{"class": "open-grain-menu-item open-grain-menu-restart-item"},
 		e{"click": &onRestart},
-		t(l10n, "Restart app"),
+		t(l10n, "grain.restart"),
 	)
 }
 
@@ -1772,8 +1767,8 @@ func viewDownloadBackupItem(l10n intl.L10N, id types.GrainID) vdom.VNode {
 	return h("a", a{
 		"href":  "/grain/" + string(id) + "/backup",
 		"class": "open-grain-menu-item open-grain-menu-download-item",
-		"title": l10n.Fmt("Stops the grain while its data is copied; it restarts when you open it again."),
-	}, nil, t(l10n, "Download backup"))
+		"title": l10n.T("grain.download_title"),
+	}, nil, t(l10n, "grain.download_backup"))
 }
 
 // viewTrashGrainMenuItem renders the destructive "Trash" control. It asks for
@@ -1781,7 +1776,7 @@ func viewDownloadBackupItem(l10n intl.L10N, id types.GrainID) vdom.VNode {
 // reversible, so a second in-app dialog would be overkill.
 func viewTrashGrainMenuItem(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, title string) vdom.VNode {
 	onTrash := func(vdom.Event) any {
-		msg := l10n.Fmt("Move %0 to the trash? You can restore it later.", title)
+		msg := l10n.T("grain.trash_confirm", title)
 		if js.Global().Call("confirm", msg).Bool() {
 			ms.Send(TrashGrain{ID: id})
 		}
@@ -1790,7 +1785,7 @@ func viewTrashGrainMenuItem(l10n intl.L10N, ms tea.MessageSender[Model], id type
 	return h("button",
 		a{"class": "open-grain-menu-item open-grain-menu-trash-item"},
 		e{"click": &onTrash},
-		t(l10n, "Trash"),
+		t(l10n, "common.trash"),
 	)
 }
 
@@ -1799,8 +1794,8 @@ func viewTrashGrainMenuItem(l10n intl.L10N, ms tea.MessageSender[Model], id type
 func (m Model) viewTrash(ms tea.MessageSender[Model]) vdom.VNode {
 	if len(m.TrashedGrains) == 0 {
 		return h("div", a{"class": "trash-grain-list"}, nil,
-			h("h2", nil, nil, t(m.L10N, "Trash")),
-			t(m.L10N, "The trash is empty."),
+			h("h2", nil, nil, t(m.L10N, "common.trash")),
+			t(m.L10N, "grains.trash_empty"),
 		)
 	}
 	kvs := maps.Items(m.TrashedGrains)
@@ -1812,9 +1807,9 @@ func (m Model) viewTrash(ms tea.MessageSender[Model]) vdom.VNode {
 		rows = append(rows, viewTrashedGrain(m.L10N, ms, kv.Key, kv.Value))
 	}
 	return h("div", a{"class": "trash-grain-list"}, nil,
-		h("h2", nil, nil, t(m.L10N, "Trash")),
+		h("h2", nil, nil, t(m.L10N, "common.trash")),
 		h("p", nil, nil,
-			t(m.L10N, "Trashed grains stay here until the owner restores or deletes them."),
+			t(m.L10N, "grains.trash_help"),
 		),
 		h("ul", a{"class": "nav-links"}, nil, rows...),
 	)
@@ -1828,8 +1823,8 @@ func viewTrashedGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.Grai
 	// Permanent deletion is irreversible, so it always asks for confirmation,
 	// naming the grain and saying the data cannot be recovered.
 	onDelete := func(vdom.Event) any {
-		msg := l10n.Fmt(
-			"Delete %0 forever? Its data cannot be recovered.",
+		msg := l10n.T(
+			"grain.delete_forever_confirm",
 			grain.Title,
 		)
 		if js.Global().Call("confirm", msg).Bool() {
@@ -1841,22 +1836,22 @@ func viewTrashedGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.Grai
 		h("span", a{"class": "trashed-grain__title"}, nil, builder.T(grain.Title)),
 		h("button", a{"type": "button"},
 			e{"click": &onRestore},
-			t(l10n, "Restore"),
+			t(l10n, "common.restore"),
 		),
 		h("button", a{"type": "button", "class": "trashed-grain__delete"},
 			e{"click": &onDelete},
-			t(l10n, "Delete forever"),
+			t(l10n, "grain.delete_forever"),
 		),
 	)
 }
 
-func viewOpenGrainMenuItem(l10n intl.L10N, title intl.L10NString, name, href string) vdom.VNode {
+func viewOpenGrainMenuItem(label vdom.VNode, name, href string) vdom.VNode {
 	return h("a",
 		a{
 			"href":  href,
 			"class": "open-grain-menu-item open-grain-menu-" + name + "-item",
 		}, nil,
-		t(l10n, title),
+		label,
 	)
 }
 
@@ -1864,33 +1859,30 @@ func viewOpenGrainMenuItem(l10n intl.L10N, title intl.L10NString, name, href str
 // a badge: either a button (when the new version can upgrade) or a short
 // explanation (when it cannot). The confirmation mirrors the grain page's
 // control, because updating restarts the app.
-func viewGrain(ms tea.MessageSender[Model], id types.GrainID, grain Grain) vdom.VNode {
+func viewGrain(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, grain Grain) vdom.VNode {
 	kids := []vdom.VNode{
 		h("a", a{"href": "#/grain/" + string(id)}, nil,
 			builder.T(grain.Title),
 		),
 	}
 	if grain.UpdateAvailable {
-		kids = append(kids, viewGrainUpdateBadge(ms, id, grain))
+		kids = append(kids, viewGrainUpdateBadge(l10n, ms, id, grain))
 	}
 	return h("span", a{"class": "grain-list-item"}, nil, kids...)
 }
 
-func viewGrainUpdateBadge(ms tea.MessageSender[Model], id types.GrainID, grain Grain) vdom.VNode {
+func viewGrainUpdateBadge(l10n intl.L10N, ms tea.MessageSender[Model], id types.GrainID, grain Grain) vdom.VNode {
 	if !grain.UpdateUpgradable {
 		return h("span",
 			a{"class": "grain-update-badge grain-update-badge--unavailable"},
 			nil,
-			builder.T(fmt.Sprintf(
-				"Cannot update from v%d to v%d",
-				grain.AppVersion,
-				grain.UpdateAppVersion,
-			)),
+			builder.T(l10n.T("grain.update_unavailable",
+				grain.AppVersion, grain.UpdateAppVersion)),
 		)
 	}
 	onUpdate := func(vdom.Event) any {
-		msg := fmt.Sprintf(
-			"Update %s from v%d to v%d? The app will restart and its data is kept.",
+		msg := l10n.T(
+			"grain.update_confirm",
 			grain.Title,
 			grain.AppVersion,
 			grain.UpdateAppVersion,
@@ -1903,7 +1895,7 @@ func viewGrainUpdateBadge(ms tea.MessageSender[Model], id types.GrainID, grain G
 	return h("button",
 		a{"class": "grain-update-badge grain-update-badge--available"},
 		e{"click": &onUpdate},
-		builder.T(fmt.Sprintf("Update to v%d", grain.UpdateAppVersion)),
+		builder.T(l10n.T("grain.update_to", grain.UpdateAppVersion)),
 	)
 }
 
@@ -1967,19 +1959,19 @@ func (m Model) viewOngoingNotifications(ms tea.MessageSender[Model]) (vdom.VNode
 		}
 		label := n.Caption
 		if label == "" {
-			label = "Ongoing"
+			label = m.L10N.T("grain.ongoing")
 		}
 		items = append(items,
 			h("li", a{"class": "ongoing-notification"}, nil,
 				h("a", a{"href": "#/grain/" + string(n.GrainID)}, nil,
 					builder.T(n.GrainTitle),
 				),
-				builder.T(" - "+label),
+				builder.T(m.L10N.T("grain.ongoing_label", label)),
 				h("button", a{
 					"type":  "button",
 					"class": "ongoing-notification__dismiss",
 				}, e{"click": &onDismiss},
-					t(m.L10N, "Dismiss"),
+					t(m.L10N, "common.dismiss"),
 				),
 			),
 		)
@@ -1994,12 +1986,12 @@ func (m Model) viewOngoingNotifications(ms tea.MessageSender[Model]) (vdom.VNode
 // event leads). Each item links into the grain at the event's path; opening it
 // marks the event read, and the server's reply updates the badge.
 func (m Model) viewActivity(ms tea.MessageSender[Model]) vdom.VNode {
-	header := h("h2", nil, nil, t(m.L10N, "Activity"))
+	header := h("h2", nil, nil, t(m.L10N, "activity.title"))
 	if !m.ActivityLoaded {
-		return h("div", nil, nil, header, t(m.L10N, "Loading..."))
+		return h("div", nil, nil, header, t(m.L10N, "common.loading"))
 	}
 	if len(m.ActivityFeed) == 0 {
-		return h("div", nil, nil, header, t(m.L10N, "No activity yet."))
+		return h("div", nil, nil, header, t(m.L10N, "activity.empty"))
 	}
 
 	// Group without sorting: the feed arrives newest first, so the first

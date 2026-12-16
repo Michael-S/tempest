@@ -74,12 +74,13 @@ type UnpublishSite struct {
 }
 
 func (msg LoadPublishedSites) Update(m *Model) Cmd {
+	l10n := m.L10N
 	return func(ctx context.Context, sendMsg func(Msg)) {
-		fetchJSONEndpoint("GET", "/account/published-sites", "", js.Undefined(),
+		fetchJSONEndpoint(l10n, "GET", "/account/published-sites", "", js.Undefined(),
 			func(body []byte) {
 				var payload publishedSitesPayload
 				if err := json.Unmarshal(body, &payload); err != nil {
-					sendMsg(NewError{Err: errors.New("could not read published sites")})
+					sendMsg(NewError{Err: errors.New(l10n.T("errors.published_read"))})
 					return
 				}
 				sites := make([]PublishedSite, len(payload.Sites))
@@ -121,17 +122,18 @@ func (msg TogglePublishScripts) Update(m *Model) Cmd {
 }
 
 func (msg PublishSite) Update(m *Model) Cmd {
+	l10n := m.L10N
 	body, err := json.Marshal(map[string]any{
 		"grainId":      msg.GrainID,
 		"allowScripts": msg.AllowScripts,
 	})
 	if err != nil {
 		return func(_ context.Context, sendMsg func(Msg)) {
-			sendMsg(NewError{Err: errors.New("could not publish this grain")})
+			sendMsg(NewError{Err: errors.New(l10n.T("errors.published_publish"))})
 		}
 	}
 	return func(ctx context.Context, sendMsg func(Msg)) {
-		fetchJSONEndpoint("POST", "/account/published-sites/publish", "application/json",
+		fetchJSONEndpoint(l10n, "POST", "/account/published-sites/publish", "application/json",
 			js.ValueOf(string(body)),
 			func([]byte) {
 				sendMsg(LoadPublishedSites{})
@@ -143,9 +145,10 @@ func (msg PublishSite) Update(m *Model) Cmd {
 }
 
 func (msg UnpublishSite) Update(m *Model) Cmd {
+	l10n := m.L10N
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		path := "/account/published-sites/" + msg.PublicID + "/unpublish"
-		fetchJSONEndpoint("POST", path, "", js.Undefined(),
+		fetchJSONEndpoint(l10n, "POST", path, "", js.Undefined(),
 			func([]byte) {
 				sendMsg(LoadPublishedSites{})
 			},
@@ -159,22 +162,22 @@ func (msg UnpublishSite) Update(m *Model) Cmd {
 // owned grain, with the public URL when it has an id, a Publish/Unpublish
 // control, and the explicit warning that a published site is world-readable.
 func (m Model) viewPublishedSites(ms tea.MessageSender[Model]) vdom.VNode {
-	header := h("h2", nil, nil, t(m.L10N, "Published sites"))
+	header := h("h2", nil, nil, t(m.L10N, "nav.published_sites"))
 	if !m.HasUser() {
 		return h("div", a{"class": "published-sites"}, nil,
 			header,
-			t(m.L10N, "Your account is a visitor; ask an admin to grant the user role before publishing."),
+			t(m.L10N, "publish.visitor_notice"),
 		)
 	}
 	warning := h("p", a{"class": "published-sites__warning"}, nil,
-		t(m.L10N, "Anyone with the link can read the files in this grain's /var/www directory. Do not publish private data."))
+		t(m.L10N, "publish.warning"))
 	if !m.PublishedSitesLoaded {
 		return h("div", a{"class": "published-sites"}, nil,
-			header, warning, t(m.L10N, "Loading..."))
+			header, warning, t(m.L10N, "common.loading"))
 	}
 	if len(m.PublishedOwnedGrains) == 0 {
 		return h("div", a{"class": "published-sites"}, nil,
-			header, warning, t(m.L10N, "You own no grains yet."))
+			header, warning, t(m.L10N, "publish.no_grains"))
 	}
 
 	sitesByGrain := make(map[string]PublishedSite, len(m.PublishedSites))
@@ -212,15 +215,15 @@ func (m Model) viewPublishedGrainRow(
 				ms.Send(UnpublishSite{PublicID: site.PublicID})
 				return nil
 			}
-			status := "Published"
+			status := m.L10N.T("publish.published")
 			if site.AllowScripts {
-				status = "Published (scripts allowed)"
+				status = m.L10N.T("publish.published_scripts")
 			}
 			kids = append(kids,
 				h("p", a{"class": "published-sites__status"}, nil, builder.T(status)),
 				h("button", a{"type": "button", "class": "published-sites__unpublish"},
 					e{"click": &onUnpublish},
-					t(m.L10N, "Unpublish")),
+					t(m.L10N, "publish.unpublish")),
 			)
 			return h("li", a{"class": "published-sites__grain"}, nil, kids...)
 		}
@@ -242,13 +245,13 @@ func (m Model) viewPublishedGrainRow(
 		return nil
 	}
 	kids = append(kids,
-		h("p", a{"class": "published-sites__status"}, nil, builder.T("Not published")),
+		h("p", a{"class": "published-sites__status"}, nil, builder.T(m.L10N.T("publish.not_published"))),
 		h("label", nil, nil,
 			h("input", attrs, e{"change": &onToggle}),
-			t(m.L10N, "Allow scripts")),
+			t(m.L10N, "publish.allow_scripts")),
 		h("button", a{"type": "button", "class": "published-sites__publish"},
 			e{"click": &onPublish},
-			t(m.L10N, "Publish")),
+			t(m.L10N, "publish.publish")),
 	)
 	return h("li", a{"class": "published-sites__grain"}, nil, kids...)
 }

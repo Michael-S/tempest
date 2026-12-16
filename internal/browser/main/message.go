@@ -16,6 +16,7 @@ import (
 	"zenhack.net/go/tempest/capnp/collection"
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/capnp/util"
+	"zenhack.net/go/tempest/internal/browser/intl"
 	"zenhack.net/go/tempest/internal/common/powerbox"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/pkg/exp/util/bytestream"
@@ -616,10 +617,11 @@ func (msg EditAppAction) Update(m *Model) Cmd {
 }
 
 func (msg UninstallPackage) Update(m *Model) Cmd {
+	l10n := m.L10N
 	res, ok := m.LoginSessions.Get()
 	if !ok {
 		return func(ctx context.Context, sendMsg func(Msg)) {
-			sendMsg(NewError{Err: errors.New("No login session yet; can't uninstall an app")})
+			sendMsg(NewError{Err: errors.New(l10n.T("errors.no_login_uninstall"))})
 		}
 	}
 	login, err := res.Get()
@@ -630,7 +632,7 @@ func (msg UninstallPackage) Update(m *Model) Cmd {
 	}
 	if !login.HasUser() {
 		return func(ctx context.Context, sendMsg func(Msg)) {
-			sendMsg(NewError{Err: ErrVisitorCannotInstall})
+			sendMsg(NewError{Err: errors.New(l10n.T("errors.visitor_role"))})
 		}
 	}
 	user := login.User.AddRef()
@@ -694,6 +696,7 @@ func (msg CloseGrain) Update(m *Model) Cmd {
 }
 
 func (msg SpawnGrain) Update(m *Model) Cmd {
+	l10n := m.L10N
 	pkg := m.Packages[msg.PkgID]
 	ctrl := pkg.Controller().AddRef()
 	return func(ctx context.Context, sendMsg func(Msg)) {
@@ -716,7 +719,7 @@ func (msg SpawnGrain) Update(m *Model) Cmd {
 					nounPhraseText, err := nounPhrase.DefaultText()
 					throw(err)
 
-					p.SetTitle("Untitled " + appTitleText + " " + nounPhraseText)
+					p.SetTitle(l10n.T("grains.untitled", appTitleText, nounPhraseText))
 					p.SetActionIndex(uint32(msg.Index))
 				})
 			})
@@ -743,13 +746,6 @@ func (msg SpawnGrain) Update(m *Model) Cmd {
 	}
 }
 
-// ErrVisitorCannotInstall is the UI-side twin of the server's
-// ErrInsufficientRole. The wasm shell cannot share the server's error value,
-// so it carries the same text.
-var ErrVisitorCannotInstall = errors.New(
-	"your account is a visitor; ask an admin to grant the user role",
-)
-
 func (msg LoginSessionResult) Update(m *Model) Cmd {
 	m.LoginSessions = maybe.New(msg.Result)
 	sess, err := msg.Result.Get()
@@ -758,6 +754,9 @@ func (msg LoginSessionResult) Update(m *Model) Cmd {
 	}
 	m.DemoBannerText = sess.DemoBannerText
 	m.DemoResetInterval = sess.DemoResetInterval
+	if sess.Locale != "" {
+		m.L10N = intl.ForLocale(sess.Locale)
+	}
 	if !sess.HasUser() {
 		// A visitor has no user session capability; there are no packages
 		// to list and calling ListPackages would hit a null client. The
@@ -855,10 +854,11 @@ func (msg EditInstallGlobal) Update(m *Model) Cmd {
 }
 
 func (msg NewAppPkgFile) Update(m *Model) Cmd {
+	l10n := m.L10N
 	res, ok := m.LoginSessions.Get()
 	if !ok {
 		return func(ctx context.Context, sendMsg func(Msg)) {
-			sendMsg(NewError{Err: errors.New("No login session yet; can't install app")})
+			sendMsg(NewError{Err: errors.New(l10n.T("errors.no_login_install"))})
 		}
 	}
 	login, err := res.Get()
@@ -869,7 +869,7 @@ func (msg NewAppPkgFile) Update(m *Model) Cmd {
 	}
 	if !login.HasUser() {
 		return func(ctx context.Context, sendMsg func(Msg)) {
-			sendMsg(NewError{Err: ErrVisitorCannotInstall})
+			sendMsg(NewError{Err: errors.New(l10n.T("errors.visitor_role"))})
 		}
 	}
 	userSess := login.User.AddRef()
@@ -977,10 +977,11 @@ func (msg EditShareExpiry) Update(m *Model) Cmd {
 const maxShareNoteLen = 255
 
 func (msg ConfirmShare) Update(m *Model) Cmd {
+	l10n := m.L10N
 	grain, ok := m.Grains[msg.ID]
 	if !ok {
 		return func(_ context.Context, sendMsg func(Msg)) {
-			sendMsg(NewError{Err: errors.New("the grain has not loaded yet; cannot share it")})
+			sendMsg(NewError{Err: errors.New(l10n.T("errors.grain_not_loaded_share"))})
 		}
 	}
 	if msg.ID != m.Share.GrainID || m.Share.Link != "" {
@@ -1113,10 +1114,11 @@ func (msg SharingTokensResult) Update(m *Model) Cmd {
 // session capability, so the shell never reaches this page for one; guard
 // anyway rather than calling a null client.
 func (msg LoadSharingLinks) Update(m *Model) Cmd {
+	l10n := m.L10N
 	res, ok := m.LoginSessions.Get()
 	if !ok {
 		return func(_ context.Context, sendMsg func(Msg)) {
-			sendMsg(NewError{Err: errors.New("No login session yet; can't list shared links")})
+			sendMsg(NewError{Err: errors.New(m.L10N.T("errors.no_login_shared_links"))})
 		}
 	}
 	sessions, err := res.Get()
@@ -1127,9 +1129,7 @@ func (msg LoadSharingLinks) Update(m *Model) Cmd {
 	}
 	if !sessions.HasUser() {
 		return func(_ context.Context, sendMsg func(Msg)) {
-			sendMsg(NewError{Err: errors.New(
-				"your account is a visitor; ask an admin to grant the user role",
-			)})
+			sendMsg(NewError{Err: errors.New(l10n.T("errors.visitor_role"))})
 		}
 	}
 	user := sessions.User.AddRef()
@@ -1183,7 +1183,6 @@ func (msg LoadSharingLinks) Update(m *Model) Cmd {
 		sendMsg(SharingLinksResult{Grains: out})
 	}
 }
-
 func (msg SharingLinksResult) Update(m *Model) Cmd {
 	m.SharingLinks = msg.Grains
 	m.SharingLinksLoaded = true
@@ -1412,10 +1411,11 @@ func (msg GrantMatchesResult) Update(m *Model) Cmd {
 // AddGrant shares with one account using the dialog's current permission set
 // and note, then reloads the People list.
 func (msg AddGrant) Update(m *Model) Cmd {
+	l10n := m.L10N
 	grain, ok := m.Grains[msg.ID]
 	if !ok {
 		return func(_ context.Context, sendMsg func(Msg)) {
-			sendMsg(NewError{Err: errors.New("the grain has not loaded yet; cannot share it")})
+			sendMsg(NewError{Err: errors.New(l10n.T("errors.grain_not_loaded_share"))})
 		}
 	}
 	if msg.ID != m.Share.GrainID {
@@ -1448,7 +1448,6 @@ func (msg AddGrant) Update(m *Model) Cmd {
 		sendMsg(GrantAdded{ID: msg.ID})
 	}
 }
-
 func (msg GrantAdded) Update(m *Model) Cmd {
 	if msg.ID != m.Share.GrainID {
 		return nil
@@ -1518,6 +1517,7 @@ func syncGrains(ctx context.Context, views external.UiView_Keyring, hooks pusher
 }
 
 func (msg RestoreBackupFile) Update(m *Model) Cmd {
+	l10n := m.L10N
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		init := js.Global().Get("Object").New()
 		init.Set("method", "POST")
@@ -1532,7 +1532,7 @@ func (msg RestoreBackupFile) Update(m *Model) Cmd {
 		var onOK, onFail js.Func
 		onFail = js.FuncOf(func(this js.Value, args []js.Value) any {
 			defer onFail.Release()
-			reason := "restore request failed"
+			reason := l10n.T("errors.restore_request_failed")
 			if len(args) > 0 {
 				reason = args[0].Get("message").String()
 			}
@@ -1550,7 +1550,7 @@ func (msg RestoreBackupFile) Update(m *Model) Cmd {
 			var onText js.Func
 			onText = js.FuncOf(func(this js.Value, args []js.Value) any {
 				defer onText.Release()
-				reason := "restore failed"
+				reason := l10n.T("errors.restore_failed")
 				if len(args) > 0 {
 					if text := strings.TrimSpace(args[0].String()); text != "" {
 						reason = text
@@ -2026,6 +2026,7 @@ type accountSessionsPayload struct {
 // response body to onBody when the status is 2xx. On a non-2xx status it sends
 // the server's error text as a NewError instead.
 func fetchSessionJSON(
+	l10n intl.L10N,
 	method, path string,
 	sendMsg func(Msg),
 	onBody func([]byte),
@@ -2040,7 +2041,7 @@ func fetchSessionJSON(
 	ok := false
 	onFail = js.FuncOf(func(this js.Value, args []js.Value) any {
 		defer onFail.Release()
-		reason := "request failed"
+		reason := l10n.T("errors.request_failed")
 		if len(args) > 0 {
 			if msg := args[0].Get("message"); msg.Type() == js.TypeString && msg.String() != "" {
 				reason = msg.String()
@@ -2059,7 +2060,7 @@ func fetchSessionJSON(
 			if json.Unmarshal(body, &payload) == nil && payload.Error != "" {
 				sendMsg(NewError{Err: errors.New(payload.Error)})
 			} else {
-				sendMsg(NewError{Err: errors.New("request failed")})
+				sendMsg(NewError{Err: errors.New(l10n.T("errors.request_failed"))})
 			}
 			return nil
 		}
@@ -2077,11 +2078,12 @@ func fetchSessionJSON(
 }
 
 func (msg LoadAccountSessions) Update(m *Model) Cmd {
+	l10n := m.L10N
 	return func(ctx context.Context, sendMsg func(Msg)) {
-		fetchSessionJSON("GET", "/account/sessions", sendMsg, func(body []byte) {
+		fetchSessionJSON(l10n, "GET", "/account/sessions", sendMsg, func(body []byte) {
 			var payload accountSessionsPayload
 			if err := json.Unmarshal(body, &payload); err != nil {
-				sendMsg(NewError{Err: errors.New("could not read the session list")})
+				sendMsg(NewError{Err: errors.New(l10n.T("errors.session_list_read"))})
 				return
 			}
 			sessions := make([]AccountSession, len(payload.Sessions))
@@ -2115,9 +2117,10 @@ func (msg AccountSessionsResult) Update(m *Model) Cmd {
 }
 
 func (msg RevokeAccountSession) Update(m *Model) Cmd {
+	l10n := m.L10N
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		path := "/account/sessions/" + msg.ID + "/revoke"
-		fetchSessionJSON("POST", path, sendMsg, func(body []byte) {
+		fetchSessionJSON(l10n, "POST", path, sendMsg, func(body []byte) {
 			var payload struct {
 				Current bool `json:"current"`
 			}
@@ -2129,8 +2132,9 @@ func (msg RevokeAccountSession) Update(m *Model) Cmd {
 }
 
 func (msg RevokeAllAccountSessions) Update(m *Model) Cmd {
+	l10n := m.L10N
 	return func(ctx context.Context, sendMsg func(Msg)) {
-		fetchSessionJSON("POST", "/account/sessions/revoke-all", sendMsg, func([]byte) {
+		fetchSessionJSON(l10n, "POST", "/account/sessions/revoke-all", sendMsg, func([]byte) {
 			sendMsg(LoadAccountSessions{})
 		})
 	}

@@ -1,8 +1,6 @@
 package browsermain
 
 import (
-	"fmt"
-
 	"zenhack.net/go/tempest/internal/common/appinfo"
 )
 
@@ -17,8 +15,7 @@ func refreshApps(m *Model) {
 	for id, pkg := range m.Packages {
 		manifest, err := pkg.Manifest()
 		if err != nil {
-			warnings = append(warnings,
-				fmt.Sprintf("package %s has an unreadable manifest; skipped", id))
+			warnings = append(warnings, m.L10N.T("apps.unreadable_manifest", id))
 			continue
 		}
 		appID, err := pkg.AppId()

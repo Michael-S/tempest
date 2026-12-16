@@ -572,7 +572,7 @@ func (s *server) Handler() http.Handler {
 				branding = s.brandingForOrg(org)
 			}
 			banner, notice := s.demoPageBanner()
-			renderHTML(w, http.StatusOK, loginDevTmpl, loginDevData{
+			renderHTML(req, w, http.StatusOK, loginDevTmpl, loginDevData{
 				Branding:   branding,
 				DemoBanner: banner,
 				DemoNotice: notice,
@@ -734,6 +734,7 @@ func (s *server) Handler() http.Handler {
 				userSession:  sess,
 				sessionStore: s.sessionStore,
 				subs:         subs,
+				locale:       requestLocale(req),
 			}
 			rpcConn := rpc.NewConn(transport, &rpc.Options{
 				BootstrapClient: capnp.Client(external.ExternalApi_ServerToClient(bootstrap)),
@@ -908,7 +909,7 @@ func (s *server) Handler() http.Handler {
 	// router so it cannot be shadowed by a shell route of the same path. The
 	// token host route above is separate; a bearer header on a token host is
 	// not consulted (one delivery form per token).
-	return s.checkExternalHost(s.dispatchBearerToken(r))
+	return s.checkExternalHost(s.languageOverride(s.dispatchBearerToken(r)))
 }
 
 // dispatchBearerToken routes requests that present an `Authorization: Bearer`

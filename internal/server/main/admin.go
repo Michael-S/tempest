@@ -2,7 +2,6 @@ package servermain
 
 import (
 	"errors"
-	"html/template"
 	"net/http"
 	"strconv"
 	"strings"
@@ -123,7 +122,7 @@ func (s *server) handleAdminHome(w http.ResponseWriter, req *http.Request) {
 			disabled++
 		}
 	}
-	renderHTML(w, http.StatusOK, adminHomeTmpl, adminHomeData{
+	renderHTML(req, w, http.StatusOK, adminHomeTmpl, adminHomeData{
 		Accounts: total,
 		Admins:   admins,
 		Disabled: disabled,
@@ -196,7 +195,7 @@ func (s *server) handleAdminUsers(w http.ResponseWriter, req *http.Request) {
 	for _, a := range accounts {
 		data.Users = append(data.Users, adminRow(a, actor))
 	}
-	renderHTML(w, http.StatusOK, adminUsersTmpl, data)
+	renderHTML(req, w, http.StatusOK, adminUsersTmpl, data)
 }
 
 type adminUsersData struct {
@@ -372,13 +371,14 @@ func (s *server) handleAdminDeleteForm(w http.ResponseWriter, req *http.Request)
 		http.Error(w, "could not load the user", http.StatusInternalServerError)
 		return
 	}
-	s.renderAdminDelete(w, http.StatusOK, csrfToken, account, actor, len(grains))
+	s.renderAdminDelete(req, w, http.StatusOK, csrfToken, account, actor, len(grains))
 }
 
 // renderAdminDelete writes the confirmation page for deleting account. status
 // is 200 for the GET form and 409 when a POST arrived without the required
 // choice for a user that owns grains.
 func (s *server) renderAdminDelete(
+	req *http.Request,
 	w http.ResponseWriter,
 	status int,
 	csrfToken string,
@@ -386,7 +386,7 @@ func (s *server) renderAdminDelete(
 	actor types.AccountID,
 	grains int,
 ) {
-	renderHTML(w, status, adminDeleteTmpl, adminDeleteData{
+	renderHTML(req, w, status, adminDeleteTmpl, adminDeleteData{
 		CSRFToken: csrfToken,
 		Target:    adminRow(account, actor),
 		Grains:    grains,
@@ -463,7 +463,7 @@ func (s *server) handleAdminDelete(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, "could not load the delete form", http.StatusInternalServerError)
 			return
 		}
-		s.renderAdminDelete(w, http.StatusConflict, csrfToken, account, actor, len(grainIDs))
+		s.renderAdminDelete(req, w, http.StatusConflict, csrfToken, account, actor, len(grainIDs))
 		return
 	}
 
@@ -532,7 +532,7 @@ func (s *server) handleAdminAudit(w http.ResponseWriter, req *http.Request) {
 			Detail: e.Detail,
 		})
 	}
-	renderHTML(w, http.StatusOK, adminAuditTmpl, adminAuditData{
+	renderHTML(req, w, http.StatusOK, adminAuditTmpl, adminAuditData{
 		CSRFToken: csrfToken,
 		Limit:     limit,
 		Rows:      rows,
@@ -560,55 +560,55 @@ func (s *server) redirectAdminUsers(w http.ResponseWriter, req *http.Request) {
 	http.Redirect(w, req, "/admin/users", http.StatusSeeOther)
 }
 
-var adminHomeTmpl = template.Must(template.New("admin-home").Parse(`<!doctype html>
+var adminHomeTmpl = parsePage("admin-home", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Administration</title>
+<title>{{T "nav.administration"}}</title>
 </head>
 <body>
-<h1>Administration</h1>
-<p>{{.Accounts}} account(s): {{.Admins}} admin(s), {{.Disabled}} disabled.</p>
+<h1>{{T "nav.administration"}}</h1>
+<p>{{T "admin.home.summary" .Accounts .Admins .Disabled}}</p>
 <ul>
-  <li><a href="/admin/users">Users</a> — list, search, change roles, disable, delete.</li>
-  <li><a href="/admin/invites">Invites</a> — create and revoke signup links.</li>
-  <li><a href="/admin/apps">Apps</a> — installed packages, grains and uninstall.</li>
-  <li><a href="/admin/grains">Grain limits</a> — per-grain memory and CPU overrides.</li>
-  <li><a href="/admin/orgs">Organizations</a> — domains, branding and outside-collaboration policy.</li>
-  <li><a href="/admin/settings">Settings</a> — effective configuration, live edits, SMTP test.</li>
-  <li><a href="/admin/audit">Audit log</a> — every administrative change.</li>
+  <li><a href="/admin/users">{{T "admin.nav.users"}}</a> — {{T "admin.nav.users_desc"}}</li>
+  <li><a href="/admin/invites">{{T "invites.title"}}</a> — {{T "admin.nav.invites_desc"}}</li>
+  <li><a href="/admin/apps">{{T "nav.apps"}}</a> — {{T "admin.nav.apps_desc"}}</li>
+  <li><a href="/admin/grains">{{T "admin.grains.title"}}</a> — {{T "admin.nav.grains_desc"}}</li>
+  <li><a href="/admin/orgs">{{T "nav.organizations"}}</a> — {{T "admin.nav.orgs_desc"}}</li>
+  <li><a href="/admin/settings">{{T "admin.settings.title"}}</a> — {{T "admin.nav.settings_desc"}}</li>
+  <li><a href="/admin/audit">{{T "admin.audit.title"}}</a> — {{T "admin.nav.audit_desc"}}</li>
 </ul>
-<p><a href="/">Back to Tempest</a></p>
+<p><a href="/">{{T "common.back_to_tempest"}}</a></p>
 </body>
 </html>
-`))
+`)
 
-var adminUsersTmpl = template.Must(template.New("admin-users").Parse(`<!doctype html>
+var adminUsersTmpl = parsePage("admin-users", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Users</title>
+<title>{{T "admin.users.title"}}</title>
 </head>
 <body>
-<h1>Users</h1>
-<p><a href="/admin">Administration</a></p>
+<h1>{{T "admin.users.title"}}</h1>
+<p><a href="/admin">{{T "nav.administration"}}</a></p>
 <form action="/admin/users" method="get">
   <p>
-    <label for="q">Search</label>
+    <label for="q">{{T "market.search"}}</label>
     <input id="q" name="q" value="{{.Query}}" />
-    <button type="submit">Search</button>
+    <button type="submit">{{T "market.search"}}</button>
   </p>
 </form>
-<p>{{.Total}} account(s); page {{.Page}} of {{.Pages}}.
-{{if .HasPrev}}<a href="/admin/users?q={{.Query}}&amp;page={{.PrevPage}}">Previous</a>{{end}}
-{{if .HasNext}}<a href="/admin/users?q={{.Query}}&amp;page={{.NextPage}}">Next</a>{{end}}
+<p>{{T "admin.users.summary" .Total .Page .Pages}}
+{{if .HasPrev}}<a href="/admin/users?q={{.Query}}&amp;page={{.PrevPage}}">{{T "admin.users.prev"}}</a>{{end}}
+{{if .HasNext}}<a href="/admin/users?q={{.Query}}&amp;page={{.NextPage}}">{{T "admin.users.next"}}</a>{{end}}
 </p>
 <table>
 <thead><tr>
-  <th>ID</th><th>Name</th><th>Handle</th><th>Email</th><th>Role</th>
-  <th>Status</th><th>Actions</th>
+  <th>{{T "admin.col.id"}}</th><th>{{T "common.name"}}</th><th>{{T "profile.handle"}}</th><th>{{T "admin.col.email"}}</th><th>{{T "admin.col.role"}}</th>
+  <th>{{T "admin.col.status"}}</th><th>{{T "admin.col.actions"}}</th>
 </tr></thead>
 <tbody>
 {{range .Users}}
@@ -618,84 +618,83 @@ var adminUsersTmpl = template.Must(template.New("admin-users").Parse(`<!doctype 
   <td>{{.Handle}}</td>
   <td>{{.Email}}</td>
   <td>{{.Role}}</td>
-  <td>{{if .Disabled}}disabled{{else}}active{{end}}{{if .IsSelf}} (you){{end}}</td>
+  <td>{{if .Disabled}}{{T "admin.users.disabled"}}{{else}}{{T "admin.users.active"}}{{end}}{{if .IsSelf}} {{T "admin.users.you"}}{{end}}</td>
   <td>
     <form action="/admin/users/{{.ID}}/role" method="post">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
       <select name="role">
-        <option value="visitor" {{if eq .Role "visitor"}}selected{{end}}>visitor</option>
-        <option value="user" {{if eq .Role "user"}}selected{{end}}>user</option>
-        <option value="admin" {{if eq .Role "admin"}}selected{{end}}>admin</option>
+        <option value="visitor" {{if eq .Role "visitor"}}selected{{end}}>{{T "admin.role.visitor"}}</option>
+        <option value="user" {{if eq .Role "user"}}selected{{end}}>{{T "admin.role.user"}}</option>
+        <option value="admin" {{if eq .Role "admin"}}selected{{end}}>{{T "admin.role.admin"}}</option>
       </select>
-      <button type="submit">Set role</button>
+      <button type="submit">{{T "admin.users.set_role"}}</button>
     </form>
     {{if .Disabled}}
     <form action="/admin/users/{{.ID}}/enable" method="post">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
-      <button type="submit">Enable</button>
+      <button type="submit">{{T "admin.users.enable"}}</button>
     </form>
     {{else}}
     <form action="/admin/users/{{.ID}}/disable" method="post">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
-      <button type="submit">Disable</button>
+      <button type="submit">{{T "admin.users.disable"}}</button>
     </form>
     {{end}}
-    <a href="/admin/users/{{.ID}}/delete">Delete…</a>
+    <a href="/admin/users/{{.ID}}/delete">{{T "admin.users.delete"}}</a>
   </td>
 </tr>
 {{else}}
-<tr><td colspan="7">No accounts match.</td></tr>
+<tr><td colspan="7">{{T "admin.users.empty"}}</td></tr>
 {{end}}
 </tbody>
 </table>
 </body>
 </html>
-`))
+`)
 
-var adminDeleteTmpl = template.Must(template.New("admin-delete").Parse(`<!doctype html>
+var adminDeleteTmpl = parsePage("admin-delete", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Delete user</title>
+<title>{{T "admin.delete.title"}}</title>
 </head>
 <body>
-<h1>Delete {{.Target.DisplayName}}</h1>
-<p>Account <code>{{.Target.ID}}</code> owns {{.Grains}} grain(s).</p>
-<p>Deleting the account also removes its credentials, sessions and keyring
-entries. Grains must be transferred or deleted first.</p>
+<h1>{{T "admin.delete.heading" .Target.DisplayName}}</h1>
+<p>{{T "admin.delete.account"}} <code>{{.Target.ID}}</code> {{T "admin.delete.owns" .Grains}}</p>
+<p>{{T "admin.delete.explain"}}</p>
 <form action="/admin/users/{{.Target.ID}}/delete" method="post">
   <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
   {{if .Grains}}
   <p>
-    <button type="submit" name="mode" value="transfer">Transfer grains to me, then delete the account</button>
+    <button type="submit" name="mode" value="transfer">{{T "admin.delete.transfer"}}</button>
   </p>
   <p>
-    <button type="submit" name="mode" value="delete">Delete the grains too, then delete the account</button>
+    <button type="submit" name="mode" value="delete">{{T "admin.delete.delete_grains"}}</button>
   </p>
   {{else}}
   <p>
-    <button type="submit" name="mode" value="delete">Delete the account</button>
+    <button type="submit" name="mode" value="delete">{{T "admin.delete.delete_account"}}</button>
   </p>
   {{end}}
 </form>
-<p><a href="/admin/users">Cancel</a></p>
+<p><a href="/admin/users">{{T "common.cancel"}}</a></p>
 </body>
 </html>
-`))
+`)
 
-var adminAuditTmpl = template.Must(template.New("admin-audit").Parse(`<!doctype html>
+var adminAuditTmpl = parsePage("admin-audit", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Audit log</title>
+<title>{{T "admin.audit.title"}}</title>
 </head>
 <body>
-<h1>Audit log</h1>
-<p><a href="/admin">Administration</a> — newest {{.Limit}} entries.</p>
+<h1>{{T "admin.audit.title"}}</h1>
+<p><a href="/admin">{{T "nav.administration"}}</a> — {{T "admin.audit.newest" .Limit}}</p>
 <table>
-<thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
+<thead><tr><th>{{T "admin.col.time"}}</th><th>{{T "admin.col.actor"}}</th><th>{{T "admin.col.action"}}</th><th>{{T "admin.col.target"}}</th><th>{{T "admin.col.detail"}}</th></tr></thead>
 <tbody>
 {{range .Rows}}
 <tr>
@@ -706,10 +705,10 @@ var adminAuditTmpl = template.Must(template.New("admin-audit").Parse(`<!doctype 
   <td>{{.Detail}}</td>
 </tr>
 {{else}}
-<tr><td colspan="5">No entries yet.</td></tr>
+<tr><td colspan="5">{{T "admin.audit.empty"}}</td></tr>
 {{end}}
 </tbody>
 </table>
 </body>
 </html>
-`))
+`)

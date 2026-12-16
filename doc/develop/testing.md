@@ -10,9 +10,9 @@ developer loop stays fast.
 ```
 
 `run-tests.sh` runs `go test` over `internal/server`, `internal/common`,
-`internal/make`, `pkg`, `cmd/tempest`, and the CLI helpers. It skips
-`internal/browser` because that package only builds for `GOOS=js`; the wasm
-shell is type-checked by `make build`.
+`internal/make`, `internal/browser/intl`, `pkg`, `cmd/tempest`, and the CLI
+helpers. It skips the rest of `internal/browser` because those packages only
+build for `GOOS=js`; the wasm shell is type-checked by `make build`.
 
 Tests that need root (namespaces, mounts, cgroups) are gated on
 `TEMPEST_PRIVILEGED_TESTS=1` and the installed launcher (`make install`):

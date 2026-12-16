@@ -249,6 +249,9 @@ type Sessions struct {
 	// Offline is copied from external.Sessions (M6-01b): OFFLINE_MODE is on,
 	// so the shell hides URL-install controls.
 	Offline bool
+
+	// Locale is the server-negotiated locale (M7-03a); empty means English.
+	Locale string
 }
 
 // HasUser reports whether the logged-in account has the user role. A visitor
@@ -634,6 +637,7 @@ func (m *Model) OpenShareDialog(grainID types.GrainID) {
 func initModel(api external.ExternalApi) Model {
 	loc := js.Global().Get("window").Get("location")
 	return Model{
+		L10N:         intl.ForLocale("en"),
 		CurrentFocus: InitialFocus,
 		ServerAddr: ServerAddr{
 			TLS:  loc.Get("protocol").String() == "https:",

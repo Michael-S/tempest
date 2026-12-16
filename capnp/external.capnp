@@ -184,6 +184,11 @@ struct Sessions {
   # True when OFFLINE_MODE is on (M5-07/M6-01b). Server-initiated fetches,
   # including install-by-URL, are disabled; the shell hides URL-install
   # controls and leaves .spk uploads as the install path.
+
+  locale @8 :Text;
+  # The server-negotiated locale tag for the shell's translation catalog
+  # (M7-03a): the lang cookie override, else the Accept-Language best match,
+  # else "en". Always a shipped catalog tag.
 }
 
 interface AdminSession {

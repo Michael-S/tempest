@@ -11,6 +11,7 @@ import (
 	"zenhack.net/go/tea/events"
 	"zenhack.net/go/tea/vdom"
 	"zenhack.net/go/tea/vdom/builder"
+	"zenhack.net/go/tempest/internal/browser/intl"
 )
 
 // MarketState is the shell's Market page state (M6-01b). The server's
@@ -82,24 +83,24 @@ type MarketInstallDone struct {
 }
 
 func (msg LoadMarket) Update(m *Model) Cmd {
-	return marketFetchCommand("GET", "/account/apps/index")
+	return marketFetchCommand(m.L10N, "GET", "/account/apps/index")
 }
 
 func (msg RefreshMarket) Update(m *Model) Cmd {
-	return marketFetchCommand("POST", "/account/apps/index/refresh")
+	return marketFetchCommand(m.L10N, "POST", "/account/apps/index/refresh")
 }
 
 // marketFetchCommand gets a market endpoint through the root host's JSON
 // surface and turns the reply into MarketLoaded / MarketFailed.
-func marketFetchCommand(method, path string) Cmd {
+func marketFetchCommand(l10n intl.L10N, method, path string) Cmd {
 	return func(ctx context.Context, sendMsg func(Msg)) {
-		fetchJSONEndpoint(method, path, "", js.Undefined(),
+		fetchJSONEndpoint(l10n, method, path, "", js.Undefined(),
 			func(body []byte) {
 				var payload struct {
 					Apps []MarketEntry `json:"apps"`
 				}
 				if err := json.Unmarshal(body, &payload); err != nil {
-					sendMsg(MarketFailed{Reason: "could not read the app index"})
+					sendMsg(MarketFailed{Reason: l10n.T("errors.market_index_read")})
 					return
 				}
 				if payload.Apps == nil {
@@ -137,7 +138,7 @@ func (msg EditMarketCategory) Update(m *Model) Cmd {
 
 func (msg MarketInstall) Update(m *Model) Cmd {
 	if msg.URL == "" {
-		m.Market.Error = "this app has no package URL"
+		m.Market.Error = m.L10N.T("errors.market_no_url")
 		return nil
 	}
 	if m.Market.Installing != "" {
@@ -152,11 +153,12 @@ func (msg MarketInstall) Update(m *Model) Cmd {
 	})
 	if err != nil {
 		m.Market.Installing = ""
-		m.Market.Error = "could not install the app"
+		m.Market.Error = m.L10N.T("errors.market_install")
 		return nil
 	}
+	l10n := m.L10N
 	return func(ctx context.Context, sendMsg func(Msg)) {
-		fetchJSONEndpoint("POST", "/account/apps/install-url", "application/json",
+		fetchJSONEndpoint(l10n, "POST", "/account/apps/install-url", "application/json",
 			js.ValueOf(string(body)),
 			func([]byte) {
 				sendMsg(MarketInstallDone{AppID: msg.AppID})
@@ -238,13 +240,13 @@ func (m Model) viewMarket(ms tea.MessageSender[Model]) vdom.VNode {
 	// would fail against a null capability.
 	if !m.HasUser() {
 		return h("div", a{"class": "visitor-notice"}, nil,
-			t(m.L10N, "Your account is a visitor; ask an admin to grant the user role before installing apps."),
+			t(m.L10N, "market.visitor_notice"),
 		)
 	}
 
 	state := m.Market
 	nodes := []vdom.VNode{
-		h("h2", nil, nil, t(m.L10N, "Market")),
+		h("h2", nil, nil, t(m.L10N, "nav.market")),
 	}
 
 	onRefresh := func(vdom.Event) any {
@@ -255,14 +257,14 @@ func (m Model) viewMarket(ms tea.MessageSender[Model]) vdom.VNode {
 		h("div", a{"class": "market-actions"}, nil,
 			h("button", a{"type": "button", "class": "market-refresh"},
 				e{"click": &onRefresh},
-				t(m.L10N, "Refresh"),
+				t(m.L10N, "market.refresh"),
 			),
 		),
 	)
 
 	if m.IsOffline() {
 		nodes = append(nodes, h("p", a{"class": "offline-notice market-offline"}, nil,
-			t(m.L10N, "Offline mode is enabled; installing from the market is disabled. Upload an .spk file on the Apps page instead.")))
+			t(m.L10N, "market.offline_notice")))
 	}
 	if state.Error != "" {
 		nodes = append(nodes, h("div", a{"class": "error-notice market-error"}, nil,
@@ -270,14 +272,14 @@ func (m Model) viewMarket(ms tea.MessageSender[Model]) vdom.VNode {
 	}
 
 	controls := []vdom.VNode{
-		h("label", a{"for": "market-search"}, nil, t(m.L10N, "Search")),
+		h("label", a{"for": "market-search"}, nil, t(m.L10N, "market.search")),
 		h("input", a{
 			"type":        "search",
 			"id":          "market-search",
 			"class":       "market-search",
 			"name":        "market-search",
 			"value":       state.Query,
-			"placeholder": m.L10N.Fmt("Search apps"),
+			"placeholder": m.L10N.T("market.search_placeholder"),
 		}, e{
 			"input": events.OnInput(func(value string) {
 				ms.Send(EditMarketQuery{Value: value})
@@ -287,7 +289,7 @@ func (m Model) viewMarket(ms tea.MessageSender[Model]) vdom.VNode {
 	categories := marketCategories(state.Apps)
 	if len(categories) > 0 {
 		options := []vdom.VNode{
-			h("option", a{"value": ""}, nil, t(m.L10N, "All categories")),
+			h("option", a{"value": ""}, nil, t(m.L10N, "market.all_categories")),
 		}
 		for _, category := range categories {
 			attrs := a{"value": category}
@@ -303,7 +305,7 @@ func (m Model) viewMarket(ms tea.MessageSender[Model]) vdom.VNode {
 			return nil
 		}
 		controls = append(controls,
-			h("label", a{"for": "market-category"}, nil, t(m.L10N, "Category")),
+			h("label", a{"for": "market-category"}, nil, t(m.L10N, "market.category")),
 			h("select", a{
 				"id":    "market-category",
 				"class": "market-category",
@@ -325,7 +327,7 @@ func (m Model) viewMarket(ms tea.MessageSender[Model]) vdom.VNode {
 			return nil
 		}
 		controls = append(controls,
-			h("label", a{"for": "market-install-global"}, nil, t(m.L10N, "Install for everyone")),
+			h("label", a{"for": "market-install-global"}, nil, t(m.L10N, "apps.install_global")),
 			h("input", globalAttrs, e{"change": &onGlobalChange}),
 		)
 	}
@@ -333,7 +335,7 @@ func (m Model) viewMarket(ms tea.MessageSender[Model]) vdom.VNode {
 
 	if !state.Loaded {
 		if state.Error == "" {
-			nodes = append(nodes, t(m.L10N, "Loading..."))
+			nodes = append(nodes, t(m.L10N, "common.loading"))
 		}
 		return h("div", a{"class": "market"}, nil, nodes...)
 	}
@@ -341,7 +343,7 @@ func (m Model) viewMarket(ms tea.MessageSender[Model]) vdom.VNode {
 	entries := filterMarketEntries(state.Apps, state.Query, state.Category)
 	if len(entries) == 0 {
 		nodes = append(nodes, h("p", a{"class": "market-empty"}, nil,
-			t(m.L10N, "No apps match.")))
+			t(m.L10N, "market.no_match")))
 		return h("div", a{"class": "market"}, nil, nodes...)
 	}
 	var cards []vdom.VNode
@@ -392,7 +394,7 @@ func (m Model) viewMarketEntry(ms tea.MessageSender[Model], entry MarketEntry) v
 	}
 	if entry.InstalledVersion != "" {
 		card = append(card, h("div", a{"class": "app-card__installed"}, nil,
-			t(m.L10N, "Installed v%0", entry.InstalledVersion)))
+			t(m.L10N, "market.installed_version", entry.InstalledVersion)))
 	}
 
 	// Offline mode leaves uploaded .spk files as the only install path (R6),
@@ -410,7 +412,7 @@ func (m Model) viewMarketInstallButton(ms tea.MessageSender[Model], entry Market
 			"type":     "button",
 			"class":    "market-install",
 			"disabled": "disabled",
-		}, nil, t(m.L10N, "Installing..."))
+		}, nil, t(m.L10N, "market.installing"))
 	}
 	appID := entry.AppID
 	pkgURL := entry.PackageURL
@@ -419,14 +421,14 @@ func (m Model) viewMarketInstallButton(ms tea.MessageSender[Model], entry Market
 		ms.Send(MarketInstall{AppID: appID, URL: pkgURL, Global: global})
 		return nil
 	}
-	label := t(m.L10N, "Install")
+	label := t(m.L10N, "market.install")
 	if entry.InstalledVersion != "" {
 		// The index carries a human version string and the listing an
 		// installed package version; the two are not comparable, so an
 		// installed app always offers Update. The server install is
 		// idempotent when the package is unchanged, and M1-08's grain
 		// controls move grains onto the newly installed version.
-		label = t(m.L10N, "Update")
+		label = t(m.L10N, "market.update")
 	}
 	return h("button", a{"type": "button", "class": "market-install"},
 		e{"click": &onInstall},

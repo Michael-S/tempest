@@ -50,6 +50,10 @@ type externalApiImpl struct {
 	// connection that never calls events(); server.go wires it when the
 	// websocket upgrade succeeds.
 	subs *connSubs
+
+	// locale is the locale negotiated from the websocket handshake request
+	// (M7-03a); GetSessions reports it so the shell can load its catalog.
+	locale string
 }
 
 func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalApi_getSessions) error {
@@ -94,6 +98,7 @@ func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalA
 		results.SetDemoBannerText(bannerText)
 		results.SetDemoResetInterval(resetInterval)
 		results.SetOfflineMode(offlineMode)
+		results.SetLocale(api.locale)
 
 		// M3-09: admin is a capability, not just a flag. It is set only for
 		// admins, and adminSessionImpl re-checks the role on every call.

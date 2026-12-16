@@ -14,6 +14,7 @@ import (
 	"zenhack.net/go/tea/events"
 	"zenhack.net/go/tea/vdom"
 	"zenhack.net/go/tea/vdom/builder"
+	"zenhack.net/go/tempest/internal/browser/intl"
 	"zenhack.net/go/tempest/internal/common/types"
 )
 
@@ -117,12 +118,13 @@ type DismissAPIToken struct{}
 type RevokeAPIToken struct{ ID string }
 
 func (msg LoadAPITokens) Update(m *Model) Cmd {
+	l10n := m.L10N
 	return func(ctx context.Context, sendMsg func(Msg)) {
-		fetchJSONEndpoint("GET", "/account/api-tokens", "", js.Undefined(),
+		fetchJSONEndpoint(l10n, "GET", "/account/api-tokens", "", js.Undefined(),
 			func(body []byte) {
 				var payload apiTokensPayload
 				if err := json.Unmarshal(body, &payload); err != nil {
-					sendMsg(NewError{Err: errors.New("could not read API tokens")})
+					sendMsg(NewError{Err: errors.New(l10n.T("errors.apitokens_read"))})
 					return
 				}
 				tokens := make([]APIToken, len(payload.Tokens))
@@ -202,7 +204,7 @@ func (msg CreateAPIToken) Update(m *Model) Cmd {
 	if daysText := strings.TrimSpace(m.APITokenExpiryDays); daysText != "" {
 		days, err := strconv.Atoi(daysText)
 		if err != nil || days < 0 {
-			m.APITokenError = "Expiry must be a whole number of days (0 or blank means never)."
+			m.APITokenError = m.L10N.T("apitokens.expiry_invalid")
 			return nil
 		}
 		if days > 0 {
@@ -211,18 +213,19 @@ func (msg CreateAPIToken) Update(m *Model) Cmd {
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
-		m.APITokenError = "could not create this API token"
+		m.APITokenError = m.L10N.T("errors.apitokens_create")
 		return nil
 	}
+	l10n := m.L10N
 	return func(ctx context.Context, sendMsg func(Msg)) {
-		fetchJSONEndpoint("POST", "/account/api-tokens", "application/json",
+		fetchJSONEndpoint(l10n, "POST", "/account/api-tokens", "application/json",
 			js.ValueOf(string(raw)),
 			func(resp []byte) {
 				var payload struct {
 					Token string `json:"token"`
 				}
 				if err := json.Unmarshal(resp, &payload); err != nil || payload.Token == "" {
-					sendMsg(APITokenFailed{Reason: "could not read the new API token"})
+					sendMsg(APITokenFailed{Reason: l10n.T("errors.apitokens_read_new")})
 					return
 				}
 				sendMsg(APITokenCreated{Token: payload.Token})
@@ -253,9 +256,10 @@ func (msg DismissAPIToken) Update(m *Model) Cmd {
 }
 
 func (msg RevokeAPIToken) Update(m *Model) Cmd {
+	l10n := m.L10N
 	return func(ctx context.Context, sendMsg func(Msg)) {
 		path := "/account/api-tokens/" + msg.ID + "/revoke"
-		fetchJSONEndpoint("POST", path, "", js.Undefined(),
+		fetchJSONEndpoint(l10n, "POST", path, "", js.Undefined(),
 			func([]byte) {
 				sendMsg(LoadAPITokens{})
 			},
@@ -267,9 +271,9 @@ func (msg RevokeAPIToken) Update(m *Model) Cmd {
 
 // apiTokenDisplayTime renders an RFC3339 timestamp from the server compactly,
 // falling back to the raw value if it cannot be parsed.
-func apiTokenDisplayTime(s string) string {
+func apiTokenDisplayTime(l10n intl.L10N, s string) string {
 	if s == "" {
-		return "never"
+		return l10n.T("apitokens.never")
 	}
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
 		return t.UTC().Format("2006-01-02 15:04 UTC")
@@ -282,17 +286,17 @@ func apiTokenDisplayTime(s string) string {
 // delivery, permissions), and the caller's live tokens with a revoke control.
 // The plaintext token is never rendered from the list.
 func (m Model) viewAPITokens(ms tea.MessageSender[Model]) vdom.VNode {
-	header := h("h2", nil, nil, t(m.L10N, "API tokens"))
+	header := h("h2", nil, nil, t(m.L10N, "nav.api_tokens"))
 	if !m.HasUser() {
 		return h("div", a{"class": "api-tokens"}, nil,
 			header,
-			t(m.L10N, "Your account is a visitor; ask an admin to grant the user role before creating API tokens."),
+			t(m.L10N, "apitokens.visitor_notice"),
 		)
 	}
 	nodes := []vdom.VNode{
 		header,
 		h("p", a{"class": "api-tokens__help"}, nil,
-			t(m.L10N, "API tokens let an external program reach one grain (or your whole account) over HTTP. The token is shown once; Tempest stores only its hash. A host-shaped token appears in DNS queries and TLS SNI, so prefer Authorization: Bearer over TLS for sensitive deployments."),
+			t(m.L10N, "apitokens.help"),
 		),
 	}
 	if m.APITokenError != "" {
@@ -307,21 +311,21 @@ func (m Model) viewAPITokens(ms tea.MessageSender[Model]) vdom.VNode {
 		}
 		nodes = append(nodes,
 			h("div", a{"class": "api-tokens__shown"}, nil,
-				h("p", nil, nil, t(m.L10N, "Copy this token now; it will not be shown again.")),
+				h("p", nil, nil, t(m.L10N, "apitokens.copy_now")),
 				h("code", a{"class": "api-tokens__token"}, nil, builder.T(m.APITokenShown)),
 				h("button", a{"type": "button", "class": "api-tokens__dismiss"},
 					e{"click": &onDismiss},
-					t(m.L10N, "I have copied it")),
+					t(m.L10N, "apitokens.copied")),
 			),
 		)
 	}
 	nodes = append(nodes, m.apiTokenCreateForm(ms))
 
 	if !m.APITokensLoaded {
-		nodes = append(nodes, t(m.L10N, "Loading..."))
+		nodes = append(nodes, t(m.L10N, "common.loading"))
 	} else if len(m.APITokens) == 0 {
 		nodes = append(nodes, h("p", a{"class": "api-tokens__empty"}, nil,
-			t(m.L10N, "No API tokens yet.")))
+			t(m.L10N, "apitokens.empty")))
 	} else {
 		var rows []vdom.VNode
 		for _, tok := range m.APITokens {
@@ -342,7 +346,7 @@ func (m Model) apiTokenCreateForm(ms tea.MessageSender[Model]) vdom.VNode {
 		ms.Send(EditAPITokenLabel{Value: v})
 	})
 	labelField := h("div", a{"class": "api-tokens__field"}, nil,
-		h("label", a{"for": "api-token-label"}, nil, t(m.L10N, "Label")),
+		h("label", a{"for": "api-token-label"}, nil, t(m.L10N, "apitokens.label")),
 		h("input", a{
 			"id":        "api-token-label",
 			"name":      "label",
@@ -362,7 +366,7 @@ func (m Model) apiTokenCreateForm(ms tea.MessageSender[Model]) vdom.VNode {
 		wideAttrs["selected"] = ""
 	}
 	grainOptions := []vdom.VNode{
-		h("option", wideAttrs, nil, t(m.L10N, "Account-wide")),
+		h("option", wideAttrs, nil, t(m.L10N, "apitokens.account_wide")),
 	}
 	grainIDs := make([]types.GrainID, 0, len(m.Grains))
 	for id := range m.Grains {
@@ -387,7 +391,7 @@ func (m Model) apiTokenCreateForm(ms tea.MessageSender[Model]) vdom.VNode {
 		grainOptions = append(grainOptions, h("option", attrs, nil, builder.T(title)))
 	}
 	grainField := h("div", a{"class": "api-tokens__field"}, nil,
-		h("label", a{"for": "api-token-grain"}, nil, t(m.L10N, "Grain")),
+		h("label", a{"for": "api-token-grain"}, nil, t(m.L10N, "apitokens.grain")),
 		h("select", a{"id": "api-token-grain", "name": "grainId"},
 			e{"change": &onGrain},
 			grainOptions...),
@@ -397,11 +401,11 @@ func (m Model) apiTokenCreateForm(ms tea.MessageSender[Model]) vdom.VNode {
 	if m.APITokenGrainID == "" {
 		scopeNodes = append(scopeNodes,
 			h("p", a{"class": "api-tokens__help"}, nil,
-				t(m.L10N, "An account-wide token uses your live permissions on whichever grain each request names.")))
+				t(m.L10N, "apitokens.account_wide_help")))
 	} else if grain, ok := m.Grains[types.GrainID(m.APITokenGrainID)]; ok && grain.ViewInfoKnown {
 		scopeNodes = append(scopeNodes,
 			h("p", a{"class": "api-tokens__help"}, nil,
-				t(m.L10N, "Permissions (clamped to what you currently hold):")))
+				t(m.L10N, "apitokens.permissions_help")))
 		for i, perm := range grain.ViewInfo.Permissions {
 			index := i
 			onToggle := func(vdom.Event) any {
@@ -421,7 +425,7 @@ func (m Model) apiTokenCreateForm(ms tea.MessageSender[Model]) vdom.VNode {
 				name = perm.Name
 			}
 			if name == "" {
-				name = "Permission " + strconv.Itoa(i)
+				name = m.L10N.T("share.permission_index", i+1)
 			}
 			scopeNodes = append(scopeNodes,
 				h("label", nil, nil,
@@ -431,21 +435,21 @@ func (m Model) apiTokenCreateForm(ms tea.MessageSender[Model]) vdom.VNode {
 	} else {
 		scopeNodes = append(scopeNodes,
 			h("p", a{"class": "api-tokens__help api-tokens__unknown-permissions"}, nil,
-				t(m.L10N, "Tempest does not know this app's permissions yet. Open the grain once, then reload this page.")))
+				t(m.L10N, "apitokens.unknown_permissions")))
 	}
 
 	onExpiry := events.OnInput(func(v string) {
 		ms.Send(EditAPITokenExpiry{Value: v})
 	})
 	expiryField := h("div", a{"class": "api-tokens__field"}, nil,
-		h("label", a{"for": "api-token-expiry"}, nil, t(m.L10N, "Expires in days")),
+		h("label", a{"for": "api-token-expiry"}, nil, t(m.L10N, "apitokens.expires_days")),
 		h("input", a{
 			"id":          "api-token-expiry",
 			"name":        "expiresInDays",
 			"type":        "number",
 			"min":         "0",
 			"max":         "3650",
-			"placeholder": "never",
+			"placeholder": m.L10N.T("apitokens.never"),
 			"value":       m.APITokenExpiryDays,
 		}, e{"input": onExpiry}),
 	)
@@ -466,11 +470,11 @@ func (m Model) apiTokenCreateForm(ms tea.MessageSender[Model]) vdom.VNode {
 		return h("option", attrs, nil, builder.T(label))
 	}
 	deliveryField := h("div", a{"class": "api-tokens__field"}, nil,
-		h("label", a{"for": "api-token-delivery"}, nil, t(m.L10N, "Delivery")),
+		h("label", a{"for": "api-token-delivery"}, nil, t(m.L10N, "apitokens.delivery")),
 		h("select", a{"id": "api-token-delivery", "name": "delivery"},
 			e{"change": &onDelivery},
-			deliveryOption("host", "Host name (<token>.<root>)"),
-			deliveryOption("bearer", "Authorization: Bearer header"),
+			deliveryOption("host", m.L10N.T("apitokens.delivery_host")),
+			deliveryOption("bearer", m.L10N.T("apitokens.delivery_bearer")),
 		),
 	)
 
@@ -480,10 +484,10 @@ func (m Model) apiTokenCreateForm(ms tea.MessageSender[Model]) vdom.VNode {
 	}
 	createButton := h("button", a{"type": "button", "class": "api-tokens__create"},
 		e{"click": &onCreate},
-		t(m.L10N, "Create token"))
+		t(m.L10N, "apitokens.create_button"))
 
 	kids := []vdom.VNode{
-		h("h3", nil, nil, t(m.L10N, "Create a token")),
+		h("h3", nil, nil, t(m.L10N, "apitokens.create_title")),
 		labelField,
 		grainField,
 	}
@@ -495,16 +499,16 @@ func (m Model) apiTokenCreateForm(ms tea.MessageSender[Model]) vdom.VNode {
 // viewAPITokenRow renders one live token: its hash prefix, label, scope,
 // delivery, dates and a revoke button. Never the plaintext token.
 func (m Model) viewAPITokenRow(ms tea.MessageSender[Model], tok APIToken) vdom.VNode {
-	scope := "Account-wide"
+	scope := m.L10N.T("apitokens.account_wide")
 	if !tok.AccountWide {
 		scope = tok.GrainTitle
 		if scope == "" {
 			scope = tok.GrainID
 		}
 	}
-	lastUsed := "never"
+	lastUsed := m.L10N.T("apitokens.never")
 	if tok.LastUsedAt != "" {
-		lastUsed = apiTokenDisplayTime(tok.LastUsedAt)
+		lastUsed = apiTokenDisplayTime(m.L10N, tok.LastUsedAt)
 	}
 	onRevoke := func(vdom.Event) any {
 		ms.Send(RevokeAPIToken{ID: tok.ID})
@@ -513,12 +517,15 @@ func (m Model) viewAPITokenRow(ms tea.MessageSender[Model], tok APIToken) vdom.V
 	return h("li", a{"class": "api-tokens__item"}, nil,
 		h("h3", nil, nil, builder.T(tok.Label)),
 		h("p", a{"class": "api-tokens__meta"}, nil,
-			builder.T("Hash: "+tok.HashPrefix+" | Scope: "+scope+" | Delivery: "+tok.Delivery+
-				" | Created: "+apiTokenDisplayTime(tok.CreatedAt)+
-				" | Expires: "+apiTokenDisplayTime(tok.ExpiresAt)+
-				" | Last used: "+lastUsed)),
+			builder.T(m.L10N.T("apitokens.meta",
+				tok.HashPrefix,
+				scope,
+				tok.Delivery,
+				apiTokenDisplayTime(m.L10N, tok.CreatedAt),
+				apiTokenDisplayTime(m.L10N, tok.ExpiresAt),
+				lastUsed))),
 		h("button", a{"type": "button", "class": "api-tokens__revoke"},
 			e{"click": &onRevoke},
-			t(m.L10N, "Revoke")),
+			t(m.L10N, "common.revoke")),
 	)
 }

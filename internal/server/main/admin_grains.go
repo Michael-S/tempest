@@ -3,7 +3,6 @@ package servermain
 import (
 	"errors"
 	"fmt"
-	"html/template"
 	"net/http"
 	"strings"
 
@@ -110,7 +109,7 @@ func (s *server) handleAdminGrains(w http.ResponseWriter, req *http.Request) {
 			DefaultCPU: defaultCPU,
 		})
 	}
-	renderHTML(w, http.StatusOK, adminGrainsTmpl, data)
+	renderHTML(req, w, http.StatusOK, adminGrainsTmpl, data)
 }
 
 type adminGrainsData struct {
@@ -220,25 +219,20 @@ func (s *server) handleAdminGrainLimits(w http.ResponseWriter, req *http.Request
 	http.Redirect(w, req, "/admin/grains", http.StatusSeeOther)
 }
 
-var adminGrainsTmpl = template.Must(template.New("admin-grains").Parse(`<!doctype html>
+var adminGrainsTmpl = parsePage("admin-grains", `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Grain limits</title>
+<title>{{T "admin.grains.title"}}</title>
 </head>
 <body>
-<h1>Grain resource limits</h1>
-<p><a href="/admin">Administration</a></p>
-<p>Server defaults: memory <code>{{.DefaultMem}}</code>, CPU <code>{{.DefaultCPU}}</code>,
-PIDs <code>{{.DefaultPids}}</code>, disk quota <code>{{.DefaultDisk}}</code> bytes
-(<code>max</code> = unlimited). A blank override uses the server default.
-Cgroup limits apply when a grain's container next starts; disk usage is
-re-measured every 5 minutes and the disk quota is applied when it is saved (or
-on the next pass).</p>
+<h1>{{T "admin.grains.heading"}}</h1>
+<p><a href="/admin">{{T "nav.administration"}}</a></p>
+<p>{{T "admin.grains.explain" .DefaultMem .DefaultCPU .DefaultPids .DefaultDisk}}</p>
 <table>
 <thead><tr>
-  <th>Grain</th><th>Owner</th><th>memory.max</th><th>cpu.max</th><th>diskQuota</th><th></th>
+  <th>{{T "admin.col.grain"}}</th><th>{{T "admin.col.owner"}}</th><th>{{T "admin.grains.memory_max"}}</th><th>{{T "admin.grains.cpu_max"}}</th><th>{{T "admin.grains.disk_quota"}}</th><th></th>
 </tr></thead>
 <tbody>
 {{range .Grains}}
@@ -257,16 +251,16 @@ on the next pass).</p>
       <label>diskQuota
         <input type="text" name="diskQuota" value="{{.DiskQuota}}" placeholder="{{$.DefaultDisk}}" />
       </label>
-      <button type="submit">Save</button>
+      <button type="submit">{{T "common.save"}}</button>
     </form>
-    <div>measured disk usage: <code>{{.DiskUsed}}</code> bytes</div>
+    <div>{{T "admin.grains.measured" .DiskUsed}}</div>
   </td>
 </tr>
 {{else}}
-<tr><td colspan="6">No grains.</td></tr>
+<tr><td colspan="6">{{T "admin.grains.empty"}}</td></tr>
 {{end}}
 </tbody>
 </table>
 </body>
 </html>
-`))
+`)
