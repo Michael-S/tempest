@@ -113,6 +113,7 @@ name; look the table up in the migration that creates it.
 | `M7-01b` | implemented |
 | `M7-02` | implemented |
 | `M7-03a` | implemented |
+| `M7-03b` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -1120,7 +1121,7 @@ Notes on ordering that differ from the plan's numbering:
   `M6-01b` (also below) closed the install-by-URL route/UI gate with
   `TestOfflineModeHidesInstallByURL`. All of `M6-01b`'s dependencies
   (`M6-01a`, `M1-07`, `M1-08`, `M1-09`, `M1-10`) are implemented; `M6-02`,
-  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a`, `M7-01b` and `M7-02` have since been implemented (below); `M7-03b` is next in plan order**.
+  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a`, `M7-01b`, `M7-02` and `M7-03b` have since been implemented (below); `M7-04` is next in plan order**.
   See `M5-07`'s Implementation notes.
 - `M5-08` (operational documentation) is implemented and was next in plan
   order once `M5-07` merged. It adds the MkDocs-compatible `doc/` pages
@@ -1140,7 +1141,7 @@ Notes on ordering that differ from the plan's numbering:
   pinned go-capnp). No schema change, so no importer mapping. The doc-check
   script passed (47 commands, 16 pages, 26/26 settings), `make build` and
   `./scripts/run-tests.sh -count=1` pass. `M6-01a`, `M6-01b`, `M6-02`,
-  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a`, `M7-01b` and `M7-02` have since been implemented (below); `M7-03b` is next in plan order**. See `M5-08`'s
+  `M6-03a` and `M6-03b` have since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a`, `M7-01b`, `M7-02` and `M7-03b` have since been implemented (below); `M7-04` is next in plan order**. See `M5-08`'s
   Implementation notes.
 - `M6-01a` (app-index backend) is implemented. It adds `APP_INDEX_URL`
   (default empty = disabled), `APP_INDEX_PUBLIC_KEY` and
@@ -1173,7 +1174,7 @@ Notes on ordering that differ from the plan's numbering:
   `make build` pass; the manual curl/kill-network DoD was not run (covered by
   the cached-serve and 304 tests). `M6-01b`, `M6-02`, `M6-03a` and `M6-03b`
   have since been implemented (below); `M6-04` is conditional (not scheduled),
-  `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a`, `M7-01b` and `M7-02` have since been implemented (below); `M7-03b` is next in plan order**. See
+  `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a`, `M7-01b`, `M7-02` and `M7-03b` have since been implemented (below); `M7-04` is next in plan order**. See
   `M6-01a`'s Implementation notes.
 - `M6-01b` (Market UI and install by URL) is implemented and was next in plan
   order once `M6-01a` merged. It adds `POST /account/apps/install-url` (JSON
@@ -1210,7 +1211,7 @@ Notes on ordering that differ from the plan's numbering:
   (no browser/installed launcher), and the shell path was verified by reading.
   `doc/index.md`, `doc/offline.md` and `doc/develop/api-compat.md` were updated
   in a separate docs commit. `M6-02`, `M6-03a` and `M6-03b` have since been
-  implemented (below); **`M6-04` is conditional (not scheduled)**; `M6-05a`, `M6-05b` and `M6-06` are done (the last is below); **`M7-01a`, `M7-01b` and `M7-02` have since been implemented (below); `M7-03b` is next in plan order**. See `M6-01b`'s Implementation notes.
+  implemented (below); **`M6-04` is conditional (not scheduled)**; `M6-05a`, `M6-05b` and `M6-06` are done (the last is below); **`M7-01a`, `M7-01b`, `M7-02` and `M7-03b` have since been implemented (below); `M7-04` is next in plan order**. See `M6-01b`'s Implementation notes.
 - `M6-02` (web publishing) is implemented and was next in plan order once
   `M6-01b` merged. **R1's premise was false**: neither `sandstorm_code` nor
   Tempest has `capnp/web-publishing.capnp` or a `WebPublishing` interface.
@@ -1244,7 +1245,7 @@ Notes on ordering that differ from the plan's numbering:
   `M6-05a`, 19 by `M6-05b`). The doc updates are in a separate commit per the user's
   request. `M6-03a` and `M6-03b` have since been implemented (below);
   **`M6-04` is conditional (not scheduled)**; `M6-05a` and `M6-05b` are done;
-  `M6-06` has since been implemented (below); **`M7-01a`, `M7-01b` and `M7-02` have since been implemented (below); `M7-03b` is next in plan order**. See `M6-02`'s Implementation notes.
+  `M6-06` has since been implemented (below); **`M7-01a`, `M7-01b`, `M7-02` and `M7-03b` have since been implemented (below); `M7-04` is next in plan order**. See `M6-02`'s Implementation notes.
 - `M6-03a` (API token model and management) is implemented and was next in
   plan order once `M6-02` merged. Migration **17** adds `apiTokens`
   (`tokenHash` PK = raw sha256 of the token, `accountId`, nullable `grainId`,
@@ -1280,7 +1281,7 @@ Notes on ordering that differ from the plan's numbering:
   `./scripts/run-tests.sh -count=1` pass; the manual browser DoD was not run
   and the page was verified by reading. Next free migration version is **20**
   (18 was used by `M6-05a`, 19 by `M6-05b`).
-  `M6-03b` has since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a`, `M7-01b` and `M7-02` have since been implemented (below); `M7-03b` is next in plan order**. See `M6-03a`'s Implementation notes.
+  `M6-03b` has since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a`, `M7-01b`, `M7-02` and `M7-03b` have since been implemented (below); `M7-04` is next in plan order**. See `M6-03a`'s Implementation notes.
 - `M6-03b` (API token serving) is implemented and was next in plan order once
   `M6-03a` merged. It adds the serving half in
   `internal/server/main/apitoken.go`: host tokens at `<token>.<root>`
@@ -1338,7 +1339,7 @@ Notes on ordering that differ from the plan's numbering:
   `TestCgroupCleanedUpOnExit`) but not run here; `cmd/test-app` gained
   `/allocate?bytes=N`. Migration 19 was later used by `M6-05b` (next free is
   **20**). See `M6-05a`'s Implementation notes. `M6-05b` is implemented
-  (below); `M6-06` has since been implemented (below); **`M7-01a`, `M7-01b` and `M7-02` have since been implemented (below); `M7-03b` is next in plan order**.
+  (below); `M6-06` has since been implemented (below); **`M7-01a`, `M7-01b`, `M7-02` and `M7-03b` have since been implemented (below); `M7-04` is next in plan order**.
 - `M6-05b` (disk quotas for grains) is implemented. Migration **19** adds
   `grains.diskQuota` (TEXT, NULL = `DISK_QUOTA_BYTES` server default),
   `diskUsed`/`diskOverQuota` (INTEGER NOT NULL DEFAULT 0, written by the
@@ -1563,9 +1564,10 @@ Notes on ordering that differ from the plan's numbering:
   unprivileged with unwritable installed state dirs); `TestConnectProxiesBytes`
   in `internal/server/main` is a pre-existing intermittent TempDir-cleanup
   flake. No database schema change, so no importer mapping.
-  **`M7-02` has since been implemented (below); `M7-03b` is next in plan
-  order** (`Depends on: M1-10, M2-01, M3-07c`; all implemented). See
-  `M7-01b`'s Implementation notes.
+  **`M7-02` has since been implemented (below); `M7-03b` has since been
+  implemented too** (`Depends on: M7-03a, M2-01, M1-10`, and `M7-04`'s
+  dependencies `M1-10`, `M4-01`, `M4-04c` are all merged; **`M7-04` is next in
+  plan order**). See `M7-01b`'s Implementation notes.
 - `M7-02` (CI with a privileged runner) is implemented. It adds
   `.github/workflows/ci.yml` (jobs `unit`, `lint`, `privileged`) and
   `.github/workflows/nightly.yml` (`real-apps`: schedule + dispatch).
@@ -1634,9 +1636,45 @@ Notes on ordering that differ from the plan's numbering:
   parity table are unchanged. `make build`, `go generate` (no diff),
   `intlgen -check`, `scripts/ci-lint.sh` and `scripts/doc-check.sh` pass; the
   full suite had only the pre-existing `TestConnectProxiesBytes` TempDir flake
-  (passes standalone). Browser manual check was not run. **`M7-03b` is next in
-  plan order** (`Depends on: M7-03a, M2-01, M1-10`; all implemented; `M6-04`
-  stays conditional). See `M7-03a`'s Implementation notes.
+  (passes standalone). Browser manual check was not run. **`M7-03b` has since
+  been implemented (below); `M7-04` is next in plan order** (`Depends on:
+  M1-10, M4-01, M4-04c`; all implemented; `M6-04` stays conditional). See
+  `M7-03a`'s Implementation notes.
+
+- `M7-03b` (accessibility and responsive layout) is implemented. It adds
+  `internal/common/a11y.FocusTrap`/`NextIndex` (host-tested by
+  `TestModalFocusTrapReleases`) and a thin wasm adapter in
+  `internal/browser/main/a11y.go`: `viewModal` renders `role="dialog"`,
+  `aria-modal="true"` and an `aria-label`, the shell traps Tab/Shift+Tab
+  inside the modal, handles Escape via a new `EscapeKey` message, and restores
+  focus to the opener when the dialog closes or the route changes. Every
+  `.close-button` icon control has an `aria-label` (new
+  `TestIconsHaveAriaLabels` AST gate) and every grain iframe has a `title`
+  naming the grain. CSS gains a `:focus-visible` ring, light/dark palette
+  tokens (`--muted-color`, `--error-color`, `--success-color`,
+  `--warning-color`, `--focus-color`) that pass `TestContrastRatios` (a
+  stylesheet-parsing WCAG 4.5:1 gate in `internal/server/embed`), a
+  `prefers-reduced-motion` block, and `max-width: 640px` rules: the sidebar
+  becomes a collapsible top bar (`Model.SidebarCollapsed`, `ToggleSidebar`),
+  dialogs go full-width/scrollable, and app cards/grain lists wrap. Three new
+  catalog keys (`nav.menu`, `nav.toggle_label`, `grain.iframe_title`). Docs:
+  new `doc/develop/accessibility.md` (required page, linked from
+  `doc/develop/i18n.md`, `doc/index.md`, `mkdocs.yml`) records the automated
+  gates and the manual keyboard/VoiceOver/NVDA/Lighthouse checklist.
+  Deviations: the manual keyboard pass, VoiceOver/NVDA smoke test and
+  Lighthouse/360px browser checks were not run here (no installed launcher or
+  browser); the a11y doc records them as pending with the checklist. The DOM
+  focus trap/trigger restoration cannot be unit-tested in the wasm-only
+  package, so the pure state machine is tested on the host and the DOM wiring
+  was type-checked by `make build` and verified by reading. No database schema
+  change, so the importer and `M7-05a` parity table are unchanged.
+  `make build`, `./scripts/run-tests.sh -count=1`, `scripts/doc-check.sh`,
+  `scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass (ci-lint after the
+  commit). RED was proven by mutating the muted palette colour (contrast test),
+  `FocusTrap.Close` (trap test), and one close-button `aria-label` (AST gate).
+  Next free migration version is **20**; **`M7-04` is next in plan order**
+  (`Depends on: M1-10, M4-01, M4-04c`; all implemented; `M6-04` stays
+  conditional). See `M7-03b`'s Implementation notes.
 
 ## Step file template
 

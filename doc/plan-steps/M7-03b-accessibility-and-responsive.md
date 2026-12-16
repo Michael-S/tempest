@@ -5,6 +5,7 @@ Plan item: M7.3 (part b of two; part a is `M7-03a`)
 Depends on: M7-03a, M2-01, M1-10
 Blocks: nothing
 Size: 1-2 weeks
+Status: implemented (2026-12-16); see Implementation notes.
 
 ## Context
 
@@ -77,3 +78,56 @@ and on route change.
 - The wasm shell's DOM can lag state; test focus after re-render, not only after
   the click.
 - Contrast in dark mode is a separate palette; check both.
+
+## Implementation notes
+
+- **Status/summary.** Implemented. `internal/common/a11y` holds the pure
+  `FocusTrap`/`NextIndex` state machine (host-tested by
+  `TestModalFocusTrapReleases`); `internal/browser/main/a11y.go` is the thin
+  wasm DOM adapter. `viewModal` renders `role="dialog"`, `aria-modal="true"`
+  and an `aria-label` for every modal; the shell traps Tab/Shift+Tab inside
+  the topmost `.modal-dialog`, sends the new `EscapeKey` message on Escape,
+  and restores focus to the recorded trigger when the modal closes or the route
+  changes (`Model.modalKey` + `syncModalFocus`). Every icon-only
+  `.close-button` has an `aria-label`; every grain iframe has a `title`
+  attribute naming the grain (`grain.iframe_title`). The narrow layout
+  (`max-width: 640px`) turns the sidebar into a top bar whose navigation
+  collapses behind a `nav-toggle` button (`Model.SidebarCollapsed`,
+  `ToggleSidebar`, `aria-expanded`, `nav.menu`/`nav.toggle_label`); dialogs go
+  full-width/scrollable and app cards wrap. CSS gains a `:focus-visible` ring,
+  `@media (prefers-reduced-motion: reduce)`, and palette tokens
+  (`--muted-color`, `--error-color`, `--success-color`, `--warning-color`,
+  `--focus-color`) with distinct light/dark values.
+- **Tests.** `internal/server/embed/contrast_test.go`
+  (`TestContrastRatios`: parses the stylesheet `:root` blocks, resolves
+  `var()`, and checks 4.5:1 for 11 text/background pairs in both themes);
+  `internal/common/a11y/focus_test.go` (`TestModalFocusTrapReleases`);
+  `internal/browser/intl/shell_strings_test.go`
+  (`TestIconsHaveAriaLabels`: AST gate over `.close-button` attribute maps).
+  RED proved by mutations: reverting light `--muted-color` to `--grey-4`
+  (contrast 3.58:1), making `FocusTrap.Close` leave the trap active, and
+  dropping one `aria-label`.
+- **Deviations.** (1) The manual DoD checks — Lighthouse >= 95, a 360px
+  browser check, the keyboard-only install->create->share journey, and the
+  VoiceOver/NVDA smoke test — were not run here (no installed launcher or
+  browser). `doc/develop/accessibility.md` records the automated gates and the
+  exact manual checklist with results marked pending. (2) The DOM focus trap
+  and trigger restoration live in the wasm-only package, so only the pure
+  state machine is unit-tested; the DOM wiring was type-checked by `make build`
+  and verified by reading. (3) Palette values changed rather than only adding
+  tests: `--grey-4` secondary text failed 4.5:1 on the light content background
+  and in dark mode, so semantic `--muted-color` (grey-3 light / grey-7 dark)
+  replaced it, and error/warning/success pairs got explicit foreground tokens.
+  (4) The top-bar "collapses" via a shell button/state (`ToggleSidebar`) rather
+  than CSS-only `<details>`, so `aria-expanded` and the labeled control exist.
+- **Docs.** New `doc/develop/accessibility.md` is linked from
+  `doc/develop/i18n.md`, `doc/index.md`, `mkdocs.yml`, and added to
+  `scripts/doc-check.sh`'s required pages. Three catalog keys added
+  (`grain.iframe_title`, `nav.menu`, `nav.toggle_label`); `en.json` normalized
+  with `go generate`. `string-allowlist.txt` gained the new non-UI literals
+  (ARIA/DOM attribute names, CSS classes, selectors, JS event/method names).
+- **Verification.** `make build`, `./scripts/run-tests.sh -count=1`,
+  `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
+  pass; no database schema change, so `internal/server/database/legacy/import.go`
+  and the `M7-05a` parity table are unchanged. Next free migration version is
+  **20**; next step in plan order is `M7-04`.

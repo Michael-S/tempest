@@ -167,4 +167,5 @@ The extraction tool parses Go ASTs for `intl.T("...")` and template files for
   `M7-01b`); it passes standalone. A browser/keyboard check was not run (this
   host has no browser); only `en.json` ships, and drop-in locale behavior was
   tested by temporarily adding fake `fr`/`de` catalogues in
-  `TestLocaleNegotiation`. Next in plan order is `M7-03b`.
+  `TestLocaleNegotiation`. `M7-03b` followed it (accessibility and responsive
+  layout).
