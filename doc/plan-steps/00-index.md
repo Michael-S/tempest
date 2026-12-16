@@ -123,7 +123,7 @@ name; look the table up in the migration that creates it.
 | `M8-01` | implemented |
 | `M8-02` | implemented |
 | `M8-03` | implemented |
-| `M9-01` | planned |
+| `M9-01` | implemented |
 | `M9-02` | planned |
 | `M9-03` | planned |
 | `M9-04` | planned |
@@ -1895,7 +1895,8 @@ Notes on ordering that differ from the plan's numbering:
   **`M8-03`** (its dependencies were merged; it has since been implemented
   below). See `M8-02`'s Implementation notes.
 - `M8-03` (restore open grain tabs after reload) is implemented and was the
-  last unimplemented step in the plan. New host-tested
+  last unimplemented step in the M0-M8 plan (`M9-01` has since been
+  implemented below). New host-tested
   `internal/common/tabstate` (`Tab`/`State` JSON with `Version = 1`,
   `ValidGrainID`, `Sanitize`, `Encode`, `Decode`, `Filter`, `ChooseFocus`,
   `ShouldSave`, `StorageKey = "tempest-open-grains"`) holds the bounded
@@ -1924,9 +1925,28 @@ Notes on ordering that differ from the plan's numbering:
   database/capnp change, so the legacy importer and `M7-05a` parity table are
   untouched. `make build`, `./scripts/run-tests.sh -count=1`,
   `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
-  pass. Every non-conditional step is now implemented (`M6-04` remains
-  conditional/unscheduled; `M6-07` is a scope marker). See `M8-03`'s
+  pass. Every non-conditional step in M0-M8 is now implemented (`M6-04`
+  remains conditional/unscheduled; `M6-07` is a scope marker); `M9-01` has
+  since been implemented below and `M9-02` is next. See `M8-03`'s
   Implementation notes.
+- `M9-01` (server self-metrics and `tempest stats`) is implemented and was the
+  first M9 step. New host-buildable `internal/server/resourcemon` (exported
+  `ProcRoot`/`CgroupRoot` seams) reads `/proc/self/status` and
+  `smaps_rollup`, the Go runtime's memory/GC/goroutine state, and the
+  service's own cgroup v2 `memory.current`/`memory.max`/`memory.stat`/
+  `memory.events`; missing inputs degrade to `available=false` or omitted
+  metrics rather than errors. `logging.Ring.Bytes`/`LineCount` account for
+  retained debug-log memory. `server.Snapshot()` counts running containers,
+  cached grain sessions and rings (with a `collectServiceCgroup` package-var
+  seam for tests) and the control socket serves it as one-line JSON via the
+  new `stats` command. `cmd/tempest stats [--format table|json|prometheus]
+  [--control-socket PATH]` prints a human table, compact JSON or Prometheus
+  text (`resourcemon.Prometheus`, no grain ids; process/cgroup metrics omitted
+  when unavailable; `memory_max_bytes 0` means unlimited). `doc/troubleshoot.md`
+  documents the command and notes that Prometheus output is textfile-collector
+  friendly, with no `/metrics` HTTP listener added. No database schema change,
+  so the legacy importer and `M7-05a` parity table are untouched.
+  **`M9-02` is next in plan order.** See `M9-01`'s Implementation notes.
 
 ## M9 resource monitoring
 
@@ -1938,7 +1958,7 @@ C1-C5 were not selected; do not implement them as part of M9.
 
 | Step | File | Status | Depends on |
 |---|---|---|---|
-| `M9-01` | `M9-01-server-metrics-and-stats-cli.md` | planned | M5-02, M5-04 |
+| `M9-01` | `M9-01-server-metrics-and-stats-cli.md` | implemented | M5-02, M5-04 |
 | `M9-02` | `M9-02-grain-usage-details.md` | planned | M6-05a, M7-03a |
 | `M9-03` | `M9-03-grain-resource-sampler.md` | planned | M9-02 |
 | `M9-04` | `M9-04-admin-resources-overview.md` | planned | M9-01, M9-03 |
