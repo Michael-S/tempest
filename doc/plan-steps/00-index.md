@@ -129,6 +129,19 @@ name; look the table up in the migration that creates it.
 | `M9-04` | implemented |
 | `M9-05` | implemented |
 | `M9-06` | implemented |
+| `M10-01` | planned |
+| `M10-02` | planned |
+| `M10-03` | planned |
+| `M10-04` | planned |
+| `M10-05` | planned |
+| `M10-06` | planned |
+| `M10-07` | planned |
+| `M10-08` | planned |
+| `M10-09` | planned |
+| `M10-10` | planned |
+| `M10-11` | planned |
+| `M10-12` | planned |
+| `M10-13` | planned |
 
 Update this table in the same commit as the step.
 
@@ -235,6 +248,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | M7 quality/i18n/a11y | 8 | P1 | M7-05 is the v1.0.0 import gate. |
 | M8 post-baseline parity | 3 | P2 | Added 2026-12-16 after re-running the comparison against Sandstorm `dev`; see Corrections at the end. |
 | M9 resource monitoring | 6 | P2 | Added 2026-12-16 from `doc/resource-monitoring-options.md` (selected options S2, A1-A4, C6). See "M9 resource monitoring" below. |
+| M10 best-practices review | 13 | P2/P3 | Added 2026-12-16 from the Tempest best-practices review (`~/Documents/projects/tempest-best-practices-review.md`, commit `a39ffae`). One-step-per-finding hardening and maintainability work; `M10-01` is the only code defect. See "M10 best-practices review" below. |
 
 ## Critical path
 
@@ -2123,6 +2137,46 @@ C1-C5 were not selected; do not implement them as part of M9.
 | `M9-04` | `M9-04-admin-resources-overview.md` | implemented | M9-01, M9-03 |
 | `M9-05` | `M9-05-grain-process-breakdown.md` | implemented | M9-04 |
 | `M9-06` | `M9-06-interface-cost-attribution.md` | implemented | M9-01, M9-04 |
+
+## M10 best-practices review
+
+These 13 steps come from a static best-practices review of commit `a39ffae`
+(2026-12-16); the full findings are in
+`~/Documents/projects/tempest-best-practices-review.md`. Each finding has one
+step. Steps are deliberately small and mostly independent; none changes the
+database schema or capnp schema, so none touches the legacy importer or the
+`M7-05a` parity table. Line numbers in the step files are as of `a39ffae`.
+
+| Step | File | Finding | Priority | Depends on |
+|---|---|---|---|---|
+| `M10-01` | `M10-01-init-unseal-missing-return.md` | Missing `return` in `/_sandstorm-init` error path (High) | P1 | — |
+| `M10-02` | `M10-02-make-clean-stale-paths.md` | `make clean` stale `go/...` paths | P2 | — |
+| `M10-03` | `M10-03-sqlite-wal-pool-context.md` | SQLite WAL, pool bounds, `BeginTx` | P2 | — |
+| `M10-04` | `M10-04-foreign-key-comments-and-enforcement.md` | Stale FK comments vs enforced DSN | P2 | — |
+| `M10-05` | `M10-05-ci-security-hardening.md` | Gate privileged runner, pin actions, Dependabot | P2 | — |
+| `M10-06` | `M10-06-static-analysis-toolchain.md` | staticcheck/gosec/govulncheck/actionlint in CI | P2 | M10-05 |
+| `M10-07` | `M10-07-central-security-headers.md` | Central spoofing/framing/HSTS headers | P2 | — |
+| `M10-08` | `M10-08-split-large-files-and-templates.md` | Split large files; embed server templates | P3 | — |
+| `M10-09` | `M10-09-wasm-tests-and-coverage.md` | Wasm shell tests + coverage baseline | P3 | — |
+| `M10-10` | `M10-10-nonewprivs-unit-hardening-doc.md` | `NoNewPrivileges` unit vs launcher caps contradiction | P2 | — |
+| `M10-11` | `M10-11-makefile-phony-and-script-strictness.md` | Complete `.PHONY`; strict `run-tests.sh` | P3 | M10-02 |
+| `M10-12` | `M10-12-dependencies-and-repo-hygiene.md` | Drop `tj/assert`; SECURITY.md/CODEOWNERS; release notes | P3 | — |
+| `M10-13` | `M10-13-ignored-error-audit-and-errcheck.md` | Audit ignored errors; enable `errcheck` | P3 | M10-06 |
+
+Implementation notes for all M10 steps:
+
+- `M10-01` is the only behavioral security fix and should go first. `M10-05`
+  runs before `M10-06` (both edit `.github/workflows/ci.yml` and
+  `scripts/ci-lint.sh`); `M10-11` runs after `M10-02` (both edit `Makefile`);
+  `M10-06` must land before `M10-13` enables `errcheck`. `M10-04` and `M10-03`
+  both discuss `database.go`; they are independent but coordinate the merge.
+- `M10-08` deliberately leaves the `internal/server/main` package split out of
+  scope (mechanical file splits and template extraction only) because moving
+  handlers into subpackages is a large, risky change; record the remaining
+  architecture work in its Implementation notes.
+- None of these steps adds a `Status:` implementation note yet; when one is
+  implemented, set its `Status:` line to `implemented`, add an Implementation
+  notes section in the step file, and flip its Progress row.
 
 ## Step file template
 
