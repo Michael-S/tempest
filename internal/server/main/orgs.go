@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	_ "image/jpeg"
+	_ "image/jpeg" // registers the JPEG decoder for image.Decode
 	"image/png"
 	"io"
 	"math"
@@ -19,7 +19,7 @@ import (
 
 	"github.com/gorilla/mux"
 	xdraw "golang.org/x/image/draw"
-	_ "golang.org/x/image/webp"
+	_ "golang.org/x/image/webp" // registers the WebP decoder for image.Decode
 
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/config"
@@ -91,11 +91,6 @@ func orgBrandingFileAt(root, rel string) (string, bool) {
 		return "", false
 	}
 	return abs, true
-}
-
-// orgBrandingFile is the package-default wrapper used by tests.
-func orgBrandingFile(rel string) (string, bool) {
-	return orgBrandingFileAt(orgsDir, rel)
 }
 
 func (s *server) orgBrandingFile(rel string) (string, bool) {
@@ -576,7 +571,7 @@ func (s *server) handleAdminOrgBranding(kind string) http.HandlerFunc {
 			maxW, maxH = orgSplashMaxW, orgSplashMaxH
 		}
 		req.Body = http.MaxBytesReader(w, req.Body, int64(maxBytes)+(256<<10))
-		if err := req.ParseMultipartForm(int64(maxBytes)); err != nil {
+		if err := req.ParseMultipartForm(int64(maxBytes)); err != nil { //nolint:gosec // body is bounded by MaxBytesReader above
 			var tooBig *http.MaxBytesError
 			if errors.As(err, &tooBig) {
 				http.Error(w, "image is too large", http.StatusRequestEntityTooLarge)

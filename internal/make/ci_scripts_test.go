@@ -140,7 +140,7 @@ func TestCollectCIArtifactsScrubsSessionKey(t *testing.T) {
 	}
 
 	const (
-		secretSetting = "hunter2-smtp-password"
+		secretSetting = "hunter2-smtp-password" //nolint:gosec // fixture value for secret-display tests, not a credential
 		publicSetting = "public-trust-root"
 		sessionID     = "session-row-id-must-be-deleted"
 	)

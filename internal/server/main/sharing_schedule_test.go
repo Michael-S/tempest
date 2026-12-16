@@ -49,7 +49,7 @@ func shareView(t *testing.T, api grain.SandstormApi, view grain.UiView) (grain.U
 	t.Helper()
 	fut, rel := api.ShareView(context.Background(), func(p grain.SandstormApi_shareView_Params) error {
 		// SetView takes ownership of the client it is handed.
-		return p.SetView(grain.UiView(view.AddRef()))
+		return p.SetView(view.AddRef())
 	})
 	defer rel()
 	res, err := fut.Struct()

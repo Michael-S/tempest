@@ -58,6 +58,7 @@ func (t APIToken) Expired(now time.Time) bool {
 	return t.ExpiresAt != nil && !t.ExpiresAt.After(now)
 }
 
+//nolint:gosec // column list is a SQL identifier constant, not a credential
 const apiTokenColumns = `t.tokenHash, t.accountId, t.grainId, t.label,
 	t.permissions, t.delivery, t.createdAt, t.expiresAt, t.lastUsedAt, t.revokedAt`
 

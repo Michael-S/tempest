@@ -16,7 +16,7 @@ func parseETagList(s string) (tags []etag, err error) {
 	var tag etag
 	for {
 		tag, s, err = parseETag(s)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return tags, nil
 		}
 		if err != nil {

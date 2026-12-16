@@ -312,7 +312,7 @@ func Apply(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 		// own name and start the service again.
 		_ = os.Rename(oldDir, layout.VersionDir(opts.CurrentVersion))
 		if startErr := opts.Service.Start(); startErr != nil {
-			return res, fmt.Errorf("%v; restarting the old version also failed: %w", cause, startErr)
+			return res, fmt.Errorf("%w; restarting the old version also failed: %w", cause, startErr)
 		}
 		return res, cause
 	}
@@ -538,7 +538,7 @@ func extractVerified(archivePath, dest string, files map[string]string) error {
 	seen := make(map[string]bool, len(files))
 	for {
 		hdr, err := tr.Next()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {

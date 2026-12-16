@@ -27,7 +27,7 @@ import (
 	"zenhack.net/go/util/exn"
 )
 
-// AddPackage adds a package to the database, initally marked as not ready.
+// AddPackage adds a package to the database, initially marked as not ready.
 // The caller must then move the extracted package to the right location,
 // and then call ReadyPackage to complete installation.
 //
@@ -243,7 +243,7 @@ func (tx Tx) NewestPackageForApp(appID string) (Package, error) {
 		appID,
 	)
 	pkg, err := scanPackage(row)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return Package{}, ErrNoSuchPackage
 	}
 	if err != nil {
@@ -449,7 +449,7 @@ func (tx Tx) UpdatableGrains(accountID types.AccountID) ([]GrainUpdate, error) {
 	err := tx.sqlTx.QueryRow(
 		`SELECT role FROM accounts WHERE id = ?`, accountID,
 	).Scan(&role)
-	if err != nil && err != sql.ErrNoRows {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, exc.WrapError("UpdatableGrains: role", err)
 	}
 
@@ -692,7 +692,7 @@ func (tx Tx) GrainAppInfo(grainID types.GrainID) (appID string, appVersion uint3
 		WHERE grains.id = ?`,
 		grainID,
 	).Scan(&appIDCol, &appVersionCol, &packageID)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, "", ErrNoSuchGrain
 	}
 	if err != nil {
@@ -716,7 +716,7 @@ func (tx Tx) SetGrainPackage(grainID types.GrainID, packageID types.ID[Package])
 	err := tx.sqlTx.QueryRow(
 		`SELECT 1 FROM packages WHERE id = ?`, packageID,
 	).Scan(&exists)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNoSuchPackage
 	}
 	if err != nil {
@@ -748,7 +748,7 @@ func (tx Tx) GrainInfo(grainID types.GrainID) (GrainInfo, error) {
 	result.ID = grainID
 	row := tx.sqlTx.QueryRow("SELECT title, ownerId FROM grains WHERE id = ?", grainID)
 	err := row.Scan(&result.Title, &result.Owner)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return result, ErrNoSuchGrain
 	}
 	return result, exc.WrapError("GrainInfo", err)
@@ -770,7 +770,7 @@ func (tx Tx) AccountGrainTitleExists(accountID types.AccountID, title string) (b
 		LIMIT 1`,
 		accountID, title,
 	).Scan(&exists)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
@@ -804,7 +804,7 @@ func (tx Tx) RenameGrain(grainID types.GrainID, title string) error {
 		err := tx.sqlTx.QueryRow(
 			`SELECT 1 FROM grains WHERE id = ?`, grainID,
 		).Scan(&exists)
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNoSuchGrain
 		}
 		return exc.WrapError("RenameGrain", err)
@@ -836,7 +836,7 @@ func (tx Tx) TrashGrain(grainID types.GrainID, now time.Time) error {
 		err := tx.sqlTx.QueryRow(
 			`SELECT 1 FROM grains WHERE id = ?`, grainID,
 		).Scan(&exists)
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNoSuchGrain
 		}
 		return exc.WrapError("TrashGrain", err)
@@ -874,7 +874,7 @@ func (tx Tx) GrainTrashed(grainID types.GrainID) (bool, error) {
 	err := tx.sqlTx.QueryRow(
 		`SELECT deletedAt FROM grains WHERE id = ?`, grainID,
 	).Scan(&deletedAt)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, ErrNoSuchGrain
 	}
 	if err != nil {
@@ -1011,7 +1011,7 @@ func (tx Tx) AccountProfile(accountID types.AccountID) (identity.Profile, error)
 	)
 	row := tx.sqlTx.QueryRow("SELECT profile FROM accounts WHERE id = ?", accountID)
 	err := row.Scan(&buf)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return identity.Profile{}, ErrNoSuchAccount
 	}
 	if err != nil {
@@ -1054,7 +1054,7 @@ func (tx Tx) AccountExists(accountID types.AccountID) (bool, error) {
 	err := tx.sqlTx.QueryRow(
 		`SELECT 1 FROM accounts WHERE id = ?`, accountID,
 	).Scan(&one)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	return err == nil, exc.WrapError("AccountExists", err)
@@ -1073,7 +1073,7 @@ func (tx Tx) GrainLimits(grainID types.GrainID) (memoryMax, cpuMax string, err e
 	err = tx.sqlTx.QueryRow(
 		`SELECT memoryMax, cpuMax FROM grains WHERE id = ?`, grainID,
 	).Scan(&mem, &cpu)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", ErrNoSuchGrain
 	}
 	if err != nil {
@@ -1199,7 +1199,7 @@ func (kr Keyring) AttachGrain(grainID types.GrainID, permissions []bool) error {
 		grainID, kr.id,
 	).Scan(&hashBytes, &existing)
 	switch {
-	case err == sql.ErrNoRows:
+	case errors.Is(err, sql.ErrNoRows):
 		// First attach: mint the sturdyRef that makes the grant live. We
 		// reuse it for the lifetime of the row (see below), so a second
 		// attach never leaks a ref.
@@ -1309,7 +1309,7 @@ func (kr Keyring) AddView(
 		`SELECT sha256 FROM sturdyRefs WHERE sha256 = ?`, sum[:],
 	).Scan(&existing)
 	switch {
-	case err == sql.ErrNoRows:
+	case errors.Is(err, sql.ErrNoRows):
 		var saved [sha256.Size]byte
 		saved, err = kr.tx.SaveSturdyRef(
 			SturdyRefKey{
@@ -1387,7 +1387,7 @@ func (kr Keyring) RemoveView(id types.ViewID) error {
 		id, kr.id,
 	).Scan(&hash, &oid)
 	switch {
-	case err == sql.ErrNoRows:
+	case errors.Is(err, sql.ErrNoRows):
 		return nil
 	case err != nil:
 		return exc.WrapError("RemoveView", err)
@@ -1795,7 +1795,7 @@ func (tx Tx) CredentialAccount(cred types.Credential) (types.AccountID, error) {
 		)
 		var accountID types.AccountID
 		err := row.Scan(&accountID)
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			err = nil
 			// No account; create one and link it to the credential:
 			accountID = types.AccountID(tokenutil.Gen128Base64())
@@ -1963,7 +1963,7 @@ func (tx Tx) CredentialAccountID(cred types.Credential) (types.AccountID, error)
 		cred.Type,
 		cred.ScopedID,
 	).Scan(&accountID)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return accountID, exc.WrapError("CredentialAccountID", err)
@@ -2074,11 +2074,12 @@ func (tx Tx) LoginCredentials(accountID types.AccountID) ([]types.Credential, er
 func parsePermissions(s string) ([]bool, error) {
 	ret := make([]bool, len(s))
 	for i := range s {
-		if s[i] == 't' {
+		switch s[i] {
+		case 't':
 			ret[i] = true
-		} else if s[i] == 'f' {
+		case 'f':
 			ret[i] = false
-		} else {
+		default:
 			return nil, fmt.Errorf(
 				"error: invalid permissions string in database: %q",
 				s,
@@ -2164,7 +2165,7 @@ func (tx Tx) GrainViewInfo(grainID types.GrainID) (viewInfo grain.UiView_ViewInf
 		`SELECT cachedViewInfo FROM grains WHERE id = ?`,
 		grainID,
 	).Scan(&buf)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return grain.UiView_ViewInfo{}, false, nil
 	}
 	if err != nil {
@@ -2278,7 +2279,7 @@ func (tx Tx) FindGrainObjectRef(grainID types.GrainID, objectID capnp.Struct) (S
 		grainID,
 		objectIDBytes,
 	).Scan(&expires, &gid, &oid, &label, &token)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return ret, false, nil
 	}
 	if err != nil {
@@ -2369,7 +2370,7 @@ func (tx Tx) DeleteGrainRefByToken(grainID types.GrainID, token []byte) (SturdyR
 		grainID,
 		hash[:],
 	).Scan(&oid, &label)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return ret, false, nil
 	}
 	if err != nil {
@@ -2604,7 +2605,7 @@ func (tx Tx) CredentialRole(cred types.Credential) (role types.Role, err error) 
 		cred.Type,
 		cred.ScopedID)
 	err = row.Scan(&role)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return types.RoleVisitor, nil
 	}
 	return role, exc.WrapError("CredentialRole", err)
@@ -2725,7 +2726,7 @@ func (tx Tx) InviteByToken(tokenHash []byte) (Invite, error) {
 		tokenHash,
 	)
 	inv, err := scanInvite(row)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return Invite{}, ErrNoSuchInvite
 	}
 	return inv, exc.WrapError("InviteByToken", err)
@@ -2807,7 +2808,7 @@ func (tx Tx) AccountRole(accountID types.AccountID) (types.Role, error) {
 	err := tx.sqlTx.QueryRow(
 		`SELECT role FROM accounts WHERE id = ?`, accountID,
 	).Scan(&role)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNoSuchAccount
 	}
 	return role, exc.WrapError("AccountRole", err)
@@ -2821,7 +2822,7 @@ func (tx Tx) FirstAdminAccountID() (id types.AccountID, ok bool, err error) {
 		`SELECT id FROM accounts WHERE role = ? ORDER BY id LIMIT 1`,
 		types.RoleAdmin,
 	).Scan(&id)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
 	return id, true, exc.WrapError("FirstAdminAccountID", err)
@@ -2944,7 +2945,7 @@ func (tx Tx) SessionByID(id string) (Session, error) {
 	row := tx.sqlTx.QueryRow(
 		`SELECT `+sessionColumns+` FROM sessions WHERE id = ?`, id)
 	s, err := scanSession(row)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNoSuchSession
 	}
 	return s, exc.WrapError("SessionByID", err)
@@ -3063,7 +3064,7 @@ func (tx Tx) Setting(name string) (Setting, bool, error) {
 	row := tx.sqlTx.QueryRow(
 		`SELECT `+settingColumns+` FROM settings WHERE name = ?`, name)
 	s, err := scanSetting(row)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return Setting{}, false, nil
 	}
 	return s, err == nil, exc.WrapError("Setting", err)
@@ -3552,7 +3553,7 @@ func (tx Tx) AccountWantsEmailNotifications(accountID types.AccountID) (bool, er
 	err := tx.sqlTx.QueryRow(
 		`SELECT emailNotifications FROM accounts WHERE id = ?`, accountID,
 	).Scan(&v)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, ErrNoSuchAccount
 	}
 	if err != nil {

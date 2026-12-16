@@ -77,7 +77,7 @@ func (s *server) lookupSession(id string) (string, bool, error) {
 func (s *server) readUserSession(req *http.Request) (session.UserSession, types.AccountID, error) {
 	var sess session.UserSession
 	if err := session.ReadCookie(s.sessionStore, req, &sess); err != nil {
-		return sess, "", fmt.Errorf("%w: %v", errNoSession, err)
+		return sess, "", fmt.Errorf("%w: %w", errNoSession, err)
 	}
 	accountID, live, err := s.sessionValidator.Valid(session.IDKey(sess.SessionID))
 	if err != nil {

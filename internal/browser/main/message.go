@@ -929,12 +929,13 @@ func (msg SubmitEmailLogin) Update(m *Model) Cmd {
 	m.LoginForm.TokenSent = true
 	m.LoginForm.EmailInput = ""
 	return func(ctx context.Context, sendMsg func(Msg)) {
-		authFut, rel := api.Authenticator(ctx, nil)
-		defer rel()
-		sendFut, rel := authFut.Authenticator().
+		authFut, relAuth := api.Authenticator(ctx, nil)
+		defer relAuth()
+		sendFut, relSend := authFut.Authenticator().
 			SendEmailAuthToken(ctx, func(p external.Authenticator_sendEmailAuthToken_Params) error {
 				return p.SetAddress(address)
 			})
+		defer relSend()
 		if _, err := sendFut.Struct(); err != nil {
 			sendMsg(NewError{Err: err})
 		}
@@ -1127,7 +1128,7 @@ func (msg ConfirmShare) Update(m *Model) Cmd {
 		sendMsg(ShareLinkCreated{ID: msg.ID, Token: token})
 		// R6: refresh the grain's link list so the new entry appears.
 		// M2-02 is what renders it; the model field exists already.
-		sendMsg(ListSharingTokens{ID: msg.ID})
+		sendMsg(ListSharingTokens(msg))
 	}
 }
 
@@ -1553,7 +1554,7 @@ func (msg GrantAdded) Update(m *Model) Cmd {
 	}
 	m.Share.AddQuery = ""
 	m.Share.AddMatches = nil
-	return LoadGrants{ID: msg.ID}.Update(m)
+	return LoadGrants(msg).Update(m)
 }
 
 // RemoveGrant revokes the caller's grant to one account, then reloads the
@@ -1822,7 +1823,7 @@ func (msg GrainTrashed) Update(m *Model) Cmd {
 		delete(m.Grains, msg.ID)
 		m.TrashedGrains[msg.ID] = grain
 	}
-	CloseGrain{ID: msg.ID}.Update(m)
+	CloseGrain(msg).Update(m)
 	return ResyncGrains{}.Update(m)
 }
 

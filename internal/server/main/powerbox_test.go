@@ -532,7 +532,7 @@ func TestOfferAcceptAddsToKeyring(t *testing.T) {
 
 	shell := newOfferShell(t, db, alice, sid)
 	view := viewTestView(t, 7)
-	offerCap := grain.UiView(view.AddRef())
+	offerCap := view.AddRef()
 	defer offerCap.Release()
 	token := registerTestOffer(t, shell.srv, "id_alice", sid, capnp.Client(offerCap.AddRef()), []bool{true})
 
@@ -564,7 +564,7 @@ func TestOfferAcceptSaveUsesSavedObject(t *testing.T) {
 
 	shell := newOfferShell(t, db, alice, sid)
 	view := viewTestView(t, 7)
-	offerCap := grain.UiView(view.AddRef())
+	offerCap := view.AddRef()
 	defer offerCap.Release()
 	token := registerTestOffer(t, shell.srv, "id_alice", sid, capnp.Client(offerCap.AddRef()), []bool{true})
 
@@ -587,7 +587,7 @@ func TestOfferAcceptUnsavedViewRefused(t *testing.T) {
 
 	shell := newOfferShell(t, db, alice, sid)
 	view := viewTestView(t, 99) // never saved by the grain
-	offerCap := grain.UiView(view.AddRef())
+	offerCap := view.AddRef()
 	defer offerCap.Release()
 	token := registerTestOffer(t, shell.srv, "id_alice", sid, capnp.Client(offerCap.AddRef()), []bool{true})
 
@@ -608,7 +608,7 @@ func TestOfferAcceptWrongSessionRejected(t *testing.T) {
 
 	owner := newOfferShell(t, db, alice, sid)
 	view := viewTestView(t, 7)
-	offerCap := grain.UiView(view.AddRef())
+	offerCap := view.AddRef()
 	defer offerCap.Release()
 	token := registerTestOffer(t, owner.srv, "id_alice", sid, capnp.Client(offerCap.AddRef()), []bool{true})
 
@@ -661,7 +661,7 @@ func TestOfferAcceptRemovesPendingOffer(t *testing.T) {
 
 	shell := newOfferShell(t, db, alice, sid)
 	view := viewTestView(t, 7)
-	offerCap := grain.UiView(view.AddRef())
+	offerCap := view.AddRef()
 	defer offerCap.Release()
 	token := registerTestOffer(t, shell.srv, "id_alice", sid, capnp.Client(offerCap.AddRef()), []bool{true})
 	require.Len(t, callPendingOffers(t, shell.api), 1)

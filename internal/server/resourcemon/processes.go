@@ -226,13 +226,13 @@ func foldControlChars(s string) string {
 
 // truncateRunes shortens s to at most max runes without splitting a UTF-8
 // sequence.
-func truncateRunes(s string, max int) string {
-	if max <= 0 {
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
 		return ""
 	}
 	count := 0
 	for i := range s {
-		if count == max {
+		if count == maxRunes {
 			return s[:i]
 		}
 		count++

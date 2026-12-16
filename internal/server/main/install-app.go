@@ -45,11 +45,11 @@ const SupportedApiVersion = 0
 // includes SupportedApiVersion. The error names both ranges so an admin can
 // tell whether the app or the server is out of date.
 func checkApiVersion(m packagecapnp.Manifest) error {
-	min, max := m.MinApiVersion(), m.MaxApiVersion()
-	if min > SupportedApiVersion || max < SupportedApiVersion {
+	minVer, maxVer := m.MinApiVersion(), m.MaxApiVersion()
+	if minVer > SupportedApiVersion || maxVer < SupportedApiVersion {
 		return fmt.Errorf(
 			"package supports app API version %d-%d, but this server implements API version %d",
-			min, max, SupportedApiVersion,
+			minVer, maxVer, SupportedApiVersion,
 		)
 	}
 	return nil
@@ -164,16 +164,15 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 		// Move the extracted package into place. If it is already there,
 		// keep the existing copy and drop the fresh one.
 		dest := filepath.Join(dirs.packagesDir(), string(id))
-		if _, err := os.Stat(dest); err == nil {
-			// Already installed; nothing to move.
-		} else if os.IsNotExist(err) {
+		if _, err := os.Stat(dest); os.IsNotExist(err) {
 			if err := os.MkdirAll(dirs.packagesDir(), 0700); err != nil {
 				throw(err)
 			}
 			throw(os.Rename(meta.Dir, dest))
-		} else {
+		} else if err != nil {
 			throw(err)
 		}
+		// Otherwise it is already installed; nothing to move.
 
 		tx, err = db.BeginTx(ctx)
 		throw(err)

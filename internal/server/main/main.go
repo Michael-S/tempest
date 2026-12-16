@@ -82,7 +82,7 @@ func Main() {
 		mode := fi.Mode()
 		if mode&0077 != 0 {
 			logging.Panic(lg,
-				"https key file has incorrect permisisons; must have no access by group or other",
+				"https key file has incorrect permissions; must have no access by group or other",
 				"permissions", fmt.Sprintf("%o", mode&0777),
 			)
 		}

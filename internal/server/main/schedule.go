@@ -132,7 +132,7 @@ func (api sandstormApiImpl) Schedule(ctx context.Context, p grain.SandstormApi_s
 }
 
 // randInt63n is a seam so tests can make the one-shot slack deterministic.
-var randInt63n = func(n int64) int64 { return rand.Int63n(n) }
+var randInt63n = func(n int64) int64 { return rand.Int63n(n) } //nolint:gosec // scheduling jitter, not security-sensitive
 
 type schedulingPeriod struct {
 	name string

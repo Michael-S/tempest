@@ -6,6 +6,7 @@
 #   - TinyGo 0.45.0 (the wasm shell build)
 #   - spk and the Sandstorm package.capnp schemas (Sandstorm bundle build 308)
 #   - bpf_asm, built from the Linux 6.3.1 source tree (only on a cache miss)
+#   - golangci-lint, actionlint and govulncheck (the lint job; both modes)
 #
 # The GitHub-hosted jobs run it with the default prefix and cache the result.
 # doc/develop/ci.md uses it to provision the self-hosted privileged VM with
@@ -27,7 +28,7 @@ for arg in "$@"; do
     case "$arg" in
         --minimal) minimal=1 ;;
         -h|--help)
-            sed -n '2,22p' "$0"
+            sed -n '2,/^$/p' "$0"
             exit 0
             ;;
         *)
@@ -45,6 +46,9 @@ GO_VERSION=1.27.5
 TINYGO_VERSION=0.45.0
 SANDSTORM_BUNDLE_BUILD=308
 LINUX_SOURCE_VERSION=6.3.1
+GOLANGCI_LINT_VERSION=2.16.0
+ACTIONLINT_VERSION=1.7.12
+GOVULNCHECK_VERSION=1.11.0
 
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
@@ -77,6 +81,40 @@ if [ ! -x "$prefix/bin/capnpc-go" ] ||
     grep -q "capnproto.org/go/capnp/v3[[:space:]]\+${capnp_version}"; then
     echo "ci-install-tools: installing capnpc-go $capnp_version"
     GOBIN="$prefix/bin" go install "capnproto.org/go/capnp/v3/capnpc-go@${capnp_version}"
+fi
+
+# golangci-lint (official release tarball; it bundles staticcheck, gosec,
+# govet, misspell and friends behind the repository's .golangci.yml).
+if [ ! -x "$prefix/bin/golangci-lint" ] ||
+    ! "$prefix/bin/golangci-lint" version 2>/dev/null |
+    grep -q "version ${GOLANGCI_LINT_VERSION} "; then
+    echo "ci-install-tools: installing golangci-lint $GOLANGCI_LINT_VERSION"
+    fetch "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64.tar.gz" \
+        "$tmpdir/golangci-lint.tar.gz"
+    tar -xzf "$tmpdir/golangci-lint.tar.gz" -C "$tmpdir"
+    install -m 0755 \
+        "$tmpdir/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint" \
+        "$prefix/bin/golangci-lint"
+fi
+
+# actionlint (official release tarball; reads .github/actionlint.yaml).
+if [ ! -x "$prefix/bin/actionlint" ] ||
+    ! "$prefix/bin/actionlint" -version 2>/dev/null |
+    grep -q "^${ACTIONLINT_VERSION}$"; then
+    echo "ci-install-tools: installing actionlint $ACTIONLINT_VERSION"
+    fetch "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+        "$tmpdir/actionlint.tar.gz"
+    tar -xzf "$tmpdir/actionlint.tar.gz" -C "$tmpdir" actionlint
+    install -m 0755 "$tmpdir/actionlint" "$prefix/bin/actionlint"
+fi
+
+# govulncheck (Go vulnerability scan over the module graph).
+if [ ! -x "$prefix/bin/govulncheck" ] ||
+    ! go version -m "$prefix/bin/govulncheck" 2>/dev/null |
+    grep -q "golang.org/x/vuln[[:space:]]\\+v${GOVULNCHECK_VERSION}"; then
+    echo "ci-install-tools: installing govulncheck $GOVULNCHECK_VERSION"
+    GOBIN="$prefix/bin" go install \
+        "golang.org/x/vuln/cmd/govulncheck@v${GOVULNCHECK_VERSION}"
 fi
 
 # TinyGo, with the wrapper layout internal/make's findWasmExecJs expects:

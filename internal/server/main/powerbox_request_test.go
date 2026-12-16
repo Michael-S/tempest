@@ -103,9 +103,9 @@ func callClaimRequest(
 // AppPersistent.save, which is how a test proves the capability is the picked
 // view and not a placeholder. The marker is the first word of the object id the
 // fake persistent view returns (viewTestView).
-func claimedSaveMarker(t *testing.T, cap capnp.Client) uint64 {
+func claimedSaveMarker(t *testing.T, capClient capnp.Client) uint64 {
 	t.Helper()
-	persist := grain.AppPersistent(cap.AddRef())
+	persist := grain.AppPersistent(capClient.AddRef())
 	defer persist.Release()
 	fut, rel := persist.Save(context.Background(), nil)
 	defer rel()

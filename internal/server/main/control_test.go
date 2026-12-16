@@ -43,7 +43,7 @@ func controlRequest(t *testing.T, path, command string) string {
 	require.NoError(t, err)
 	line, err := bufio.NewReader(conn).ReadString('\n')
 	require.NoError(t, err)
-	return string(line[:len(line)-1])
+	return line[:len(line)-1]
 }
 
 // TestControlSocketStopsGrain covers M5-04 R3's server half: the CLI asks the

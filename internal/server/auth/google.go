@@ -19,7 +19,7 @@ const (
 	// endpoints. GoogleConfig can point elsewhere so tests can use an
 	// httptest server.
 	defaultGoogleAuthURL  = "https://accounts.google.com/o/oauth2/v2/auth"
-	defaultGoogleTokenURL = "https://oauth2.googleapis.com/token"
+	defaultGoogleTokenURL = "https://oauth2.googleapis.com/token" //nolint:gosec // public OAuth endpoint URL, not a credential
 
 	// googleScope requests the OpenID identity, the verified email, and the
 	// profile name.

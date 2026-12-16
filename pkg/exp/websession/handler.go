@@ -559,27 +559,26 @@ func readNonStreamingBody(w http.ResponseWriter, req *http.Request) ([]byte, err
 			return nil, fmt.Errorf("%w (max %v)", errBodyTooLarge, maxNonStreamingBodySize)
 		}
 		return body, nil
-	} else {
-		length, err := strconv.Atoi(req.Header.Get("Content-Length"))
-		if err != nil {
-			return nil, err
-		}
-		if length < 0 || length > maxNonStreamingBodySize {
-			return nil, fmt.Errorf(
-				"%w (%v bytes, max %v)",
-				errBodyTooLarge,
-				length,
-				maxNonStreamingBodySize)
-		}
-		// TODO(perf): Right now, it isn't safe to block inside a go-capnp placeArgs
-		// function. Once that's fixed, we should just allocate the buffer from the
-		// arguemnt struct directly, to avoid an extra copy.
-		body := make([]byte, length)
-		if _, err := io.ReadFull(req.Body, body); err != nil {
-			return nil, fmt.Errorf("reading request body: %w", err)
-		}
-		return body, nil
 	}
+	length, err := strconv.Atoi(req.Header.Get("Content-Length"))
+	if err != nil {
+		return nil, err
+	}
+	if length < 0 || length > maxNonStreamingBodySize {
+		return nil, fmt.Errorf(
+			"%w (%v bytes, max %v)",
+			errBodyTooLarge,
+			length,
+			maxNonStreamingBodySize)
+	}
+	// TODO(perf): Right now, it isn't safe to block inside a go-capnp placeArgs
+	// function. Once that's fixed, we should just allocate the buffer from the
+	// arguemnt struct directly, to avoid an extra copy.
+	body := make([]byte, length)
+	if _, err := io.ReadFull(req.Body, body); err != nil {
+		return nil, fmt.Errorf("reading request body: %w", err)
+	}
+	return body, nil
 }
 
 func callStreamingPostLike[Params streamingPostLikeParams, Results_Future streamingPostLikeResults_Future](
@@ -766,9 +765,8 @@ func responseStatus(req *http.Request, resp websession.Response) (int, error) {
 	case websession.Response_Which_noContent:
 		if resp.NoContent().ShouldResetForm() {
 			return http.StatusResetContent, nil
-		} else {
-			return http.StatusNoContent, nil
 		}
+		return http.StatusNoContent, nil
 	case websession.Response_Which_preconditionFailed:
 		if (req.Method == "GET" || req.Method == "HEAD") &&
 			req.Header.Get("If-None-Match") != "" {
@@ -885,7 +883,7 @@ func populateResponseHeaders(w http.ResponseWriter, req *http.Request, resp webs
 		if err != nil {
 			return err
 		}
-		cookie := &http.Cookie{
+		cookie := &http.Cookie{ //nolint:gosec // props come from the app's SetCookie call; Secure is set from isHttps
 			Name:   name,
 			Value:  value,
 			Secure: isHttps,

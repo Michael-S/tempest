@@ -363,7 +363,7 @@ func serveGrainRequest(t *testing.T, srv *server, store session.Store, sess sess
 	require.NoError(t, err)
 	req := httptest.NewRequest("GET", "http://ui-abc.example.com/", nil)
 	req.Host = "ui-abc.example.com"
-	req.AddCookie(&http.Cookie{Name: sess.CookieName(), Value: token})
+	req.AddCookie(&http.Cookie{Name: sess.CookieName(), Value: token}) //nolint:gosec // test request cookie
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	return rec
@@ -410,7 +410,7 @@ func TestGetWebSessionContextMatchesPermissions(t *testing.T) {
 	require.True(t, view.gotContext.IsValid(), "newSession did not receive a SessionContext")
 	defer view.gotContext.Release()
 
-	assert.Equal(t, view.gotPermissions, readSharedPermissions(t, context.Background(), view.gotContext))
+	assert.Equal(t, view.gotPermissions, readSharedPermissions(context.Background(), t, view.gotContext))
 	assert.Equal(t, []bool{true, false}, view.gotPermissions)
 }
 

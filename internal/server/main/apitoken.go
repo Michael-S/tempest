@@ -59,7 +59,7 @@ const (
 	// unpadded base64url, 22-64 characters (generated tokens are 43). The
 	// token host route is registered after the public-site host route, which
 	// matches exactly 22 characters, so a public id is never read as a token.
-	apiTokenLabelPattern = `[A-Za-z0-9_-]{22,64}`
+	apiTokenLabelPattern = `[A-Za-z0-9_-]{22,64}` //nolint:gosec // regular expression, not a credential
 
 	// apiTokenPerMinuteLimit and apiTokenRateWindow are R7's per-token limit.
 	apiTokenPerMinuteLimit = 600
@@ -591,7 +591,7 @@ func (s *server) handleAPITokenCreate(w http.ResponseWriter, req *http.Request) 
 			s.writeJSONError(w, http.StatusInternalServerError, "could not create API token")
 			return
 		}
-		n := int(defs.Len())
+		n := defs.Len()
 		// R6: the creator's live permissions sized to the app's current
 		// permission list, exactly as a web session resolves them.
 		held, err := resolvePermissions(tx, accountID, grainID, n)

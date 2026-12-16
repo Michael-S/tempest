@@ -346,7 +346,7 @@ func findWasmExecJs(cfg Config) (string, error) {
 	cmd.Env = append(cmd.Env, os.Environ()...)
 	gorootBytes, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("could not determine GOROOT: %v", err)
+		return "", fmt.Errorf("could not determine GOROOT: %w", err)
 	}
 	goroot := strings.TrimSpace(string(gorootBytes))
 	// Go 1.24 moved wasm_exec.js from misc/wasm to lib/wasm.

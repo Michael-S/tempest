@@ -75,10 +75,7 @@ func InstallPackageFile(
 	}
 
 	dest := filepath.Join(packagesDir, string(id))
-	if _, err := os.Stat(dest); err == nil {
-		// Already installed on disk; keep the existing copy and let the
-		// deferred cleanup remove the fresh one.
-	} else if os.IsNotExist(err) {
+	if _, err := os.Stat(dest); os.IsNotExist(err) {
 		if err := os.MkdirAll(packagesDir, 0700); err != nil {
 			return "", fmt.Errorf("creating packages directory: %w", err)
 		}
@@ -87,9 +84,11 @@ func InstallPackageFile(
 		}
 		unpackedDir = ""
 		os.RemoveAll(filepath.Dir(meta.Dir))
-	} else {
+	} else if err != nil {
 		return "", fmt.Errorf("checking package directory: %w", err)
 	}
+	// Otherwise it is already installed on disk; keep the existing copy and
+	// let the deferred cleanup remove the fresh one.
 
 	tx, err = db.Begin()
 	if err != nil {

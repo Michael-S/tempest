@@ -668,15 +668,15 @@ func sanitizeRestoreTitle(title string) string {
 	return truncateTitle(title, maxGrainTitleLen)
 }
 
-// truncateTitle cuts s to at most max bytes without splitting a rune.
-func truncateTitle(s string, max int) string {
-	if max <= 0 {
+// truncateTitle cuts s to at most maxLen bytes without splitting a rune.
+func truncateTitle(s string, maxLen int) string {
+	if maxLen <= 0 {
 		return ""
 	}
-	if len(s) <= max {
+	if len(s) <= maxLen {
 		return s
 	}
-	cut := max
+	cut := maxLen
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}

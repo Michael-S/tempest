@@ -32,7 +32,7 @@ func (p *PkgDefParams) Emit() error {
 	}
 	err := p.Key.AddToFile(keyring)
 	if err != nil {
-		return fmt.Errorf("error saving key to keyring: %v", err)
+		return fmt.Errorf("error saving key to keyring: %w", err)
 	}
 
 	pkgDefPath := p.PkgDefPath
@@ -65,6 +65,6 @@ func NewApp() (*PkgDefParams, error) {
 	return &PkgDefParams{
 		AppID:    appID,
 		Key:      key,
-		SchemaId: rand.Uint64() | (1 << 63),
+		SchemaId: rand.Uint64() | (1 << 63), //nolint:gosec // random schema id, not a secret
 	}, nil
 }

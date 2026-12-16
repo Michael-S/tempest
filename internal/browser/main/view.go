@@ -1376,31 +1376,30 @@ func (lf LoginForm) View(l10n intl.L10N, ms tea.MessageSender[Model]) vdom.VNode
 				t(l10n, "login.log_in"),
 			),
 		)
-	} else {
-		if !strings.Contains(lf.EmailInput, "@") {
-			// TODO: maybe check for a TLD too?
-			submitAttrs["disabled"] = "disabled"
-		}
-		return h("div", nil, nil,
-			h("label", a{"for": "address"}, nil,
-				t(l10n, "login.email_address"),
-			),
-			h("input", a{
-				"name":        "address",
-				"placeholder": l10n.T("login.email_placeholder"),
-				"value":       lf.EmailInput,
-			}, e{
-				"input": events.OnInput(func(value string) {
-					ms.Send(EditEmailLogin{NewValue: value})
-				}),
-			}),
-			h("button",
-				submitAttrs,
-				e{"click": ms.Event(SubmitEmailLogin{})},
-				t(l10n, "login.send_token"),
-			),
-		)
 	}
+	if !strings.Contains(lf.EmailInput, "@") {
+		// TODO: maybe check for a TLD too?
+		submitAttrs["disabled"] = "disabled"
+	}
+	return h("div", nil, nil,
+		h("label", a{"for": "address"}, nil,
+			t(l10n, "login.email_address"),
+		),
+		h("input", a{
+			"name":        "address",
+			"placeholder": l10n.T("login.email_placeholder"),
+			"value":       lf.EmailInput,
+		}, e{
+			"input": events.OnInput(func(value string) {
+				ms.Send(EditEmailLogin{NewValue: value})
+			}),
+		}),
+		h("button",
+			submitAttrs,
+			e{"click": ms.Event(SubmitEmailLogin{})},
+			t(l10n, "login.send_token"),
+		),
+	)
 }
 
 func viewLoginForm(l10n intl.L10N, lf LoginForm, ms tea.MessageSender[Model]) vdom.VNode {
@@ -1547,7 +1546,7 @@ func viewGrainUsagePanel(l10n intl.L10N, og OpenGrain) vdom.VNode {
 // when the visible box has scrolled.
 func viewDebugLogPanel(l10n intl.L10N, og OpenGrain) vdom.VNode {
 	var rows []vdom.VNode
-	var copy strings.Builder
+	var logText strings.Builder
 	for _, ln := range og.DebugLog {
 		line := ln.Text
 		if !ln.Time.IsZero() {
@@ -1555,8 +1554,8 @@ func viewDebugLogPanel(l10n intl.L10N, og OpenGrain) vdom.VNode {
 		} else {
 			line = ln.Stream + ": " + line
 		}
-		copy.WriteString(line)
-		copy.WriteString("\n")
+		logText.WriteString(line)
+		logText.WriteString("\n")
 		rows = append(rows, h("div",
 			a{"class": "debug-log-line debug-log-line--" + ln.Stream},
 			nil,
@@ -1567,9 +1566,9 @@ func viewDebugLogPanel(l10n intl.L10N, og OpenGrain) vdom.VNode {
 		rows = []vdom.VNode{h("div", a{"class": "debug-log-line debug-log-line--empty"},
 			nil, t(l10n, "grain.no_output"))}
 	}
-	logText := copy.String()
+	logTextStr := logText.String()
 	onCopy := func(vdom.Event) any {
-		if logText == "" {
+		if logTextStr == "" {
 			return nil
 		}
 		// The Clipboard API is only available in a secure context; a
@@ -1578,7 +1577,7 @@ func viewDebugLogPanel(l10n intl.L10N, og OpenGrain) vdom.VNode {
 		if !nav.Truthy() || !nav.Get("clipboard").Truthy() {
 			return nil
 		}
-		nav.Get("clipboard").Call("writeText", logText)
+		nav.Get("clipboard").Call("writeText", logTextStr)
 		return nil
 	}
 	// Every render of an open panel scrolls to the newest line. The call is

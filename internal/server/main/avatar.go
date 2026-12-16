@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	_ "image/jpeg"
+	_ "image/jpeg" // registers the JPEG decoder for image.Decode
 	"image/png"
 	"io"
 	"net/http"
@@ -16,7 +16,7 @@ import (
 
 	"github.com/gorilla/mux"
 	xdraw "golang.org/x/image/draw"
-	_ "golang.org/x/image/webp"
+	_ "golang.org/x/image/webp" // registers the WebP decoder for image.Decode
 
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/config"
@@ -72,11 +72,6 @@ func avatarPathAt(root string, accountID types.AccountID, size string) string {
 	return filepath.Join(root, id, size+".png")
 }
 
-// avatarPath is the package-default wrapper used by tests.
-func avatarPath(accountID types.AccountID, size string) string {
-	return avatarPathAt(avatarsDir, accountID, size)
-}
-
 func (s *server) avatarPath(accountID types.AccountID, size string) string {
 	return avatarPathAt(s.avatarsDir(), accountID, size)
 }
@@ -114,7 +109,7 @@ func (s *server) handleAvatarUpload(w http.ResponseWriter, req *http.Request) {
 	// Multipart adds boundaries and headers around the file; do not count
 	// them against the 1 MiB image limit, but do cap them.
 	req.Body = http.MaxBytesReader(w, req.Body, avatarMaxBytes+(256<<10))
-	if err := req.ParseMultipartForm(avatarMaxBytes); err != nil {
+	if err := req.ParseMultipartForm(avatarMaxBytes); err != nil { //nolint:gosec // body is bounded by MaxBytesReader above
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			s.writeJSONError(w, http.StatusRequestEntityTooLarge,

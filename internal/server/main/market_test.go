@@ -214,7 +214,7 @@ func tamperedSPKWithValidSignatureMessage(t *testing.T, spkPath string) []byte {
 	raw, err := os.ReadFile(spkPath)
 	require.NoError(t, err)
 	require.Greater(t, len(raw), len(spkpkg.MagicNumber))
-	require.Equal(t, []byte(spkpkg.MagicNumber), raw[:len(spkpkg.MagicNumber)])
+	require.Equal(t, spkpkg.MagicNumber, raw[:len(spkpkg.MagicNumber)])
 
 	xr, err := xz.NewReader(bytes.NewReader(raw[len(spkpkg.MagicNumber):]))
 	require.NoError(t, err)
@@ -309,7 +309,7 @@ func TestInstallByURLNoCredentials(t *testing.T) {
 	cookie := marketUser(t, db, srv, "alice")
 
 	rec := serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
-		installURLRequest{URL: "https://user:secret@example.test/app.spk"}, cookie))
+		installURLRequest{URL: "https://user:secret@example.test/app.spk"}, cookie)) //nolint:gosec // deliberately tests that credentials in a URL are rejected
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "must not contain credentials")
 }

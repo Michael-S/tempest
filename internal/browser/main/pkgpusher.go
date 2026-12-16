@@ -44,7 +44,7 @@ func cloneStruct[T ~capnp.StructKind](src T) (T, error) {
 		_, seg := capnp.NewSingleSegmentMessage(nil)
 		dst, err := capnp.NewRootStruct(seg, capnp.Struct(src).Size())
 		throw(err)
-		throw(capnp.Struct(dst).CopyFrom(capnp.Struct(src)))
+		throw(dst.CopyFrom(capnp.Struct(src)))
 		dst.Message().ResetReadLimit(math.MaxUint64)
 		return T(dst)
 	})

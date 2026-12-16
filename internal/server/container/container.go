@@ -301,7 +301,7 @@ func (cmd pkgCommand) Start(ctx context.Context) (ret Container, err error) {
 		supervisorSock.Close()
 		return Container{}, err
 	}
-	cmd.Log.Debug("Started launcher proccess",
+	cmd.Log.Debug("Started launcher process",
 		"launcher-pid", osCmd.Process.Pid,
 		"grainID", cmd.GrainID,
 	)

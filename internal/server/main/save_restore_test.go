@@ -80,7 +80,7 @@ func reopenTestDB(t *testing.T, path string) database.DB {
 func newSaveTestAPI(db database.DB, store session.Store, grainID string) (*sandstormApiImpl, grain.SandstormApi, *fakeMainView) {
 	view := &grainMainView{}
 	fake := &fakeMainView{}
-	view.set(grain.MainView(grain.MainView_ServerToClient(fake)))
+	view.set(grain.MainView_ServerToClient(fake))
 	api := &sandstormApiImpl{
 		db:       db,
 		sessions: store,
@@ -92,10 +92,10 @@ func newSaveTestAPI(db database.DB, store session.Store, grainID string) (*sands
 	return api, client, fake
 }
 
-func saveCap(t *testing.T, api grain.SandstormApi, cap grain.AppPersistent) []byte {
+func saveCap(t *testing.T, api grain.SandstormApi, persist grain.AppPersistent) []byte {
 	t.Helper()
 	fut, rel := api.Save(context.Background(), func(p grain.SandstormApi_save_Params) error {
-		return p.SetCap(capnp.Client(cap.AddRef()))
+		return p.SetCap(capnp.Client(persist.AddRef()))
 	})
 	defer rel()
 	res, err := fut.Struct()

@@ -328,7 +328,7 @@ func TestRateLimit(t *testing.T) {
 	// The minute window passes; the hourly budget is untouched by the
 	// refusal, so the next send is allowed.
 	srv.emailMinuteLimiter.SetClock(func() time.Time {
-		return time.Now().Add(2 * emailPerMinute)
+		return time.Now().Add(2 * emailMinuteWindow)
 	})
 	require.NoError(t, impl.sendForTest(t, msg))
 	assert.Len(t, *sent, emailPerMinuteLimit+1)

@@ -28,11 +28,11 @@ const (
 	BobAccountID   = "acc_user1_000000000001"
 	CarolAccountID = "acc_user2_000000000002"
 
-	AdminDevCredentialID    = "cred_admin_dev_00001"
-	AdminGoogleCredentialID = "cred_admin_google01"
-	BobEmailCredentialID    = "cred_user1_email01"
-	BobGitHubCredentialID   = "cred_user1_github1"
-	CarolEmailCredentialID  = "cred_user2_email02"
+	AdminDevCredentialID    = "cred_admin_dev_00001" //nolint:gosec // fixture identifier, not a credential
+	AdminGoogleCredentialID = "cred_admin_google01"  //nolint:gosec // fixture identifier, not a credential
+	BobEmailCredentialID    = "cred_user1_email01"   //nolint:gosec // fixture identifier, not a credential
+	BobGitHubCredentialID   = "cred_user1_github1"   //nolint:gosec // fixture identifier, not a credential
+	CarolEmailCredentialID  = "cred_user2_email02"   //nolint:gosec // fixture identifier, not a credential
 
 	AlphaPackageID = "pkg_fixture_alpha_0001"
 	BetaPackageID  = "pkg_fixture_beta__0002"
@@ -47,7 +47,7 @@ const (
 	BetaPublicID = "pub_fixture_site_00001"
 
 	InviteToken = "fixture-invite-token-001"
-	APIToken    = "fixture-api-token-001"
+	APIToken    = "fixture-api-token-001" //nolint:gosec // fixture token, not a credential
 )
 
 // Fixed timestamps keep the BSON output identical on every run.

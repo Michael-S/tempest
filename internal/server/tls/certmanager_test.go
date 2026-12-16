@@ -2,7 +2,6 @@ package tls
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/x509"
 	"encoding/json"
@@ -115,8 +114,6 @@ func TestSelfSignedGenerated(t *testing.T) {
 	info, err := os.Stat(filepath.Join(dir, KeyFileName))
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
-
-	var _ *ecdsa.PrivateKey = key
 }
 
 func TestRenewalSkippedWhenValid(t *testing.T) {

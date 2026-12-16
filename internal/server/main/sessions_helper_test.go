@@ -54,5 +54,5 @@ func addLiveSession(t *testing.T, srv *server, store session.Store, cred types.C
 
 	token, err := sess.Seal(store)
 	require.NoError(t, err)
-	return &http.Cookie{Name: sess.CookieName(), Value: token}
+	return &http.Cookie{Name: sess.CookieName(), Value: token} //nolint:gosec // test helper cookie
 }

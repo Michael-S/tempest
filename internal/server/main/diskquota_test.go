@@ -35,7 +35,7 @@ func serveGrainMethod(
 	require.NoError(t, err)
 	req := httptest.NewRequest(method, "http://ui-abc.example.com/", nil)
 	req.Host = "ui-abc.example.com"
-	req.AddCookie(&http.Cookie{Name: sess.CookieName(), Value: token})
+	req.AddCookie(&http.Cookie{Name: sess.CookieName(), Value: token}) //nolint:gosec // test request cookie, not sent to a browser
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	return rec
@@ -383,7 +383,7 @@ func TestGetUsageReportsDiskUsage(t *testing.T) {
 	oldProjectQuota := projectQuotaAvailable
 	projectQuotaAvailable = func(string) bool { return true }
 	t.Cleanup(func() { projectQuotaAvailable = oldProjectQuota })
-	used, quota, over, enforced = read()
+	_, quota, _, enforced = read()
 	assert.Equal(t, uint64(500), quota)
 	assert.True(t, enforced)
 }

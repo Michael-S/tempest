@@ -1273,7 +1273,7 @@ func readTree(t *testing.T, root string) map[string][]byte {
 		if err != nil {
 			return err
 		}
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) //nolint:gosec // reads the test fixture tree created by the test itself
 		if err != nil {
 			return err
 		}

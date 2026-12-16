@@ -44,11 +44,11 @@ func DecodeDescriptor(data []byte) (pb.PowerboxDescriptor, error) {
 	}
 	msg, err := capnp.Unmarshal(data)
 	if err != nil {
-		return pb.PowerboxDescriptor{}, fmt.Errorf("%w: %v", ErrBadQuery, err)
+		return pb.PowerboxDescriptor{}, fmt.Errorf("%w: %w", ErrBadQuery, err)
 	}
 	d, err := pb.ReadRootPowerboxDescriptor(msg)
 	if err != nil {
-		return pb.PowerboxDescriptor{}, fmt.Errorf("%w: %v", ErrBadQuery, err)
+		return pb.PowerboxDescriptor{}, fmt.Errorf("%w: %w", ErrBadQuery, err)
 	}
 	if !capnp.Struct(d).IsValid() {
 		return pb.PowerboxDescriptor{}, fmt.Errorf("%w: empty descriptor", ErrBadQuery)
@@ -66,7 +66,7 @@ func DecodeDescriptor(data []byte) (pb.PowerboxDescriptor, error) {
 func DecodeQueryEntry(entry string) ([]byte, error) {
 	raw, err := decodeBase64(entry)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBadQuery, err)
+		return nil, fmt.Errorf("%w: %w", ErrBadQuery, err)
 	}
 	msg, err := capnp.UnmarshalPacked(raw)
 	if err != nil {
@@ -74,12 +74,12 @@ func DecodeQueryEntry(entry string) ([]byte, error) {
 		// than rejecting an app that works against Sandstorm.
 		msg, err = capnp.Unmarshal(raw)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrBadQuery, err)
+			return nil, fmt.Errorf("%w: %w", ErrBadQuery, err)
 		}
 	}
 	d, err := pb.ReadRootPowerboxDescriptor(msg)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBadQuery, err)
+		return nil, fmt.Errorf("%w: %w", ErrBadQuery, err)
 	}
 	if !capnp.Struct(d).IsValid() {
 		return nil, fmt.Errorf("%w: empty descriptor", ErrBadQuery)

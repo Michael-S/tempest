@@ -136,7 +136,7 @@ func readSnapshotCollection(snapshotDir, collection string, optional bool, fn fu
 	it := iter{r: f}
 	for {
 		raw, err := it.readValue()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if err != nil {

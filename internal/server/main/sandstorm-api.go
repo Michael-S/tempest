@@ -9,7 +9,6 @@ import (
 	"capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/exc"
 	cpserver "capnproto.org/go/capnp/v3/server"
-	"zenhack.net/go/tempest/capnp/activity"
 	"zenhack.net/go/tempest/capnp/grain"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
@@ -429,7 +428,7 @@ func (api sandstormApiImpl) StayAwake(ctx context.Context, p grain.SandstormApi_
 			return exc.WrapError("SandstormApi.stayAwake: grain owner", err)
 		}
 	}
-	notif := activity.OngoingNotification(notification.AddRef())
+	notif := notification.AddRef()
 	id, err := api.stayAwakes.register(api.grainID, owner, caption, notif)
 	if err != nil {
 		notif.Release()

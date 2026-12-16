@@ -168,7 +168,7 @@ func makeSharingToken(
 		if haveViewInfo {
 			defs, err := viewInfo.Permissions()
 			throw(err)
-			if l := int(defs.Len()); l > n {
+			if l := defs.Len(); l > n {
 				n = l
 			}
 		}

@@ -145,13 +145,7 @@ func fetchJSONEndpoint(
 
 // accountProfileFromPayload converts the wire shape to the model shape.
 func accountProfileFromPayload(p accountProfilePayload) AccountProfile {
-	return AccountProfile{
-		DisplayName:        p.DisplayName,
-		Handle:             p.Handle,
-		Pronouns:           p.Pronouns,
-		AvatarURL:          p.AvatarURL,
-		EmailNotifications: p.EmailNotifications,
-	}
+	return AccountProfile(p)
 }
 
 func (msg LoadAccountProfile) Update(m *Model) Cmd {

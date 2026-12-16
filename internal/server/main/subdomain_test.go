@@ -215,7 +215,7 @@ func TestGrainCookieSurvivesResync(t *testing.T) {
 	}
 	token, err := grainSession.Seal(store)
 	require.NoError(t, err)
-	cookie := &http.Cookie{Name: grainSession.CookieName(), Value: token}
+	cookie := &http.Cookie{Name: grainSession.CookieName(), Value: token} //nolint:gosec // test request cookie
 
 	serve := func() int {
 		host := "ui-" + second[0] + ".example.com"

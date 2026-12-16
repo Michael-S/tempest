@@ -159,7 +159,7 @@ func TestDualStackBinding(t *testing.T) {
 	srv := newHTTPServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("dual stack"))
 	}))
-	go serve(nil, testLogger(), srv, l, nil)
+	go serve(context.TODO(), testLogger(), srv, l, nil)
 
 	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
 	require.NoError(t, err, "an IPv4 client must reach a dual-stack IPv6 listener")
@@ -256,10 +256,10 @@ func TestServeTLS(t *testing.T) {
 		// Report the negotiated version so a downgrade below TLS 1.2 shows up.
 		fmt.Fprintf(w, "%x", r.TLS.Version)
 	}))
-	go serve(nil, testLogger(), srv, l, conf)
+	go serve(context.TODO(), testLogger(), srv, l, conf)
 
 	client := &http.Client{Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test client connects to the test server's self-signed cert
 	}}
 	resp, err := client.Get(fmt.Sprintf("https://127.0.0.1:%d/", port))
 	require.NoError(t, err)
@@ -305,7 +305,7 @@ func TestGracefulShutdownDrains(t *testing.T) {
 	})
 	require.NoError(t, err)
 	port := l.Addr().(*net.TCPAddr).Port
-	go serve(nil, testLogger(), srv, l, nil)
+	go serve(context.TODO(), testLogger(), srv, l, nil)
 
 	go func() {
 		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
@@ -346,7 +346,7 @@ func TestSecondSignalClosesImmediately(t *testing.T) {
 	})
 	require.NoError(t, err)
 	port := l.Addr().(*net.TCPAddr).Port
-	go serve(nil, testLogger(), srv, l, nil)
+	go serve(context.TODO(), testLogger(), srv, l, nil)
 
 	go func() {
 		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
@@ -380,7 +380,7 @@ func TestShutdownSignalIgnoredForSIGHUP(t *testing.T) {
 		Network: "tcp4", Addr: "127.0.0.1:0",
 	})
 	require.NoError(t, err)
-	go serve(nil, testLogger(), srv, l, nil)
+	go serve(context.TODO(), testLogger(), srv, l, nil)
 
 	sigs := make(chan os.Signal, 2)
 	sigs <- syscall.SIGHUP

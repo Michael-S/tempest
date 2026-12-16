@@ -31,7 +31,9 @@ func refreshApps(m *Model) {
 			Manifest: manifest,
 		})
 	}
-	m.Apps, warnings = appinfo.Group(pkgs)
+	var groupWarnings []string
+	m.Apps, groupWarnings = appinfo.Group(pkgs)
+	warnings = append(warnings, groupWarnings...)
 	if m.AppAction == nil {
 		m.AppAction = make(map[string]int)
 	}

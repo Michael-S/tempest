@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Lint checks for CI (M7-02 R1): gofmt on tracked Go files, go vet on every
-# package that builds on this host plus the GOOS=js wasm packages, shellcheck
-# on scripts/*.sh, the bare-FIXME gate and the workflow supply-chain gate
-# (M10-05). Expects generated capnp code to
-# exist (the workflow runs ./configure --use-tinygo=false && make build first).
+# Lint checks for CI: gofmt on tracked Go files, go vet on every package that
+# builds on this host plus the GOOS=js wasm packages, golangci-lint (staticcheck,
+# gosec, govet, misspell, revive, ...) over the same two package groups,
+# shellcheck on scripts/*.sh, actionlint on .github/workflows, the bare-FIXME
+# gate, the workflow supply-chain gate (M10-05) and govulncheck for known
+# vulnerabilities. Expects generated capnp code to exist (the workflow runs
+# ./configure --use-tinygo=false && make build first).
 #
 # Usage: scripts/ci-lint.sh
+# Environment: CI (set by GitHub Actions: missing required tools fail),
+#              GOVULNCHECK_OFFLINE=1 (skip govulncheck's vulnerability DB).
 
 set -euo pipefail
 
@@ -38,14 +42,36 @@ host_pkgs=(
 go vet "${host_pkgs[@]}"
 GOOS=js GOARCH=wasm go vet ./internal/browser/... ./cmd/webui/
 
-# 3. Shell scripts.
+# 3. golangci-lint (staticcheck/gosec/govet/misspell/revive, .golangci.yml).
+# CI always has it; locally warn and continue unless CI is set.
+if command -v golangci-lint >/dev/null 2>&1; then
+    golangci-lint run "${host_pkgs[@]}"
+    GOOS=js GOARCH=wasm golangci-lint run ./internal/browser/... ./cmd/webui/
+elif [ -n "${CI:-}" ]; then
+    echo "ci-lint: golangci-lint is required in CI; run scripts/ci-install-tools.sh" >&2
+    exit 1
+else
+    echo "ci-lint: golangci-lint not installed; skipping (run scripts/ci-install-tools.sh)" >&2
+fi
+
+# 4. Shell scripts.
 if command -v shellcheck >/dev/null 2>&1; then
     shellcheck scripts/*.sh
 else
     echo "ci-lint: shellcheck not installed; skipping (CI installs it)" >&2
 fi
 
-# 4. Translation catalog: go generate must be a no-op and every key used by
+# 5. GitHub Actions workflows.
+if command -v actionlint >/dev/null 2>&1; then
+    actionlint
+elif [ -n "${CI:-}" ]; then
+    echo "ci-lint: actionlint is required in CI; run scripts/ci-install-tools.sh" >&2
+    exit 1
+else
+    echo "ci-lint: actionlint not installed; skipping (run scripts/ci-install-tools.sh)" >&2
+fi
+
+# 6. Translation catalog: go generate must be a no-op and every key used by
 # the shell or a server template must be in en.json (and vice versa).
 (cd internal/browser/intl && go generate ./...)
 if ! git diff --exit-code -- internal/browser/intl/locales/en.json; then
@@ -54,11 +80,26 @@ if ! git diff --exit-code -- internal/browser/intl/locales/en.json; then
 fi
 go run ./internal/browser/intl/cmd/intlgen -root . -check
 
-# 5. Bare-FIXME allowlist gate.
+# 7. Bare-FIXME allowlist gate.
 ./scripts/check-fixmes.sh
 
-# 6. Workflow supply-chain gate (pinned actions, Dependabot, privileged job
+# 8. Workflow supply-chain gate (pinned actions, Dependabot, privileged job
 # gated off pull requests).
 ./scripts/check-workflows.sh
+
+# 9. Known vulnerabilities (govulncheck queries vuln.go.dev by default; set
+# GOVULNCHECK_OFFLINE=1 to skip locally. CI never skips, even if the variable
+# is set.
+if [ "${GOVULNCHECK_OFFLINE:-0}" = "1" ] && [ -z "${CI:-}" ]; then
+    echo "ci-lint: GOVULNCHECK_OFFLINE=1; skipping govulncheck" >&2
+elif command -v govulncheck >/dev/null 2>&1; then
+    govulncheck "${host_pkgs[@]}"
+    GOOS=js GOARCH=wasm govulncheck ./internal/browser/... ./cmd/webui/
+elif [ -n "${CI:-}" ]; then
+    echo "ci-lint: govulncheck is required in CI; run scripts/ci-install-tools.sh" >&2
+    exit 1
+else
+    echo "ci-lint: govulncheck not installed; skipping (run scripts/ci-install-tools.sh)" >&2
+fi
 
 echo "ci-lint: OK"

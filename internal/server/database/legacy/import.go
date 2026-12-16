@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,10 +15,9 @@ import (
 	"time"
 
 	"capnproto.org/go/capnp/v3"
-	_ "github.com/mattn/go-sqlite3"
+	_ "github.com/mattn/go-sqlite3" // registers the sqlite3 database/sql driver
 
 	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/bsontype"
 	"zenhack.net/go/tempest/capnp/identity"
 	spk "zenhack.net/go/tempest/capnp/package"
 	"zenhack.net/go/tempest/internal/common/types"
@@ -186,7 +186,7 @@ func eachEntry(snapshotDir, collection string, tx database.Tx, fn func(bson.Raw)
 		it := iter{r: f}
 		for {
 			raw, err := it.readValue()
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				return
 			}
 			throw(err)
@@ -355,13 +355,13 @@ func decodeUser(raw bson.Raw) (user, error) {
 // Anything else is empty, which the caller treats as "no credential".
 func bsonIDString(v bson.RawValue) string {
 	switch v.Type {
-	case bsontype.String:
+	case bson.TypeString:
 		return v.StringValue()
-	case bsontype.Int32:
+	case bson.TypeInt32:
 		return strconv.FormatInt(int64(v.Int32()), 10)
-	case bsontype.Int64:
+	case bson.TypeInt64:
 		return strconv.FormatInt(v.Int64(), 10)
-	case bsontype.Double:
+	case bson.TypeDouble:
 		return strconv.FormatInt(int64(v.Double()), 10)
 	default:
 		return ""
@@ -509,7 +509,7 @@ func decodeOrganization(raw bson.Raw) (organizationDoc, error) {
 					ret.Domain = e.Value().StringValue()
 				}
 			case "disallowOutsideCollaboration", "disallowCollaboration":
-				if e.Value().Type == bsontype.Boolean {
+				if e.Value().Type == bson.TypeBoolean {
 					ret.DisallowOutsideCollaboration = e.Value().Boolean()
 				}
 			case "tosUrl", "termsOfServiceUrl":
@@ -553,7 +553,7 @@ func importOrgs(snapshotDir string, tx database.Tx, summary *Summary) error {
 				PrivacyURL:                   doc.PrivacyURL,
 				DisallowOutsideCollaboration: doc.DisallowOutsideCollaboration,
 			})
-			if err == database.ErrOrgDomainTaken {
+			if errors.Is(err, database.ErrOrgDomainTaken) {
 				// One domain identifies one org; a duplicate document is
 				// ignored rather than failing the whole import.
 				return
@@ -772,20 +772,20 @@ func importGrains(snapshotDir string, tx database.Tx, summary *Summary) (map[typ
 // of booleans and a struct list as an array of objects.
 func decodeCachedViewInfo(v bson.RawValue) (decodedGrainViewInfo, bool) {
 	var vi decodedGrainViewInfo
-	if v.Type != bsontype.EmbeddedDocument {
+	if v.Type != bson.TypeEmbeddedDocument {
 		return vi, false
 	}
 	doc := v.Document()
-	if p, err := doc.LookupErr("permissions"); err == nil && p.Type == bsontype.Array {
+	if p, err := doc.LookupErr("permissions"); err == nil && p.Type == bson.TypeArray {
 		if vals, err := p.Array().Values(); err == nil {
 			vi.permCount = len(vals)
 		}
 	}
-	if r, err := doc.LookupErr("roles"); err == nil && r.Type == bsontype.Array {
+	if r, err := doc.LookupErr("roles"); err == nil && r.Type == bson.TypeArray {
 		if vals, err := r.Array().Values(); err == nil {
 			for _, rv := range vals {
 				var perms []bool
-				if rv.Type == bsontype.EmbeddedDocument {
+				if rv.Type == bson.TypeEmbeddedDocument {
 					perms, _ = decodePermissionField(rv.Document(), "permissions")
 				}
 				vi.rolePerms = append(vi.rolePerms, perms)
@@ -799,7 +799,7 @@ func decodeCachedViewInfo(v bson.RawValue) (decodedGrainViewInfo, bool) {
 // entry names an account (accountId in newer exports, userId in older ones)
 // and, when this mapping is possible at all, a permission set.
 func decodeLegacyGrainShares(v bson.RawValue) []legacyGrainShare {
-	if v.Type != bsontype.Array {
+	if v.Type != bson.TypeArray {
 		return nil
 	}
 	vals, err := v.Array().Values()
@@ -808,14 +808,14 @@ func decodeLegacyGrainShares(v bson.RawValue) []legacyGrainShare {
 	}
 	var ret []legacyGrainShare
 	for _, uv := range vals {
-		if uv.Type != bsontype.EmbeddedDocument {
+		if uv.Type != bson.TypeEmbeddedDocument {
 			continue
 		}
 		doc := uv.Document()
 		var share legacyGrainShare
-		if a, err := doc.LookupErr("accountId"); err == nil && a.Type == bsontype.String {
+		if a, err := doc.LookupErr("accountId"); err == nil && a.Type == bson.TypeString {
 			share.Grantee = types.AccountID(a.StringValue())
-		} else if a, err := doc.LookupErr("userId"); err == nil && a.Type == bsontype.String {
+		} else if a, err := doc.LookupErr("userId"); err == nil && a.Type == bson.TypeString {
 			share.Grantee = types.AccountID(a.StringValue())
 		}
 		perms, ok := decodePermissionField(doc, "permissions")
@@ -843,7 +843,7 @@ func decodePermissionField(doc bson.Raw, key string) ([]bool, bool) {
 // string or as an array of booleans.
 func decodePermissionValue(v bson.RawValue) ([]bool, bool) {
 	switch v.Type {
-	case bsontype.String:
+	case bson.TypeString:
 		s := v.StringValue()
 		perms := make([]bool, len(s))
 		for i := range s {
@@ -856,7 +856,7 @@ func decodePermissionValue(v bson.RawValue) ([]bool, bool) {
 			}
 		}
 		return perms, true
-	case bsontype.Array:
+	case bson.TypeArray:
 		vals, err := v.Array().Values()
 		if err != nil {
 			return nil, false
@@ -884,7 +884,7 @@ type roleAssignment struct {
 func decodeRoleAssignment(v bson.RawValue) (roleAssignment, bool) {
 	var ra roleAssignment
 	switch v.Type {
-	case bsontype.EmbeddedDocument:
+	case bson.TypeEmbeddedDocument:
 		elts, err := v.Document().Elements()
 		if err != nil {
 			return ra, false
@@ -898,9 +898,9 @@ func decodeRoleAssignment(v bson.RawValue) (roleAssignment, bool) {
 			case "roleId":
 				ra.mode = "roleId"
 				switch e.Value().Type {
-				case bsontype.Int32:
+				case bson.TypeInt32:
 					ra.roleID = int(e.Value().Int32())
-				case bsontype.Int64:
+				case bson.TypeInt64:
 					ra.roleID = int(e.Value().Int64())
 				}
 			case "addPermissions":
@@ -910,7 +910,7 @@ func decodeRoleAssignment(v bson.RawValue) (roleAssignment, bool) {
 			}
 		}
 		return ra, true
-	case bsontype.String:
+	case bson.TypeString:
 		var j struct {
 			AllAccess         *struct{} `json:"allAccess"`
 			None              *struct{} `json:"none"`
@@ -981,15 +981,15 @@ func (ra roleAssignment) permissions(vi decodedGrainViewInfo) ([]bool, bool) {
 // decodeOwnerAccountID reads owner.user.accountId from an apiToken document;
 // tokens owned by "the web" (webkey) or a grain have no named grantee.
 func decodeOwnerAccountID(v bson.RawValue) string {
-	if v.Type != bsontype.EmbeddedDocument {
+	if v.Type != bson.TypeEmbeddedDocument {
 		return ""
 	}
 	user, err := v.Document().LookupErr("user")
-	if err != nil || user.Type != bsontype.EmbeddedDocument {
+	if err != nil || user.Type != bson.TypeEmbeddedDocument {
 		return ""
 	}
 	acc, err := user.Document().LookupErr("accountId")
-	if err != nil || acc.Type != bsontype.String {
+	if err != nil || acc.Type != bson.TypeString {
 		return ""
 	}
 	return acc.StringValue()
@@ -999,7 +999,7 @@ func decodeOwnerAccountID(v bson.RawValue) string {
 // variant ({"webkey": {...}} or {"webkey": null}), the shape of a token not
 // tied to a named user or a grain.
 func hasWebkeyOwner(v bson.RawValue) bool {
-	if v.Type != bsontype.EmbeddedDocument {
+	if v.Type != bson.TypeEmbeddedDocument {
 		return false
 	}
 	elts, err := v.Document().Elements()

@@ -198,7 +198,7 @@ func TestTokenHostServesGrain(t *testing.T) {
 	assert.Equal(t, identityIDForAccount("id_alice"), f.view.gotIdentityID)
 	require.True(t, f.view.gotContext.IsValid())
 	assert.Equal(t, []bool{true, false, false},
-		readSharedPermissions(t, context.Background(), f.view.gotContext))
+		readSharedPermissions(context.Background(), t, f.view.gotContext))
 
 	row := apiTokenRow(t, f.db, apiTokenHash(created.Token))
 	require.NotNil(t, row.LastUsedAt)

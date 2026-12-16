@@ -322,24 +322,21 @@ func localHealthCheck(sandstormDir, envFile string) (func(context.Context) error
 // BIND_ADDRESS: the first entry, except that an empty or wildcard entry means
 // loopback (127.0.0.1 for IPv4, ::1 for an IPv6 wildcard).
 func localProbeAddr(bindAddress string) string {
-	for _, entry := range strings.Split(bindAddress, ",") {
-		b := strings.TrimSpace(entry)
-		if b == "" {
-			return "127.0.0.1"
-		}
-		b = strings.TrimSuffix(strings.TrimPrefix(b, "["), "]")
-		if ip := net.ParseIP(b); ip != nil {
-			if ip.IsUnspecified() {
-				if ip.To4() == nil {
-					return "::1"
-				}
-				return "127.0.0.1"
+	b := strings.TrimSpace(strings.Split(bindAddress, ",")[0])
+	if b == "" {
+		return "127.0.0.1"
+	}
+	b = strings.TrimSuffix(strings.TrimPrefix(b, "["), "]")
+	if ip := net.ParseIP(b); ip != nil {
+		if ip.IsUnspecified() {
+			if ip.To4() == nil {
+				return "::1"
 			}
-			return b
+			return "127.0.0.1"
 		}
 		return b
 	}
-	return "127.0.0.1"
+	return b
 }
 
 // readEnvFile parses a systemd EnvironmentFile (KEY=VALUE lines; "export " is

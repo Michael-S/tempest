@@ -49,18 +49,57 @@ path and `SANDSTORM_INCLUDE` points at the unpacked package schemas.
 
 ### `lint`
 
-Installs only the minimal toolchain (Go, `capnpc-go`, `bpf_asm`), generates
-the schema code with `./configure --use-tinygo=false` and `make build`, then
-runs `scripts/ci-lint.sh`:
+Installs only the minimal toolchain (Go, `capnpc-go`, `bpf_asm`,
+`golangci-lint` 2.16.0, `actionlint` 1.7.12 and `govulncheck` 1.11.0),
+generates the schema code with `./configure --use-tinygo=false` and
+`make build`, then runs `scripts/ci-lint.sh`:
 
 - `gofmt -l` on tracked Go files (generated files are gitignored and not
   formatted);
 - `go vet` on the host-buildable packages plus `GOOS=js GOARCH=wasm go vet`
   for `internal/browser/...` and `cmd/webui/`. `go vet ./...` cannot be used:
   `cmd/webui` imports `internal/browser`, which only builds for `GOOS=js`;
+- `golangci-lint run` over the same two package groups, configured by
+  `.golangci.yml`. Enabled linters are `staticcheck`, `govet`, `gosec`,
+  `misspell`, `revive`, `bodyclose`, `unconvert`, `errorlint`, `unused` and
+  `ineffassign`; generated files (`capnp/*.capnp.go`,
+  `internal/config/config.go`) and `testdata/` are excluded. `errcheck` is
+  deliberately disabled until `M10-13` triages the recorded ignored errors.
+  The gosec rules that are noisy for this codebase are disabled in
+  `.golangci.yml` with their reasons inline (`G104` unchecked errors, deferred
+  to `M10-13`; `G115` bounded integer conversions; `G304`/`G703` data-driven
+  paths; `G301`/`G302`/`G306` deliberate 0755/0644 modes; `G204`/`G702`
+  configured subprocesses; `G201`/`G202` SQL built from constant column lists;
+  and the taint-analysis rules `G703`-`G710`). Scattered false positives carry
+  `//nolint:gosec // reason` at the line. Revive runs its correctness rules
+  (`blank-imports`, `error-naming`, `indent-error-flow`,
+  `redefines-builtin-id`, `receiver-naming`, `time-naming`, ...) and skips the
+  style rules this codebase does not enforce (`exported`, `unused-parameter`,
+  `package-comments`, `var-naming`);
 - `shellcheck scripts/*.sh`;
+- `actionlint` at the repository root (reads `.github/actionlint.yaml` for
+  the `tempest-privileged` label);
 - `scripts/check-fixmes.sh`;
-- `scripts/check-workflows.sh` (workflow supply-chain gate, see below).
+- `scripts/check-workflows.sh` (workflow supply-chain gate, see below);
+- `govulncheck` over the host and wasm package groups. It queries the
+  vulnerability database (`vuln.go.dev`) by default, so it needs network
+  access; CI always runs it and fails on a reachable vulnerability. Locally,
+  `GOVULNCHECK_OFFLINE=1 ./scripts/ci-lint.sh` skips it with a warning. If a
+  finding has no fixed release, record the advisory id under accepted risks in
+  [Hardening](../hardening.md) instead of ignoring it.
+
+`golangci-lint`, `actionlint` and `govulncheck` are installed by
+`scripts/ci-install-tools.sh` in both default and `--minimal` mode. In CI a
+missing tool is a failure; locally `ci-lint.sh` warns and skips it so the
+script remains usable on a partially provisioned machine. To run the exact CI
+lint locally:
+
+```sh
+./scripts/ci-install-tools.sh --minimal
+./configure --use-tinygo=false
+make build
+./scripts/ci-lint.sh
+```
 
 ### `privileged`
 

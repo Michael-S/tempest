@@ -16,7 +16,7 @@ import (
 	"database/sql"
 	"strings"
 
-	_ "github.com/mattn/go-sqlite3"
+	_ "github.com/mattn/go-sqlite3" // registers the sqlite3 database/sql driver
 
 	"zenhack.net/go/tempest/internal/config"
 )

@@ -15,7 +15,7 @@ import (
 // readSharedPermissions performs the app-visible half of
 // SessionContext.getSharedPermissions -> Getter.get() on an existing session
 // context client and returns the permission list.
-func readSharedPermissions(t *testing.T, ctx context.Context, client grain.SessionContext) []bool {
+func readSharedPermissions(ctx context.Context, t *testing.T, client grain.SessionContext) []bool {
 	t.Helper()
 
 	permsFut, permsRel := client.GetSharedPermissions(ctx, nil)
@@ -50,7 +50,7 @@ func getSharedPermissions(t *testing.T, perms []bool) []bool {
 	ctx := context.Background()
 	client := grain.SessionContext_ServerToClient(sessionCtxImpl{perms: perms})
 	defer client.Release()
-	return readSharedPermissions(t, ctx, client)
+	return readSharedPermissions(ctx, t, client)
 }
 
 func TestGetSharedPermissionsRoundTrip(t *testing.T) {

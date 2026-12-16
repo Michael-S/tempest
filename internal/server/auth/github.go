@@ -16,7 +16,7 @@ import (
 const (
 	// defaultGitHub*URL are GitHub's OAuth endpoints and REST API root.
 	defaultGitHubAuthURL  = "https://github.com/login/oauth/authorize"
-	defaultGitHubTokenURL = "https://github.com/login/oauth/access_token"
+	defaultGitHubTokenURL = "https://github.com/login/oauth/access_token" //nolint:gosec // public OAuth endpoint URL, not a credential
 	defaultGitHubAPIBase  = "https://api.github.com"
 
 	// githubScope requests the profile and the (separate) email list.

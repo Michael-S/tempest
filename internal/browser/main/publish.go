@@ -85,18 +85,11 @@ func (msg LoadPublishedSites) Update(m *Model) Cmd {
 				}
 				sites := make([]PublishedSite, len(payload.Sites))
 				for i, p := range payload.Sites {
-					sites[i] = PublishedSite{
-						PublicID:     p.PublicID,
-						GrainID:      p.GrainID,
-						GrainTitle:   p.GrainTitle,
-						URL:          p.URL,
-						Published:    p.Published,
-						AllowScripts: p.AllowScripts,
-					}
+					sites[i] = PublishedSite(p)
 				}
 				grains := make([]PublishedGrain, len(payload.Grains))
 				for i, p := range payload.Grains {
-					grains[i] = PublishedGrain{ID: p.ID, Title: p.Title}
+					grains[i] = PublishedGrain(p)
 				}
 				sendMsg(PublishedSitesResult{Sites: sites, Grains: grains})
 			},

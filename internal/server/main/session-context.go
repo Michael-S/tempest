@@ -182,7 +182,7 @@ func (c sessionCtxImpl) Offer(ctx context.Context, p grain.SessionContext_offer)
 		grainID:   c.grainID,
 		sessionID: c.sessionID,
 	}
-	client := capnp.Client(args.Cap().AddRef())
+	client := args.Cap().AddRef()
 	token, err := c.server.powerbox.addOffer(bindings, required, descriptor, display, client)
 	if err != nil {
 		client.Release()
@@ -193,7 +193,7 @@ func (c sessionCtxImpl) Offer(ctx context.Context, p grain.SessionContext_offer)
 	// The call's own context ends when it returns; delivery is bounded by
 	// the shell capability's connection, not by this call. Never blocks the
 	// app, and the token is never logged.
-	go c.server.powerbox.deliverOffer(context.Background(), token, bindings, c.server.log)
+	go c.server.powerbox.deliverOffer(context.Background(), token, bindings, c.server.log) //nolint:gosec // detached on purpose so the app call never blocks
 	return nil
 }
 

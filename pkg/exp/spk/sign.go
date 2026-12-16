@@ -107,14 +107,14 @@ func LoadKeyring(filename string) (Keyring, error) {
 
 	for {
 		msg, err := dec.Decode()
-		switch err {
-		case nil:
+		switch {
+		case err == nil:
 			keyFile, err := spk.ReadRootKeyFile(msg)
 			if err != nil {
 				return Keyring{}, err
 			}
 			ret.keys = append(ret.keys, keyFile)
-		case io.EOF:
+		case errors.Is(err, io.EOF):
 			return ret, nil
 		default:
 			return Keyring{}, err
@@ -122,8 +122,8 @@ func LoadKeyring(filename string) (Keyring, error) {
 	}
 }
 
-func (key Key) getPrivateKey() ([64]byte, error) {
-	keyFile := spk.KeyFile(key)
+func (k Key) getPrivateKey() ([64]byte, error) {
+	keyFile := spk.KeyFile(k)
 
 	var ret [64]byte
 
@@ -139,16 +139,16 @@ func (key Key) getPrivateKey() ([64]byte, error) {
 }
 
 // Sign an archive, which must be the root of its message.
-func (key Key) signArchive(archive spk.Archive) (spk.Signature, error) {
+func (k Key) signArchive(archive spk.Archive) (spk.Signature, error) {
 	// Return this on errors:
 	empty := spk.Signature{}
 
-	keyFile := spk.KeyFile(key)
+	keyFile := spk.KeyFile(k)
 	pubKey, err := keyFile.PublicKey()
 	if err != nil {
 		return empty, err
 	}
-	privKey, err := key.getPrivateKey()
+	privKey, err := k.getPrivateKey()
 	if err != nil {
 		return empty, err
 	}

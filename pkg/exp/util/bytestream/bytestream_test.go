@@ -2,7 +2,7 @@ package bytestream
 
 import (
 	"context"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // the test uses md5 as an arbitrary digest, not for security
 	"fmt"
 	"io"
 	"testing"
@@ -29,7 +29,7 @@ func checkMd5(t *testing.T, data []byte) bool {
 		// We don't want to deal with this
 		return true
 	}
-	hash := md5.New()
+	hash := md5.New() //nolint:gosec // the test uses md5 as an arbitrary digest, not for security
 	hash.Write(data)
 	directDigest := fmt.Sprintf("%x", hash.Sum([]byte{}))
 

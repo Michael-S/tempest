@@ -51,8 +51,8 @@ const (
 	// spam speed bump, not billing.
 	emailPerMinuteLimit = 20
 	emailPerHourLimit   = 100
-	emailPerMinute      = time.Minute
-	emailPerHour        = time.Hour
+	emailMinuteWindow   = time.Minute
+	emailHourWindow     = time.Hour
 
 	// emailAuditSubjectLimit caps the subject an audit row carries (R5).
 	emailAuditSubjectLimit = 100
@@ -237,7 +237,7 @@ func readEmailMessage(src email.EmailMessage) (outgoingEmail, error) {
 
 	from, err := src.From()
 	if err != nil {
-		return outgoingEmail{}, fmt.Errorf("from: %v", err)
+		return outgoingEmail{}, fmt.Errorf("from: %w", err)
 	}
 	fromAddr, err := readEmailAddress(from, "from")
 	if err != nil {
@@ -266,23 +266,23 @@ func readEmailMessage(src email.EmailMessage) (outgoingEmail, error) {
 	}
 
 	if msg.subject, err = src.Subject(); err != nil {
-		return outgoingEmail{}, fmt.Errorf("subject: %v", err)
+		return outgoingEmail{}, fmt.Errorf("subject: %w", err)
 	}
 	if hasNewline(msg.subject) {
 		return outgoingEmail{}, fmt.Errorf("subject: a subject must not contain a newline")
 	}
 	if msg.text, err = src.Text(); err != nil {
-		return outgoingEmail{}, fmt.Errorf("text: %v", err)
+		return outgoingEmail{}, fmt.Errorf("text: %w", err)
 	}
 	if msg.html, err = src.Html(); err != nil {
-		return outgoingEmail{}, fmt.Errorf("html: %v", err)
+		return outgoingEmail{}, fmt.Errorf("html: %w", err)
 	}
 	if msg.text == "" && msg.html == "" {
 		return outgoingEmail{}, fmt.Errorf("the message has no text or html body")
 	}
 
 	if msg.messageID, err = src.MessageId(); err != nil {
-		return outgoingEmail{}, fmt.Errorf("messageId: %v", err)
+		return outgoingEmail{}, fmt.Errorf("messageId: %w", err)
 	}
 	if hasNewline(msg.messageID) {
 		return outgoingEmail{}, fmt.Errorf("messageId: must not contain a newline")
@@ -300,7 +300,7 @@ func readEmailMessage(src email.EmailMessage) (outgoingEmail, error) {
 
 	attachments, err := src.Attachments()
 	if err != nil {
-		return outgoingEmail{}, fmt.Errorf("attachments: %v", err)
+		return outgoingEmail{}, fmt.Errorf("attachments: %w", err)
 	}
 	total := int64(len(msg.text) + len(msg.html))
 	for i := 0; i < attachments.Len(); i++ {
@@ -341,7 +341,7 @@ func readAddressList(src email.EmailMessage, field string) ([]outgoingAddress, e
 		panic("readAddressList: unknown field " + field)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %v", field, err)
+		return nil, fmt.Errorf("%s: %w", field, err)
 	}
 	out := make([]outgoingAddress, 0, list.Len())
 	for i := 0; i < list.Len(); i++ {
@@ -359,11 +359,11 @@ func readAddressList(src email.EmailMessage, field string) ([]outgoingAddress, e
 func readEmailAddress(src email.EmailAddress, field string) (outgoingAddress, error) {
 	address, err := src.Address()
 	if err != nil {
-		return outgoingAddress{}, fmt.Errorf("%s: %v", field, err)
+		return outgoingAddress{}, fmt.Errorf("%s: %w", field, err)
 	}
 	name, err := src.Name()
 	if err != nil {
-		return outgoingAddress{}, fmt.Errorf("%s: %v", field, err)
+		return outgoingAddress{}, fmt.Errorf("%s: %w", field, err)
 	}
 	address = strings.TrimSpace(address)
 	name = strings.TrimSpace(name)
@@ -384,13 +384,13 @@ func readEmailAddress(src email.EmailAddress, field string) (outgoingAddress, er
 func readTextList(get func() (capnp.TextList, error), field string) ([]string, error) {
 	list, err := get()
 	if err != nil {
-		return nil, fmt.Errorf("%s: %v", field, err)
+		return nil, fmt.Errorf("%s: %w", field, err)
 	}
 	out := make([]string, 0, list.Len())
 	for i := 0; i < list.Len(); i++ {
 		v, err := list.At(i)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %v", field, err)
+			return nil, fmt.Errorf("%s: %w", field, err)
 		}
 		if hasNewline(v) {
 			return nil, fmt.Errorf("%s: a value must not contain a newline", field)
@@ -405,7 +405,7 @@ func readTextList(get func() (capnp.TextList, error), field string) ([]string, e
 func readAttachment(src email.EmailAttachment, index int) (outgoingAttachment, error) {
 	contentType, err := src.ContentType()
 	if err != nil {
-		return outgoingAttachment{}, fmt.Errorf("attachment %d: contentType: %v", index, err)
+		return outgoingAttachment{}, fmt.Errorf("attachment %d: contentType: %w", index, err)
 	}
 	if contentType == "" {
 		contentType = "application/octet-stream"
@@ -418,21 +418,21 @@ func readAttachment(src email.EmailAttachment, index int) (outgoingAttachment, e
 	}
 	disposition, err := src.ContentDisposition()
 	if err != nil {
-		return outgoingAttachment{}, fmt.Errorf("attachment %d: contentDisposition: %v", index, err)
+		return outgoingAttachment{}, fmt.Errorf("attachment %d: contentDisposition: %w", index, err)
 	}
 	if hasNewline(disposition) {
 		return outgoingAttachment{}, fmt.Errorf("attachment %d: contentDisposition must not contain a newline", index)
 	}
 	contentID, err := src.ContentId()
 	if err != nil {
-		return outgoingAttachment{}, fmt.Errorf("attachment %d: contentId: %v", index, err)
+		return outgoingAttachment{}, fmt.Errorf("attachment %d: contentId: %w", index, err)
 	}
 	if hasNewline(contentID) {
 		return outgoingAttachment{}, fmt.Errorf("attachment %d: contentId must not contain a newline", index)
 	}
 	content, err := src.Content()
 	if err != nil {
-		return outgoingAttachment{}, fmt.Errorf("attachment %d: content: %v", index, err)
+		return outgoingAttachment{}, fmt.Errorf("attachment %d: content: %w", index, err)
 	}
 	if len(content) > emailMaxAttachmentBytes {
 		return outgoingAttachment{}, fmt.Errorf(

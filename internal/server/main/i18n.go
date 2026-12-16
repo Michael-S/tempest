@@ -95,7 +95,7 @@ func (s *server) languageOverride(next http.Handler) http.Handler {
 		lang := strings.TrimSpace(q.Get("lang"))
 		q.Del("lang")
 		if intl.Supported(lang) {
-			http.SetCookie(w, &http.Cookie{
+			http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is set from the request scheme, SameSite is set below
 				Name:     langCookieName,
 				Value:    intl.Negotiate(lang),
 				Path:     "/",

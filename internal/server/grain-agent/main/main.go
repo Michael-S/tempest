@@ -88,7 +88,7 @@ func Main() {
 	util.Chkfatal(err)
 
 	if len(os.Args) < 2 {
-		panic("Too few arugments")
+		panic("Too few arguments")
 	}
 	buf, err := base64.StdEncoding.DecodeString(os.Args[1])
 	util.Chkfatal(err)

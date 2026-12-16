@@ -97,7 +97,7 @@ type Payload struct {
 }
 
 func (p Payload) ToCookie(isHttps bool) *http.Cookie {
-	return &http.Cookie{
+	return &http.Cookie{ //nolint:gosec // Secure is set from isHttps, HttpOnly and SameSite are set below
 		Name:     p.CookieName,
 		Value:    p.Data,
 		Path:     "/",
@@ -174,7 +174,7 @@ func ReadCookie[T CookieReader](store Store, req *http.Request, val T) error {
 // ClearCookie expires the named cookie. The attributes match ToCookie so the
 // browser recognises it as the same cookie; MaxAge < 0 deletes it.
 func ClearCookie(w http.ResponseWriter, name string, isHTTPS bool) {
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is set from isHTTPS, HttpOnly and SameSite are set below
 		Name:     name,
 		Value:    "",
 		Path:     "/",

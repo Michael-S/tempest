@@ -92,7 +92,7 @@ func (p testPackage) runTest(t *testing.T, downloadIfNeeded bool) {
 	require.Equal(t, p.ID, meta.Hash.ID(), "package id is correct")
 
 	// "corrupt" the package, and make sure it fails:
-	buf[rand.Int()%len(buf)]++
+	buf[rand.Int()%len(buf)]++ //nolint:gosec // test deliberately corrupts one byte
 	_, err = Unpack(scratchDir, bytes.NewBuffer(buf))
 	require.NotNil(t, err, "modifying the package causes failure")
 }

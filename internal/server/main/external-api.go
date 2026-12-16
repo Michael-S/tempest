@@ -977,7 +977,7 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 			DB:      pc.server.db,
 			Server:  pc.server,
 		})))
-		exn.WrapThrow(th, "commiting database transaction", tx.Commit())
+		exn.WrapThrow(th, "committing database transaction", tx.Commit())
 
 		// Assign the filesystem project quota to the new directory (M6-05b
 		// R1). Non-fatal: without it the periodic size check still enforces

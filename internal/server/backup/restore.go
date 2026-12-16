@@ -113,7 +113,7 @@ func Restore(archive string, opts Options) (RestoreSummary, error) {
 		return sum, fmt.Errorf("%w: no database inside the archive", ErrCorruptArchive)
 	}
 	if err := integrityCheck(stagedDB); err != nil {
-		return sum, fmt.Errorf("%w: %v", ErrCorruptArchive, err)
+		return sum, fmt.Errorf("%w: %w", ErrCorruptArchive, err)
 	}
 
 	// The ownership the restored tree gets: the replaced directory's, which is
@@ -267,7 +267,7 @@ func extractArchive(archive, dest string) (Manifest, error) {
 
 	zr, err := zstd.NewReader(f)
 	if err != nil {
-		return manifest, fmt.Errorf("%w: %s is not a zstd-compressed archive: %v", ErrCorruptArchive, archive, err)
+		return manifest, fmt.Errorf("%w: %s is not a zstd-compressed archive: %w", ErrCorruptArchive, archive, err)
 	}
 	defer zr.Close()
 
@@ -284,7 +284,7 @@ func extractArchive(archive, dest string) (Manifest, error) {
 			break
 		}
 		if err != nil {
-			return manifest, fmt.Errorf("%w: %v", ErrCorruptArchive, err)
+			return manifest, fmt.Errorf("%w: %w", ErrCorruptArchive, err)
 		}
 		if hdr.Typeflag == tar.TypeXGlobalHeader || hdr.Typeflag == tar.TypeXHeader {
 			continue
@@ -305,17 +305,17 @@ func extractArchive(archive, dest string) (Manifest, error) {
 		switch hdr.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(dst, 0755); err != nil {
-				return manifest, fmt.Errorf("%w: entry %q: %v", ErrCorruptArchive, hdr.Name, err)
+				return manifest, fmt.Errorf("%w: entry %q: %w", ErrCorruptArchive, hdr.Name, err)
 			}
 
 		case tar.TypeReg:
 			if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-				return manifest, fmt.Errorf("%w: entry %q: %v", ErrCorruptArchive, hdr.Name, err)
+				return manifest, fmt.Errorf("%w: entry %q: %w", ErrCorruptArchive, hdr.Name, err)
 			}
 			perm := fs.FileMode(hdr.Mode).Perm() &^ 0022
 			out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 			if err != nil {
-				return manifest, fmt.Errorf("%w: entry %q: %v", ErrCorruptArchive, hdr.Name, err)
+				return manifest, fmt.Errorf("%w: entry %q: %w", ErrCorruptArchive, hdr.Name, err)
 			}
 			var reader io.Reader = tr
 			if name == ManifestPath {
@@ -324,18 +324,18 @@ func extractArchive(archive, dest string) (Manifest, error) {
 				data, err := io.ReadAll(io.LimitReader(tr, 1<<20))
 				if err != nil {
 					out.Close()
-					return manifest, fmt.Errorf("%w: reading the manifest: %v", ErrCorruptArchive, err)
+					return manifest, fmt.Errorf("%w: reading the manifest: %w", ErrCorruptArchive, err)
 				}
 				if err := json.Unmarshal(data, &manifest); err != nil {
 					out.Close()
-					return manifest, fmt.Errorf("%w: the manifest is not valid JSON: %v", ErrCorruptArchive, err)
+					return manifest, fmt.Errorf("%w: the manifest is not valid JSON: %w", ErrCorruptArchive, err)
 				}
 				reader = strings.NewReader(string(data))
 			}
 			_, copyErr := io.Copy(out, reader)
 			closeErr := out.Close()
 			if copyErr != nil {
-				return manifest, fmt.Errorf("%w: entry %q: %v", ErrCorruptArchive, hdr.Name, copyErr)
+				return manifest, fmt.Errorf("%w: entry %q: %w", ErrCorruptArchive, hdr.Name, copyErr)
 			}
 			if closeErr != nil {
 				return manifest, closeErr
@@ -355,10 +355,10 @@ func extractArchive(archive, dest string) (Manifest, error) {
 
 	for _, link := range symlinks {
 		if err := os.MkdirAll(filepath.Dir(link.path), 0755); err != nil {
-			return manifest, fmt.Errorf("%w: symlink %q: %v", ErrCorruptArchive, link.path, err)
+			return manifest, fmt.Errorf("%w: symlink %q: %w", ErrCorruptArchive, link.path, err)
 		}
 		if err := os.Symlink(link.target, link.path); err != nil {
-			return manifest, fmt.Errorf("%w: symlink %q: %v", ErrCorruptArchive, link.path, err)
+			return manifest, fmt.Errorf("%w: symlink %q: %w", ErrCorruptArchive, link.path, err)
 		}
 	}
 
@@ -372,7 +372,7 @@ func extractArchive(archive, dest string) (Manifest, error) {
 func integrityCheck(path string) error {
 	sqlDB, err := database.OpenSQL(path)
 	if err != nil {
-		return fmt.Errorf("opening the archived database: %v", err)
+		return fmt.Errorf("opening the archived database: %w", err)
 	}
 	defer sqlDB.Close()
 	return database.IntegrityCheck(sqlDB)
@@ -409,7 +409,7 @@ func chownTree(root string, uid, gid int) error {
 		if err != nil {
 			return err
 		}
-		if err := os.Lchown(path, uid, gid); err != nil {
+		if err := os.Lchown(path, uid, gid); err != nil { //nolint:gosec // path is inside the staged restore tree, just validated
 			return fmt.Errorf("changing ownership of %s: %w", path, err)
 		}
 		return nil

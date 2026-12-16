@@ -464,7 +464,7 @@ func (r *powerboxRegistries) deliverOffer(
 		snap = &s
 		for _, sub := range r.subs {
 			if sub.accountID == b.accountID && sub.sessionID == b.sessionID && sub.events.IsValid() {
-				targets = append(targets, external.ServerEvents(sub.events.AddRef()))
+				targets = append(targets, sub.events.AddRef())
 			}
 		}
 	}
@@ -711,7 +711,7 @@ func (api externalApiImpl) AcceptOffer(ctx context.Context, p external.ExternalA
 			throw(err)
 		}
 
-		view := grain.UiView(capnp.Client(entry.cap.AddRef()))
+		view := entry.cap.AddRef()
 		defer view.Release()
 		persist := grain.AppPersistent(view.AddRef())
 		defer persist.Release()
@@ -754,7 +754,7 @@ func grainPermissionCount(db database.DB, grainID types.GrainID) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return int(perms.Len()), nil
+	return perms.Len(), nil
 }
 
 // BeginPowerboxRequest implements ExternalApi.beginPowerboxRequest. The shell

@@ -138,17 +138,17 @@ func parseColor(s string) (rgb, error) {
 		}
 		v, err := strconv.ParseUint(h, 16, 32)
 		if err != nil {
-			return rgb{}, fmt.Errorf("bad hex colour %q: %v", s, err)
+			return rgb{}, fmt.Errorf("bad hex colour %q: %w", s, err)
 		}
 		return rgb{uint8(v >> 16), uint8(v >> 8), uint8(v)}, nil
 	}
 	open := strings.IndexByte(s, '(')
-	close := strings.LastIndexByte(s, ')')
-	if open < 0 || close < open {
+	closeIdx := strings.LastIndexByte(s, ')')
+	if open < 0 || closeIdx < open {
 		return rgb{}, fmt.Errorf("unsupported colour %q", s)
 	}
 	fn := strings.TrimSpace(s[:open])
-	body := s[open+1 : close]
+	body := s[open+1 : closeIdx]
 	body = strings.ReplaceAll(body, "/", " ")
 	body = strings.ReplaceAll(body, ",", " ")
 	fields := strings.Fields(body)

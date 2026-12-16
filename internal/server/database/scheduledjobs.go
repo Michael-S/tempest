@@ -173,7 +173,7 @@ func scanScheduledJob(rows *sql.Rows) (ScheduledJob, error) {
 	if err != nil {
 		return ScheduledJob{}, exc.WrapError("scanScheduledJob: object id", err)
 	}
-	j.CallbackObjectID = capnp.Struct(oid)
+	j.CallbackObjectID = oid
 	if lastRunNs.Valid {
 		j.LastRunNs = lastRunNs.Int64
 	}

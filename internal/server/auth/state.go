@@ -64,7 +64,7 @@ func WriteStateCookie(
 	if err != nil {
 		return err
 	}
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is set from isHTTPS, HttpOnly and SameSite are set below
 		Name:     payload.CookieName(),
 		Value:    data,
 		Path:     stateCookiePathPrefix + providerType,
@@ -87,7 +87,7 @@ func ReadStateCookie(
 	var payload session.AuthState
 	payload.ProviderType = providerType
 	if err := session.ReadCookie(store, req, &payload); err != nil {
-		return State{}, time.Time{}, fmt.Errorf("%w: %v", ErrStateExpired, err)
+		return State{}, time.Time{}, fmt.Errorf("%w: %w", ErrStateExpired, err)
 	}
 	if payload.ProviderType != providerType {
 		return State{}, time.Time{}, fmt.Errorf("%w: cookie is for provider %q", ErrStateExpired, payload.ProviderType)
@@ -102,7 +102,7 @@ func ReadStateCookie(
 // ClearStateCookie expires the provider's state cookie. It must use the same
 // Path as WriteStateCookie or the browser keeps the original.
 func ClearStateCookie(w http.ResponseWriter, providerType string, isHTTPS bool) {
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is set from isHTTPS, HttpOnly and SameSite are set below
 		Name:     stateCookieNamePrefix + providerType,
 		Value:    "",
 		Path:     stateCookiePathPrefix + providerType,

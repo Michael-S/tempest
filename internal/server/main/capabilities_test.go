@@ -539,7 +539,7 @@ func installFakeMainViewForDrop(t *testing.T, srv *server, grainID types.GrainID
 	t.Helper()
 	srv.state.With(func(st *serverState) {
 		gm := &grainMainView{}
-		gm.set(grain.MainView(grain.MainView_ServerToClient(view)))
+		gm.set(grain.MainView_ServerToClient(view))
 		if st.containers.views == nil {
 			st.containers.views = make(map[types.GrainID]*grainMainView)
 		}

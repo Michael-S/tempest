@@ -21,7 +21,7 @@ func TestRequestLocale(t *testing.T) {
 	if got := requestLocale(req); got != "en" {
 		t.Fatalf("requestLocale unknown header fallback = %q, want en", got)
 	}
-	req.AddCookie(&http.Cookie{Name: langCookieName, Value: "en"})
+	req.AddCookie(&http.Cookie{Name: langCookieName, Value: "en"}) //nolint:gosec // test request cookie
 	if got := requestLocale(req); got != "en" {
 		t.Fatalf("requestLocale cookie = %q, want en", got)
 	}

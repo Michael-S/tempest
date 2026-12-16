@@ -81,7 +81,7 @@ func (api sandstormApiImpl) ShareView(ctx context.Context, p grain.SandstormApi_
 	if err != nil {
 		return err
 	}
-	if err := results.SetSharedView(grain.UiView(view.AddRef())); err != nil {
+	if err := results.SetSharedView(view.AddRef()); err != nil {
 		return exc.WrapError("SandstormApi.shareView", err)
 	}
 	link := grain.ViewSharingLink_ServerToClient(&viewSharingLinkImpl{
@@ -130,7 +130,7 @@ func viewShareInfo(ctx context.Context, view grain.UiView) (int, []bool, string,
 	if appTitle, err := info.AppTitle(); err == nil {
 		title, _ = appTitle.DefaultText()
 	}
-	return int(perms.Len()), denied, title, nil
+	return perms.Len(), denied, title, nil
 }
 
 func anyTrue(bits []bool) bool {
@@ -345,7 +345,7 @@ type assignableGetter struct {
 }
 
 func (g assignableGetter) Get(ctx context.Context, p util.Getter_get) error {
-	return g.got(ctx, util.Assignable_get{Call: p.Call})
+	return g.got(ctx, util.Assignable_get(p))
 }
 
 func (assignableGetter) Subscribe(context.Context, util.Getter_subscribe) error {

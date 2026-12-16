@@ -186,5 +186,5 @@ func main() {
 	http.HandleFunc("/sandbox-fs", handleFS)
 	http.HandleFunc("/whoami", handleWhoAmI)
 	http.HandleFunc("/allocate", handleAllocate)
-	panic(http.ListenAndServe(":8000", nil))
+	panic(http.ListenAndServe(":8000", nil)) //nolint:gosec // cmd/test-app is a debug app; no TLS or timeouts needed
 }

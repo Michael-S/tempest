@@ -17,7 +17,7 @@ import (
 )
 
 // Take a snapshot of a legacy sandstorm installation's mongo database.
-// The format of the snapshot will be a directory contianing one file per collection,
+// The format of the snapshot will be a directory containing one file per collection,
 // each of which is a sequence of bson values, prefixed with their length as a
 // little-endian uint32.
 //

@@ -264,7 +264,7 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 		return session.UserSession{}, err
 	}
 	_, err = createAccount(tx, types.RoleVisitor, profile, res.Credential)
-	if err == errCredentialTaken {
+	if errors.Is(err, errCredentialTaken) {
 		if err := tx.Rollback(); err != nil {
 			return session.UserSession{}, err
 		}
@@ -300,7 +300,7 @@ func (s *server) loginWithInvite(
 		return session.UserSession{}, err
 	}
 	accountID, err := createAccount(tx, inv.Role, profile, res.Credential)
-	if err == errCredentialTaken {
+	if errors.Is(err, errCredentialTaken) {
 		// Another request linked this credential between our check and
 		// insert; its account wins and the invite stays unused.
 		if err := tx.Rollback(); err != nil {

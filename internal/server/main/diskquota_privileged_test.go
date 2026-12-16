@@ -37,7 +37,7 @@ func projectIDOf(t *testing.T, path string) (projid, xflags uint32) {
 	defer unix.Close(fd)
 	var attr testFsxattr
 	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd),
-		uintptr(fsIOCFSGetXattr), uintptr(unsafe.Pointer(&attr)))
+		uintptr(fsIOCFSGetXattr), uintptr(unsafe.Pointer(&attr))) //nolint:gosec // ioctl argument for the project-quota test
 	require.Zero(t, int(errno), "FS_IOC_FSGETXATTR on %s: %v", path, errno)
 	return attr.Projid, attr.XFlags
 }

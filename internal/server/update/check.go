@@ -48,7 +48,7 @@ func Check(current string, m Manifest) Report {
 		return r
 	}
 	if m.MinFromVersion != "" {
-		if min, err := ParseVersion(m.MinFromVersion); err == nil && Compare(cur, min) < 0 {
+		if minVer, err := ParseVersion(m.MinFromVersion); err == nil && Compare(cur, minVer) < 0 {
 			r.RequiresIntermediate = m.MinFromVersion
 		}
 	}

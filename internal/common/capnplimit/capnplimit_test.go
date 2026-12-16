@@ -195,7 +195,7 @@ func TestWebsocketCodecStats(t *testing.T) {
 
 	encStats := enc.(*websocketCodec).Stats()
 	assert.Equal(t, uint64(2), encStats.OutMessages)
-	assert.Equal(t, uint64(size1+size2), encStats.OutBytes)
+	assert.Equal(t, size1+size2, encStats.OutBytes)
 	assert.Zero(t, encStats.InMessages)
 	assert.Zero(t, encStats.InBytes)
 
@@ -211,7 +211,7 @@ func TestWebsocketCodecStats(t *testing.T) {
 	}
 	decStats := dec.(*websocketCodec).Stats()
 	assert.Equal(t, uint64(2), decStats.InMessages)
-	assert.Equal(t, uint64(size1+size2), decStats.InBytes)
+	assert.Equal(t, size1+size2, decStats.InBytes)
 	assert.Zero(t, decStats.OutMessages)
 	assert.Zero(t, decStats.OutBytes)
 

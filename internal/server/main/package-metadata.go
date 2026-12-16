@@ -8,7 +8,6 @@ import (
 
 	"capnproto.org/go/capnp/v3"
 	spk "zenhack.net/go/tempest/capnp/package"
-	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
 )
 
@@ -62,7 +61,7 @@ func backfillPackageMetadata(db database.DB, log *slog.Logger) error {
 			continue
 		}
 		if err := tx.SetPackageVersions(
-			types.ID[database.Package](pkg.ID),
+			pkg.ID,
 			manifest.AppVersion(),
 			manifest.MinUpgradableAppVersion(),
 		); err != nil {
