@@ -36,7 +36,7 @@ setting.
   backup, upgrade, migrating from Sandstorm, demo/offline mode, troubleshooting,
   hardening.
 - [Developer guide](doc/develop/packaging.md): packaging apps, debugging grains,
-  API compatibility.
+  API compatibility, testing, continuous integration.
 - [Roadmap and implementation plan](doc/roadmap.md): `doc/plan-steps/` records
   known gaps and completed work.
 

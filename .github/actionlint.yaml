@@ -1,0 +1,5 @@
+# actionlint configuration: the privileged jobs run on a self-hosted runner
+# with this custom label (doc/develop/ci.md).
+self-hosted-runner:
+  labels:
+    - tempest-privileged

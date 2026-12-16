@@ -20,5 +20,6 @@ nav:
       - Debugging grains: develop/debugging.md
       - API compatibility: develop/api-compat.md
       - Testing: develop/testing.md
+      - Continuous integration: develop/ci.md
   - Roadmap: roadmap.md
   - Powerbox design: powerbox.md

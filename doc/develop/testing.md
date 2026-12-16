@@ -154,3 +154,11 @@ status/body, capnp results) rather than reaching into server internals.
 `make check` runs the documentation check, the FIXME check, the unit suite and
 then `scripts/run-e2e.sh` (after `make test-app`), so both layers are required
 before a merge.
+
+## Continuous integration
+
+The GitHub Actions workflows run the unit suite and lint on every pull
+request, the privileged sandbox suite on a self-hosted VM runner, and the
+real-app smoke tests nightly; see [Continuous integration](ci.md) for the
+workflow contents, the runner's kernel requirements and setup, the fail-on-skip
+gate, and the failure artifacts.

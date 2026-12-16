@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"go/format"
 	"io"
 	"io/fs"
 	"log"
@@ -224,7 +225,16 @@ func buildConfig(r *BuildRecord) {
 			},
 		}
 		for _, f := range files {
-			chkfatal(os.WriteFile(f.path, []byte(f.content), 0600))
+			content := []byte(f.content)
+			if strings.HasSuffix(f.path, ".go") {
+				// Keep generated Go source gofmt-clean: `gofmt -l` is a CI
+				// lint gate (M7-02), and the raw string template is not
+				// column-aligned.
+				formatted, err := format.Source(content)
+				chkfatal(err)
+				content = formatted
+			}
+			chkfatal(os.WriteFile(f.path, content, 0600))
 			r.RecordFile(f.path)
 		}
 	}

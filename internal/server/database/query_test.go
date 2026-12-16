@@ -96,8 +96,8 @@ func TestCredentialAccount(t *testing.T) {
 		assert.Equal(t, id, types.AccountID("id_alice"))
 
 		id, err = tx.CredentialAccount(types.Credential{
-			"dev",
-			"Bob Dev User",
+			Type:     "dev",
+			ScopedID: "Bob Dev User",
 		})
 		assert.NoError(t, err)
 		assert.Equal(t, id, types.AccountID("id_bob"))

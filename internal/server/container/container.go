@@ -210,10 +210,18 @@ type pkgCommand struct {
 }
 
 // Start is like Command.Start
-func (cmd pkgCommand) Start(ctx context.Context) (Container, error) {
+func (cmd pkgCommand) Start(ctx context.Context) (ret Container, err error) {
 	// See the comments at the top of sandbox-launcher.c for the details
 	// of how the sandbox launcher is supposed to be used.
-	ctx, cancel := context.WithCancel(ctx)
+	var cancel context.CancelFunc
+	ctx, cancel = context.WithCancel(ctx)
+	// Release the context on every error path; the success path hands cancel
+	// to the Container so Kill/Shutdown can use it.
+	defer func() {
+		if err != nil {
+			cancel()
+		}
+	}()
 	// RPC socket:
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
 	if err != nil {

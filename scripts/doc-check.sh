@@ -61,6 +61,7 @@ required_pages=(
     doc/develop/debugging.md
     doc/develop/api-compat.md
     doc/develop/testing.md
+    doc/develop/ci.md
     mkdocs.yml
 )
 for page in "${required_pages[@]}"; do
