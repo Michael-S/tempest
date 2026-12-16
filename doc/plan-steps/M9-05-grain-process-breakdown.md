@@ -5,7 +5,7 @@ Plan item: M9.5 (option A4 from `doc/resource-monitoring-options.md`)
 Depends on: M9-04 (admin resources page to link from)
 Blocks: nothing
 Size: 1-2 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -203,3 +203,74 @@ are untouched.
 - POST `/admin/grains/{id}/limits` already exists; the new GET route is a
   different path (`/resources`) and method, so no mux conflict, but keep the
   exact registration order style consistent.
+
+## Implementation notes
+
+Status: implemented on branch `step/M9-05-grain-process-breakdown` (2026-12-16).
+
+What landed:
+
+- `internal/server/resourcemon/processes.go`: `ProcessUsage`,
+  `ProcessBreakdown`, `ReadGrainProcesses(grainID)`. Uses the existing
+  exported `ProcRoot` and `cgroup.Dir`; `Available=false` (nil error) only
+  when the grain cgroup directory is absent; missing `cgroup.procs` or an
+  empty cgroup is `Available=true` with no rows. Pid lines must be plain
+  positive decimals (no `+`, `-`, leading zero, traversal characters,
+  over-long values); rows cap at 200. Per pid it reads only `comm`,
+  `cmdline` and `smaps_rollup` (never `/environ` or map paths); control
+  characters fold to spaces, `cmdline` truncates to 160 runes UTF-8-safely,
+  missing `comm`/`cmdline` fall back to `?`/the name, and an unreadable or
+  vanished smaps row is skipped. Sort is PSS descending then PID ascending;
+  totals sum kept rows.
+- `internal/server/main/admin_grain_resources.go`: admin-only read-only
+  `GET /admin/grains/{id}/resources` (`requireAdmin`); DB lookup through
+  `tx.GrainInfo`/`tx.GrainAppInfo`/`tx.AccountByID` in a transaction rolled
+  back before reading the sampler history or `/proc`; 400 for an empty id,
+  404 for an unknown grain; latest sample and history peak from
+  `s.resources.history`; process table via `adminGrainResourcesTmpl`
+  (`admin.grain_resources.*` keys, `html/template` escaping). Route
+  registered in `server.go` beside `/admin/grains/{id}/limits`;
+  `/admin/resources` grain rows link to the breakdown page.
+- `internal/server/database/queries.go`: `Tx.GrainInfo` now maps
+  `sql.ErrNoRows` to `ErrNoSuchGrain` (matching `GrainAppInfo` and R2's 404
+  path).
+- `internal/browser/intl/locales/en.json`: 15 new `admin.grain_resources.*`
+  keys, normalized by `go generate ./internal/browser/intl/...`.
+- `doc/troubleshoot.md`: documents `/admin/grains/<id>/resources`, PSS vs
+  RSS, admin-only command lines, and the cgroup-unavailable wording.
+
+Tests added: `internal/server/resourcemon/processes_test.go`
+(`TestReadGrainProcessesAggregatesAndSorts`,
+`TestReadGrainProcessesSkipsVanishedAndMalformedPids`,
+`TestReadGrainProcessesMissingCgroupIsUnavailable`,
+`TestReadGrainProcessesRejectsNonNumericPids`,
+`TestReadGrainProcessesNeverReadsEnvOrFollowsEscape`) and
+`internal/server/main/admin_resources_test.go`
+(`TestAdminGrainResourcesPage`, `TestAdminGrainResourcesPageRequiresAdmin`,
+`TestAdminGrainResourcesPageNoCgroup`). RED was proven by five compiling
+mutations (sort direction, pid-0 acceptance, control-char folding, 404
+mapping, resources-page link); the digit loop duplicates `ParseUint`'s
+rejection and is not separately mutatable, so the pid-0 guard carries that
+test.
+
+Deviations:
+
+1. R3 names `TestReadGrainProcessesNeverReadsEnvOrFollowsEscape` while the
+   Tests list names `TestReadGrainProcessesRejectsNonNumericPids`; both were
+   added (the former checks `/environ` is never surfaced and traversal lines
+   are skipped, the latter checks every malformed pid line).
+2. When the cgroup is absent the page renders `cgroup unavailable` and the
+   existing no-sample/`grain.unlimited` wording rather than printing server
+   default limits; limits shown with a sample come from that sample.
+3. Command truncation uses 160 runes (R1 offered 200 bytes or 160 runes) and
+   the process table caps at 200 rows.
+4. `database.Tx.GrainInfo` was changed to return `ErrNoSuchGrain` on no rows
+   so the handler's 404 path can use the documented sentinel.
+
+Checks: `make build`, `./scripts/run-tests.sh -count=1`,
+`scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
+pass (shellcheck not installed on this host). The manual real-sandbox check
+was not run (no installed launcher); the temp-proc/temp-cgroup tests cover
+the same code path. No database schema change, so the legacy importer and
+`M7-05a` parity table are untouched. Next step in plan order is `M9-06`
+(`Depends on: M9-01, M9-04`, both implemented).

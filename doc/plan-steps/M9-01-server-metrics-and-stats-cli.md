@@ -325,4 +325,5 @@ Implemented on 2026-12-16 on branch `step/M9-01-server-metrics-and-stats-cli`
   launcher/sudo); the real server path is covered by the control-socket tests.
 - Next step in plan order was `M9-02` (`Depends on: M6-05a, M7-03a`, both
   implemented; `M9-02` has since been implemented, then `M9-03`; `M9-04` has
-  since been implemented too, and `M9-05` is next in plan order).
+  since been implemented too, and `M9-05` has also been implemented; `M9-06`
+  is next in plan order).

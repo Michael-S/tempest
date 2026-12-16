@@ -127,7 +127,7 @@ name; look the table up in the migration that creates it.
 | `M9-02` | implemented |
 | `M9-03` | implemented |
 | `M9-04` | implemented |
-| `M9-05` | planned |
+| `M9-05` | implemented |
 | `M9-06` | planned |
 
 Update this table in the same commit as the step.
@@ -1992,8 +1992,9 @@ Notes on ordering that differ from the plan's numbering:
   mutations. `make build`, `./scripts/run-tests.sh -count=1`,
   `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
   pass; the manual dev-server/sandbox check was not run (fake-cgroup tests
-  cover the path). **`M9-04` has since been implemented (below); `M9-05` is
-  next in plan order** (`Depends on: M9-04`, merged). See `M9-03`'s
+  cover the path). **`M9-04` has since been implemented (below); `M9-05` has
+  also been implemented (below); `M9-06` is next in plan order** (`Depends
+  on: M9-01, M9-04`, both merged). See `M9-03`'s
   Implementation notes.
 - `M9-04` (admin resources overview page) is implemented and was next in plan
   order once `M9-03` merged. `database.AdminGrainRow`/`ListGrainsWithLimits`
@@ -2016,9 +2017,54 @@ Notes on ordering that differ from the plan's numbering:
   `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
   pass (the baseline's only failure was the pre-existing
   `TestConnectProxiesBytes` flake, green on the final run); the manual
-  browser DoD was not run and the page is test-covered. **`M9-05` is next in
-  plan order** (`Depends on: M9-04`, merged). See `M9-04`'s Implementation
-  notes.
+  browser DoD was not run and the page is test-covered. **`M9-05` has since
+  been implemented (below); `M9-06` is next in plan order** (`Depends on:
+  M9-01, M9-04`, both merged). See `M9-04`'s Implementation notes.
+- `M9-05` (per-process memory breakdown inside a grain) is implemented and
+  was next in plan order once `M9-04` merged. New host-tested
+  `internal/server/resourcemon/processes.go` holds `ProcessUsage`,
+  `ProcessBreakdown` and `ReadGrainProcesses(grainID)`: it resolves
+  `cgroup.Dir(grainID)`, returns `Available=false` with a nil error for a
+  missing cgroup, reads pids only from `cgroup.procs` (strict positive
+  decimal pids, no `../`, sign, zero, leading zero or over-long lines, at
+  most 200 rows), and for each pid reads only `comm`, `cmdline` and
+  `smaps_rollup` from `resourcemon.ProcRoot` (never `/environ` or map paths).
+  Control characters fold to spaces, the command is truncated to 160 runes
+  (UTF-8 safe), missing `comm`/`cmdline` fall back to `?`/the name, a vanished
+  process or unreadable rollup skips the row, and rows sort by PSS descending
+  then PID ascending with summed PSS/RSS totals. `internal/server/main/admin_grain_resources.go`
+  serves the admin-only read-only `GET /admin/grains/{id}/resources`:
+  `requireAdmin`, `tx.GrainInfo`/`tx.GrainAppInfo`/`tx.AccountByID` in a
+  transaction rolled back before reading the sampler or `/proc` (404 for an
+  unknown grain, 400 for an empty id), the grain's latest sample and history
+  peak from `s.resources.history`, and the live process table via
+  `adminGrainResourcesTmpl` (15 new `admin.grain_resources.*` catalog keys,
+  normalized by `go generate`); command lines are `html/template`-escaped.
+  Each `/admin/resources` grain row now links to the breakdown page.
+  `database.Tx.GrainInfo` now maps `sql.ErrNoRows` to `ErrNoSuchGrain`
+  (matching `GrainAppInfo`, which the handler's 404 path needs).
+  `doc/troubleshoot.md` documents the page and that command lines are shown
+  to admins only. No database schema change, so the importer and `M7-05a`
+  parity table are untouched. Tests: `TestReadGrainProcessesAggregatesAndSorts`,
+  `TestReadGrainProcessesSkipsVanishedAndMalformedPids`,
+  `TestReadGrainProcessesMissingCgroupIsUnavailable`,
+  `TestReadGrainProcessesRejectsNonNumericPids`,
+  `TestReadGrainProcessesNeverReadsEnvOrFollowsEscape`,
+  `TestAdminGrainResourcesPage`, `TestAdminGrainResourcesPageRequiresAdmin`,
+  `TestAdminGrainResourcesPageNoCgroup`; RED proven by five compiling
+  mutations (sort direction, pid-0 acceptance, control-char folding, 404
+  mapping, resources-page link); the digit loop is redundant with
+  `ParseUint`, so the pid-0 guard carries that test. Deviations: both R3's
+  `NeverReadsEnvOrFollowsEscape` and the Tests list's `RejectsNonNumericPids`
+  were added; when the cgroup is absent the page shows `cgroup unavailable`
+  plus the existing `grain.unlimited`/`no_sample` wording rather than server
+  default limits; 160-rune command truncation and the 200-row cap are the
+  concrete bounds chosen. `make build`, `./scripts/run-tests.sh -count=1`,
+  `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
+  pass (shellcheck not installed); the manual real-sandbox check was not run
+  (no installed launcher) and is covered by the temp-proc/temp-cgroup tests.
+  **`M9-06` is next in plan order** (`Depends on: M9-01, M9-04`, merged).
+  See `M9-05`'s Implementation notes.
 
 ## M9 resource monitoring
 
@@ -2034,7 +2080,7 @@ C1-C5 were not selected; do not implement them as part of M9.
 | `M9-02` | `M9-02-grain-usage-details.md` | implemented | M6-05a, M7-03a |
 | `M9-03` | `M9-03-grain-resource-sampler.md` | implemented | M9-02 |
 | `M9-04` | `M9-04-admin-resources-overview.md` | implemented | M9-01, M9-03 |
-| `M9-05` | `M9-05-grain-process-breakdown.md` | planned | M9-04 |
+| `M9-05` | `M9-05-grain-process-breakdown.md` | implemented | M9-04 |
 | `M9-06` | `M9-06-interface-cost-attribution.md` | planned | M9-01, M9-04 |
 
 ## Step file template
