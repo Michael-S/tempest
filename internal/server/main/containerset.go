@@ -10,6 +10,7 @@ import (
 	"zenhack.net/go/tempest/capnp/grain"
 	grainagent "zenhack.net/go/tempest/internal/capnp/grain-agent"
 	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/server/cgroup"
 	"zenhack.net/go/tempest/internal/server/container"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/logging"
@@ -71,6 +72,11 @@ type ContainerSet struct {
 	// settings supplies the server-wide cgroup defaults when a container
 	// starts (M6-05a). Nil falls back to the schema defaults.
 	settings limitSettingsSource
+
+	// onCgroupExit, if non-nil, is handed each container's final cgroup
+	// usage just before its cgroup directory is removed (M9-03). The server
+	// sets it to resourceSampler.recordFinal.
+	onCgroupExit func(types.GrainID, cgroup.Usage)
 }
 
 // Acquire increments the grain's stay-awake count and returns a handle id for
@@ -182,6 +188,7 @@ func (cset *ContainerSet) Start(ctx context.Context, lg *slog.Logger, db databas
 		OnBootstrap: func(bootstrap capnp.Client) {
 			view.set(grain.MainView(bootstrap.AddRef()))
 		},
+		OnCgroupExit: cset.onCgroupExit,
 	}.Start(ctx)
 	if err == nil {
 		cset.containersByGrainID[grainID] = c

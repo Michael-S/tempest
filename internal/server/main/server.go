@@ -211,6 +211,16 @@ type server struct {
 	diskQuotaCancel   context.CancelFunc
 	diskQuotaDone     chan struct{}
 	diskQuotaInterval time.Duration
+
+	// Grain resource sampling (M9-03). resources holds the bounded in-memory
+	// usage histories every running grain is sampled into; grainResourcesCancel
+	// stops the sampling loop and grainResourcesDone is closed when it exits,
+	// so Release can wait for it. grainResourcesInterval is the tick period
+	// (grainResourceSampleInterval in production; tests shorten it).
+	resources              *resourceSampler
+	grainResourcesCancel   context.CancelFunc
+	grainResourcesDone     chan struct{}
+	grainResourcesInterval time.Duration
 }
 
 // Server state that requires synchronization when accessed by multiple goroutines;
@@ -271,17 +281,29 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 			},
 			grainSessions: make(map[grainSessionKey]grainSession),
 		}),
-		purgeDone:         make(chan struct{}),
-		powerbox:          newPowerboxRegistries(),
-		scheduleDone:      make(chan struct{}),
-		scheduleInterval:  scheduleTick,
-		jobStagger:        jobStaggerDefault,
-		stayAwakes:        stayAwakes,
-		demoDone:          make(chan struct{}),
-		demoKeepAdmins:    make(map[types.AccountID]struct{}),
-		diskQuotaDone:     make(chan struct{}),
-		diskQuotaInterval: diskquota.CheckInterval,
+		purgeDone:              make(chan struct{}),
+		powerbox:               newPowerboxRegistries(),
+		scheduleDone:           make(chan struct{}),
+		scheduleInterval:       scheduleTick,
+		jobStagger:             jobStaggerDefault,
+		stayAwakes:             stayAwakes,
+		demoDone:               make(chan struct{}),
+		demoKeepAdmins:         make(map[types.AccountID]struct{}),
+		diskQuotaDone:          make(chan struct{}),
+		diskQuotaInterval:      diskquota.CheckInterval,
+		resources:              newResourceSampler(),
+		grainResourcesDone:     make(chan struct{}),
+		grainResourcesInterval: grainResourceSampleInterval,
 	}
+	// M9-03: capture each grain's final cgroup usage just before the exit
+	// path removes its cgroup directory, so a stopped container keeps its
+	// last sample in the history the admin view reads.
+	s.state.With(func(st *serverState) {
+		st.containers.onCgroupExit = s.resources.recordFinal
+	})
+	// Take an initial sample synchronously so the admin overview never starts
+	// with an empty history for a grain that was already running (R2/Design).
+	s.sampleResourcesOnce()
 	ctx, cancel := context.WithCancel(context.Background())
 	s.purgeCancel = cancel
 	// The notifier shares the purge loop's context: both are background
@@ -345,6 +367,12 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	diskCtx, diskCancel := context.WithCancel(context.Background())
 	s.diskQuotaCancel = diskCancel
 	go s.diskQuotaLoop(diskCtx, s.grainsDir())
+	// M9-03: sample every running grain's cgroup on the resource-history
+	// interval. newServer already took the initial sample; tests call
+	// sampleResourcesOnce directly.
+	resCtx, resCancel := context.WithCancel(context.Background())
+	s.grainResourcesCancel = resCancel
+	go s.grainResourceLoop(resCtx)
 	return s
 }
 
@@ -1268,6 +1296,18 @@ func (s *server) dropGrainRuntime(grainID types.GrainID) (container.Container, b
 // under the state lock; the container is killed outside it.
 func (s *server) dropGrainData(grainID types.GrainID) (container.Container, bool) {
 	killed, found := s.dropGrainRuntime(grainID)
+	// Wait for the killed container before forgetting its resource history:
+	// the exit path records a final sample through onCgroupExit before
+	// closing the exited channel, and forgetting first would let that sample
+	// resurrect an entry for a trashed or deleted grain. Wait is safe on a
+	// found test double and on the zero value, and repeated Wait calls (the
+	// purge path also waits) return immediately.
+	if found {
+		killed.Wait()
+	}
+	if s.resources != nil {
+		s.resources.forget(grainID)
+	}
 	s.state.With(func(st *serverState) {
 		st.containers.deleteRing(grainID)
 	})
@@ -1344,6 +1384,13 @@ func (s *server) Release() {
 		s.diskQuotaCancel()
 		<-s.diskQuotaDone
 		s.diskQuotaCancel = nil
+	}
+	// Stop the grain-resource sampling loop (M9-03). It does not touch the
+	// database, but it must not run while containers are released below.
+	if s.grainResourcesCancel != nil {
+		s.grainResourcesCancel()
+		<-s.grainResourcesDone
+		s.grainResourcesCancel = nil
 	}
 	s.stayAwakes.close()
 	s.powerbox.releaseAll()

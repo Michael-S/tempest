@@ -176,6 +176,11 @@ type Command struct {
 	// bootstrap server to use.
 	OnBootstrap func(capnp.Client)
 
+	// OnCgroupExit, if non-nil, is called with the grain's final cgroup
+	// usage just before the cgroup directory is removed as the container
+	// exits (M9-03). It is called only when the usage is Available.
+	OnCgroupExit func(grainID types.GrainID, usage cgroup.Usage)
+
 	// Args will be passed to the grain agent as extra arguments.
 	Args []string
 }
@@ -418,17 +423,37 @@ func isGrainExitStatus(err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == 2
 }
 
-// reportCgroupExit logs the grain's memory.events oom_kill counters and
-// removes its cgroup directory after the launcher has exited (M6-05a R2/R3).
-// It returns the oom_kill count for Container.CgroupOOMKills. A host without
-// cgroup v2 has no directory: both steps are no-ops.
+// reportCgroupExit reads the grain's final cgroup usage, logs its
+// memory.events oom_kill counters, hands the usage to OnCgroupExit, and
+// removes the cgroup directory after the launcher has exited (M6-05a R2/R3,
+// M9-03 R3). It returns the oom_kill count for Container.CgroupOOMKills.
+//
+// The final usage must be captured before Remove destroys the directory. When
+// ReadUsage cannot read the required files (for example a minimal fake cgroup
+// that only has memory.events, or a concurrent removal), the events are read
+// the old way through ReadOOMEvents so the OOM-kill reporting still works. A
+// host without cgroup v2 has no directory: every step is a no-op.
 func (cmd pkgCommand) reportCgroupExit() uint64 {
 	var oomKills uint64
-	events, err := cgroup.ReadOOMEvents(cmd.GrainID)
-	if err != nil {
-		cmd.Log.Warn("reading grain cgroup memory.events",
-			"grainID", cmd.GrainID, "error", err)
-	} else if events != nil {
+	var events map[string]uint64
+	usage, usageErr := cgroup.ReadUsage(cmd.GrainID)
+	if usageErr == nil && usage.Available {
+		events = map[string]uint64{
+			"oom_kill":       usage.MemoryEventsOOMKill,
+			"oom_group_kill": usage.MemoryEventsOOMGroupKill,
+		}
+		if cmd.OnCgroupExit != nil {
+			cmd.OnCgroupExit(cmd.GrainID, usage)
+		}
+	} else {
+		var err error
+		events, err = cgroup.ReadOOMEvents(cmd.GrainID)
+		if err != nil {
+			cmd.Log.Warn("reading grain cgroup memory.events",
+				"grainID", cmd.GrainID, "error", err)
+		}
+	}
+	if events != nil {
 		oomKills = events["oom_kill"]
 		if events["oom_kill"] > 0 || events["oom_group_kill"] > 0 {
 			cmd.Log.Warn("grain killed by cgroup OOM policy",
