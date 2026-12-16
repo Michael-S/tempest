@@ -5,7 +5,7 @@ Plan item: M10.1 (review finding 1, high)
 Depends on: nothing
 Blocks: nothing
 Size: 1-2 hours
-Status: not started
+Status: implemented
 
 ## Context
 
@@ -146,3 +146,26 @@ and the `M7-05a` parity table are untouched.
   its error is currently ignored, which is handled separately in `M10-13`.
 - Preserve the existing debug log fields (`error`, `reason`) so operators keep
   the same diagnostics.
+
+## Implementation notes
+
+- `internal/server/main/server.go:464-471`: the unseal failure branch now calls
+  `http.Error(w, "invalid session token", http.StatusUnauthorized)` and returns
+  after the existing debug log (fields `error`, `reason` unchanged). The
+  success path (cookie seal, TabID, 303) is untouched.
+- Line-number shift: everything after line 468 in `server.go` moved down by one
+  line; `session.WriteCookie` is now `server.go:476` (was 475 at `a39ffae`).
+  `M10-13`'s references were updated to match.
+- `TestInitRejectsInvalidSID` added in `internal/server/main/tabid_test.go`; it
+  asserts 401, empty `Location`, no `sandstorm-grain-session` cookie, and a
+  body that is not a redirect page.
+- RED proof: reverting only this branch to `w.WriteHeader(401)` without
+  `return` made `TestInitRejectsInvalidSID` fail (Location `/` and an
+  `<a href="/">See Other</a>` body), while the code still compiled; restoring
+  the fix made `go test ./internal/server/main -run 'TestInit|TestTabID'
+  -count=1` pass.
+- No schema change, so the legacy importer and the `M7-05a` parity table are
+  untouched.
+- Verification: `make build`, `./scripts/run-tests.sh -count=1`,
+  `scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass (shellcheck not
+  installed here).

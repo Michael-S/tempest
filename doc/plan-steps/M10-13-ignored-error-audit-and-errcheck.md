@@ -28,7 +28,8 @@ on user-visible response paths:
   after `WriteHeader` (health payload).
 - `internal/server/main/restore.go:139-144`:
   `_ = json.NewEncoder(w).Encode(...)` after `WriteHeader(201)`.
-- `internal/server/main/server.go:475`:
+- `internal/server/main/server.go:476` (`475` at `a39ffae`; shifted by
+  `M10-01`):
   `session.WriteCookie(...)` result ignored (near the `M10-01` path).
 - `internal/server/main/invites.go:301`:
   `session.WriteCookie(...)` result ignored.
@@ -101,7 +102,7 @@ R2. **Fix the user-visible/stream errors** (handle and log, or return before
      fail; choose check+log).
    - `restore.go` 201 JSON: check `Encode` and log; the restore has already
      committed, so log is acceptable; do not change the response contract.
-   - `server.go:475` and `invites.go:301`: check `session.WriteCookie` errors
+   - `server.go:476` (`475` at `a39ffae`): check `session.WriteCookie` errors
      and log (server.bug fix at server.go:475 may already be touched by
      M10-01; coordinate). A failed cookie write should be logged with context
      (`grainID`/`accountID` or invite context as available; never log the
@@ -217,9 +218,9 @@ annotations do not alter transaction behavior.
   before any write, you could return 500, but the template is parsed at package
   init and `Clone` should not fail; keep behavior simple (log) unless a test
   demands otherwise.
-- `server.go:475` is also edited by `M10-01`; merge/rebase carefully. This step
-  checks the `WriteCookie` error (logging); M10-01 adds the missing `return`
-  on the unseal failure path.
+- `server.go:476` (`475` at `a39ffae`) is also edited by `M10-01`; merge/rebase
+  carefully. This step checks the `WriteCookie` error (logging); M10-01 adds
+  the missing `return` on the unseal failure path.
 - `s.log` may be nil in minimal `&server{}` tests; use guards or ensure the
   changed helpers are called only on servers built by `newTestServer`; check
   existing tests before assuming.

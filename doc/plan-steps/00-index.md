@@ -129,7 +129,7 @@ name; look the table up in the migration that creates it.
 | `M9-04` | implemented |
 | `M9-05` | implemented |
 | `M9-06` | implemented |
-| `M10-01` | planned |
+| `M10-01` | implemented |
 | `M10-02` | planned |
 | `M10-03` | planned |
 | `M10-04` | planned |
@@ -2165,8 +2165,11 @@ database schema or capnp schema, so none touches the legacy importer or the
 
 Implementation notes for all M10 steps:
 
-- `M10-01` is the only behavioral security fix and should go first. `M10-05`
-  runs before `M10-06` (both edit `.github/workflows/ci.yml` and
+- `M10-01` is implemented (the only behavioral security fix, and the first step
+  done). The remaining M10 steps have no `Status:` implementation note yet;
+  when one is implemented, set its `Status:` line to `implemented`, add an
+  Implementation notes section in the step file, and flip its Progress row.
+  `M10-05` runs before `M10-06` (both edit `.github/workflows/ci.yml` and
   `scripts/ci-lint.sh`); `M10-11` runs after `M10-02` (both edit `Makefile`);
   `M10-06` must land before `M10-13` enables `errcheck`. `M10-04` and `M10-03`
   both discuss `database.go`; they are independent but coordinate the merge.
@@ -2174,9 +2177,6 @@ Implementation notes for all M10 steps:
   scope (mechanical file splits and template extraction only) because moving
   handlers into subpackages is a large, risky change; record the remaining
   architecture work in its Implementation notes.
-- None of these steps adds a `Status:` implementation note yet; when one is
-  implemented, set its `Status:` line to `implemented`, add an Implementation
-  notes section in the step file, and flip its Progress row.
 
 ## Step file template
 
