@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 # Check the operational and developer documentation against the code:
 #
-#   1. Every page required by doc/plan-steps/M5-08-operational-docs.md exists.
+#   1. Every required operator and developer page exists.
 #   2. Every setting named in capnp/settings.capnp appears in doc/configure.md.
 #   3. Every `tempest <subcommand>` invocation in the docs uses a subcommand
 #      that `tempest --help` advertises (and for `tempest cert`, a known cert
 #      subcommand).
+#   4. Every `spk <subcommand>` in the docs exists (`spk --help` when spk is on
+#      PATH, otherwise a built-in list of the Sandstorm spk subcommands).
+#   5. Every `make <target>` in the docs names a target in this repository's
+#      Makefile (plus bpf_asm, which doc/install.md builds in the Linux kernel
+#      source tree).
+#   6. Every repository-relative path in an inline code span or shell block
+#      (cmd/, doc/, internal/, pkg/, scripts/, c/, capnp/, .github/) exists.
 #
 # Usage: scripts/doc-check.sh [--tempest PATH]
 # The binary defaults to _build/tempest (build it with `make build`), or an
@@ -59,11 +66,13 @@ required_pages=(
     doc/hardening.md
     doc/develop/packaging.md
     doc/develop/debugging.md
+    doc/develop/sandbox.md
     doc/develop/api-compat.md
     doc/develop/testing.md
     doc/develop/ci.md
     doc/develop/i18n.md
     doc/develop/accessibility.md
+    CONTRIBUTING.md
     mkdocs.yml
 )
 for page in "${required_pages[@]}"; do
@@ -201,8 +210,150 @@ if [ -n "$extracted" ]; then
     done <<< "$extracted"
 fi
 
+# 4. spk subcommands. Prefer the real sandbox tool's own help list when spk is
+# on PATH; otherwise fall back to the list of subcommands Sandstorm's spk
+# ships, so the check still runs on a host without it (and a typo still fails).
+spk_valid_commands="dev getkey init keygen listkeys pack publish unpack verify"
+if command -v spk >/dev/null 2>&1; then
+    spk_help_output=$(spk --help 2>/dev/null) || spk_help_output=""
+    if [ -n "$spk_help_output" ]; then
+        parsed_spk=$(printf '%s\n' "$spk_help_output" | awk '
+            /^Commands:/ { in_cmds = 1; next }
+            in_cmds && /^  [a-z]/ { print $1 }
+            in_cmds && /^$/ { in_cmds = 0 }
+        ')
+        if [ -n "$parsed_spk" ]; then
+            spk_valid_commands=$(printf '%s\n' "$parsed_spk" | tr '\n' ' ')
+        fi
+    fi
+fi
+is_valid_spk_subcommand() {
+    local cmd=$1
+    case "$cmd" in
+        help|--help|-h) return 0 ;;
+    esac
+    printf '%s\n' $spk_valid_commands | grep -qx -- "$cmd"
+}
+
+# 5. make targets from this repository's Makefile.
+make_valid_targets=$(awk '
+    /^\.[A-Za-z]/ { next }
+    /^[A-Za-z0-9_.-]+([ \t]+[A-Za-z0-9_.-]+)*[ \t]*:/ {
+        line = $0
+        sub(/:.*/, "", line)
+        n = split(line, a, /[ \t]+/)
+        for (i = 1; i <= n; i++) print a[i]
+    }
+' Makefile)
+if [ -z "$make_valid_targets" ]; then
+    fail "could not parse any targets from Makefile"
+fi
+# bpf_asm is built from the Linux kernel source tree in doc/install.md, not by
+# this Makefile.
+make_valid_targets="${make_valid_targets}"$'\n'"bpf_asm"
+is_valid_make_target() {
+    printf '%s\n' "$make_valid_targets" | grep -qx -- "$1"
+}
+
+# 6. Token check pass over the same markdown corpus: spk subcommands, make
+# targets and repository-relative paths.
+token_records=$(awk '
+function clean(t) {
+    gsub(/^[^A-Za-z0-9_.\/-]+/, "", t)
+    gsub(/[^A-Za-z0-9_.\/:#*-]+$/, "", t)
+    return t
+}
+function check_path(tok, file, lineno,    p) {
+    p = tok
+    sub(/^\.\//, "", p)
+    sub(/:[0-9]+(-[0-9]+)?$/, "", p)
+    sub(/#.*$/, "", p)
+    if (p ~ /^(cmd|doc|internal|pkg|scripts|c|capnp|\.github)\// &&
+        p !~ /[<>{}$?*]/ && p !~ /\.\.\./ && p !~ /:/) {
+        print file "\t" lineno "\tpath\t" p "\t"
+    }
+}
+function scan_tokens(text, file, lineno,    arr, n, i, tok, nexttok) {
+    n = split(text, arr, /[ \t]+/)
+    for (i = 1; i <= n; i++) {
+        tok = clean(arr[i])
+        if (tok == "") continue
+        if (tok == "spk" || tok == "./spk" || tok ~ /\/spk$/) {
+            if (i < n) {
+                nexttok = clean(arr[i + 1])
+                if (nexttok != "" && nexttok !~ /^-/) {
+                    print file "\t" lineno "\tspk\t" nexttok "\t"
+                }
+            }
+            continue
+        }
+        if (tok == "make") {
+            if (i < n) {
+                nexttok = clean(arr[i + 1])
+                if (nexttok != "" && nexttok !~ /^-/ && nexttok !~ /=/) {
+                    print file "\t" lineno "\tmake\t" nexttok "\t"
+                }
+            }
+            continue
+        }
+        check_path(tok, file, lineno)
+    }
+}
+{
+    line = $0
+    if (line ~ /^```/) {
+        if (!infence) {
+            infence = 1
+            lang = line
+            sub(/^```[ \t]*/, "", lang)
+            sub(/[ \t].*$/, "", lang)
+        } else {
+            infence = 0
+            lang = ""
+        }
+        next
+    }
+    if (infence) {
+        if (lang != "sh" && lang != "bash" && lang != "shell" && lang != "console") next
+        sub(/^[ \t]+/, "", line)
+        if (line ~ /^#/) next
+        if (line ~ /^echo /) next
+        scan_tokens(line, FILENAME, FNR)
+    } else {
+        rest = line
+        while (match(rest, /`[^`]+`/)) {
+            span = substr(rest, RSTART + 1, RLENGTH - 2)
+            scan_tokens(span, FILENAME, FNR)
+            rest = substr(rest, RSTART + RLENGTH)
+        }
+    }
+}
+' "${doc_files[@]}")
+
+referenced_checked=0
+if [ -n "$token_records" ]; then
+    while IFS=$'\t' read -r file lineno kind value _; do
+        [ -n "$file" ] || continue
+        referenced_checked=$((referenced_checked + 1))
+        case "$kind" in
+            spk)
+                is_valid_spk_subcommand "$value" ||
+                    fail "${file}:${lineno}: unknown spk subcommand '${value}'"
+                ;;
+            make)
+                is_valid_make_target "$value" ||
+                    fail "${file}:${lineno}: unknown make target '${value}'"
+                ;;
+            path)
+                [ -e "$value" ] ||
+                    fail "${file}:${lineno}: referenced path does not exist: ${value}"
+                ;;
+        esac
+    done <<< "$token_records"
+fi
+
 if [ "$errors" -ne 0 ]; then
     echo "doc-check: FAILED (${errors} error(s))" >&2
     exit 1
 fi
-echo "doc-check: OK (${checked} tempest command(s), required pages and settings checked)"
+echo "doc-check: OK (${checked} tempest command(s), ${referenced_checked} spk/make/path reference(s), required pages and settings checked)"

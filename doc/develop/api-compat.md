@@ -1,29 +1,28 @@
 # API compatibility and known gaps
 
 Tempest implements Sandstorm app API version **0**. This page tracks the
-compatibility target (decision 1 in `doc/plan-steps/00-index.md`) and the known
-gaps. Update the date/commit line when you re-measure the matrix.
+compatibility target (decision 1 in `doc/plan-steps/00-index.md`: `cmd/test-app`,
+EtherCalc, Davros, Wekan, ttrss) and the known gaps.
 
-Status as of the M5-08 documentation step (2026-12-14, on top of `2af7137`).
-`M7-01b` added opt-in real-app smoke tests (`internal/e2e/apps_test.go`,
-`scripts/run-e2e.sh -apps`), gated on `TEMPEST_APPS_DIR` and a privileged
-sandbox install; they were not run on the authoring host. The privileged CI
-runner is `M7-02`. Entries below say whether a target is exercised by
-automated tests or only built/tested at the platform seam.
+Status as of 2026-12-16, measured at Tempest commit `6d2775f` (on top of
+`M7-03b`, during the `M7-04` documentation step). Update the date and commit
+line whenever you re-measure the matrix. The four real-app smoke tests
+(`internal/e2e/apps_test.go`, `scripts/run-e2e.sh -apps`) need their `.spk`
+files, `TEMPEST_PRIVILEGED_TESTS=1` and an installed sandbox launcher; they were
+**not run** on the authoring host (`M7-01b` added them, `M7-02` added the
+privileged CI runner). "Platform pieces implemented" below means the seam the
+app uses exists and is covered by unit/integration or in-process journey tests;
+it is not a claim that the third-party package was run end to end here.
 
 ## Compatibility matrix
 
 | App | What it needs from the platform | Status in this tree |
 |---|---|---|
-| `test-app` (`cmd/test-app`) | HTTP/WebSession, response header whitelist, `X-Sandstorm-*` headers via `sandstorm-http-bridge`, one permission `editor` | **Covered by automated tests.** Install/create/open, permission sharing and redemption, header/identity, backup/restore, app update, and sandbox tests use this package. `/whoami`, `/sandbox-probe`, `/sandbox-fs` are diagnostics. |
-| EtherCalc | Basic HTTP app UI over `WebSession`, sharing permissions, grains persisting to `/var`, `sandstorm-http-bridge` headers, restored grains | **Platform pieces implemented; opt-in smoke test exists, not run here.** HTTP proxying, WebSession methods, permission enforcement, grain storage, and sharing are implemented. Run the manual compatibility check on an installed server. |
+| `test-app` (`cmd/test-app`) | HTTP/WebSession, response header whitelist, `X-Sandstorm-*` headers via `sandstorm-http-bridge`, one permission `editor`, persistence under `/var` | **Covered by automated tests.** Install/create/open, permission sharing and redemption, header/identity, backup/restore, app update, logout, anonymous redemption and the sandbox suite use this package. `/whoami`, `/sandbox-probe`, `/sandbox-fs`, `/allocate` are diagnostics. |
+| EtherCalc | Basic HTTP app UI over `WebSession`, sharing permissions, grains persisting to `/var`, `sandstorm-http-bridge` headers, restored grains | **Platform pieces implemented; opt-in smoke test exists, not run here.** HTTP proxying, WebSession methods, permission enforcement, grain storage, backup/restore and sharing are implemented. |
 | Davros | WebDAV: `GET`/`PUT`/`DELETE`, `PROPFIND`, `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `OPTIONS`, `LOCK`, `UNLOCK`, `ACL`, plus WebSession and basic auth/permissions; `sandstorm-http-bridge` | **Platform pieces implemented; opt-in smoke test exists, not run here.** All `web-session.capnp` HTTP methods are routed (`M4-08`); `OPTIONS` advertises `DAV` classes/extensions, `Allow`, and `MS-Author-Via: DAV`; `Lock-Token` is forwarded and whitelisted; `Depth` maps to `shallow`. |
-| Wekan | HTTP app UI over `WebSession`, `sandstorm-http-bridge` headers, many files/data under `/var`, sharing, background activity, saved capabilities / powerbox flows | **Platform pieces implemented; opt-in smoke test exists, not run here.** HTTP, identity headers, sharing/grants, backup/restore, `save`/`restore`/`drop`/`deleted`, `shareView`, `stayAwake`, `schedule`, activity, and email-from-apps are implemented. Remaining gaps: powerbox create-new/publish and `shareCap` (below), per-view row limitations. |
-| ttrss | HTTP app UI, `sandstorm-http-bridge` headers, outbound network access to fetch feeds, email sending from the app, sharing | **Platform pieces implemented; opt-in smoke test exists, not run here.** Email sending from apps is implemented (`EmailSendPort`), outbound network goes through the IP network capability and host allowlist (`M4-09a`/`M4-09b`), and sharing/identity are implemented. DNS answers are policy-checked; loopback/private targets are refused unless `ALLOW_PRIVATE_NETWORK` is enabled. |
-
-"Platform pieces implemented" means the relevant unit/integration tests pass
-and the seam the app uses exists; it is not a claim that the third-party
-package has been run end to end on this host in this step.
+| Wekan | HTTP app UI over `WebSession`, `sandstorm-http-bridge` headers, many files/data under `/var`, sharing, background activity, saved capabilities / powerbox flows, scheduling, email | **Platform pieces implemented; opt-in smoke test exists, not run here.** HTTP, identity headers, sharing/grants, backup/restore, `save`/`restore`/`drop`/`deleted`, `shareView`, `stayAwake`, `schedule`, activity and email-from-apps are implemented. Remaining gaps: powerbox generic requests/create-new and `shareCap` (below), per-view keyring row limitations. |
+| ttrss | HTTP app UI, `sandstorm-http-bridge` headers, outbound network access to fetch feeds, email sending from the app, sharing | **Platform pieces implemented; opt-in smoke test exists, not run here.** Email sending from apps is implemented (`EmailSendPort`), outbound network goes through the IP network capability and host allowlist (`M4-09a`/`M4-09b`), and sharing/identity are implemented. DNS answers are policy-checked; loopback/private targets are refused unless `ALLOW_PRIVATE_NETWORK` is enabled; UDP is not proxied. |
 
 ## Platform APIs implemented
 
@@ -36,14 +35,15 @@ package has been run end to end on this host in this step.
   identities (no account conversion).
 - **Identity/session:** `UserInfo` profile fields, `identityId = sha256(accountId)`
   (32 bytes), `SandstormApi.getIdentityId`, tab ids, `getSessionId`,
-  `getSharedPermissions().subscribe` live permission updates, logout/session
-  revocation.
+  `getSharedPermissions().subscribe` live permission updates (`M4-02b`), logout
+  and session revocation.
 - **Powerbox:** offer path (`SessionContext.offer`, `ServerEvents.offer`,
-  `ExternalApi.pendingOffers`, `acceptOffer`: add/open/save/dismiss), request
+  `ExternalApi.pendingOffers`, `acceptOffer`: add/open/save/dismiss) and request
   path (shell picker over keyring grains whose `ViewInfo.matchRequests` match,
   `ExternalApi.beginPowerboxRequest`, `SessionContext.claimRequest` with live
-  permission re-check and tie membrane), platform network-capability request
-  (`ExternalApi.beginNetworkCapabilityRequest`). Design note: `doc/powerbox.md`.
+  permission re-check and tie membrane), plus the platform network-capability
+  request (`ExternalApi.beginNetworkCapabilityRequest`). Design note:
+  `doc/powerbox.md`.
 - **Capability lifecycle:** `openView` (attaches a saved view to the keyring),
   `close`, `save`/`restore` (`AppPersistent`), `drop`, `deleted` (deletes a
   grain's saved refs when no reference remains, including keyring open-views),
@@ -63,60 +63,44 @@ package has been run end to end on this host in this step.
   with per-grain connection rate/concurrency limits, policy re-checked per
   call, audit rows; denies loopback/link-local/multicast/unspecified/broadcast
   and the server's own addresses; private ranges only with
-  `ALLOW_PRIVATE_NETWORK`; UDP is not proxied.
+  `ALLOW_PRIVATE_NETWORK`; UDP (`getUdpPort`) is unimplemented.
+- **Publishing and tokens:** `HackSessionContext.getPublicId` plus the owner's
+  Published sites page (`#/published`) serve static files from the grain's
+  `/var/www` at `<publicId>.<root>` (`M6-02`); API tokens are managed on the
+  shell's API tokens page (`#/api-tokens`) and served on a token host or by
+  bearer header (`M6-03a`/`M6-03b`), with a grain or account-wide scope,
+  permission set, optional expiry and one delivery form.
+- **Market:** signed app-index backend, the shell's Market tab with
+  search/category filter, install/update, and HTTPS install-by-URL on the
+  user and admin routes (`M6-01a`/`M6-01b`).
 - **Organizations/admin:** `/admin` users, invites, apps, settings, SMTP test,
   organizations/branding, audit log; `AdminSession` capability with role
   re-checked per call.
+- **Sandbox resources:** cgroup v2 memory/CPU/PID limits with per-grain
+  overrides (`M6-05a`), per-grain disk quotas with a project-quota helper and a
+  5-minute size-check fallback (`M6-05b`), and 16 MiB/64 MiB Cap'n Proto
+  message/traversal limits on both the browser websocket and the grain RPC
+  connection (`M6-06`).
 
 ## Known gaps and unimplemented surface
 
-- `SessionContext.request` remains `Unimplemented`; apps use the powerbox claim
-  path (`claimRequest`) instead. The shell's picker for a raw request works
-  only for platform network-capability requests; generic `newRequestSession`
-  and app-defined `powerboxApis` create-new sources are not implemented.
-- `shareCap` returns the documented `Unimplemented` (see `doc/powerbox.md`);
-  `shareView` is the implemented share surface.
-- Powerbox candidates are keyring grains only; the identity persona in the
-  picker answers with an explained empty result, and create-new is stubbed
-  (`UiView.newRequestSession`).
-- The powerbox claim does not attenuate a raw `UiView`'s `newSession` (no
-  membrane exists for that path) and mints no `SturdyRef`; apps persist with
-  `SandstormApi.save`.
-- Cross-grain powerbox offers are refused until a provenance rule exists.
-- `AccountGrainPermissions` counts root keyring entries; per-view rows from
-  `openView` are not separately surfaced as second grain-list entries (the grain
-  list joins `grains`).
-- Capabilities already handed to an open capnp connection are not dropped when
-  a stored sturdyRef is revoked; the connection keeps them until it closes
-  (sessions/grants are re-checked on new sessions and through the tie membrane).
-- Activity `users[].identity` mentions only resolve once an app is handed an
-  `Identity` capability; nothing does today, so the owner and
-  `backgroundActivity` paths work while direct identity mentions do not.
-- A renamed grain's title is not visible to the app (matching upstream
-  Sandstorm's open TODO).
-- `getPublicId` is implemented (M6-02): it allocates a stable 22-character
-  public id and the host `<publicId>.<root>` serves static files from the
-  grain's `/var/www` (`sandbox/www`) after the owner publishes the grain.
-  Serving is static only (no app process, no `WebSession` proxy); HTML is not
-  parsed and scripts are blocked unless the owner enables them.
-- API tokens are implemented (`M6-03a` management, `M6-03b` serving): a token
-  is created on the shell's **API tokens** page with a grain or account-wide
-  scope, a permission set, an optional expiry, and one delivery form — a
-  host label (`<token>.<root>`) or `Authorization: Bearer <token>` on the root
-  host. A grain token's stored permission set is the session authority; an
-  account-wide token names its grain with `X-Tempest-Grain` and re-resolves the
-  account's live grant. Token requests carry no cookies and cannot reach the
-  shell's capnp API; `HackSessionContext.obsolete*` remain removal markers and
-  `ApiSession` is still an unimplemented stub. Revoked, expired, wrong-form,
-  disabled-account and trashed-grain requests all answer 403. See
-  [Sharing](../sharing.md#api-tokens). Inbound email (`M6-04`) is not
-  implemented. The signed app-index backend, the Market tab, and install-by-URL
-  are implemented (`M6-01a`, `M6-01b`).
-- Sandbox cgroup v2 resource limits are implemented (`M6-05a`), but disk
-  quotas (`M6-05b`) and capnp connection memory limits (`M6-06`) are not yet
-  implemented; see [Hardening](../hardening.md).
-- LDAP/SAML login is not implemented (`M3-06` deferred); email, Google, and
-  GitHub OAuth are available.
+| Gap | Status | What it means for an app or operator |
+|---|---|---|
+| `SessionContext.request` (generic powerbox request) | not implemented | The method remains `Unimplemented`; the shell's picker drives the implemented claim path (`claimRequest`) for keyring grains and platform network capability requests only. |
+| `shareCap` | not implemented | Returns the documented `Unimplemented` (see `doc/powerbox.md`); `shareView` is the implemented share surface. |
+| Powerbox create-new / publish sources | not implemented | Only keyring grains are offered as candidates; `UiView.newRequestSession` and app-defined `powerboxApis` create-new are stubbed, and the identity persona answers with an explained empty result. |
+| Powerbox claim attenuation | partial | The claim does not attenuate a raw `UiView`'s `newSession` (no membrane exists on that path) and mints no `SturdyRef`; apps persist with `SandstormApi.save`. |
+| Cross-grain powerbox offers | refused | Refused until a provenance rule exists. |
+| Per-view keyring rows | limited | `AccountGrainPermissions` counts root keyring entries; rows written by `openView` are not separately surfaced as second grain-list entries (the grain list joins `grains`). |
+| Capabilities on an already-open connection | not revoked | Revoking a stored sturdyRef does not drop capabilities already handed to an open capnp connection; it keeps them until it closes. New sessions and the tie membrane re-check grants. |
+| Activity `users[].identity` mentions | partial | Resolved only once an app is handed an `Identity` capability; nothing does today. Owner and `backgroundActivity` paths work. |
+| Renamed grain title in the app | not visible | Matches upstream Sandstorm's open TODO; the app keeps the title it was given at session start. |
+| Inbound email (`M6-04`) | not implemented | Conditional plan item skipped; outbound email from apps and digests work. |
+| LDAP/SAML login (`M3-06`) | deferred | Email links, Google OAuth and GitHub OAuth are available. |
+| `ApiSession` capability | stub | Unimplemented; `HackSessionContext.obsolete*` methods (and the schema's token-creating stubs) report removal. API tokens are managed over the shell's HTTP JSON routes instead. |
+| `getUdpPort` on `IpNetwork` | not implemented | Reports `Unimplemented`; TCP only. |
+| Guest identity conversion | not implemented | `M2-05` R5 (`convertAnonymous`/`mergeAccounts`) was skipped; an anonymous visitor can redeem a link but cannot become a named account. |
+| Payments / hosted market / Oasis (`M6-07`) | out of scope | Apps are installed from `.spk` files or the signed index; no purchase step. |
 
 The compatibility matrix for release readiness is the five apps in the table
 above; when you add or change an app-facing capability, update this page and the

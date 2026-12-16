@@ -171,8 +171,9 @@ Response (shell → app iframe, exact origin):
 {"powerboxError":    {"rpcId": "abc", "message": "..."}}
 ```
 
-The query is the same `List(PowerboxDescriptor)` encoding `spk query` emits:
-capnp-packed, then base64. The shell validates `event.origin` against the
+The query is the canonical `List(PowerboxDescriptor)` encoding — capnp-packed,
+then base64 — that Sandstorm's reference tooling emits for a powerbox query.
+The shell validates `event.origin` against the
 iframe's registered grain origin (`https://ui-<grainID>.<rootDomain>`) before
 acting on any field; `event.source` is checked as a second signal but is not
 sufficient on its own. Anything else is ignored, not answered.

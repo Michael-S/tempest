@@ -143,6 +143,20 @@ failure instead of a skip. A missing package or unavailable sandbox can never
 turn into an all-skipped green run. Without `-apps` the core suite still lists
 the real-app tests, and they skip with the reason.
 
+### Packaging documentation test
+
+`doc/develop/packaging.md` has a from-scratch walkthrough that is executed by
+`TestDocsPackagingWalkthrough` in `internal/e2e`: it extracts the walkthrough's
+Go program and shell block from the page, runs the real `spk init`/`spk pack`/
+`spk verify` commands in a temporary app directory (with an isolated `HOME` so
+the developer keyring is not touched), installs the resulting `.spk` through the
+shell's `installPackage` API, creates a grain and opens it. The test runs in
+`scripts/run-e2e.sh`; it skips with remediation when `spk`, `capnp` or `go` is
+not on `PATH` (on a host without a Sandstorm install, set `SANDSTORM_INCLUDE` as
+described in [Packaging apps](packaging.md)). The app execution is the
+in-process double shared by the core journeys; the real sandbox stays in the
+privileged suite.
+
 ### Adding a journey
 
 Create a `*_test.go` file in `internal/e2e`, call `New(t, Options{})`, and use

@@ -29,8 +29,9 @@ This directory is the operator and developer documentation. Start with
 
 | Page | What it covers |
 |---|---|
-| [Packaging apps](develop/packaging.md) | `spk`, signing keys, manifest fields, API versions |
-| [Debugging grains](develop/debugging.md) | grain debug log, `X-Sandstorm-*` headers, capnp logging |
+| [Packaging apps](develop/packaging.md) | `spk`, signing keys, manifest fields, API versions, worked example |
+| [Debugging grains](develop/debugging.md) | grain debug log, `X-Sandstorm-*` headers, capnp logging, common failures |
+| [Sandbox model](develop/sandbox.md) | namespaces, filesystem, authority dropped, resource limits, reproducing failures |
 | [API compatibility](develop/api-compat.md) | compatibility matrix and known gaps |
 | [Testing](develop/testing.md) | unit tests, the privileged sandbox suite, and the M7-01a end-to-end harness |
 | [Continuous integration](develop/ci.md) | CI jobs, the privileged runner VM, failure artifacts, nightly real-app tests |
@@ -51,9 +52,11 @@ Do not expect these in this release; they are tracked in
   (`M6-03a`/`M6-03b`) are implemented: create one on the shell's **API tokens**
   page and use it as `<token>.<BASE_URL host>` or
   `Authorization: Bearer <token>` (see [Sharing](sharing.md#api-tokens)).
-- cgroup resource limits are implemented (`M6-05a`): grains get cgroup v2
-  memory, CPU, and PID limits with per-grain overrides at `/admin/grains`, and
-  the shell shows live usage. Disk quotas (`M6-05b`) and the further sandbox
-  hardening in `M6-06` remain planned.
+- Resource limits are implemented: cgroup v2 memory, CPU and PID limits with
+  per-grain overrides at `/admin/grains` (`M6-05a`), per-grain disk quotas with
+  a project-quota helper and a size-check fallback (`M6-05b`), and Cap'n Proto
+  message limits (`M6-06`). See [Hardening](hardening.md).
 - Payments, hosted app market services, Oasis/Blackrock orchestration, and
-  account conversion for guest identities.
+  account conversion for guest identities. See
+  [API compatibility](develop/api-compat.md#known-gaps-and-unimplemented-surface)
+  for app-facing gaps.

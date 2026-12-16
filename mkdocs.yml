@@ -18,6 +18,7 @@ nav:
   - Developer guide:
       - Packaging apps: develop/packaging.md
       - Debugging grains: develop/debugging.md
+      - Sandbox model: develop/sandbox.md
       - API compatibility: develop/api-compat.md
       - Testing: develop/testing.md
       - Continuous integration: develop/ci.md
