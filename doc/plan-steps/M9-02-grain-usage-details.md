@@ -257,4 +257,4 @@ optional files an error, fail the parser on a non-numeric line, drop
 rerun), `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and
 `scripts/ci-lint.sh` pass. The manual browser check was not run (no browser);
 the panel wiring was verified by reading and type-checked by `make build`.
-Next step in plan order is `M9-03`.
+Next step in plan order was `M9-03`; it has since been implemented.

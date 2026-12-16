@@ -5,7 +5,7 @@ Plan item: M9.3 (option A2 from `doc/resource-monitoring-options.md`)
 Depends on: M9-02 (extended `cgroup.Usage` with memory details and events)
 Blocks: M9-04
 Size: 2 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -237,3 +237,58 @@ are untouched; resource history is runtime state and is not persisted.
   state; do not let a tick call into a closed DB (the sampler does not use
   the DB, but follow the existing diskQuota pattern).
 - Keep all maps/slices guarded by the sampler's own mutex; return copies.
+
+## Implementation notes
+
+Implemented as specified: `internal/server/main/grainresources.go` holds
+`GrainSample` and `resourceSampler` (120 samples per grain, 4096 tracked
+grains, least recently updated history evicted when full, `now`/`readUsage`
+seams, `sample`/`recordFinal`/`latest`/`history`/`overview`/`forget`/
+`sampleRunning`, plus `sampleWithError` so `sampleRunning` can log read errors
+at Debug). `server.go` gains `resources`, `grainResourcesCancel`/
+`grainResourcesDone`/`grainResourcesInterval`, a 15 s `grainResourceLoop`,
+`sampleResourcesOnce`, a synchronous initial sample in `newServer`, a stop/wait
+in `Release`, and `forget` in `dropGrainData`. `container.Command` gains
+`OnCgroupExit`; `reportCgroupExit` reads the final `cgroup.ReadUsage` before
+`cgroup.Remove`, invokes the hook when available, and falls back to
+`cgroup.ReadOOMEvents` when `ReadUsage` cannot read the directory (the
+existing memory.events-only test still passes). `ContainerSet.onCgroupExit` is
+wired in `newServer` to `s.resources.recordFinal` and passed into
+`container.Command` by `Start`.
+
+Deviations/choices:
+
+1. Order with `dropGrainData`: it now waits for the killed container
+   (`killed.Wait()`, outside the state lock, only when one was found) before
+   calling `forget`, rather than tracking forgotten ids. The exit hook runs
+   before the container's exited channel closes, so this guarantees the final
+   sample lands before the history is dropped and cannot resurrect a deleted
+   grain. Trash now blocks until the container has exited; `purgeGrain`'s own
+   `killed.Wait()` is a second, immediate return on the closed channel.
+2. The initial sample is taken synchronously at the end of `newServer` before
+   the loop goroutine starts (per Design and M9-04's assumption); containers
+   start lazily, so in practice it samples nothing at construction time and
+   the first meaningful sample for a grain is its next tick or exit.
+3. No database schema change, so `import.go` and the `M7-05a` parity table are
+   untouched; history is runtime state only and restarts empty.
+
+Tests: `internal/server/main/grainresources_test.go`
+(`TestResourceSamplerBoundedHistory`, `TestResourceSamplerSkipsUnavailable`,
+`TestResourceSamplerFinalSample`, `TestResourceSamplerForget`,
+`TestResourceSamplerConcurrentAccess`, `TestResourceSamplerCapsTrackedGrains`,
+`TestServerSampleResourcesOnce` — which also asserts `newServer` wired
+`ContainerSet.onCgroupExit` to `recordFinal` —
+`TestDropGrainDataForgetsResourceHistory`) and
+`internal/server/container/container_test.go`
+(`TestReportCgroupExitRecordsFinalUsage`; the existing
+`TestReportCgroupExitReadsOOMKillsAndRemovesDir` and `TestNoCgroupV2Degrades`
+still pass). RED was proven by eight compiling mutations (history bound,
+unavailable skip, `Final` flag, `forget`, `sampleResourcesOnce`, drop-path
+forget, grain-cap eviction, and the exit-hook call). `make build`,
+`./scripts/run-tests.sh -count=1` (the pre-existing `TestBackupDbIsConsistent`
+"database is locked" failure appeared in the baseline run and passed
+standalone; the final full run passed), `scripts/doc-check.sh`,
+`scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass. The manual
+dev-server/sandbox check was not run (no installed launcher); the fake-cgroup
+tests cover the same code path. **`M9-04` is next in plan order** (its
+dependencies, M9-01 and M9-03, are merged).

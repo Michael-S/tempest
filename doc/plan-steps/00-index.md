@@ -125,7 +125,7 @@ name; look the table up in the migration that creates it.
 | `M8-03` | implemented |
 | `M9-01` | implemented |
 | `M9-02` | implemented |
-| `M9-03` | planned |
+| `M9-03` | implemented |
 | `M9-04` | planned |
 | `M9-05` | planned |
 | `M9-06` | planned |
@@ -1972,8 +1972,28 @@ Notes on ordering that differ from the plan's numbering:
   pre-existing `TestConnectProxiesBytes` flake passed standalone),
   `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
   pass; the manual browser check was not run (panel verified by reading).
-  **`M9-03` is next in plan order** (`Depends on: M9-02`, now merged). See
-  `M9-02`'s Implementation notes.
+  **`M9-03` was next in plan order and has since been implemented (below).**
+  See `M9-02`'s Implementation notes.
+- `M9-03` (periodic grain resource sampler with bounded history) is
+  implemented. `internal/server/main/grainresources.go` holds `GrainSample`
+  and `resourceSampler` (120 samples per grain, 4096 tracked grains with
+  least-recently-updated eviction, `now`/`readUsage` seams); `server.go` runs
+  a 15 s `grainResourceLoop` started in `newServer` with a synchronous initial
+  sample, stops/waits in `Release`, exposes `sampleResourcesOnce` for tests,
+  and forgets a grain's history in `dropGrainData` **after waiting for the
+  killed container**. `container.Command.OnCgroupExit` (wired through
+  `ContainerSet.onCgroupExit` to `s.resources.recordFinal`) receives the final
+  `cgroup.ReadUsage` captured in `reportCgroupExit` before `cgroup.Remove`,
+  with the existing `ReadOOMEvents` fallback preserved. No database schema
+  change, so the importer and `M7-05a` parity table are untouched. Tests:
+  the sampler unit/concurrency/cap tests, `TestServerSampleResourcesOnce`,
+  `TestDropGrainDataForgetsResourceHistory` and
+  `TestReportCgroupExitRecordsFinalUsage`; RED proven by eight compiling
+  mutations. `make build`, `./scripts/run-tests.sh -count=1`,
+  `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
+  pass; the manual dev-server/sandbox check was not run (fake-cgroup tests
+  cover the path). **`M9-04` is next in plan order** (`Depends on: M9-01,
+  M9-03`, both merged). See `M9-03`'s Implementation notes.
 
 ## M9 resource monitoring
 
@@ -1987,7 +2007,7 @@ C1-C5 were not selected; do not implement them as part of M9.
 |---|---|---|---|
 | `M9-01` | `M9-01-server-metrics-and-stats-cli.md` | implemented | M5-02, M5-04 |
 | `M9-02` | `M9-02-grain-usage-details.md` | implemented | M6-05a, M7-03a |
-| `M9-03` | `M9-03-grain-resource-sampler.md` | planned | M9-02 |
+| `M9-03` | `M9-03-grain-resource-sampler.md` | implemented | M9-02 |
 | `M9-04` | `M9-04-admin-resources-overview.md` | planned | M9-01, M9-03 |
 | `M9-05` | `M9-05-grain-process-breakdown.md` | planned | M9-04 |
 | `M9-06` | `M9-06-interface-cost-attribution.md` | planned | M9-01, M9-04 |
