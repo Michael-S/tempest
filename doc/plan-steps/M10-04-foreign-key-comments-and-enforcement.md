@@ -9,15 +9,18 @@ Status: not started
 
 ## Context
 
-`internal/server/database/database.go:30-41` enables foreign keys on every
-connection:
+`internal/server/database/database.go:57-82` enables foreign keys on every
+connection (the same block now also enables WAL for file paths, `M10-03`):
 
 ```go
 //   - _foreign_keys=on: SQLite does not enforce foreign keys by default, and
 //     several schema constraints (grains.packageId, sessions.accountId,
 //     keyringEntries.sha256) are only real with enforcement on.
 ...
-return path + sep + "_foreign_keys=on&_busy_timeout=5000"
+	dsn := path + sep + "_foreign_keys=on&_busy_timeout=5000"
+	if !isMemorySQLitePath(path) {
+		dsn += "&_journal_mode=WAL&_synchronous=NORMAL"
+	}
 ```
 
 The schema has real references in `internal/server/database/migrations.go`

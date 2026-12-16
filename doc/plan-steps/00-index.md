@@ -131,7 +131,7 @@ name; look the table up in the migration that creates it.
 | `M9-06` | implemented |
 | `M10-01` | implemented |
 | `M10-02` | implemented |
-| `M10-03` | planned |
+| `M10-03` | implemented |
 | `M10-04` | planned |
 | `M10-05` | planned |
 | `M10-06` | planned |
@@ -2181,7 +2181,14 @@ Implementation notes for all M10 steps:
   `scripts/ci-lint.sh`); `M10-11` runs after `M10-02` (both edit `Makefile`);
   `M10-06` must land before `M10-13` enables `errcheck`. `M10-04` and `M10-03`
   both discuss `database.go`; they are independent but coordinate the merge.
-  Lowest-numbered unblocked step now is `M10-03` (`M10-05`, `M10-07`, `M10-08`,
+  `M10-03` is implemented: `sqliteDSN` enables WAL/`synchronous=NORMAL` for
+  file paths, `OpenSQL` bounds the pool (8 open / 4 idle; 1 connection and no
+  WAL for in-memory paths), `DB.BeginTx(ctx)` exists and `Begin()` wraps
+  `BeginTx(context.Background())`, and ~100 `Begin()` sites with a context in
+  scope now use `BeginTx(ctx)`. `database.go` moved: see `M10-03`'s
+  Implementation notes for the post-step line map, and `M10-04`'s context now
+  cites `database.go:57-82`. Lowest-numbered unblocked step now is `M10-04`
+  (`M10-05`, `M10-07`, `M10-08`,
   `M10-09`, `M10-10` and `M10-12` are also unblocked).
 - `M10-08` deliberately leaves the `internal/server/main` package split out of
   scope (mechanical file splits and template extraction only) because moving

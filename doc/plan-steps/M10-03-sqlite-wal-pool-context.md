@@ -5,7 +5,7 @@ Plan item: M10.3 (review finding 3)
 Depends on: nothing
 Blocks: nothing
 Size: 1-2 days
-Status: not started
+Status: implemented
 
 ## Context
 
@@ -210,3 +210,61 @@ parity table are otherwise untouched.
   `BeginTx`); the caller owns deadlines.
 - The existing `database.go` comment says "Tempest uses SQLite" — keep the
   package doc accurate about WAL and pool bounds.
+
+## Implementation notes
+
+Status: implemented. Branch `step/M10-03-sqlite-wal-context`, merged to `main`.
+
+Post-step `internal/server/database/database.go` line map:
+`isMemorySQLitePath` 42, `sqliteDSN` 72, `OpenSQL` 91, `BeginTx` 133,
+`Begin` 141. `M10-04`'s context line range was updated to 57-82 (the
+`sqliteDSN` function and its doc comment) and its quoted return line to the new `dsn :=`
+form.
+
+What changed:
+- `sqliteDSN` appends `_journal_mode=WAL&_synchronous=NORMAL` for file paths
+  only. `isMemorySQLitePath` recognises `:memory:`, `file::memory:`,
+  `mode=memory` and `=:memory:` values (the last two extend R1's examples; no
+  WAL parameters are emitted for any of them).
+- `OpenSQL` configures the pool in one place: `SetMaxOpenConns(1)` for
+  in-memory paths (also covering the importer's own `SetMaxOpenConns(1)` call)
+  and `maxOpenConnsFile = 8`, `maxIdleConnsFile = 4`,
+  `SetConnMaxLifetime(0)` for files. A caller's later bound still overrides it.
+- `DB.BeginTx(ctx)` wraps `sqlDB.BeginTx(ctx, nil)`; `DB.Begin()` is a
+  `BeginTx(context.Background())` wrapper with no added deadline.
+
+R2 deviation (scope, not behavior): ~100 non-test call sites with `ctx` or
+`req` already in scope were switched to `BeginTx(ctx)`/`BeginTx(req.Context())`
+across `internal/server/main` and `internal/server/container/container.go`.
+Three RPC methods whose context parameter was named `_` (`StayAwake`,
+`BackgroundActivity`, `DismissNotification`) were renamed to `ctx` so they
+could migrate. Helpers with no context parameter keep `Begin()`: the
+database package internals (`migrations.go`, `queries.go` DB-level wrappers),
+the legacy importer, background loops without a context (`demo.go`,
+`diskquota.go`, `purge.go`, `schedule.go`, `stayawake.go`, `notify.go`,
+`permwatch.go`, `tied.go`, `powerbox.go` helpers, `ipnetwork.go` audit,
+`email.go` audit), the CLI commands, e2e harness, backup/restore helpers, and
+pre-existing contextless helpers in `main` (`listAccounts`, `lookupSession`,
+`revokeCurrentSession`, `csrfToken`, `inviteListData`, `resolveOrgHint`,
+`restoreAccountID`, `packageForRestore`, `uniqueRestoreTitle`,
+`restoreGrainData`, `publishedSite`, `installedAppVersions`, server profile
+lookups, `admin_ops` delete helpers, `attachView`). Passing contexts down to
+those would be a signature refactor, which R2 rules out.
+
+Tests added in `internal/server/database/database_test.go`:
+`TestSQLiteDSNEnablesWALAndSync`, `TestSQLiteDSNMemoryDisablesWAL`,
+`TestOpenPathUsesWALAndBoundedPool`, `TestOpenSQLMemorySingleConnection`,
+`TestBeginTxCanceledContext`. RED was proven by three mutations: removing the
+memory guard from the WAL append failed the memory DSN test, changing the
+in-memory pool to 2 failed the memory connection test, and replacing
+`BeginTx(ctx, nil)` with `Begin()` failed the canceled-context test.
+
+Verification: `make build`, `./scripts/run-tests.sh -count=1`,
+`scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass. Baseline
+`./scripts/run-tests.sh -count=1` failed on a pre-existing flake in
+`TestConnectProxiesBytes` (`t.TempDir` `directory not empty` cleanup; that
+test opens a raw `sql.Open` file DSN without `OpenSQL`, so it does not exercise
+the WAL change and fails intermittently on the pre-change tree too). The final
+full run passed. The manual WAL side-file check is covered by
+`TestOpenPathUsesWALAndBoundedPool`, and the backup suite's exact archive entry
+list confirms no `-wal`/`-shm` file enters a backup archive.
