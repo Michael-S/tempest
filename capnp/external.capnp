@@ -672,6 +672,28 @@ struct UiView {
     # available is false and the limit fields carry the effective configured
     # limits while the usage counters are zero. Requires the caller to own
     # the grain or hold the admin role, like getDebugLog.
+
+    listCapabilities @14 () -> (offered :List(OfferedCapability), saved :List(SavedCapabilityInfo));
+    # List the capabilities this grain offers and the capabilities it has
+    # saved (M8-02), for the grain settings page. `offered` decodes the
+    # matchRequests in the grain's cached ViewInfo, omitting descriptors marked
+    # "unacceptable" and marking tag payloads that cannot be decoded as
+    # unreadable. `saved` lists the sturdyRefs the grain saved through
+    # SandstormApi.save, classified by kind; it carries only an 8-byte hash
+    # prefix, never the bearer token. Requires the caller to own the grain or
+    # hold the admin role, like getDebugLog.
+
+    revokeCapability @15 (tokenHashPrefix :Data) -> (ok :Bool, message :Text);
+    # Revoke one saved capability from the grain, named by the 8-byte hash
+    # prefix returned in SavedCapabilityInfo.tokenHashPrefix. Deletes the
+    # grain's own sturdyRefs row (leaving every user's keyring view and every
+    # other grain's rows untouched), calls MainView.drop only when no
+    # reference to the object remains, writes a capability.revoke audit row,
+    # and never deletes the app's object or its data. Ambiguous prefixes are
+    # refused (ok is false) rather than revoking the wrong row; a prefix that
+    # matches nothing returns ok true with a message saying the capability was
+    # already gone. Requires the caller to own the grain or hold the admin
+    # role; a trashed grain is refused like other writes.
   }
 
   interface Keyring extends (Collection.Puller(Text, UiView)) {
@@ -770,4 +792,74 @@ struct GrainUsage {
   # True when a filesystem project quota is enforcing the limit for this
   # grain (the grains filesystem supports project quotas and the grain has a
   # project id). When false, enforcement is the periodic size check.
+}
+
+struct OfferedCapability {
+  # One powerbox descriptor in a grain's offered list, as returned by
+  # UiView.Controller.listCapabilities (M8-02).
+
+  quality @0 :Text;
+  # The descriptor's match quality: "preferred", "acceptable", or the enum
+  # name of any future value. Descriptors marked "unacceptable" are omitted.
+
+  tags @1 :List(OfferedCapabilityTag);
+  # The descriptor's tags, decoded into the fields the settings page shows.
+  # Arbitrary app-provided pointers in tag values are never passed through.
+}
+
+struct OfferedCapabilityTag {
+  # One tag of an OfferedCapability (M8-02).
+
+  id @0 :Text;
+  # The tag id in hexadecimal, e.g. "0x0000000000000000".
+
+  interfaceName @1 :Text;
+  # The known interface name when the id names one Tempest knows
+  # ("ApiSession", "IpNetwork"); empty otherwise.
+
+  canonicalUrl @2 :Text;
+  # Decoded ApiSession.PowerboxTag.canonicalUrl, when the tag is an ApiSession
+  # tag with a readable value.
+
+  authentication @3 :Text;
+  # Decoded ApiSession.PowerboxTag.authentication, when present.
+
+  oauthRequired @4 :Bool;
+  # True when the decoded ApiSession tag carries an oauthScopes list (possibly
+  # empty), meaning the API requires OAuth authentication.
+
+  oauthScopes @5 :List(Text);
+  # The OAuth scope names from the decoded ApiSession tag.
+
+  unreadable @6 :Bool;
+  # True when the tag value is present but cannot be decoded as the struct
+  # the tag id names. The tag is still listed so the offer remains visible.
+}
+
+struct SavedCapabilityInfo {
+  # One capability the grain saved, as returned by
+  # UiView.Controller.listCapabilities (M8-02). It carries no token and no
+  # object id: both are bearer material or internal ids the browser has no use
+  # for. The hash prefix identifies the row for revokeCapability.
+
+  tokenHashPrefix @0 :Data;
+  # The first 8 bytes of sha256(token). Not usable as a token.
+
+  label @1 :Text;
+  # The app-supplied label, folded to one line and capped in length.
+
+  kind @2 :Text;
+  # "grainObject", "grainView", or "unknown" (see database.SavedCapability).
+
+  created @3 :UInt64;
+  # Unix timestamp (seconds) at which the ref was saved; 0 if unknown.
+
+  providerGrainId @4 :Text;
+  # The grain the saved reference points at (for a grainObject this is the
+  # grain itself). Empty when the row has no grain.
+
+  providerRole @5 :Text;
+  # A summary of the role assigned on the provider grain, when the saved row
+  # carries one. Empty today: Tempest's saved object refs have no role
+  # assignment.
 }

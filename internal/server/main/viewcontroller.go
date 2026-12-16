@@ -745,3 +745,143 @@ func (c uiViewControllerImpl) RemoveGrant(ctx context.Context, p external.UiView
 		throw(tx.Commit())
 	})
 }
+
+// ListCapabilities returns the grain's offered capability descriptors (decoded
+// from its cached ViewInfo) and its saved capabilities (M8-02 R3/R4). Both
+// lists are safe for the browser: no full token, no object id, and no
+// arbitrary app pointer is ever copied into the response.
+func (c uiViewControllerImpl) ListCapabilities(ctx context.Context, p external.UiView_Controller_listCapabilities) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		tx, err := c.DB.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
+
+		offered := offeredCapabilities(tx, c.GrainID)
+		saved, err := tx.GrainSavedCapabilities(c.GrainID)
+		throw(err)
+
+		res, err := p.AllocResults()
+		throw(err)
+		offeredList, err := res.NewOffered(int32(len(offered)))
+		throw(err)
+		for i, oc := range offered {
+			item := offeredList.At(i)
+			throw(item.SetQuality(oc.Quality))
+			tags, err := item.NewTags(int32(len(oc.Tags)))
+			throw(err)
+			for j, tag := range oc.Tags {
+				slot := tags.At(j)
+				throw(slot.SetId(tag.ID))
+				throw(slot.SetInterfaceName(tag.InterfaceName))
+				throw(slot.SetCanonicalUrl(tag.CanonicalURL))
+				throw(slot.SetAuthentication(tag.Authentication))
+				slot.SetOauthRequired(tag.OAuthRequired)
+				if len(tag.OAuthScopes) > 0 {
+					scopes, err := slot.NewOauthScopes(int32(len(tag.OAuthScopes)))
+					throw(err)
+					for k, scope := range tag.OAuthScopes {
+						throw(scopes.Set(k, scope))
+					}
+				}
+				slot.SetUnreadable(tag.Unreadable)
+			}
+		}
+		savedList, err := res.NewSaved(int32(len(saved)))
+		throw(err)
+		for i, row := range saved {
+			item := savedList.At(i)
+			throw(item.SetTokenHashPrefix(append([]byte(nil), row.TokenHashPrefix...)))
+			throw(item.SetLabel(foldCapabilityLabel(row.Label)))
+			throw(item.SetKind(savedCapabilityKind(row)))
+			if !row.CreatedAt.IsZero() {
+				item.SetCreated(uint64(row.CreatedAt.Unix()))
+			}
+			throw(item.SetProviderGrainId(string(row.GrainID)))
+			// Saved object refs carry no role assignment in Tempest, so the
+			// role summary stays empty (see SavedCapabilityInfo.providerRole).
+			throw(item.SetProviderRole(""))
+		}
+	})
+}
+
+// RevokeCapability deletes one of the grain's saved sturdyRefs, named by a
+// prefix of its token hash (M8-02 R5). The row is deleted in a transaction
+// together with a capability.revoke audit row; MainView.drop is called after
+// commit only when no reference to the object remains (keyring views count as
+// references). Ambiguous prefixes are refused without deleting anything, and
+// a prefix that matches nothing is an idempotent success.
+func (c uiViewControllerImpl) RevokeCapability(ctx context.Context, p external.UiView_Controller_revokeCapability) error {
+	return exn.Try0(func(throw exn.Thrower) {
+		prefix, err := p.Args().TokenHashPrefix()
+		throw(err)
+		prefix = append([]byte(nil), prefix...)
+		res, err := p.AllocResults()
+		throw(err)
+		if len(prefix) == 0 || len(prefix) > 32 {
+			res.SetOk(false)
+			throw(res.SetMessage_("invalid capability identifier"))
+			return
+		}
+
+		tx, err := c.DB.Begin()
+		throw(err)
+		defer tx.Rollback()
+		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
+		trashed, err := tx.GrainTrashed(c.GrainID)
+		throw(err)
+		if trashed {
+			throw(ErrGrainTrashed)
+		}
+		actor, err := tx.CredentialAccount(c.Session.Credential)
+		throw(err)
+
+		ref, deleted, err := tx.DeleteGrainRefByHashPrefix(c.GrainID, prefix)
+		if errors.Is(err, database.ErrAmbiguousCapabilityPrefix) {
+			res.SetOk(false)
+			throw(res.SetMessage_("capability identifier is ambiguous; refusing to guess which capability to revoke"))
+			return
+		}
+		throw(err)
+		if !deleted {
+			res.SetOk(true)
+			throw(res.SetMessage_("the capability was already gone"))
+			return
+		}
+
+		// Count the remaining references in the same transaction, like
+		// SandstormApi.drop/deleted (M4-03b): a separate transaction lets a
+		// concurrent drop/revoke both believe they were last.
+		last := false
+		if ref.ObjectID.IsValid() {
+			n, err := tx.CountRefsToObject(c.GrainID, ref.ObjectID)
+			throw(err)
+			last = n == 0
+		}
+
+		detail := fmt.Sprintf("prefix=%x label=%s", prefix, foldCapabilityLabel(ref.Label))
+		if c.Server != nil {
+			throw(c.Server.writeAudit(tx, actor, auditActionCapabilityRevoke, string(c.GrainID), detail))
+		} else {
+			throw(tx.WriteAudit(database.AuditEntry{
+				At:     time.Now(),
+				Actor:  actor,
+				Action: auditActionCapabilityRevoke,
+				Target: string(c.GrainID),
+				Detail: detail,
+			}))
+		}
+		throw(tx.Commit())
+
+		res.SetOk(true)
+		throw(res.SetMessage_("capability revoked"))
+		if last && c.Server != nil {
+			// Advisory and outside the transaction, like M4-03b; a failure
+			// to notify the app must not undo a committed revocation.
+			if err := c.Server.notifyDroppedObject(ctx, c.GrainID, ref.ObjectID); err != nil {
+				c.Server.log.Warn("revokeCapability: MainView.drop failed",
+					"grainId", string(c.GrainID), "err", err)
+			}
+		}
+	})
+}

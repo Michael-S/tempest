@@ -206,6 +206,15 @@ func (cset *ContainerSet) releaseView(grainID types.GrainID) {
 	}
 }
 
+// viewForGrain returns the grain's current MainView holder, or nil when no
+// container is running for it. The caller must hold the server's state mutex.
+func (cset *ContainerSet) viewForGrain(grainID types.GrainID) *grainMainView {
+	if cset.views == nil {
+		return nil
+	}
+	return cset.views[grainID]
+}
+
 func (cset *ContainerSet) Release() {
 	for _, view := range cset.views {
 		view.clear()

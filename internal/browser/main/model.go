@@ -87,6 +87,10 @@ type Model struct {
 	// at a time; CurrentFocus == FocusShareGrain selects whether it renders.
 	Share ShareDialog
 
+	// GrainSettings is the grain settings page (M8-02): offered and saved
+	// capabilities, the optional revoke-confirmation modal, and inline errors.
+	GrainSettings GrainSettingsState
+
 	// SharingLinks is the cross-grain "Shared links" page: the caller's
 	// owned grains that have at least one live link, as returned by
 	// UserSession.listSharingTokens (grouped by grain, newest link first
@@ -362,6 +366,7 @@ const (
 	FocusActivity
 	FocusPublishedSites
 	FocusAPITokens
+	FocusGrainSettings
 
 	InitialFocus = FocusGrainList
 )
@@ -522,6 +527,61 @@ type GrainViewInfo struct {
 	// out with powerbox.EncodeDescriptor and decoded again when a query
 	// arrives.
 	MatchRequests [][]byte
+}
+
+// GrainSettingsState is the shell's state for the grain settings page (M8-02).
+// Offered and Saved are plain-Go copies of the server's listCapabilities
+// response; no capnp struct is retained. Confirm, when non-nil, selects the
+// in-shell revoke confirmation modal.
+type GrainSettingsState struct {
+	GrainID types.GrainID
+	Offered []GrainOfferedCapability
+	Saved   []GrainSavedCapability
+	// Loaded is false until the first listCapabilities result arrives, so the
+	// page can say "Loading..." rather than claim both lists are empty.
+	Loaded bool
+	// LoadFailed is true when the last listCapabilities call failed; the page
+	// then shows only the error, not misleading empty sections.
+	LoadFailed bool
+	// Error is the inline failure message from a load or a refused revoke.
+	Error string
+	// Confirm is the capability awaiting revoke confirmation.
+	Confirm *CapabilityRevokeConfirm
+}
+
+// CapabilityRevokeConfirm is one saved capability the user asked to revoke:
+// the hash prefix that identifies it and its label for the dialog.
+type CapabilityRevokeConfirm struct {
+	Prefix []byte
+	Label  string
+}
+
+// GrainOfferedCapability is a plain-Go copy of external.OfferedCapability.
+type GrainOfferedCapability struct {
+	Quality string
+	Tags    []GrainOfferedTag
+}
+
+// GrainOfferedTag is a plain-Go copy of external.OfferedCapabilityTag.
+type GrainOfferedTag struct {
+	ID             string
+	InterfaceName  string
+	CanonicalURL   string
+	Authentication string
+	OAuthRequired  bool
+	OAuthScopes    []string
+	Unreadable     bool
+}
+
+// GrainSavedCapability is a plain-Go copy of external.SavedCapabilityInfo: one
+// saved sturdyRef, identified by a token hash prefix (never the token).
+type GrainSavedCapability struct {
+	TokenHashPrefix []byte
+	Label           string
+	Kind            string
+	Created         time.Time
+	ProviderGrainID string
+	ProviderRole    string
 }
 
 // ShareDialog is the state of the "share access" dialog. One dialog is open at

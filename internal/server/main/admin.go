@@ -57,6 +57,11 @@ const (
 	// index trust root (M6-01a R6). The row carries old/new fingerprints,
 	// never the key setting's full value.
 	auditActionIndexKey = "index.key"
+	// auditActionCapabilityRevoke records a grain owner revoking a saved
+	// capability from the grain settings page (M8-02). Its target is the
+	// grain id; the detail carries the hash prefix and folded label, never a
+	// token.
+	auditActionCapabilityRevoke = "capability.revoke"
 
 	// M6-03a: API token management. The target is the token's full hash hex
 	// (never the plaintext token); the detail carries the label, delivery,

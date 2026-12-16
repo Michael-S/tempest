@@ -129,6 +129,8 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 			content = m.viewPublishedSites(ms)
 		case FocusAPITokens:
 			content = m.viewAPITokens(ms)
+		case FocusGrainSettings:
+			content = m.viewGrainSettings(ms)
 		default:
 			panic("Unknown focus value")
 		}
@@ -230,6 +232,11 @@ func (m Model) View(ms tea.MessageSender[Model]) vdom.VNode {
 	}
 	// An app's powerbox request (M4-04c) is the same kind of modal.
 	if dialog, ok := m.viewPowerboxRequestDialog(ms); ok {
+		mainUiNodes = append(mainUiNodes, dialog)
+	}
+	// The grain settings revoke confirmation (M8-02) is the same kind of
+	// modal, so it gets the same focus trap and Escape handling.
+	if dialog, ok := m.viewRevokeCapabilityDialog(ms); ok {
 		mainUiNodes = append(mainUiNodes, dialog)
 	}
 
@@ -1741,6 +1748,13 @@ func viewOpenGrainMenu(l10n intl.L10N, ms tea.MessageSender[Model], id types.Gra
 		))
 	}
 	items = append(items,
+		viewOpenGrainMenuItem(
+			t(l10n, "grain.settings"),
+			"settings",
+			"#/grain-settings/"+string(id),
+		),
+	)
+	items = append(items,
 		viewDownloadBackupItem(l10n, id),
 		viewRestartGrainMenuItem(l10n, ms, id, grain.Title),
 		viewDebugLogMenuItem(l10n, ms, id),
@@ -2121,4 +2135,255 @@ func viewActivityItem(l10n intl.L10N, ms tea.MessageSender[Model], entry Activit
 			h("span", a{"class": "activity-time"}, nil, builder.T(when)),
 		),
 	)
+}
+
+// viewGrainSettings renders the grain settings page (M8-02): the capabilities
+// the app offers and the capabilities the grain has saved, with a revoke
+// control per saved row. Only the owner or an admin is offered the page (the
+// menu item is not gated in the shell, and the server refuses non-owners).
+func (m Model) viewGrainSettings(ms tea.MessageSender[Model]) vdom.VNode {
+	state := m.GrainSettings
+	id := state.GrainID
+	if id == "" {
+		id = m.FocusedGrain
+	}
+	grain := m.Grains[id]
+	title := grain.Title
+	if title == "" {
+		title = string(id)
+	}
+	nodes := []vdom.VNode{
+		h("h2", nil, nil, t(m.L10N, "grain.settings_title", title)),
+	}
+	if state.Error != "" {
+		nodes = append(nodes, h("p",
+			a{"class": "grain-settings__error", "role": "alert"},
+			nil, builder.T(state.Error)))
+	}
+	if !state.Loaded {
+		nodes = append(nodes, t(m.L10N, "common.loading"))
+		return h("div", a{"class": "grain-settings"}, nil, nodes...)
+	}
+	if state.LoadFailed {
+		return h("div", a{"class": "grain-settings"}, nil, nodes...)
+	}
+	nodes = append(nodes,
+		viewOfferedCapabilities(m.L10N, state.Offered),
+		viewSavedCapabilities(m.L10N, ms, id, state.Saved),
+	)
+	return h("div", a{"class": "grain-settings"}, nil, nodes...)
+}
+
+// viewOfferedCapabilities renders the offered-capability section: one
+// descriptor per table body, one row per tag, with quality on the first row.
+func viewOfferedCapabilities(l10n intl.L10N, offered []GrainOfferedCapability) vdom.VNode {
+	header := h("h3", nil, nil, t(l10n, "capabilities.offered"))
+	if len(offered) == 0 {
+		return h("section", a{"class": "grain-settings__section"}, nil,
+			header,
+			h("p", a{"class": "grain-settings__empty"}, nil,
+				t(l10n, "capabilities.offered_empty")),
+		)
+	}
+	var rows []vdom.VNode
+	for _, offer := range offered {
+		if len(offer.Tags) == 0 {
+			rows = append(rows, h("tr", nil, nil,
+				h("td", a{"colspan": "2"}, nil, t(l10n, "capabilities.untagged")),
+				h("td", nil, nil, builder.T(offer.Quality)),
+			))
+			continue
+		}
+		for j, tag := range offer.Tags {
+			var nameKids []vdom.VNode
+			if tag.InterfaceName != "" {
+				nameKids = append(nameKids, h("div", nil, nil, builder.T(tag.InterfaceName)))
+			} else {
+				nameKids = append(nameKids, h("div", nil, nil,
+					t(l10n, "capabilities.unknown_interface")))
+			}
+			nameKids = append(nameKids,
+				h("small", nil, nil, h("code", nil, nil, builder.T(tag.ID))))
+			var details []vdom.VNode
+			if tag.CanonicalURL != "" {
+				details = append(details, h("div", nil, nil,
+					t(l10n, "capabilities.canonical_url", tag.CanonicalURL)))
+			}
+			if tag.Authentication != "" {
+				details = append(details, h("div", nil, nil,
+					t(l10n, "capabilities.authentication", tag.Authentication)))
+			}
+			if tag.OAuthRequired {
+				if len(tag.OAuthScopes) == 0 {
+					details = append(details, h("div", nil, nil,
+						t(l10n, "capabilities.oauth_no_scopes")))
+				} else {
+					details = append(details, h("div", nil, nil,
+						t(l10n, "capabilities.oauth_scopes", strings.Join(tag.OAuthScopes, ", "))))
+				}
+			}
+			if tag.Unreadable {
+				details = append(details, h("div", nil, nil,
+					t(l10n, "capabilities.unreadable")))
+			}
+			if len(details) == 0 {
+				details = append(details, h("div", nil, nil,
+					t(l10n, "capabilities.no_details")))
+			}
+			cells := []vdom.VNode{
+				h("td", nil, nil, nameKids...),
+				h("td", nil, nil, details...),
+			}
+			if j == 0 {
+				cells = append(cells, h("td",
+					a{"rowspan": strconv.Itoa(len(offer.Tags))},
+					nil, builder.T(offer.Quality)))
+			}
+			rows = append(rows, h("tr", nil, nil, cells...))
+		}
+	}
+	table := h("table", a{"class": "capabilities-table"}, nil,
+		h("thead", nil, nil, h("tr", nil, nil,
+			h("th", a{"scope": "col"}, nil, t(l10n, "capabilities.tags")),
+			h("th", a{"scope": "col"}, nil, t(l10n, "capabilities.details")),
+			h("th", a{"scope": "col"}, nil, t(l10n, "capabilities.quality")),
+		)),
+		h("tbody", nil, nil, rows...),
+	)
+	return h("section", a{"class": "grain-settings__section"}, nil,
+		header,
+		h("div", a{"class": "grain-settings__table-scroll"}, nil, table),
+	)
+}
+
+// viewSavedCapabilities renders the saved-capability section: label, kind,
+// source, creation date and a Revoke button per row. The row's hash prefix is
+// carried in the confirmation request; no token is ever present.
+func viewSavedCapabilities(
+	l10n intl.L10N,
+	ms tea.MessageSender[Model],
+	id types.GrainID,
+	saved []GrainSavedCapability,
+) vdom.VNode {
+	header := h("h3", nil, nil, t(l10n, "capabilities.saved"))
+	if len(saved) == 0 {
+		return h("section", a{"class": "grain-settings__section"}, nil,
+			header,
+			h("p", a{"class": "grain-settings__empty"}, nil,
+				t(l10n, "capabilities.saved_empty")),
+		)
+	}
+	var rows []vdom.VNode
+	for _, cap := range saved {
+		label := cap.Label
+		if label == "" {
+			label = l10n.T("capabilities.unlabeled")
+		}
+		source := cap.ProviderGrainID
+		if source == "" {
+			source = l10n.T("capabilities.no_value")
+		}
+		when := l10n.T("capabilities.no_value")
+		if !cap.Created.IsZero() {
+			when = cap.Created.Format("2006-01-02")
+		}
+		prefix := append([]byte(nil), cap.TokenHashPrefix...)
+		rawLabel := cap.Label
+		onRevoke := func(vdom.Event) any {
+			ms.Send(RequestRevokeCapability{ID: id, Prefix: prefix, Label: rawLabel})
+			return nil
+		}
+		rows = append(rows, h("tr", nil, nil,
+			h("td", nil, nil, builder.T(label)),
+			h("td", nil, nil, builder.T(capabilityKindText(l10n, cap.Kind))),
+			h("td", nil, nil, builder.T(source)),
+			h("td", nil, nil, builder.T(when)),
+			h("td", nil, nil,
+				h("button",
+					a{
+						"type":       "button",
+						"class":      "capabilities-revoke-button",
+						"aria-label": l10n.T("capabilities.revoke_aria", label),
+					},
+					e{"click": &onRevoke},
+					t(l10n, "capabilities.revoke"),
+				),
+			),
+		))
+	}
+	table := h("table", a{"class": "capabilities-table"}, nil,
+		h("thead", nil, nil, h("tr", nil, nil,
+			h("th", a{"scope": "col"}, nil, t(l10n, "capabilities.label")),
+			h("th", a{"scope": "col"}, nil, t(l10n, "capabilities.type")),
+			h("th", a{"scope": "col"}, nil, t(l10n, "capabilities.source")),
+			h("th", a{"scope": "col"}, nil, t(l10n, "capabilities.saved_at")),
+			h("th", a{"scope": "col"}, nil, t(l10n, "capabilities.actions")),
+		)),
+		h("tbody", nil, nil, rows...),
+	)
+	return h("section", a{"class": "grain-settings__section"}, nil,
+		header,
+		h("div", a{"class": "grain-settings__table-scroll"}, nil, table),
+	)
+}
+
+// capabilityKindText translates the server's kind string for display.
+func capabilityKindText(l10n intl.L10N, kind string) string {
+	switch kind {
+	case "grainObject":
+		return l10n.T("capabilities.kind_grain_object")
+	case "grainView":
+		return l10n.T("capabilities.kind_grain_view")
+	default:
+		return l10n.T("capabilities.kind_unknown")
+	}
+}
+
+// viewRevokeCapabilityDialog renders the in-shell confirmation modal for
+// revoking a saved capability. It is a viewModal, so it gets the shared focus
+// trap and Escape handling.
+func (m Model) viewRevokeCapabilityDialog(ms tea.MessageSender[Model]) (vdom.VNode, bool) {
+	confirm := m.GrainSettings.Confirm
+	if confirm == nil {
+		return dummyNode, false
+	}
+	label := confirm.Label
+	if label == "" {
+		label = m.L10N.T("capabilities.unlabeled")
+	}
+	onCancel := func(vdom.Event) any {
+		ms.Send(CancelRevokeCapability{})
+		return nil
+	}
+	onConfirm := func(vdom.Event) any {
+		ms.Send(ConfirmRevokeCapability{ID: m.GrainSettings.GrainID})
+		return nil
+	}
+	content := h("div", a{"class": "capabilities-revoke-dialog"}, nil,
+		h("p", nil, nil, t(m.L10N, "capabilities.revoke_confirm", label)),
+		h("p", a{"class": "capabilities-revoke-dialog__note"}, nil,
+			t(m.L10N, "capabilities.revoke_confirm_note")),
+		h("div", a{"class": "capabilities-revoke-dialog__actions"}, nil,
+			h("button",
+				a{"type": "button", "class": "capabilities-revoke-cancel"},
+				e{"click": &onCancel},
+				t(m.L10N, "common.cancel"),
+			),
+			h("button",
+				a{"type": "button", "class": "capabilities-revoke-confirm"},
+				e{"click": &onConfirm},
+				t(m.L10N, "capabilities.revoke"),
+			),
+		),
+	)
+	closeBtn := h("button",
+		a{
+			"type":       "button",
+			"class":      "close-button",
+			"aria-label": m.L10N.T("common.cancel"),
+		},
+		e{"click": &onCancel},
+		t(m.L10N, "common.cancel"),
+	)
+	return viewModal(m.L10N.T("capabilities.revoke_title"), content, closeBtn), true
 }

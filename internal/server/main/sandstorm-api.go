@@ -350,21 +350,35 @@ func (api sandstormApiImpl) lastRefGone(tx database.Tx, objectID capnp.Struct) (
 // must make drop idempotent), and a grain that is not running has nothing to
 // notify: its MainView is gone and will restore from the database next time.
 func (api sandstormApiImpl) notifyObjectDropped(ctx context.Context, objectID capnp.Struct) error {
-	if api.view == nil {
+	return notifyMainViewDropped(ctx, api.view, api.grainID, objectID, api.log)
+}
+
+// notifyMainViewDropped is the shared MainView.drop call behind
+// SandstormApi.drop/deleted (M4-03b) and UiView.Controller.revokeCapability
+// (M8-02). view is the grain's current container view, or nil when the grain
+// is not running; a stopped grain has nothing to notify.
+func notifyMainViewDropped(
+	ctx context.Context,
+	view *grainMainView,
+	grainID types.GrainID,
+	objectID capnp.Struct,
+	log *slog.Logger,
+) error {
+	if view == nil {
 		return nil
 	}
-	mainView := api.view.get()
+	mainView := view.get()
 	if !mainView.IsValid() {
-		if api.log != nil {
-			api.log.Debug("not calling MainView.drop: the grain is not running",
-				"grainId", string(api.grainID))
+		if log != nil {
+			log.Debug("not calling MainView.drop: the grain is not running",
+				"grainId", string(grainID))
 		}
 		return nil
 	}
 	defer mainView.Release()
-	if api.log != nil {
-		api.log.Debug("calling MainView.drop: the object has no references left",
-			"grainId", string(api.grainID))
+	if log != nil {
+		log.Debug("calling MainView.drop: the object has no references left",
+			"grainId", string(grainID))
 	}
 	fut, rel := mainView.Drop(ctx, func(params grain.MainView_drop_Params) error {
 		return params.SetObjectId(objectID.ToPtr())

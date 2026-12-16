@@ -2374,6 +2374,82 @@ func (tx Tx) DeleteGrainRefByToken(grainID types.GrainID, token []byte) (SturdyR
 	return ret, true, nil
 }
 
+// ErrAmbiguousCapabilityPrefix is returned by DeleteGrainRefByHashPrefix when
+// the prefix matches more than one saved capability of the grain. Revoking is
+// destructive, so an ambiguous id is refused rather than picking one row.
+var ErrAmbiguousCapabilityPrefix = errors.New(
+	"capability hash prefix matches more than one saved capability")
+
+// DeleteGrainRefByHashPrefix deletes one sturdyRef the grain saved, named by a
+// prefix of the row's sha256 (the 8-byte TokenHashPrefix the listing returns),
+// and returns the deleted row so the caller can decide whether that was the
+// last reference to its object (M8-02).
+//
+// Like DeleteGrainRefByToken it is scoped to ownerType='grain' and this grain:
+// a token saved by another grain or a row held by an account's keyring can
+// never be dropped through this path. A prefix matching no row is not an
+// error (found == false, idempotent success); a prefix matching more than one
+// row returns ErrAmbiguousCapabilityPrefix and deletes nothing.
+func (tx Tx) DeleteGrainRefByHashPrefix(grainID types.GrainID, hashPrefix []byte) (SturdyRefValue, bool, error) {
+	if len(hashPrefix) == 0 || len(hashPrefix) > sha256.Size {
+		return SturdyRefValue{}, false, errors.New("invalid capability hash prefix length")
+	}
+	rows, err := tx.sqlTx.Query(
+		`SELECT sha256, objectId, label FROM sturdyRefs
+		WHERE ownerType = 'grain' AND owner = ?
+			AND substr(sha256, 1, ?) = ?
+		LIMIT 2`,
+		grainID, len(hashPrefix), hashPrefix,
+	)
+	if err != nil {
+		return SturdyRefValue{}, false, exc.WrapError("DeleteGrainRefByHashPrefix", err)
+	}
+	type match struct {
+		hash  []byte
+		oid   []byte
+		label sql.NullString
+	}
+	var matches []match
+	for rows.Next() {
+		var m match
+		if err := rows.Scan(&m.hash, &m.oid, &m.label); err != nil {
+			rows.Close()
+			return SturdyRefValue{}, false, exc.WrapError("DeleteGrainRefByHashPrefix", err)
+		}
+		matches = append(matches, m)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return SturdyRefValue{}, false, exc.WrapError("DeleteGrainRefByHashPrefix", err)
+	}
+	rows.Close()
+	if len(matches) == 0 {
+		return SturdyRefValue{}, false, nil
+	}
+	if len(matches) > 1 {
+		return SturdyRefValue{}, false, ErrAmbiguousCapabilityPrefix
+	}
+	m := matches[0]
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM sturdyRefs
+		WHERE ownerType = 'grain' AND owner = ? AND sha256 = ?`,
+		grainID, m.hash,
+	); err != nil {
+		return SturdyRefValue{}, false, exc.WrapError("DeleteGrainRefByHashPrefix", err)
+	}
+	ret := SturdyRefValue{GrainID: grainID}
+	if m.label.Valid {
+		ret.Label = m.label.String
+	}
+	if len(m.oid) > 0 {
+		ret.ObjectID, err = decodeCapnp[capnp.Struct](m.oid)
+		if err != nil {
+			return SturdyRefValue{}, false, exc.WrapError("DeleteGrainRefByHashPrefix", err)
+		}
+	}
+	return ret, true, nil
+}
+
 // CountRefsToObject counts every persistent reference to one of a grain's
 // objects: the tokens the grain saved (ownerType='grain') and the open views in
 // users' keyrings (ownerType='userkeyring' rows carry the same grainId and
@@ -2431,6 +2507,10 @@ type SavedCapability struct {
 	TokenHashPrefix []byte
 	Label           string
 	ObjectID        capnp.Struct
+	// GrainID is the grain the saved reference points at, as stored in
+	// sturdyRefs.grainId. For an object saved through SandstormApi.save it
+	// is the saving grain itself. Empty when the column is NULL.
+	GrainID types.GrainID
 	// CreatedAt is zero for rows that predate the column (imported data and
 	// databases from before M4-03a).
 	CreatedAt time.Time
@@ -2441,7 +2521,7 @@ type SavedCapability struct {
 // there is no UI yet.
 func (tx Tx) GrainSavedCapabilities(grainID types.GrainID) ([]SavedCapability, error) {
 	rows, err := tx.sqlTx.Query(
-		`SELECT sha256, label, objectId, createdAt
+		`SELECT sha256, label, objectId, createdAt, grainId
 		FROM sturdyRefs
 		WHERE ownerType = 'grain' AND grainId = ?
 		ORDER BY createdAt DESC, sha256`,
@@ -2458,9 +2538,10 @@ func (tx Tx) GrainSavedCapabilities(grainID types.GrainID) ([]SavedCapability, e
 			label     sql.NullString
 			oid       []byte
 			createdAt sql.NullInt64
+			grainCol  sql.NullString
 			entry     SavedCapability
 		)
-		if err := rows.Scan(&hash, &label, &oid, &createdAt); err != nil {
+		if err := rows.Scan(&hash, &label, &oid, &createdAt, &grainCol); err != nil {
 			return nil, exc.WrapError("GrainSavedCapabilities", err)
 		}
 		const prefixLen = 8
@@ -2470,6 +2551,9 @@ func (tx Tx) GrainSavedCapabilities(grainID types.GrainID) ([]SavedCapability, e
 		entry.TokenHashPrefix = append([]byte(nil), hash...)
 		if label.Valid {
 			entry.Label = label.String
+		}
+		if grainCol.Valid {
+			entry.GrainID = types.GrainID(grainCol.String)
 		}
 		if len(oid) > 0 {
 			entry.ObjectID, err = decodeCapnp[capnp.Struct](oid)

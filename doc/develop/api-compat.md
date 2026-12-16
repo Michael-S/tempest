@@ -48,7 +48,15 @@ it is not a claim that the third-party package was run end to end here.
   `close`, `save`/`restore` (`AppPersistent`), `drop`, `deleted` (deletes a
   grain's saved refs when no reference remains, including keyring open-views),
   `shareView` (mints a sharing token from the app's permissions minus
-  `deniedPermissions`, revocable when the returned handle shuts down).
+  `deniedPermissions`, revocable when the returned handle shuts down), and the
+  owner's grain settings page (`#/grain-settings/<id>`) backed by
+  `listCapabilities` (offered descriptors from cached `ViewInfo.matchRequests`
+  plus saved sturdy refs by hash prefix/kind/label) and `revokeCapability`
+  (owner/admin only; deletes the grain's stored row, audits
+  `capability.revoke`, and calls `MainView.drop` only when the last reference
+  is gone, counting user keyring views). No token is ever sent to the browser;
+  an already-open capnp connection still keeps live handles until it closes
+  (the documented gap below). See `doc/powerbox.md`.
 - **Scheduling/notifications:** `stayAwake` with ongoing notifications, `schedule`
   for one-shot/periodic jobs, `backgroundActivity`, `activity` activity feed,
   per-account email digest, `dismissNotification`, `ongoingNotifications`.

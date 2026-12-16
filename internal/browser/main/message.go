@@ -417,6 +417,53 @@ type GrainUsageReceived struct {
 	Usage GrainUsage
 }
 
+// LoadCapabilities asks the grain controller for its offered and saved
+// capabilities (M8-02). Sent when the settings page opens, when the grain
+// arrives after a deep link, and after a successful revoke.
+type LoadCapabilities struct {
+	ID types.GrainID
+}
+
+// CapabilitiesLoaded delivers listCapabilities' result. Err is set when the
+// RPC failed; the page shows it inline rather than replacing the lists.
+type CapabilitiesLoaded struct {
+	ID      types.GrainID
+	Offered []GrainOfferedCapability
+	Saved   []GrainSavedCapability
+	Err     error
+}
+
+// RequestRevokeCapability opens the in-shell confirmation modal for one saved
+// capability. Nothing is revoked until ConfirmRevokeCapability is sent.
+type RequestRevokeCapability struct {
+	ID     types.GrainID
+	Prefix []byte
+	Label  string
+}
+
+// CancelRevokeCapability closes the revoke confirmation modal without acting.
+type CancelRevokeCapability struct{}
+
+// ConfirmRevokeCapability accepts the pending revoke and asks the server to
+// delete the saved reference.
+type ConfirmRevokeCapability struct {
+	ID types.GrainID
+}
+
+// RevokeCapability calls UiView.Controller.revokeCapability for the prefix.
+type RevokeCapability struct {
+	ID     types.GrainID
+	Prefix []byte
+}
+
+// CapabilityRevokeResult carries the server's ok/message answer (or the RPC
+// error). OK triggers a reload of both lists; a refusal shows inline.
+type CapabilityRevokeResult struct {
+	ID      types.GrainID
+	OK      bool
+	Message string
+}
+
 // UpsertTrashedGrain adds or replaces a grain in the trash list.
 type UpsertTrashedGrain struct {
 	ID    types.GrainID
@@ -546,6 +593,9 @@ func (msg EscapeKey) Update(m *Model) Cmd {
 	if m.PowerboxRequest != nil {
 		return PowerboxCancelRequest{}.Update(m)
 	}
+	if m.CurrentFocus == FocusGrainSettings && m.GrainSettings.Confirm != nil {
+		return CancelRevokeCapability{}.Update(m)
+	}
 	if m.CurrentFocus == FocusShareGrain {
 		id := m.FocusedGrain
 		return func(_ context.Context, _ func(Msg)) {
@@ -570,6 +620,10 @@ func (msg UpsertGrain) Update(m *Model) Cmd {
 		if !m.Share.GrantsLoaded {
 			return LoadGrants{ID: msg.ID}.Update(m)
 		}
+	}
+	if m.CurrentFocus == FocusGrainSettings && m.GrainSettings.GrainID == msg.ID &&
+		!m.GrainSettings.Loaded {
+		return LoadCapabilities{ID: msg.ID}.Update(m)
 	}
 	if m.CurrentFocus == FocusLoadShared {
 		return func(context.Context, func(Msg)) {
@@ -2203,6 +2257,9 @@ func (msg Navigate) Update(m *Model) Cmd {
 	if loc != "api-tokens" {
 		m.APITokenShown = ""
 	}
+	if !strings.HasPrefix(loc, "grain-settings/") {
+		m.GrainSettings.Confirm = nil
+	}
 	if loc == "" {
 		m.CurrentFocus = InitialFocus
 	} else if loc == "apps" {
@@ -2234,6 +2291,12 @@ func (msg Navigate) Update(m *Model) Cmd {
 		// navigating only selects the page; it must not start a second
 		// chain.
 		m.CurrentFocus = FocusActivity
+	} else if eatPrefix(&loc, "grain-settings/") {
+		grainID := types.GrainID(strings.Split(loc, "/")[0])
+		m.FocusGrain(grainID)
+		m.CurrentFocus = FocusGrainSettings
+		m.GrainSettings = GrainSettingsState{GrainID: grainID}
+		return LoadCapabilities{ID: grainID}.Update(m)
 	} else if eatPrefix(&loc, "grain/") {
 		parts := strings.SplitN(loc, "/", 2)
 		var path string
@@ -2723,4 +2786,215 @@ func (msg ActivityRead) Update(m *Model) Cmd {
 	}
 	m.UnreadActivity = msg.Unread
 	return nil
+}
+
+// LoadCapabilities fetches the grain's offered and saved capabilities (M8-02).
+// A grain whose controller is not known yet is skipped; UpsertGrain retries
+// once the keyring sync has delivered it.
+func (msg LoadCapabilities) Update(m *Model) Cmd {
+	grain, ok := m.Grains[msg.ID]
+	if !ok || !grain.Controller.IsValid() {
+		return nil
+	}
+	ctrl := grain.Controller.AddRef()
+	id := msg.ID
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.ListCapabilities(ctx, nil)
+		defer rel()
+		res, err := fut.Struct()
+		if err != nil {
+			sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+			return
+		}
+		offeredRes, err := res.Offered()
+		if err != nil {
+			sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+			return
+		}
+		offered := make([]GrainOfferedCapability, 0, offeredRes.Len())
+		for i := 0; i < offeredRes.Len(); i++ {
+			item := offeredRes.At(i)
+			quality, err := item.Quality()
+			if err != nil {
+				sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+				return
+			}
+			oc := GrainOfferedCapability{Quality: quality}
+			tagsRes, err := item.Tags()
+			if err != nil {
+				sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+				return
+			}
+			for j := 0; j < tagsRes.Len(); j++ {
+				tag := tagsRes.At(j)
+				var gt GrainOfferedTag
+				if gt.ID, err = tag.Id(); err != nil {
+					sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+					return
+				}
+				if gt.InterfaceName, err = tag.InterfaceName(); err != nil {
+					sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+					return
+				}
+				if gt.CanonicalURL, err = tag.CanonicalUrl(); err != nil {
+					sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+					return
+				}
+				if gt.Authentication, err = tag.Authentication(); err != nil {
+					sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+					return
+				}
+				gt.OAuthRequired = tag.OauthRequired()
+				scopes, err := tag.OauthScopes()
+				if err != nil {
+					sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+					return
+				}
+				for k := 0; k < scopes.Len(); k++ {
+					scope, err := scopes.At(k)
+					if err != nil {
+						sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+						return
+					}
+					gt.OAuthScopes = append(gt.OAuthScopes, scope)
+				}
+				gt.Unreadable = tag.Unreadable()
+				oc.Tags = append(oc.Tags, gt)
+			}
+			offered = append(offered, oc)
+		}
+
+		savedRes, err := res.Saved()
+		if err != nil {
+			sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+			return
+		}
+		saved := make([]GrainSavedCapability, 0, savedRes.Len())
+		for i := 0; i < savedRes.Len(); i++ {
+			item := savedRes.At(i)
+			prefix, err := item.TokenHashPrefix()
+			if err != nil {
+				sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+				return
+			}
+			var gs GrainSavedCapability
+			gs.TokenHashPrefix = append([]byte(nil), prefix...)
+			if gs.Label, err = item.Label(); err != nil {
+				sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+				return
+			}
+			if gs.Kind, err = item.Kind(); err != nil {
+				sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+				return
+			}
+			if created := item.Created(); created != 0 {
+				gs.Created = time.Unix(int64(created), 0)
+			}
+			if gs.ProviderGrainID, err = item.ProviderGrainId(); err != nil {
+				sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+				return
+			}
+			if gs.ProviderRole, err = item.ProviderRole(); err != nil {
+				sendMsg(CapabilitiesLoaded{ID: id, Err: err})
+				return
+			}
+			saved = append(saved, gs)
+		}
+		sendMsg(CapabilitiesLoaded{ID: id, Offered: offered, Saved: saved})
+	}
+}
+
+func (msg CapabilitiesLoaded) Update(m *Model) Cmd {
+	if msg.ID != m.GrainSettings.GrainID {
+		return nil
+	}
+	m.GrainSettings.Loaded = true
+	if msg.Err != nil {
+		m.GrainSettings.LoadFailed = true
+		m.GrainSettings.Error = msg.Err.Error()
+		return nil
+	}
+	m.GrainSettings.LoadFailed = false
+	m.GrainSettings.Offered = msg.Offered
+	m.GrainSettings.Saved = msg.Saved
+	m.GrainSettings.Error = ""
+	return nil
+}
+
+func (msg RequestRevokeCapability) Update(m *Model) Cmd {
+	if msg.ID != m.GrainSettings.GrainID {
+		return nil
+	}
+	m.GrainSettings.Error = ""
+	m.GrainSettings.Confirm = &CapabilityRevokeConfirm{
+		Prefix: append([]byte(nil), msg.Prefix...),
+		Label:  msg.Label,
+	}
+	return nil
+}
+
+func (msg CancelRevokeCapability) Update(m *Model) Cmd {
+	m.GrainSettings.Confirm = nil
+	return nil
+}
+
+func (msg ConfirmRevokeCapability) Update(m *Model) Cmd {
+	if msg.ID != m.GrainSettings.GrainID {
+		return nil
+	}
+	confirm := m.GrainSettings.Confirm
+	if confirm == nil {
+		return nil
+	}
+	m.GrainSettings.Confirm = nil
+	return RevokeCapability{ID: msg.ID, Prefix: confirm.Prefix}.Update(m)
+}
+
+func (msg RevokeCapability) Update(m *Model) Cmd {
+	grain, ok := m.Grains[msg.ID]
+	if !ok || !grain.Controller.IsValid() {
+		m.GrainSettings.Error = m.L10N.T("capabilities.revoke_failed")
+		return nil
+	}
+	ctrl := grain.Controller.AddRef()
+	id := msg.ID
+	prefix := append([]byte(nil), msg.Prefix...)
+	return func(ctx context.Context, sendMsg func(Msg)) {
+		defer ctrl.Release()
+		fut, rel := ctrl.RevokeCapability(ctx,
+			func(p external.UiView_Controller_revokeCapability_Params) error {
+				return p.SetTokenHashPrefix(prefix)
+			})
+		defer rel()
+		res, err := fut.Struct()
+		if err != nil {
+			sendMsg(CapabilityRevokeResult{ID: id, OK: false, Message: err.Error()})
+			return
+		}
+		text, err := res.Message_()
+		if err != nil {
+			sendMsg(CapabilityRevokeResult{ID: id, OK: false, Message: err.Error()})
+			return
+		}
+		sendMsg(CapabilityRevokeResult{ID: id, OK: res.Ok(), Message: text})
+	}
+}
+
+func (msg CapabilityRevokeResult) Update(m *Model) Cmd {
+	if msg.ID != m.GrainSettings.GrainID {
+		return nil
+	}
+	if !msg.OK {
+		message := msg.Message
+		if message == "" {
+			message = m.L10N.T("capabilities.revoke_failed")
+		}
+		m.GrainSettings.Error = message
+		return nil
+	}
+	m.GrainSettings.Error = ""
+	// Refresh both lists so the revoked row disappears and a concurrent
+	// change is picked up.
+	return LoadCapabilities{ID: msg.ID}.Update(m)
 }

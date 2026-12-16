@@ -677,4 +677,54 @@ body {
 	}
 }
 
+/* M8-02: grain settings page (offered and saved capabilities). */
+.grain-settings {
+	display: flex;
+	flex-direction: column;
+	gap: 1em;
+	min-width: 0;
+}
+
+.grain-settings__section {
+	min-width: 0;
+}
+
+.grain-settings__error {
+	color: var(--error-color);
+}
+
+.grain-settings__table-scroll {
+	overflow-x: auto;
+}
+
+.capabilities-table {
+	width: 100%;
+	border-collapse: collapse;
+}
+
+.capabilities-table th,
+.capabilities-table td {
+	text-align: left;
+	vertical-align: top;
+	padding: 0.4em 0.6em;
+	border-bottom: 1px solid var(--muted-color);
+}
+
+.capabilities-revoke-dialog {
+	max-width: 32em;
+}
+
+.capabilities-revoke-dialog__actions {
+	display: flex;
+	gap: 0.5em;
+	justify-content: flex-end;
+	margin-top: 1em;
+}
+
+@media (max-width: 640px) {
+	.grain-settings__table-scroll {
+		max-width: 100%;
+	}
+}
+
 /* vim: set ts=8 sw=8 noet : */

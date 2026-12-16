@@ -29,6 +29,9 @@ func (m Model) modalKey() string {
 	if m.PowerboxRequest != nil {
 		return "powerbox:" + string(m.PowerboxRequest.GrainID)
 	}
+	if m.CurrentFocus == FocusGrainSettings && m.GrainSettings.Confirm != nil {
+		return "revoke:" + string(m.GrainSettings.GrainID) + ":" + string(m.GrainSettings.Confirm.Prefix)
+	}
 	if m.CurrentFocus == FocusShareGrain {
 		return "share:" + string(m.FocusedGrain)
 	}

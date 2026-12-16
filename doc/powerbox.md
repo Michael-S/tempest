@@ -388,6 +388,59 @@ closes is finished at server shutdown so its row is written. The capability is
 not persistable (no `AppPersistent`), and `IpInterface` — inbound listeners — is
 not served at all.
 
+## Grain settings: offered and saved capabilities (M8-02)
+
+The grain settings page (`#/grain-settings/<id>`, reachable from the open-grain
+menu's **Settings** item) shows two lists for the grain's owner or an admin:
+
+- **Offered capabilities.** The shell calls
+  `UiView.Controller.listCapabilities @14`; the server decodes the grain's
+  cached `ViewInfo.matchRequests` (the same cache the request picker matches
+  against) with `powerbox.OfferedFromDescriptors`. Descriptors whose quality is
+  `unacceptable` are omitted. Each tag is summarized by its hex id and, when
+  Tempest knows the interface type id, its name (`ApiSession`, `IpNetwork`);
+  an `ApiSession` tag's value is decoded as `ApiSession.PowerboxTag`
+  (`canonicalUrl`, `authentication`, `oauthScopes`). Tag values are arbitrary
+  app-supplied `AnyPointer`s: only those known fields are copied into the
+  response, and a value that cannot be decoded is shown with an "unreadable"
+  note instead of being dropped or passed through. A missing or corrupt
+  `cachedViewInfo` produces an empty offered list, not an error.
+- **Saved capabilities.** The server lists the grain's own `sturdyRefs` rows
+  (`ownerType='grain'`, `GrainSavedCapabilities`) with a token **hash
+  prefix**, label, kind, creation time and provider grain id. The label is
+  folded to one line and capped at 200 bytes. Kinds are `grainObject` (a
+  canonical app object saved through `SandstormApi.save`; any row with an
+  object id), `grainView` (a row pointing at a grain with no object id), and
+  `unknown`. Rows belonging to a user's keyring (`ownerType='userkeyring'`, the
+  open views written by `openView`) are never listed here: they are the user's,
+  not the grain's. No full token and no object id is sent to the browser.
+
+Each saved row has a **Revoke** button. The shell asks for confirmation in an
+in-shell modal (a `viewModal`, so it gets the shared focus trap and Escape
+handling), then calls `UiView.Controller.revokeCapability @15` with the 8-byte
+hash prefix.
+
+Revocation semantics, in `RevokeCapability`:
+
+- The prefix must resolve to **exactly one** `ownerType='grain'` row scoped to
+  this grain. Two or more matches are refused with a clear message rather than
+  revoking the wrong row; no match is an idempotent success ("already gone").
+  Another grain's rows (and every keyring row) are unreachable by construction.
+- The row is deleted in a transaction that also writes a `capability.revoke`
+  audit row (target = grain id; detail = hash prefix and folded label, never a
+  token). A trashed grain is refused with `ErrGrainTrashed`, like the other
+  write actions.
+- After commit the server calls `MainView.drop` **only when**
+  `CountRefsToObject` (which counts keyring open views as well as grain refs)
+  reaches zero, and only if the grain is running. This is M4-03b's
+  last-reference rule; the call runs outside the transaction and is advisory.
+- The app's object and its data are not deleted. Revocation removes only the
+  stored reference.
+
+Known gap, unchanged from M4-03b: a capnp connection that is **already open**
+keeps capabilities it was handed until it closes. Revocation stops future
+restores of the saved reference; it does not reach into a live session.
+
 ## Non-goals for M4-04a
 
 No delivery to the shell, no `SessionContext` methods, no picker UI, no
