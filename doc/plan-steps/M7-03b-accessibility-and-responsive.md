@@ -131,4 +131,4 @@ and on route change.
   pass; no database schema change, so `internal/server/database/legacy/import.go`
   and the `M7-05a` parity table are unchanged. Next free migration version is
   **20**; the next step in plan order was `M7-04` (since implemented);
-  `M7-05a` followed; `M7-05b` is next in plan order.
+  `M7-05a` followed; `M7-05b` followed and closed the plan.

@@ -195,8 +195,9 @@ Credential type mapping: Sandstorm's `services` keys are `dev`, `email`,
   layer in the legacy package (grain row, keyring view, ready package,
   `GrainAppInfo` join); starting a container stays covered by
   `internal/server/main`'s fake-container tests. (3) The Design sketch's
-  `Options` parameter is not added: `Import(sqlitePath, snapshotDir string)
-  (Summary, error)`; dry-run/verification options belong to `M7-05b`. (4) R4's
+  `Options` parameter was not added in this step: `Import(sqlitePath,
+  snapshotDir string) (Summary, error)`; `M7-05b` has since added the
+  `Options` parameter (`Options{DryRun}`) and the verification pass. (4) R4's
   "importing twice into a fresh DB works" is read as two separate fresh
   databases (equal summaries); a repeat into the same database is refused,
   the safer choice R4 offered. (5) `TestImportDoesNotStartContainers` puts a
@@ -207,5 +208,5 @@ Credential type mapping: Sandstorm's `services` keys are `dev`, `email`,
   (full suite), `make build`, `go vet` on the touched packages and
   `gofmt -l` pass; fixture regeneration is byte-identical. No database schema
   change, so no new migration and no `M7-05a` parity-table row; existing
-  import mappings are unchanged. Next free migration version is **20**; next
-  step in plan order is `M7-05b`.
+  import mappings are unchanged. Next free migration version is **20**;
+  `M7-05b` followed and closed the plan.

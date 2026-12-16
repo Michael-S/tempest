@@ -150,4 +150,4 @@ R6. `CONTRIBUTING.md`: build, test, the step-file workflow (this directory), and
   -> `c/filterx.s` (path check), `make test-app` -> `make test-appx` (make
   target check), and the walkthrough's `spk verify hello.spk` ->
   `spk verify nonexistent.spk` (`TestDocsPackagingWalkthrough` fails). Next
-  free migration version is **20**; next step in plan order is `M7-05b`.
+  free migration version is **20**; `M7-05b` followed and closed the plan.
