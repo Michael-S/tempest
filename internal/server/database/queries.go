@@ -1105,14 +1105,22 @@ type AdminGrainRow struct {
 	DiskQuota string
 	DiskUsed  uint64
 	ProjectID int64
+	// PackageID and AppID identify the grain's package/app (M9-04). AppID is
+	// empty when the package row is missing or predates M1-06.
+	PackageID string
+	AppID     string
 }
 
-// ListGrainsWithLimits returns every grain with its owner and stored cgroup
-// and disk overrides, in title order, for the admin grains page.
+// ListGrainsWithLimits returns every grain with its owner, package identity
+// and stored cgroup and disk overrides, in title order, for the admin grains
+// and resources pages.
 func (tx Tx) ListGrainsWithLimits() ([]AdminGrainRow, error) {
 	rows, err := tx.sqlTx.Query(
-		`SELECT id, title, ownerId, memoryMax, cpuMax, diskQuota, diskUsed, projectId
-		 FROM grains ORDER BY title, id`)
+		`SELECT grains.id, grains.title, grains.ownerId, grains.memoryMax,
+		        grains.cpuMax, grains.diskQuota, grains.diskUsed, grains.projectId,
+		        grains.packageId, COALESCE(packages.appId, '')
+		 FROM grains LEFT JOIN packages ON packages.id = grains.packageId
+		 ORDER BY grains.title, grains.id`)
 	if err != nil {
 		return nil, exc.WrapError("ListGrainsWithLimits", err)
 	}
@@ -1126,7 +1134,7 @@ func (tx Tx) ListGrainsWithLimits() ([]AdminGrainRow, error) {
 			proj     sql.NullInt64
 		)
 		if err := rows.Scan(&row.ID, &row.Title, &row.Owner, &mem, &cpu,
-			&disk, &row.DiskUsed, &proj); err != nil {
+			&disk, &row.DiskUsed, &proj, &row.PackageID, &row.AppID); err != nil {
 			return nil, exc.WrapError("ListGrainsWithLimits", err)
 		}
 		row.MemoryMax = mem.String

@@ -52,6 +52,24 @@ The `prometheus` format emits stable metric names (`tempest_process_*`,
 identifiers. It is suitable for a Prometheus node-exporter textfile collector;
 this release does not add an HTTP `/metrics` endpoint to the server.
 
+### Grain and server memory
+
+Admins can see grain memory usage next to the server's own snapshot at
+`/admin/resources` (linked from `/admin`). The top section is the same server
+snapshot `tempest stats` prints: process RSS/PSS/VmHWM, the Go heap and GC
+counters, the service cgroup's current and maximum memory, running containers,
+cached grain sessions and retained debug-log rings. The grain table lists every
+running or recently sampled grain with its title, owner, app, latest
+`memory.current`, `memory.peak`, limit, anon/file split, `memory.events`
+limit counters and how many 15-second samples are retained in memory (about 30
+minutes of history; history is lost on restart). The page groups the same
+numbers by app and summarises them.
+
+The grain totals are charged cgroup memory (including page cache), not host
+RSS; do not add them to the server's process RSS. Per-grain limits are edited
+at `/admin/grains`. On a host without cgroup v2 the page still renders and
+shows `unavailable` / `not yet sampled` instead of grain numbers.
+
 ## Top failures
 
 ### Grain URLs do not resolve (`ui-*` DNS)

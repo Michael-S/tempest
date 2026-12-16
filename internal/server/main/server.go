@@ -907,6 +907,10 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/grains/{id}/limits").Methods("POST").
 		HandlerFunc(s.handleAdminGrainLimits)
 
+	// Resource overview (M9-04). Read-only admin page; no CSRF token.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/resources").Methods("GET").
+		HandlerFunc(s.handleAdminResources)
+
 	// Organizations (M3-08). Admin pages are server-rendered like the rest of
 	// /admin; the branding routes are public because the signup and login
 	// pages that display them are unauthenticated.

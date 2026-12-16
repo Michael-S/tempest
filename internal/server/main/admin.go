@@ -580,6 +580,7 @@ var adminHomeTmpl = parsePage("admin-home", `<!doctype html>
   <li><a href="/admin/invites">{{T "invites.title"}}</a> — {{T "admin.nav.invites_desc"}}</li>
   <li><a href="/admin/apps">{{T "nav.apps"}}</a> — {{T "admin.nav.apps_desc"}}</li>
   <li><a href="/admin/grains">{{T "admin.grains.title"}}</a> — {{T "admin.nav.grains_desc"}}</li>
+  <li><a href="/admin/resources">{{T "admin.resources.title"}}</a> — {{T "admin.nav.resources_desc"}}</li>
   <li><a href="/admin/orgs">{{T "nav.organizations"}}</a> — {{T "admin.nav.orgs_desc"}}</li>
   <li><a href="/admin/settings">{{T "admin.settings.title"}}</a> — {{T "admin.nav.settings_desc"}}</li>
   <li><a href="/admin/audit">{{T "admin.audit.title"}}</a> — {{T "admin.nav.audit_desc"}}</li>
