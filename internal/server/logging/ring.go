@@ -176,6 +176,22 @@ func (r *Ring) Lines(since uint64) ([]Line, uint64) {
 	return out, r.nextSeq
 }
 
+// Bytes returns the number of line-text bytes currently retained by the ring
+// without copying the lines (M9-01).
+func (r *Ring) Bytes() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.bytes
+}
+
+// LineCount returns the number of lines currently retained by the ring
+// (M9-01).
+func (r *Ring) LineCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.lines) - r.head
+}
+
 type streamWriter struct {
 	r      *Ring
 	stream string

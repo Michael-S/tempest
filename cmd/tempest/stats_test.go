@@ -1,0 +1,170 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"zenhack.net/go/tempest/internal/server/resourcemon"
+)
+
+// statsTestSnapshot is the fixed snapshot the fake control socket serves.
+func statsTestSnapshot() resourcemon.Snapshot {
+	return resourcemon.Snapshot{
+		Time: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC),
+		Process: resourcemon.ProcessStats{
+			Available:      true,
+			SmapsAvailable: true,
+			RSSBytes:       12 * 1024 * 1024,
+			HWMBytes:       16 * 1024 * 1024,
+			VmSizeBytes:    100 * 1024 * 1024,
+			Threads:        9,
+			PssBytes:       10 * 1024 * 1024,
+			PrivateBytes:   8 * 1024 * 1024,
+		},
+		GoRuntime: resourcemon.GoStats{
+			HeapAlloc:  4 * 1024 * 1024,
+			HeapInuse:  6 * 1024 * 1024,
+			Goroutines: 21,
+			NumGC:      3,
+		},
+		ServiceCgroup: resourcemon.ServiceCgroupStats{
+			Available:          true,
+			Path:               "/system.slice/tempest.service",
+			MemoryCurrentBytes: 20 * 1024 * 1024,
+			MemoryMaxBytes:     512 * 1024 * 1024,
+		},
+		Tempest: resourcemon.TempestStats{
+			ContainersRunning:   1,
+			GrainSessionsCached: 2,
+			DebugRings:          3,
+			DebugRingBytes:      2048,
+		},
+	}
+}
+
+// startFakeStatsSocket starts a unix listener that answers each stats request
+// with reply. It verifies the request line is "stats".
+func startFakeStatsSocket(t *testing.T, reply string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "control.sock")
+	ln, err := net.Listen("unix", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				line, _ := bufio.NewReader(c).ReadString('\n')
+				if strings.TrimSpace(line) != "stats" {
+					fmt.Fprintf(c, "error: unexpected request %q\n", strings.TrimSpace(line))
+					return
+				}
+				fmt.Fprintf(c, "%s\n", reply)
+			}(conn)
+		}
+	}()
+	return path
+}
+
+func TestCLIStatsUsageAndUnknownFormat(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"unknown format", []string{"stats", "--format", "bogus"}},
+		{"extra argument", []string{"stats", "extra"}},
+		{"unknown flag", []string{"stats", "--nope"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := runCLI(tc.args, &stdout, &stderr, cliDeps{})
+			assert.Equal(t, 2, code)
+			assert.Zero(t, stdout.Len(), "usage errors must not write to stdout")
+		})
+	}
+}
+
+func TestCLIStatsReadsControlSocketAndFormats(t *testing.T) {
+	reply, err := json.Marshal(statsTestSnapshot())
+	require.NoError(t, err)
+	sock := startFakeStatsSocket(t, string(reply))
+
+	// Default format is the human table.
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"stats", "--control-socket", sock}, &stdout, &stderr, cliDeps{})
+	require.Equal(t, 0, code, "stderr: %s", stderr.String())
+	out := stdout.String()
+	assert.Contains(t, out, "RSS")
+	assert.Contains(t, out, "Go heap")
+	assert.Contains(t, out, "12.0 MiB")
+	assert.Contains(t, out, "Containers running: 1")
+
+	// JSON format emits one parseable line equal to the snapshot.
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI([]string{"stats", "--format", "json", "--control-socket", sock}, &stdout, &stderr, cliDeps{})
+	require.Equal(t, 0, code, "stderr: %s", stderr.String())
+	assert.Equal(t, 1, strings.Count(strings.TrimSpace(stdout.String()), "\n")+1, "json is one line")
+	var got resourcemon.Snapshot
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
+	assert.Equal(t, statsTestSnapshot().Tempest, got.Tempest)
+	assert.Equal(t, int64(12*1024*1024), got.Process.RSSBytes)
+	assert.True(t, got.Time.Equal(statsTestSnapshot().Time))
+
+	// Prometheus format.
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI([]string{"stats", "--format", "prometheus", "--control-socket", sock}, &stdout, &stderr, cliDeps{})
+	require.Equal(t, 0, code, "stderr: %s", stderr.String())
+	assert.Contains(t, stdout.String(), "tempest_process_rss_bytes 12582912\n")
+	assert.Contains(t, stdout.String(), "tempest_containers_running 1\n")
+}
+
+func TestCLIStatsControlErrors(t *testing.T) {
+	// No server listening: exit 1 with a tempest: stats: error on stderr.
+	missing := filepath.Join(t.TempDir(), "missing.sock")
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"stats", "--control-socket", missing}, &stdout, &stderr, cliDeps{})
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr.String(), "tempest: stats:")
+	assert.Zero(t, stdout.Len())
+
+	// An error reply becomes exit 1 and the server's message.
+	errorSock := startFakeStatsSocket(t, "error: boom")
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI([]string{"stats", "--control-socket", errorSock}, &stdout, &stderr, cliDeps{})
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr.String(), "tempest: stats: boom")
+
+	// A non-JSON reply fails to parse and exits 1.
+	badSock := startFakeStatsSocket(t, "not json")
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI([]string{"stats", "--control-socket", badSock}, &stdout, &stderr, cliDeps{})
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr.String(), "tempest: stats:")
+}
+
+func TestCLIStatsDelegates(t *testing.T) {
+	f := newFakeCLI()
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"stats", "--format", "json"}, &stdout, &stderr, f.deps())
+	require.Equal(t, 0, code)
+	assert.Equal(t, 1, f.statsCalls)
+	assert.Equal(t, []string{"--format", "json"}, f.statsArgs)
+}

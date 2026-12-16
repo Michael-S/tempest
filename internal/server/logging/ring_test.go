@@ -109,6 +109,45 @@ func TestRingSplitsUnterminatedLongLine(t *testing.T) {
 		"the tail is still an incomplete line")
 }
 
+// TestRingBytesAndLineCount covers M9-01 R2: the byte and line counters stay
+// within the ring's bounds and drop as evicted lines leave (by count and by
+// bytes).
+func TestRingBytesAndLineCount(t *testing.T) {
+	r := NewRing(3)
+	assert.Equal(t, 0, r.Bytes())
+	assert.Equal(t, 0, r.LineCount())
+
+	r.WriteStream("stdout", []byte("abcd\n"))
+	assert.Equal(t, 4, r.Bytes())
+	assert.Equal(t, 1, r.LineCount())
+
+	r.WriteStream("stdout", []byte("efgh\n"))
+	r.WriteStream("stdout", []byte("ijkl\n"))
+	assert.Equal(t, 12, r.Bytes())
+	assert.Equal(t, 3, r.LineCount())
+
+	// A fourth line evicts the oldest: 12 - 4 + 4.
+	r.WriteStream("stdout", []byte("mnop\n"))
+	assert.Equal(t, 12, r.Bytes())
+	assert.Equal(t, 3, r.LineCount())
+
+	// Eviction by bytes: only the last line fits in 5 bytes.
+	r.maxBytes = 5
+	r.WriteStream("stdout", []byte("12345\n"))
+	r.WriteStream("stdout", []byte("67890\n"))
+	assert.Equal(t, 5, r.Bytes())
+	assert.Equal(t, 1, r.LineCount())
+
+	// An incomplete line is not counted until its newline is filed.
+	r2 := NewRing(10)
+	r2.WriteStream("stdout", []byte("partial"))
+	assert.Equal(t, 0, r2.Bytes())
+	assert.Equal(t, 0, r2.LineCount())
+	r2.WriteStream("stdout", []byte("\n"))
+	assert.Equal(t, 7, r2.Bytes())
+	assert.Equal(t, 1, r2.LineCount())
+}
+
 func TestRingConcurrentWriters(t *testing.T) {
 	r := NewRing(100)
 	var wg sync.WaitGroup

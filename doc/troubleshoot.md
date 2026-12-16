@@ -20,6 +20,38 @@ log** panel for the grain's owner or an admin. It keeps the last 1000 lines /
 purged, and is lost on a server restart. Set `TEMPEST_LOG_STDIO=1` to also copy
 grain output to the server's stdout. See [Debugging grains](develop/debugging.md).
 
+## Server resource snapshot
+
+`tempest stats` asks the running server over its local control socket for a
+snapshot of the server process, the Go runtime, the service's own cgroup and
+Tempest's in-memory state. Run it as the user that owns the server's data
+directory (normally `sandstorm`):
+
+```sh
+tempest stats
+tempest stats --format json
+tempest stats --format prometheus
+```
+
+The default `table` format prints the server process's RSS, HWM, VmSize, PSS
+and private memory, the Go heap/GC/goroutine figures, the service cgroup's
+current and maximum memory, and Tempest's counters (running containers, cached
+grain sessions, retained debug-log rings and their bytes). `--format json`
+emits one compact JSON snapshot (the same document the control socket
+returns). `--control-socket PATH` overrides the default socket path.
+
+If no server is running on the socket, or the server replies with an error,
+the command prints `tempest: stats: ...` on stderr and exits 1; usage and
+unknown-format errors exit 2. A missing `/proc` entry, missing cgroup v2
+files, or missing smaps fields degrades to `available=false` (or is omitted in
+the Prometheus output) rather than failing the command. In the JSON snapshot
+and Prometheus output, a `memory.max` of 0 means unlimited.
+
+The `prometheus` format emits stable metric names (`tempest_process_*`,
+`tempest_go_*`, `tempest_service_cgroup_*`, `tempest_*` counters) with no grain
+identifiers. It is suitable for a Prometheus node-exporter textfile collector;
+this release does not add an HTTP `/metrics` endpoint to the server.
+
 ## Top failures
 
 ### Grain URLs do not resolve (`ui-*` DNS)

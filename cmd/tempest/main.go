@@ -60,6 +60,7 @@ type cliDeps struct {
 	installPackage func(stdout, stderr io.Writer, args []string) int
 	importSnapshot func(stdout, stderr io.Writer, args []string) int
 	cert           func(stdout, stderr io.Writer, args []string) int
+	stats          func(stdout, stderr io.Writer, args []string) int
 	lookPath       func(string) (string, error)
 	systemdRunning func() bool
 	runCommand     func(stdout, stderr io.Writer, name string, args ...string) error
@@ -77,6 +78,7 @@ func defaultDeps() cliDeps {
 		installPackage: installPackageCommand,
 		importSnapshot: importCommand,
 		cert:           certCommand,
+		stats:          statsCommand,
 		lookPath:       exec.LookPath,
 		systemdRunning: func() bool {
 			fi, err := os.Stat("/run/systemd/system")
@@ -112,6 +114,7 @@ Commands:
   update         update to the newest release (--check-only, --yes, --allow-major)
   install-package FILE.spk  install an app package from a local file (offline installs)
   import         import a Sandstorm MongoDB snapshot (--snapshot-dir, --sqlite-path, --dry-run)
+  stats [--format table|json|prometheus] [--control-socket PATH]  show the running server's resource usage
   cert self-signed  generate a self-signed certificate for testing
   cert show      show the stored certificate (subject, SANs, expiry, issuer)
   help           show this help
@@ -206,6 +209,11 @@ func runCLI(args []string, stdout, stderr io.Writer, deps cliDeps) int {
 			deps.cert = certCommand
 		}
 		return deps.cert(stdout, stderr, rest)
+	case "stats":
+		if deps.stats == nil {
+			deps.stats = statsCommand
+		}
+		return deps.stats(stdout, stderr, rest)
 	default:
 		fmt.Fprintf(stderr, "tempest: unknown command %q\n", cmd)
 		fmt.Fprint(stderr, usageText)

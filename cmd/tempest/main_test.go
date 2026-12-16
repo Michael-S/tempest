@@ -23,6 +23,8 @@ type fakeCLI struct {
 	checkUpdateCall int
 	updateArgs      []string
 	updateCall      int
+	statsArgs       []string
+	statsCalls      int
 	calls           [][]string
 	systemctlFound  bool
 	systemdRunning  bool
@@ -54,6 +56,12 @@ func (f *fakeCLI) updateCommand(stdout, stderr io.Writer, args []string) int {
 	return 0
 }
 
+func (f *fakeCLI) statsCommand(stdout, stderr io.Writer, args []string) int {
+	f.statsCalls++
+	f.statsArgs = args
+	return 0
+}
+
 func newFakeCLI() *fakeCLI {
 	return &fakeCLI{
 		systemctlFound: true,
@@ -73,6 +81,7 @@ func (f *fakeCLI) deps() cliDeps {
 		restore:     f.restoreCommand,
 		checkUpdate: f.checkUpdateCommand,
 		update:      f.updateCommand,
+		stats:       f.statsCommand,
 		lookPath: func(name string) (string, error) {
 			if name == "systemctl" && !f.systemctlFound {
 				return "", errors.New("not found")

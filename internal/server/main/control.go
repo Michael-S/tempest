@@ -2,6 +2,7 @@ package servermain
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -172,6 +173,17 @@ func (c *controlServer) dispatch(request string) string {
 			c.log.Info("grain stopped for a backup", "grain", string(grainID))
 		}
 		return "ok"
+
+	case "stats":
+		if len(fields) != 1 {
+			return "error: usage: stats takes no arguments"
+		}
+		buf, err := json.Marshal(c.srv.Snapshot())
+		if err != nil {
+			return fmt.Sprintf("error: %v", err)
+		}
+		// json.Marshal emits no newlines, keeping the one-line protocol.
+		return string(buf)
 
 	default:
 		return fmt.Sprintf("error: unknown command %q", fields[0])
