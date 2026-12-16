@@ -58,6 +58,7 @@ type cliDeps struct {
 	checkUpdate    func(stdout, stderr io.Writer, args []string) int
 	update         func(stdout, stderr io.Writer, args []string) int
 	installPackage func(stdout, stderr io.Writer, args []string) int
+	importSnapshot func(stdout, stderr io.Writer, args []string) int
 	cert           func(stdout, stderr io.Writer, args []string) int
 	lookPath       func(string) (string, error)
 	systemdRunning func() bool
@@ -74,6 +75,7 @@ func defaultDeps() cliDeps {
 		checkUpdate:    checkUpdateCommand,
 		update:         updateCommand,
 		installPackage: installPackageCommand,
+		importSnapshot: importCommand,
 		cert:           certCommand,
 		lookPath:       exec.LookPath,
 		systemdRunning: func() bool {
@@ -109,6 +111,7 @@ Commands:
   check-update   check for a newer release (--channel, --manifest-url)
   update         update to the newest release (--check-only, --yes, --allow-major)
   install-package FILE.spk  install an app package from a local file (offline installs)
+  import         import a Sandstorm MongoDB snapshot (--snapshot-dir, --sqlite-path, --dry-run)
   cert self-signed  generate a self-signed certificate for testing
   cert show      show the stored certificate (subject, SANs, expiry, issuer)
   help           show this help
@@ -193,6 +196,11 @@ func runCLI(args []string, stdout, stderr io.Writer, deps cliDeps) int {
 			deps.installPackage = installPackageCommand
 		}
 		return deps.installPackage(stdout, stderr, rest)
+	case "import":
+		if deps.importSnapshot == nil {
+			deps.importSnapshot = importCommand
+		}
+		return deps.importSnapshot(stdout, stderr, rest)
 	case "cert":
 		if deps.cert == nil {
 			deps.cert = certCommand

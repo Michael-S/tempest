@@ -149,7 +149,7 @@ func TestImportAccountsWantEmailNotifications(t *testing.T) {
 // importOK runs Import and fails the test on error, returning the summary.
 func importOK(t *testing.T, sqlitePath, snapshotDir string) Summary {
 	t.Helper()
-	summary, err := Import(sqlitePath, snapshotDir)
+	summary, err := Import(sqlitePath, snapshotDir, Options{})
 	require.NoError(t, err)
 	return summary
 }
@@ -1088,7 +1088,7 @@ func TestImportTwiceRefused(t *testing.T) {
 	assert.Equal(t, first, second, "two fresh imports of the same fixture agree")
 
 	// Second import into the populated database must be refused.
-	summary, err := Import(firstPath, snapshotDir)
+	summary, err := Import(firstPath, snapshotDir, Options{})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, database.ErrDatabaseNotEmpty)
 	assert.Contains(t, err.Error(), "refusing to import")
@@ -1137,7 +1137,7 @@ func TestImportReportsUnknownCredentialService(t *testing.T) {
 	writeCollection(t, snapshotDir, "grains")
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	summary, err := Import(sqlitePath, snapshotDir)
+	summary, err := Import(sqlitePath, snapshotDir, Options{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, summary.Accounts)
 	assert.Zero(t, summary.Credentials, "an unsupported credential must not be imported")

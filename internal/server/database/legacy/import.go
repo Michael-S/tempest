@@ -1,6 +1,7 @@
 package legacy
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -73,17 +74,56 @@ func (s *Summary) countCredential(t types.CredentialType) {
 	s.CredentialTypes[t]++
 }
 
+// Options controls how Import runs (M7-05b).
+type Options struct {
+	// DryRun runs the whole import (including the verification pass) against
+	// an in-memory database and never creates or writes the SQLite file at
+	// sqlitePath. The returned Summary says what a real import would do.
+	DryRun bool
+}
+
 // Import reads the Sandstorm MongoDB snapshot in snapshotDir into the SQLite
 // database at sqlitePath. The target must be a fresh (or schema-only) database:
 // importing into one that already holds rows is refused with an error wrapping
 // database.ErrDatabaseNotEmpty (M7-05a R4). Import never starts containers.
-func Import(sqlitePath, snapshotDir string) (Summary, error) {
+//
+// Import applies the schema migrations before writing any rows (M7-05b R3)
+// and verifies the imported row counts against the snapshot before committing
+// (M7-05b R1); a mismatch returns an error wrapping ErrVerificationMismatch and
+// leaves no imported rows.
+func Import(sqlitePath, snapshotDir string, opts Options) (Summary, error) {
+	return importWithExpectation(sqlitePath, snapshotDir, opts, expectedCounts)
+}
+
+// importWithExpectation is Import with the snapshot-expectation pass passed in,
+// so TestVerificationMismatchFailsImport can prove a mismatch aborts the import
+// without a faulty importer.
+func importWithExpectation(
+	sqlitePath, snapshotDir string,
+	opts Options,
+	expectedFn func(snapshotDir string) (Summary, error),
+) (Summary, error) {
 	var summary Summary
 	err := exn.Try0(func(throw exn.Thrower) {
-		sqliteDB, err := database.OpenSQL(sqlitePath)
-		throw(err)
-		defer sqliteDB.Close()
-		db, err := database.InitDB(sqliteDB)
+		var (
+			sqlDB  *sql.DB
+			err    error
+			commit = true
+		)
+		if opts.DryRun {
+			// An in-memory database: a dry run never opens or creates the
+			// target file (M7-05b Pitfalls). One connection, because each
+			// pooled connection to ":memory:" is its own database.
+			sqlDB, err = database.OpenSQL(":memory:")
+			throw(err)
+			sqlDB.SetMaxOpenConns(1)
+			commit = false
+		} else {
+			sqlDB, err = database.OpenSQL(sqlitePath)
+			throw(err)
+		}
+		defer sqlDB.Close()
+		db, err := database.InitDB(sqlDB)
 		throw(err)
 		tx, err := db.Begin()
 		throw(err)
@@ -98,9 +138,44 @@ func Import(sqlitePath, snapshotDir string) (Summary, error) {
 		throw(err)
 		throw(importApiTokens(snapshotDir, tx, viewInfos, &summary))
 		throw(importSignupKeys(snapshotDir, tx, &summary))
-		throw(tx.Commit())
+
+		// Verification pass (M7-05b R1): compare the snapshot's expected
+		// counts with the rows actually inserted, so a silent drop fails the
+		// import instead of looking like success.
+		expected, err := expectedFn(snapshotDir)
+		throw(err)
+		actual, err := tx.ImportCounts()
+		throw(err)
+		throw(verifyCounts(expected, summaryFromRowCounts(actual)))
+
+		if commit {
+			throw(tx.Commit())
+		}
 	})
-	return summary, err
+	if err != nil {
+		return Summary{}, err
+	}
+	return summary, nil
+}
+
+// summaryFromRowCounts adapts the database row counts read back inside the
+// import transaction to the shape the verification pass compares against.
+func summaryFromRowCounts(c database.ImportCounts) Summary {
+	return Summary{
+		Accounts:        c.Accounts,
+		Admins:          c.Admins,
+		Users:           c.Users,
+		Visitors:        c.Visitors,
+		Credentials:     c.Credentials,
+		CredentialTypes: c.CredentialTypes,
+		Packages:        c.Packages,
+		Grains:          c.Grains,
+		Grants:          c.Grants,
+		Invites:         c.Invites,
+		APITokens:       c.APITokens,
+		Orgs:            c.Orgs,
+		PublishedSites:  c.PublishedSites,
+	}
 }
 
 func eachEntry(snapshotDir, collection string, tx database.Tx, fn func(bson.Raw)) error {
@@ -567,6 +642,47 @@ type legacyGrainShare struct {
 	Permissions []bool
 }
 
+// grainDoc is the subset of a Sandstorm grain document the importer maps.
+// importGrains and the verification pass's expectedCounts both decode through
+// this, so the importer and the expectation cannot read one document
+// differently (M7-05b R1).
+type grainDoc struct {
+	Grain        database.NewGrain
+	PublicID     string
+	Shares       []legacyGrainShare
+	ViewInfo     decodedGrainViewInfo
+	HaveViewInfo bool
+}
+
+func decodeGrainDoc(raw bson.Raw) (grainDoc, error) {
+	return exn.Try(func(throw exn.Thrower) (ret grainDoc) {
+		elts, err := raw.Elements()
+		throw(err)
+		for _, e := range elts {
+			switch e.Key() {
+			case "_id":
+				ret.Grain.GrainID = types.GrainID(e.Value().StringValue())
+			case "packageId":
+				ret.Grain.PkgID = types.ID[database.Package](e.Value().StringValue())
+			case "title":
+				ret.Grain.Title = e.Value().StringValue()
+			case "userId":
+				ret.Grain.OwnerID = types.AccountID(e.Value().StringValue())
+			case "publicId":
+				ret.PublicID = e.Value().StringValue()
+			case "cachedViewInfo":
+				if vi, ok := decodeCachedViewInfo(e.Value()); ok {
+					ret.ViewInfo = vi
+					ret.HaveViewInfo = true
+				}
+			case "users":
+				ret.Shares = decodeLegacyGrainShares(e.Value())
+			}
+		}
+		return
+	})
+}
+
 // importGrains imports the grains, their legacy `users` shares (best effort),
 // and returns each grain's cachedViewInfo dimensions so importApiTokens can
 // resolve role-based grants. Sandstorm's real sharing lives in apiTokens; the
@@ -588,41 +704,14 @@ func importGrains(snapshotDir string, tx database.Tx, summary *Summary) (map[typ
 	viewInfos := make(map[types.GrainID]decodedGrainViewInfo)
 	err := exn.Try0(func(throw exn.Thrower) {
 		throw(eachEntry(snapshotDir, "grains", tx, func(raw bson.Raw) {
-			elts, err := raw.Elements()
+			doc, err := decodeGrainDoc(raw)
 			throw(err)
-
-			var grain database.NewGrain
-			var legacyShares []legacyGrainShare
-			var viewInfo decodedGrainViewInfo
-			var publicID string
-			haveViewInfo := false
-
-			for _, e := range elts {
-				switch e.Key() {
-				case "_id":
-					grain.GrainID = types.GrainID(e.Value().StringValue())
-				case "packageId":
-					grain.PkgID = types.ID[database.Package](e.Value().StringValue())
-				case "title":
-					grain.Title = e.Value().StringValue()
-				case "userId":
-					grain.OwnerID = types.AccountID(e.Value().StringValue())
-				case "publicId":
-					publicID = e.Value().StringValue()
-				case "cachedViewInfo":
-					if vi, ok := decodeCachedViewInfo(e.Value()); ok {
-						viewInfo = vi
-						haveViewInfo = true
-					}
-				case "users":
-					legacyShares = decodeLegacyGrainShares(e.Value())
-				}
-			}
+			grain := doc.Grain
 
 			throw(tx.AddGrain(grain))
 			summary.Grains++
-			if haveViewInfo {
-				viewInfos[grain.GrainID] = viewInfo
+			if doc.HaveViewInfo {
+				viewInfos[grain.GrainID] = doc.ViewInfo
 			}
 
 			// M6-02: Sandstorm stores a grain's public id at grains.publicId
@@ -630,9 +719,9 @@ func importGrains(snapshotDir string, tx database.Tx, summary *Summary) (map[typ
 			// imported site is published with scripts allowed (Sandstorm
 			// puts no CSP on static publishing; Tempest's CSP scripts
 			// setting is preserved).
-			if publicID != "" && grain.OwnerID != "" {
+			if doc.PublicID != "" && grain.OwnerID != "" {
 				throw(tx.ImportPublishedSite(database.PublishedSite{
-					PublicID:     publicID,
+					PublicID:     doc.PublicID,
 					GrainID:      grain.GrainID,
 					AccountID:    grain.OwnerID,
 					Path:         "",
@@ -646,14 +735,22 @@ func importGrains(snapshotDir string, tx database.Tx, summary *Summary) (map[typ
 			// Old exports carried the sharees on the grain document itself.
 			// Map each to a grant from the owner, skipping ids the import did
 			// not create (a grant must not point at a nonexistent account).
-			for _, share := range legacyShares {
-				if share.Grantee == "" || share.Grantee == grain.OwnerID {
+			// Every skip names the grain in a warning (M7-05b R1).
+			for _, share := range doc.Shares {
+				if share.Grantee == "" {
+					summary.warn("skipped a legacy share on grain %s: the entry names no account", grain.GrainID)
+					continue
+				}
+				if share.Grantee == grain.OwnerID {
+					summary.warn("skipped a legacy share on grain %s: grantee %s is the owner", grain.GrainID, share.Grantee)
 					continue
 				}
 				if _, err := tx.AccountByID(share.Grantee); err != nil {
+					summary.warn("skipped a legacy share on grain %s: account %s was not imported", grain.GrainID, share.Grantee)
 					continue
 				}
 				if _, err := tx.AccountByID(grain.OwnerID); err != nil {
+					summary.warn("skipped a legacy share on grain %s: owner account %s was not imported", grain.GrainID, grain.OwnerID)
 					continue
 				}
 				throw(tx.AddGrant(database.Grant{
@@ -917,6 +1014,82 @@ func hasWebkeyOwner(v bson.RawValue) bool {
 	return false
 }
 
+// apiTokenDoc is the subset of a Sandstorm apiTokens document the importer
+// maps. decodeAPITokenDoc only classifies the document's own fields;
+// resolution against imported rows (grain owner, accounts, permissions) stays
+// with the caller, because the verification pass's expectedCounts has no
+// database to resolve against (M7-05b R1).
+type apiTokenDoc struct {
+	DocID      string
+	GrainID    types.GrainID
+	Grantee    types.AccountID // owner.user.accountId for a named share
+	Grantor    types.AccountID // accountId of the token's creator
+	Note       string
+	Role       roleAssignment
+	Created    time.Time
+	ExpiresAt  time.Time
+	IsWebkey   bool
+	IsSharing  bool
+	Skip       bool // saved capability, revoked, suspended, trashed or expired
+	SkipReason string
+}
+
+func decodeAPITokenDoc(raw bson.Raw, now time.Time) (apiTokenDoc, error) {
+	return exn.Try(func(throw exn.Thrower) (ret apiTokenDoc) {
+		ret.Created = now
+		elts, err := raw.Elements()
+		throw(err)
+		for _, e := range elts {
+			switch e.Key() {
+			case "_id":
+				ret.DocID = e.Value().StringValue()
+			case "grainId":
+				ret.GrainID = types.GrainID(e.Value().StringValue())
+			case "accountId":
+				ret.Grantor = types.AccountID(e.Value().StringValue())
+			case "petname":
+				ret.Note = e.Value().StringValue()
+			case "objectId":
+				// A capability the app saved, not a UiView share.
+				ret.Skip, ret.SkipReason = true, "saved capability"
+			case "forSharing":
+				if e.Value().Boolean() {
+					ret.IsSharing = true
+				}
+			case "revoked":
+				if e.Value().Boolean() {
+					ret.Skip, ret.SkipReason = true, "revoked"
+				}
+			case "suspended":
+				if e.Value().Boolean() {
+					ret.Skip, ret.SkipReason = true, "suspended"
+				}
+			case "trashed":
+				ret.Skip, ret.SkipReason = true, "trashed"
+			case "expires":
+				if e.Value().Type == bson.TypeDateTime {
+					ret.ExpiresAt = time.UnixMilli(e.Value().DateTime())
+					if ret.ExpiresAt.Before(now) {
+						ret.Skip, ret.SkipReason = true, "expired"
+					}
+				}
+			case "created":
+				if e.Value().Type == bson.TypeDateTime {
+					ret.Created = time.UnixMilli(e.Value().DateTime())
+				}
+			case "owner":
+				ret.IsWebkey = hasWebkeyOwner(e.Value())
+				ret.Grantee = types.AccountID(decodeOwnerAccountID(e.Value()))
+			case "roleAssignment":
+				if r, ok := decodeRoleAssignment(e.Value()); ok {
+					ret.Role = r
+				}
+			}
+		}
+		return
+	})
+}
+
 // importApiTokens maps Sandstorm's apiTokens collection to named grants and
 // to Tempest API tokens (M6-03a). A token shared with a named user
 // (owner.user.accountId) becomes one grants row; a webkey-owned token that
@@ -931,6 +1104,7 @@ func hasWebkeyOwner(v bson.RawValue) bool {
 // array only exists in older exports). Permissions come from roleAssignment,
 // resolved against the grain's cached ViewInfo; a share or token whose
 // permissions cannot be resolved is skipped with a note rather than guessed.
+// Every skip produces a warning naming the grain (M7-05b R1).
 func importApiTokens(
 	snapshotDir string,
 	tx database.Tx,
@@ -945,112 +1119,65 @@ func importApiTokens(
 		}
 		now := time.Now()
 		throw(eachEntry(snapshotDir, "apiTokens", tx, func(raw bson.Raw) {
-			elts, err := raw.Elements()
+			doc, err := decodeAPITokenDoc(raw, now)
 			throw(err)
 
-			var (
-				grainID   types.GrainID
-				grantee   types.AccountID
-				grantor   types.AccountID
-				note      string
-				docID     string
-				ra        roleAssignment
-				created   = now
-				expiresAt time.Time
-				isWebkey  bool
-				isSharing bool
-				skip      bool
-			)
-			for _, e := range elts {
-				switch e.Key() {
-				case "_id":
-					docID = e.Value().StringValue()
-				case "grainId":
-					grainID = types.GrainID(e.Value().StringValue())
-				case "accountId":
-					grantor = types.AccountID(e.Value().StringValue())
-				case "petname":
-					note = e.Value().StringValue()
-				case "objectId":
-					// A capability the app saved, not a UiView share.
-					skip = true
-				case "forSharing":
-					if e.Value().Boolean() {
-						isSharing = true
-					}
-				case "revoked":
-					if e.Value().Boolean() {
-						skip = true
-					}
-				case "suspended":
-					if e.Value().Boolean() {
-						skip = true
-					}
-				case "trashed":
-					skip = true
-				case "expires":
-					if e.Value().Type == bson.TypeDateTime {
-						expiresAt = time.UnixMilli(e.Value().DateTime())
-						if expiresAt.Before(now) {
-							skip = true
-						}
-					}
-				case "created":
-					if e.Value().Type == bson.TypeDateTime {
-						created = time.UnixMilli(e.Value().DateTime())
-					}
-				case "owner":
-					isWebkey = hasWebkeyOwner(e.Value())
-					grantee = types.AccountID(decodeOwnerAccountID(e.Value()))
-				case "roleAssignment":
-					if r, ok := decodeRoleAssignment(e.Value()); ok {
-						ra = r
-					}
+			if doc.IsWebkey {
+				if doc.Skip {
+					summary.warn("skipped an API token on grain %s: %s", doc.GrainID, doc.SkipReason)
+					return
 				}
-			}
-			if isWebkey {
-				if skip || grainID == "" || isSharing {
+				if doc.GrainID == "" {
+					summary.warn("skipped an API token: the token names no grain")
+					return
+				}
+				if doc.IsSharing {
+					summary.warn("skipped a Sandstorm sharing link on grain %s: share links are not imported", doc.GrainID)
 					return
 				}
 				// Sandstorm's _id is base64(sha256(token)); Tempest stores the
 				// raw digest, so a client holding the old token still matches.
-				hash, err := base64.StdEncoding.DecodeString(docID)
+				hash, err := base64.StdEncoding.DecodeString(doc.DocID)
 				if err != nil || len(hash) != 32 {
+					summary.warn("skipped an API token on grain %s: the token id is not a sha256", doc.GrainID)
 					return
 				}
-				creator := grantor
+				creator := doc.Grantor
 				if creator == "" {
+					summary.warn("skipped an API token on grain %s: the token names no creator", doc.GrainID)
 					return
 				}
-				if _, err := tx.GrainOwner(grainID); err != nil {
-					return // grain was not imported
+				if _, err := tx.GrainOwner(doc.GrainID); err != nil {
+					summary.warn("skipped an API token on grain %s: the grain was not imported", doc.GrainID)
+					return
 				}
 				if _, err := tx.AccountByID(creator); err != nil {
+					summary.warn("skipped an API token on grain %s: creator %s was not imported", doc.GrainID, creator)
 					return
 				}
-				perms, ok := ra.permissions(viewInfos[grainID])
+				perms, ok := doc.Role.permissions(viewInfos[doc.GrainID])
 				if !ok {
 					summary.warn(
 						"skipped an API token on grain %s: permissions cannot be resolved without cachedViewInfo",
-						grainID,
+						doc.GrainID,
 					)
 					return
 				}
-				label := note
+				label := doc.Note
 				if label == "" {
 					label = "Imported Sandstorm API token"
 				}
 				tok := database.APIToken{
 					TokenHash:   hash,
 					AccountID:   creator,
-					GrainID:     grainID,
+					GrainID:     doc.GrainID,
 					Label:       label,
 					Permissions: perms,
 					Delivery:    database.APITokenDeliveryBearer,
-					CreatedAt:   created,
+					CreatedAt:   doc.Created,
 				}
-				if !expiresAt.IsZero() {
-					exp := expiresAt
+				if !doc.ExpiresAt.IsZero() {
+					exp := doc.ExpiresAt
 					tok.ExpiresAt = &exp
 				}
 				// A duplicate hash cannot occur in Sandstorm's collection
@@ -1060,41 +1187,55 @@ func importApiTokens(
 				summary.APITokens++
 				return
 			}
-			if skip || grainID == "" || grantee == "" {
+
+			if doc.Skip {
+				summary.warn("skipped a share on grain %s: %s", doc.GrainID, doc.SkipReason)
 				return
 			}
-
-			owner, err := tx.GrainOwner(grainID)
+			if doc.GrainID == "" {
+				summary.warn("skipped an apiTokens entry: it names no grain")
+				return
+			}
+			if doc.Grantee == "" {
+				summary.warn("skipped an apiTokens entry on grain %s: it is neither a named share nor a webkey token", doc.GrainID)
+				return
+			}
+			owner, err := tx.GrainOwner(doc.GrainID)
 			if err != nil {
-				return // grain was not imported
+				summary.warn("skipped a share on grain %s: the grain was not imported", doc.GrainID)
+				return
 			}
-			if grantee == owner {
-				return // the owner already has every permission
+			if doc.Grantee == owner {
+				summary.warn("skipped a share on grain %s: grantee %s is the owner", doc.GrainID, doc.Grantee)
+				return
 			}
+			grantor := doc.Grantor
 			if grantor == "" {
 				grantor = owner
 			}
-			if _, err := tx.AccountByID(grantee); err != nil {
+			if _, err := tx.AccountByID(doc.Grantee); err != nil {
+				summary.warn("skipped a share on grain %s: account %s was not imported", doc.GrainID, doc.Grantee)
 				return
 			}
 			if _, err := tx.AccountByID(grantor); err != nil {
+				summary.warn("skipped a share on grain %s: grantor %s was not imported", doc.GrainID, grantor)
 				return
 			}
-			perms, ok := ra.permissions(viewInfos[grainID])
+			perms, ok := doc.Role.permissions(viewInfos[doc.GrainID])
 			if !ok {
 				summary.warn(
 					"skipped a share on grain %s: permissions cannot be resolved without cachedViewInfo",
-					grainID,
+					doc.GrainID,
 				)
 				return
 			}
 			throw(tx.AddGrant(database.Grant{
-				GrainID:     grainID,
-				GranteeID:   grantee,
+				GrainID:     doc.GrainID,
+				GranteeID:   doc.Grantee,
 				GrantorID:   grantor,
 				Permissions: perms,
-				Note:        note,
-				CreatedAt:   created,
+				Note:        doc.Note,
+				CreatedAt:   doc.Created,
 			}))
 			summary.Grants++
 		}))

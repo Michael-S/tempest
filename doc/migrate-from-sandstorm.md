@@ -1,9 +1,10 @@
 # Migrate from Sandstorm
 
 Tempest can import users, credentials, packages, grains, named grants, invites,
-and an optional organization from a Sandstorm installation's MongoDB database.
-The import is one-way; keep the Sandstorm instance and its data as a fallback
-until you have verified the migrated instance.
+API tokens, published sites and an optional organization from a Sandstorm
+installation's MongoDB database. The import is one-way; keep the Sandstorm
+instance and its data as a fallback until you have verified the migrated
+instance.
 
 ## Prerequisites
 
@@ -17,10 +18,11 @@ until you have verified the migrated instance.
   imported grains to open: Tempest's importer reads package manifests from
   `<localstatedir>/sandstorm/apps/<pkgID>/sandstorm-manifest`. Sharing an
   existing Sandstorm `--localstatedir` at configure time is the usual setup.
-- Build the tools with `make`; `_build/sandstorm-import-tool` is not installed
-  by `make install`.
-- By default the tool expects MongoDB on `127.0.0.1:6081` with the Sandstorm
-  password file at `/opt/sandstorm/var/mongo/passwd`. Override with
+- The export helper is built with `make`; `_build/sandstorm-import-tool` is not
+  installed by `make install`. The import itself is the installed
+  `tempest import` command.
+- By default the export tool expects MongoDB on `127.0.0.1:6081` with the
+  Sandstorm password file at `/opt/sandstorm/var/mongo/passwd`. Override with
   `--mongo-host`, `--mongo-port`, and `--passwd-file`.
 
 ## Export and import
@@ -39,70 +41,97 @@ If MongoDB is elsewhere (for example IPv6 loopback), add flags:
 ./_build/sandstorm-import-tool --mongo-host ::1 --mongo-port 6081 --passwd-file /opt/sandstorm/var/mongo/passwd --snapshot-dir ../sandstormexport export
 ```
 
+Preview the import first. `--dry-run` reads the snapshot, runs the whole import
+and its verification pass against an in-memory database, and prints the
+summary; it never opens, creates or writes the target database:
+
+```sh
+sudo -u sandstorm tempest import --snapshot-dir ../sandstormexport --dry-run
+```
+
+The summary reports counts only, never credentials, invite tokens or API token
+secrets, for example:
+
+```text
+users: 3 (1 admin, 2 users)
+credentials: 5 (dev 1, email 2, github 1, google 1)
+packages: 2
+grains: 3 (grants: 2)
+invites: 1
+apiTokens: 1
+orgs: 0
+publishedSites: 1
+warnings: 0
+dry-run: no changes written
+```
+
+Each skipped item is listed under `warnings:` and names what was skipped (for
+example an unsupported credential service or a share that could not be
+resolved).
+
 Then import the snapshot into Tempest's SQLite database. Stop the Tempest
 service during the import, then start it:
 
 ```sh
 sudo tempest stop
-sudo -u sandstorm ./_build/sandstorm-import-tool --snapshot-dir ../sandstormexport import
+sudo -u sandstorm tempest import --snapshot-dir ../sandstormexport
 sudo tempest start
 ```
 
 `--sqlite-path PATH` overrides the target database (default: the configured
 `<localstatedir>/sandstorm/sandstorm.sqlite3`). The importer runs the schema
-migrations, so the target is created or upgraded as needed. Do not import into a
-database that already holds live Tempest data; use a fresh database and take a
-backup first if you need to retry. The importer never starts containers.
+migrations first, so the target is created or upgraded to the current version
+before any rows are written. It never starts containers. Do not import into a
+database that already holds live Tempest data: a non-empty target is refused
+and left untouched. After the import, the verification pass compares the rows
+inserted in every table against counts computed from the snapshot; a mismatch
+fails the import, rolls the whole import transaction back, and leaves no
+imported rows.
 
-## What maps
+Exit codes are 0 on success and non-zero with a one-line reason on refusal or
+failure: a non-empty database, an unreadable snapshot, a migration failure, or
+a verification mismatch. Usage errors exit 2. A dry run never writes.
 
-| Sandstorm data | Tempest result | Notes |
+## What maps and what does not
+
+The table below matches the legacy import parity table in
+`doc/plan-steps/M7-05a-import-fixtures-and-mappings.md` row for row. A row that
+is not fully imported states its consequence for users.
+
+| Sandstorm data | Tempest result | Consequence |
 |---|---|---|
-| Accounts, roles, profiles | `accounts` | Name/handle copied; pronouns mapped (unknown values fall back to neutral). |
-| Dev, email, Google, GitHub credentials | `credentials` | Google's `sub` and GitHub's numeric id are kept, so existing logins re-link. Other credential services (LDAP, SAML, ...) are skipped and reported. |
-| Packages (manifest, ready) | `packages` | Imported apps are global (owner NULL) and visible to every account. `appId` copied when present; `appVersion`/`minUpgradableAppVersion` come from the manifest; install time is NULL when absent. |
-| Grains (id, package, title, owner) | `grains` | |
-| Named shares (`apiTokens`, and a legacy `grains.users` array when present) | `grants` | Grantee from `owner.user.accountId`, grantor from `accountId` (or owner), permissions resolved from `roleAssignment` against the grain's `cachedViewInfo`. Shares whose permissions cannot be resolved (for example "all access" on a grain that was never opened) are skipped rather than guessed. |
-| Invite keys (`signupKeys`) | `invites` | Stored as sha256 of the key; role defaults to `user`; used keys get `usedAt` without a redeemer; unused keys still redeem; no expiry. |
-| Optional `organization` document | `orgs` | Name, domain, outside-collaboration flag, ToS/privacy URLs. Membership is not imported; it is recomputed from email domains at startup/next login. |
-
-## Known gaps
-
-These are deliberately not imported or cannot be recovered:
-
-- **Sessions:** every user must log in again after migrating. Cookies minted
-  before the migration have no Tempest `sessions` row and are rejected (session
-  enforcement since `M3-01`). CSRF tokens are minted at each Tempest login.
-- **Sharing links (webkey tokens):** not importable. Sandstorm stores only a
-  hash of a link token, so existing share URLs stop working; re-create links in
-  Tempest. Named grants are imported as above.
-- **Saved capabilities / sturdyRefs:** not importable.
-- **Activity history:** not imported; the activity feed restarts empty.
-- **Scheduled jobs:** not imported. A Sandstorm export has no scheduled jobs,
-  and a saved callback object id is meaningful only to the app version that
-  produced it; migrated grains start with an empty schedule.
-- **Email-notification preference:** no source in Sandstorm; migrated accounts
-  keep the default (email digests on) and can opt out on `/account/profile`.
-  Ongoing notifications are transient capabilities and are never imported (the
-  table is cleared at every server start).
-- **Profile pictures:** Sandstorm stores these via StaticAssets/GridFS, which
-  the importer does not read. Users can upload a new avatar.
-- **Organization membership and branding:** membership is recomputed from
-  verified email domains; logo/splash images are not imported.
-- **Disabled/suspended accounts:** Sandstorm deletes users outright (absent
-  from the export); its `suspended` object is not mapped, so imported accounts
-  start enabled (`disabledAt` NULL).
-- **Trash state:** not imported (dropped by the export); imported grains are
-  live.
-- **Audit log and settings:** no Sandstorm source; Tempest's audit log starts
-  empty and settings are not imported (configure `/etc/tempest/env` or
-  `/admin/settings`).
-- **Packages without an `appId`:** old exports may lack `appId`; the importer
-  does not fabricate one (it is a signing-key hash). Such packages never match
-  future updates by app id; reinstall them from a signed `.spk` if you need
-  updates.
-- **Grain and server backups:** Sandstorm backups are not in Tempest's formats
-  and are not imported.
+| accounts, roles, profiles | `accounts` with the same ids (migrated accounts re-link to existing credentials) | — |
+| profile name/handle | `accounts.profile` copied from `profile.name` and `profile.handle` | — |
+| profile pronouns | `accounts.profile.pronouns` mapped from Sandstorm's `profile.pronoun`; unknown values fall back to neutral | — |
+| profile pictures | not imported: Sandstorm stores an id into `StaticAssets` (plus GridFS), which the importer does not read | Users keep no avatar and must upload a new picture on `/account/profile` after migrating. |
+| disabled/suspended accounts | `accounts.disabledAt` stays NULL, so every imported account starts enabled | A Sandstorm account that was suspended or disabled arrives enabled; disable it again on `/admin` if needed. |
+| dev/email credentials | `credentials` rows of type dev and email | — |
+| OAuth credentials (google/github) | `credentials` rows of type google and github, keeping the same scoped ids so the next login lands on the same account | — |
+| packages (manifest, ready) | `packages` rows marked ready, visible to every account (no owner) | — |
+| package `appId` | `packages.appId` copied verbatim from Sandstorm's base32 text | — |
+| package `appVersion` | `packages.appVersion` read from the unpacked manifest | — |
+| package `minUpgradableAppVersion` | `packages.minUpgradableAppVersion` read from the unpacked manifest | — |
+| package install time | `packages.installTime` from `createdAt`/`updatedAt`; NULL when the snapshot has no timestamp | — |
+| package owner | `packages.ownerAccountId` is NULL, so imported apps are global and visible to every account | — |
+| app updates for imported grains | `UpdatableGrains` skips grains whose package `appId` is empty, so two unknown packages never match each other | — |
+| grains (id, package, title, owner) | `grains` rows with their id, package, title and owner | — |
+| grain trash state | not imported: the export drops trashed grains; imported grains are live | Trashed grains from Sandstorm cannot be restored through the migration; only live grains arrive. |
+| grain sharing (`apiTokens` named shares; legacy `grains.users` array when present) | `grants` rows: grantee from `owner.user.accountId`, grantor from `accountId`, permissions resolved from `roleAssignment` against the grain's cached view info | Shares whose permissions cannot be resolved (for example "all access" on a grain that was never opened) are skipped with a warning and must be re-created. |
+| grain sharing tokens | not importable: Sandstorm stores only a hash of a share-link token | Existing share links stop working; re-create them in Tempest (named grants are imported). |
+| API tokens (Sandstorm `apiTokens` documents owned by `webkey` with `forSharing` false) | `apiTokens` rows: the raw sha256 decoded from the base64 `_id`, the creator from `accountId`, `petname` as the label, permissions from `roleAssignment`, delivery `bearer`, and the original `created`/`expires`. Revoked, suspended, trashed, expired, saved-capability, unknown-creator and malformed documents are skipped with a warning | Sandstorm share links (`forSharing` true) are not imported; re-create them as links or named grants in Tempest. |
+| share token creation time | not imported: new rows get a timestamp, imported and legacy rows stay NULL ("unknown") | Imported share-link and grant rows show an unknown creation time. |
+| saved capabilities | not importable: Sandstorm stores saved capabilities as sturdy refs | Apps that saved capabilities to grains cannot restore them after migrating; the app must save a new reference. |
+| invite keys (`signupKeys`) | `invites` rows keyed by sha256 of the `signupKeys` `_id`; role defaults to `user`, `createdBy` is the first imported admin, used keys get `usedAt` with no redeemer, and there is no expiry | — |
+| sessions | not imported: every pre-migration cookie has no `sessions` row and is rejected | Every user must log in again after migrating; active Sandstorm sessions do not carry over. |
+| admin audit trail (`auditLog`) | not imported: `auditLog` records Tempest admin actions only | The admin audit log starts empty; earlier Sandstorm admin actions are not preserved. |
+| activity history | not imported: the feed restarts empty | Users lose their old activity history and notifications; new activity is recorded from the migration onward. |
+| scheduled jobs | not imported: a Sandstorm export carries no scheduled jobs, so `scheduledJobs` starts empty | Apps with scheduled tasks must re-register them after migration; old schedules do not run. |
+| email-notification preference (`accounts.emailNotifications`) and ongoing notifications (`ongoingNotifications`) | not imported: `accounts.emailNotifications` keeps its default (on) and `ongoingNotifications` is never imported (the table is cleared at every server start) | Migrated accounts start with email digests on and can opt out on `/account/profile`; ongoing notifications must be re-registered by the app. |
+| organizations | `orgs` from the optional `organization` document (name, lower-case unique domain, outside-collaboration policy, ToS/privacy links); membership is recomputed from verified email domains, and branding (logo/splash) is not imported | Organization membership reappears at startup or on next login; uploaded logos and splash images must be added again on `/admin/orgs`. |
+| settings | not imported: configure `/etc/tempest/env` or `/admin/settings` | All Tempest settings start at their defaults; re-apply SMTP, OAuth and TLS configuration after migrating. |
+| grain public ids and published sites | `publishedSites` rows from `grains.publicId` (same 22-character id, owner as account, path empty, published, scripts allowed) | — |
+| per-grain cgroup overrides (`grains.memoryMax`, `grains.cpuMax`) | not imported: `grains.memoryMax` and `grains.cpuMax` stay NULL and use the server-wide `MEMORY_MAX`/`CPU_MAX` defaults | Imported grains run under the server-wide memory and CPU limits until an admin sets a per-grain override on `/admin/grains`. |
+| per-grain disk quota (`grains.diskQuota`, `diskUsed`, `diskOverQuota`, `projectId`) | not imported: `grains.diskQuota` stays NULL (the server-wide `DISK_QUOTA_BYTES` default applies), `diskUsed`/`diskOverQuota` start at 0, and `projectId` stays NULL until the disk-quota pass assigns one | Imported grains use the server-wide disk quota; per-grain overrides can be set on `/admin/grains`. |
 
 After import, check the admin users list and a few grains, re-create share
 links, configure SMTP/OAuth/TLS in Tempest, and ask users to log in once.

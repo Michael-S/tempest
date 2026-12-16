@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"zenhack.net/go/tempest/internal/common/types"
 )
 
 // ErrDatabaseNotEmpty is returned by Tx.CheckImportTargetEmpty when the target
@@ -53,4 +55,97 @@ func (tx Tx) CheckImportTargetEmpty() error {
 		}
 	}
 	return nil
+}
+
+// ImportCounts are the row counts an import writes, read back inside the
+// import transaction so the verification pass can compare them with the
+// counts derived from the snapshot (M7-05b R1). A silent drop shows up as a
+// mismatch here.
+type ImportCounts struct {
+	Accounts        int
+	Admins          int
+	Users           int
+	Visitors        int
+	Credentials     int
+	CredentialTypes map[types.CredentialType]int
+	Packages        int
+	Grains          int
+	Grants          int
+	Invites         int
+	APITokens       int
+	Orgs            int
+	PublishedSites  int
+}
+
+// ImportCounts counts the rows the legacy importer writes in the tables it
+// fills. It runs on the caller's transaction, so it sees rows that are not
+// committed yet.
+func (tx Tx) ImportCounts() (ImportCounts, error) {
+	var c ImportCounts
+	c.CredentialTypes = make(map[types.CredentialType]int)
+
+	rows, err := tx.sqlTx.Query(`SELECT role, COUNT(*) FROM accounts GROUP BY role`)
+	if err != nil {
+		return c, err
+	}
+	for rows.Next() {
+		var role string
+		var n int
+		if err := rows.Scan(&role, &n); err != nil {
+			rows.Close()
+			return c, err
+		}
+		c.Accounts += n
+		switch types.Role(role) {
+		case types.RoleAdmin:
+			c.Admins += n
+		case types.RoleUser:
+			c.Users += n
+		default:
+			c.Visitors += n
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return c, err
+	}
+	rows.Close()
+
+	rows, err = tx.sqlTx.Query(`SELECT type, COUNT(*) FROM credentials GROUP BY type`)
+	if err != nil {
+		return c, err
+	}
+	for rows.Next() {
+		var credType string
+		var n int
+		if err := rows.Scan(&credType, &n); err != nil {
+			rows.Close()
+			return c, err
+		}
+		c.Credentials += n
+		c.CredentialTypes[types.CredentialType(credType)] += n
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return c, err
+	}
+	rows.Close()
+
+	for _, tc := range []struct {
+		table string
+		dst   *int
+	}{
+		{"packages", &c.Packages},
+		{"grains", &c.Grains},
+		{"grants", &c.Grants},
+		{"invites", &c.Invites},
+		{"apiTokens", &c.APITokens},
+		{"orgs", &c.Orgs},
+		{"publishedSites", &c.PublishedSites},
+	} {
+		if err := tx.sqlTx.QueryRow(`SELECT COUNT(*) FROM "` + tc.table + `"`).Scan(tc.dst); err != nil {
+			return c, err
+		}
+	}
+	return c, nil
 }
