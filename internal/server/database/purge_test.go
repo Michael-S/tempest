@@ -18,10 +18,12 @@ func countRows(t *testing.T, tx Tx, table string) int {
 	return n
 }
 
-// TestPermanentDeleteRemovesKeyringEntries is the foreign-key trap: deleting
-// the grain's sturdyRefs while a keyringEntries row still references one would
-// fail if foreign keys were enforced, and leaving the entry behind would keep
-// a deleted grain in the owner's keyring.
+// TestPermanentDeleteRemovesKeyringEntries is the foreign-key trap: with
+// foreign keys enforced (as they now are on every connection), deleting the
+// grain's sturdyRefs while a keyringEntries row still references one would
+// fail with a FOREIGN KEY constraint error, and leaving the entry behind would
+// keep a deleted grain in the owner's keyring. It is a guard for
+// PermanentlyDeleteGrain's required delete order.
 func TestPermanentDeleteRemovesKeyringEntries(t *testing.T) {
 	testWithTx(t, func(tx Tx) {
 		addTestData(t, tx)

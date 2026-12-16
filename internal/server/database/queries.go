@@ -385,10 +385,12 @@ func (tx Tx) CountGrainsForPackage(pkgID types.ID[Package]) (int, error) {
 // grain (live or trashed) still references it; the check runs inside the same
 // transaction as the delete, so a grain cannot be created in between.
 //
-// The check is explicit rather than left to the foreign key: database.Open
-// does not enable PRAGMA foreign_keys, so a plain DELETE would succeed and
-// orphan the grains. It never cascades to grains; the caller must trash and
-// permanently delete them first.
+// The explicit check is still required even though every connection enforces
+// foreign keys: grains.packageId REFERENCES packages(id) has no ON DELETE
+// clause, so a plain DELETE would fail with SQLite's raw "FOREIGN KEY
+// constraint failed", while this API promises the friendly ErrPackageInUse.
+// Nothing cascades to grains; the caller must trash and permanently delete
+// them first.
 //
 // It returns ErrNoSuchPackage if no row has the given id.
 func (tx Tx) DeletePackage(pkgID types.ID[Package]) error {
@@ -705,9 +707,10 @@ func (tx Tx) GrainAppInfo(grainID types.GrainID) (appID string, appVersion uint3
 // written a backup.
 //
 // ErrNoSuchGrain is returned when no grain has the given id. ErrNoSuchPackage
-// is returned when the target package has no row: the schema's foreign keys
-// are not enforced (database.Open does not enable PRAGMA foreign_keys), so a
-// typo would otherwise silently make the grain unusable.
+// is returned when the target package has no row. Foreign keys are enforced,
+// so the UPDATE would fail anyway, but with SQLite's raw "FOREIGN KEY
+// constraint failed" instead of the documented ErrNoSuchPackage; the explicit
+// check keeps the error type part of the API.
 func (tx Tx) SetGrainPackage(grainID types.GrainID, packageID types.ID[Package]) error {
 	var exists int
 	err := tx.sqlTx.QueryRow(
@@ -885,10 +888,18 @@ func (tx Tx) GrainTrashed(grainID types.GrainID) (bool, error) {
 // sturdyRefs themselves, then the grains row.
 //
 // The deletes are explicit and ordered rather than left to the schema's
-// ON DELETE CASCADE, because database.Open does not enable
-// PRAGMA foreign_keys (so no cascade ever fires), and because even with it on,
-// keyringEntries.sha256 has no ON DELETE clause and would block deleting a
-// sturdyRef that an entry still references.
+// ON DELETE CASCADE, even though every connection enforces foreign keys:
+//   - keyringEntries.sha256 REFERENCES sturdyRefs(sha256) has no ON DELETE
+//     clause, so a sturdyRef that an entry still references cannot be
+//     deleted; keyringEntries must go first.
+//   - grants.grainId and publishedSites.grainId also reference grains(id)
+//     without an ON DELETE clause, so they must be deleted before the grains
+//     row or it fails with a FOREIGN KEY constraint error.
+//   - only sturdyRefs.grainId declares ON DELETE CASCADE. The remaining
+//     per-grain tables (activity, ongoingNotifications, scheduledJobs,
+//     apiTokens) have no foreign key on grainId at all, so deleting them
+//     here keeps the purge complete regardless of the schema's cascade
+//     clauses.
 //
 // It is idempotent: deleting a grain that is already gone is a no-op. The
 // caller is responsible for the grain's directory and container; this method

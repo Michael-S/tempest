@@ -302,8 +302,13 @@ func (tx Tx) AccountSessionIDs(accountID types.AccountID) ([]string, error) {
 // invite link must keep working and stay revocable.
 //
 // The account's grains must already be gone (purged) or transferred; otherwise
-// the call fails with ErrAccountHasGrains. Foreign keys are not enforced in
-// SQLite (no PRAGMA foreign_keys), so the ordering here is the only guard.
+// the call fails with ErrAccountHasGrains. Foreign keys are enforced, and
+// accounts(id) is referenced without an ON DELETE clause by credentials,
+// sessions, keyringEntries, grants, orgMembers, invites, activity,
+// ongoingNotifications, publishedSites, settings and auditLog (plus
+// grains.ownerId, guarded above). The deletes and NULLs below clear every
+// referencing row before the final account delete; without that ordering the
+// delete would fail with a FOREIGN KEY constraint error.
 //
 // M2-04's `grants` table has grantorId/granteeId columns referencing accounts;
 // both directions are deleted here. (Deleting a grain deletes its grants in

@@ -252,3 +252,72 @@ func TestForeignKeysEnforced(t *testing.T) {
 	).Scan(&n))
 	assert.Equal(t, 0, n, "ON DELETE CASCADE did not fire")
 }
+
+// TestForeignKeyCascadeAndNoCascade locks the foreign-key invariants the
+// database comments (and PermanentlyDeleteGrain's delete order) rely on:
+// enforcement is on for every connection, ON DELETE CASCADE fires where the
+// schema declares it, and a REFERENCES clause without ON DELETE blocks
+// deleting the parent row.
+func TestForeignKeyCascadeAndNoCascade(t *testing.T) {
+	db, err := OpenPath(filepath.Join(t.TempDir(), "fk-invariants.sqlite3"))
+	require.NoError(t, err)
+	defer db.Close()
+
+	_, err = db.sqlDB.Exec(`INSERT INTO accounts(id, role, profile) VALUES ('acc1', 'user', x'00')`)
+	require.NoError(t, err)
+	_, err = db.sqlDB.Exec(`INSERT INTO packages(id, manifest, ready) VALUES ('pkg1', x'00', 1)`)
+	require.NoError(t, err)
+	_, err = db.sqlDB.Exec(
+		`INSERT INTO grains(id, packageId, title, ownerId) VALUES ('g1', 'pkg1', 't', 'acc1')`)
+	require.NoError(t, err)
+
+	// keyringEntries.sha256 -> sturdyRefs(sha256), no ON DELETE clause: a
+	// dangling reference is refused on insert.
+	_, err = db.sqlDB.Exec(
+		`INSERT INTO keyringEntries(id, accountId, sha256, appPermissions) VALUES ('k1', 'acc1', x'99', '')`)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "FOREIGN KEY constraint failed")
+
+	// Seed a real sturdyRef and a keyring entry that references it.
+	_, err = db.sqlDB.Exec(
+		`INSERT INTO sturdyRefs(sha256, ownerType, owner, grainId) VALUES (x'01', 'grain', 'g1', 'g1')`)
+	require.NoError(t, err)
+	_, err = db.sqlDB.Exec(
+		`INSERT INTO keyringEntries(id, accountId, sha256, appPermissions) VALUES ('k1', 'acc1', x'01', '')`)
+	require.NoError(t, err)
+
+	// The uncascaded REFERENCES blocks deleting the keyring entry's
+	// sturdyRef while the entry exists (why keyringEntries go first).
+	_, err = db.sqlDB.Exec(`DELETE FROM sturdyRefs WHERE sha256 = x'01'`)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "FOREIGN KEY constraint failed")
+
+	_, err = db.sqlDB.Exec(`DELETE FROM keyringEntries WHERE id = 'k1'`)
+	require.NoError(t, err)
+	_, err = db.sqlDB.Exec(`DELETE FROM sturdyRefs WHERE sha256 = x'01'`)
+	require.NoError(t, err)
+
+	// grants.grainId -> grains(id), no ON DELETE clause: a grant blocks
+	// deleting its grain.
+	_, err = db.sqlDB.Exec(
+		`INSERT INTO sturdyRefs(sha256, ownerType, owner, grainId) VALUES (x'02', 'grain', 'g1', 'g1')`)
+	require.NoError(t, err)
+	_, err = db.sqlDB.Exec(
+		`INSERT INTO grants(grainId, granteeId, grantorId, appPermissions, createdAt) VALUES ('g1', 'acc1', 'acc1', 't', 1)`)
+	require.NoError(t, err)
+	_, err = db.sqlDB.Exec(`DELETE FROM grains WHERE id = 'g1'`)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "FOREIGN KEY constraint failed")
+
+	// With the grant gone the grain delete succeeds, and sturdyRefs.grainId's
+	// ON DELETE CASCADE removes the grain's sturdyRef.
+	_, err = db.sqlDB.Exec(`DELETE FROM grants WHERE grainId = 'g1'`)
+	require.NoError(t, err)
+	_, err = db.sqlDB.Exec(`DELETE FROM grains WHERE id = 'g1'`)
+	require.NoError(t, err)
+	var n int
+	require.NoError(t, db.sqlDB.QueryRow(
+		`SELECT COUNT(*) FROM sturdyRefs WHERE sha256 = x'02'`,
+	).Scan(&n))
+	assert.Equal(t, 0, n, "ON DELETE CASCADE did not fire")
+}
