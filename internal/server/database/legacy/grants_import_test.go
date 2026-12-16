@@ -19,7 +19,7 @@ import (
 func importSnapshot(t *testing.T, snapshotDir string) database.Tx {
 	t.Helper()
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)

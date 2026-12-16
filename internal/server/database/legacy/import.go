@@ -42,24 +42,65 @@ func (it iter) readValue() (bson.Raw, error) {
 	return bson.Raw(ret), err
 }
 
-func Import(sqlitePath, snapshotDir string) error {
-	return exn.Try0(func(throw exn.Thrower) {
+// Summary reports what Import changed. It carries counts and warnings only:
+// never credentials, invite tokens, or API token secrets (M7-05a R5).
+type Summary struct {
+	Accounts        int
+	Admins          int
+	Users           int
+	Visitors        int
+	Credentials     int
+	CredentialTypes map[types.CredentialType]int
+	Packages        int
+	Grains          int
+	Grants          int
+	Invites         int
+	APITokens       int
+	Orgs            int
+	PublishedSites  int
+	Warnings        []string
+}
+
+func (s *Summary) warn(format string, args ...any) {
+	s.Warnings = append(s.Warnings, fmt.Sprintf(format, args...))
+}
+
+func (s *Summary) countCredential(t types.CredentialType) {
+	s.Credentials++
+	if s.CredentialTypes == nil {
+		s.CredentialTypes = make(map[types.CredentialType]int)
+	}
+	s.CredentialTypes[t]++
+}
+
+// Import reads the Sandstorm MongoDB snapshot in snapshotDir into the SQLite
+// database at sqlitePath. The target must be a fresh (or schema-only) database:
+// importing into one that already holds rows is refused with an error wrapping
+// database.ErrDatabaseNotEmpty (M7-05a R4). Import never starts containers.
+func Import(sqlitePath, snapshotDir string) (Summary, error) {
+	var summary Summary
+	err := exn.Try0(func(throw exn.Thrower) {
 		sqliteDB, err := database.OpenSQL(sqlitePath)
 		throw(err)
+		defer sqliteDB.Close()
 		db, err := database.InitDB(sqliteDB)
 		throw(err)
 		tx, err := db.Begin()
 		throw(err)
 		defer tx.Rollback()
-		throw(importUsers(snapshotDir, tx))
-		throw(importOrgs(snapshotDir, tx))
-		throw(importPackages(snapshotDir, tx))
-		viewInfos, err := importGrains(snapshotDir, tx)
+		if err := tx.CheckImportTargetEmpty(); err != nil {
+			throw(fmt.Errorf("refusing to import into %s: %w", sqlitePath, err))
+		}
+		throw(importUsers(snapshotDir, tx, &summary))
+		throw(importOrgs(snapshotDir, tx, &summary))
+		throw(importPackages(snapshotDir, tx, &summary))
+		viewInfos, err := importGrains(snapshotDir, tx, &summary)
 		throw(err)
-		throw(importApiTokens(snapshotDir, tx, viewInfos))
-		throw(importSignupKeys(snapshotDir, tx))
+		throw(importApiTokens(snapshotDir, tx, viewInfos, &summary))
+		throw(importSignupKeys(snapshotDir, tx, &summary))
 		throw(tx.Commit())
 	})
+	return summary, err
 }
 
 func eachEntry(snapshotDir, collection string, tx database.Tx, fn func(bson.Raw)) error {
@@ -112,6 +153,11 @@ type user struct {
 
 	LoginCredentials    []string
 	NonloginCredentials []string
+
+	// UnknownServices names services.<name> entries that no Tempest login
+	// provider maps (ldap, saml, ...). Report them rather than silently
+	// dropping the credential (M7-05a R6).
+	UnknownServices []string
 }
 
 // Decodes a list of credentials in the form of loginCredentials or nonloginCredentials.
@@ -218,7 +264,9 @@ func decodeUser(raw bson.Raw) (user, error) {
 						}
 					default:
 						// Other Sandstorm services (ldap, saml, ...) stay
-						// out of scope; see decision 5.
+						// out of scope; see decision 5. Record the name so
+						// importUsers can report the skipped credential.
+						ret.UnknownServices = append(ret.UnknownServices, se.Key())
 					}
 				}
 			}
@@ -250,7 +298,7 @@ type credentialOwner struct {
 	login     bool
 }
 
-func importUsers(snapshotDir string, tx database.Tx) error {
+func importUsers(snapshotDir string, tx database.Tx, summary *Summary) error {
 	// Mapping from credential ids to info about their owner:
 	credentialOwners := make(map[string]credentialOwner)
 
@@ -283,6 +331,15 @@ func importUsers(snapshotDir string, tx database.Tx) error {
 				Role:    u.Role,
 				Profile: profile,
 			}))
+			summary.Accounts++
+			switch u.Role {
+			case types.RoleAdmin:
+				summary.Admins++
+			case types.RoleUser:
+				summary.Users++
+			default:
+				summary.Visitors++
+			}
 			// Store these for lookup during the second pass:
 			for _, credID := range u.LoginCredentials {
 				credentialOwners[credID] = credentialOwner{
@@ -333,10 +390,17 @@ func importUsers(snapshotDir string, tx database.Tx) error {
 					ScopedID: u.Services.Github.ID,
 				}
 			} else {
-				fmt.Println("TODO: add support for other credential types (skipping)")
+				if len(u.UnknownServices) > 0 {
+					for _, svc := range u.UnknownServices {
+						summary.warn("credential service %q is not supported and was skipped", svc)
+					}
+				} else {
+					summary.warn("a credential has no supported service and was skipped")
+				}
 				return
 			}
 			throw(tx.AddCredential(entry))
+			summary.countCredential(entry.Credential.Type)
 		}))
 	})
 }
@@ -388,7 +452,7 @@ func decodeOrganization(raw bson.Raw) (organizationDoc, error) {
 // the startup backfill (M3-08 R2) recreates it from the imported email
 // credentials. Branding assets live in Sandstorm's StaticAssets/GridFS and stay
 // an accepted gap.
-func importOrgs(snapshotDir string, tx database.Tx) error {
+func importOrgs(snapshotDir string, tx database.Tx, summary *Summary) error {
 	return exn.Try0(func(throw exn.Thrower) {
 		if _, err := os.Stat(filepath.Join(snapshotDir, "organization")); err != nil {
 			if os.IsNotExist(err) {
@@ -420,6 +484,7 @@ func importOrgs(snapshotDir string, tx database.Tx) error {
 				return
 			}
 			throw(err)
+			summary.Orgs++
 		}))
 	})
 }
@@ -439,7 +504,7 @@ func packagesRoot() string {
 	return filepath.Join(config.Localstatedir, "sandstorm", "apps")
 }
 
-func importPackages(snapshotDir string, tx database.Tx) error {
+func importPackages(snapshotDir string, tx database.Tx, summary *Summary) error {
 	return exn.Try0(func(throw exn.Thrower) {
 		throw(eachEntry(snapshotDir, "packages", tx, func(raw bson.Raw) {
 			elts, err := raw.Elements()
@@ -478,6 +543,12 @@ func importPackages(snapshotDir string, tx database.Tx) error {
 			// Sandstorm packages are global, so there is no owner.
 			throw(tx.AddPackage(pkg))
 			throw(tx.ReadyPackage(pkg.ID))
+			summary.Packages++
+			if pkg.AppID == "" {
+				// Old exports may omit appId. It is a signing-key hash, so
+				// the importer cannot fabricate one (M7-05a Pitfalls).
+				summary.warn("package %s has no appId in the snapshot; it will not match future updates", pkg.ID)
+			}
 		}))
 	})
 }
@@ -513,7 +584,7 @@ type legacyGrainShare struct {
 // check, and grains.projectId stays NULL until the disk-quota pass assigns
 // one (project quotas are optional and filesystem-dependent). Covered by
 // TestImportGrainDiskQuotaDefault.
-func importGrains(snapshotDir string, tx database.Tx) (map[types.GrainID]decodedGrainViewInfo, error) {
+func importGrains(snapshotDir string, tx database.Tx, summary *Summary) (map[types.GrainID]decodedGrainViewInfo, error) {
 	viewInfos := make(map[types.GrainID]decodedGrainViewInfo)
 	err := exn.Try0(func(throw exn.Thrower) {
 		throw(eachEntry(snapshotDir, "grains", tx, func(raw bson.Raw) {
@@ -549,6 +620,7 @@ func importGrains(snapshotDir string, tx database.Tx) (map[types.GrainID]decoded
 			}
 
 			throw(tx.AddGrain(grain))
+			summary.Grains++
 			if haveViewInfo {
 				viewInfos[grain.GrainID] = viewInfo
 			}
@@ -568,6 +640,7 @@ func importGrains(snapshotDir string, tx database.Tx) (map[types.GrainID]decoded
 					Published:    true,
 					AllowScripts: true,
 				}))
+				summary.PublishedSites++
 			}
 
 			// Old exports carried the sharees on the grain document itself.
@@ -590,6 +663,7 @@ func importGrains(snapshotDir string, tx database.Tx) (map[types.GrainID]decoded
 					Permissions: share.Permissions,
 					CreatedAt:   time.Now(),
 				}))
+				summary.Grants++
 			}
 		}))
 	})
@@ -861,6 +935,7 @@ func importApiTokens(
 	snapshotDir string,
 	tx database.Tx,
 	viewInfos map[types.GrainID]decodedGrainViewInfo,
+	summary *Summary,
 ) error {
 	return exn.Try0(func(throw exn.Thrower) {
 		path := filepath.Join(snapshotDir, "apiTokens")
@@ -955,9 +1030,8 @@ func importApiTokens(
 				}
 				perms, ok := ra.permissions(viewInfos[grainID])
 				if !ok {
-					fmt.Printf(
-						"TODO: skipping apiToken on grain %s: "+
-							"permissions cannot be resolved without cachedViewInfo\n",
+					summary.warn(
+						"skipped an API token on grain %s: permissions cannot be resolved without cachedViewInfo",
 						grainID,
 					)
 					return
@@ -983,6 +1057,7 @@ func importApiTokens(
 				// (_id is its primary key), so a conflict means a malformed
 				// snapshot; failing loudly is better than silently dropping.
 				throw(tx.AddAPIToken(tok))
+				summary.APITokens++
 				return
 			}
 			if skip || grainID == "" || grantee == "" {
@@ -1007,9 +1082,8 @@ func importApiTokens(
 			}
 			perms, ok := ra.permissions(viewInfos[grainID])
 			if !ok {
-				fmt.Printf(
-					"TODO: skipping apiToken share on grain %s: "+
-						"permissions cannot be resolved without cachedViewInfo\n",
+				summary.warn(
+					"skipped a share on grain %s: permissions cannot be resolved without cachedViewInfo",
 					grainID,
 				)
 				return
@@ -1022,6 +1096,7 @@ func importApiTokens(
 				Note:        note,
 				CreatedAt:   created,
 			}))
+			summary.Grants++
 		}))
 	})
 }
@@ -1085,7 +1160,7 @@ func decodeSignupKey(raw bson.Raw) (signupKeyDoc, error) {
 // createdBy is the first imported admin, or NULL when the snapshot has no
 // admin; used keys are marked with usedAt set and usedBy NULL because
 // Sandstorm does not record who redeemed them.
-func importSignupKeys(snapshotDir string, tx database.Tx) error {
+func importSignupKeys(snapshotDir string, tx database.Tx, summary *Summary) error {
 	return exn.Try0(func(throw exn.Thrower) {
 		path := filepath.Join(snapshotDir, "signupKeys")
 		if _, err := os.Stat(path); os.IsNotExist(err) {
@@ -1120,6 +1195,7 @@ func importSignupKeys(snapshotDir string, tx database.Tx) error {
 				CreatedAt: createdAt,
 				UsedAt:    usedAt,
 			}))
+			summary.Invites++
 		}))
 	})
 }

@@ -2,8 +2,10 @@ package legacy
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,7 +19,9 @@ import (
 	"zenhack.net/go/tempest/capnp/identity"
 	spk "zenhack.net/go/tempest/capnp/package"
 	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/config"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/database/legacy/fixturegen"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
 )
 
@@ -40,7 +44,7 @@ func TestImportUserProfileRoundTrip(t *testing.T) {
 	writeCollection(t, snapshotDir, "grains")
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
@@ -90,7 +94,7 @@ func TestImportLeavesAccountsEnabled(t *testing.T) {
 	writeCollection(t, snapshotDir, "grains")
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
@@ -125,7 +129,7 @@ func TestImportAccountsWantEmailNotifications(t *testing.T) {
 	writeCollection(t, snapshotDir, "grains")
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
@@ -140,6 +144,14 @@ func TestImportAccountsWantEmailNotifications(t *testing.T) {
 	wants, err := tx.AccountWantsEmailNotifications("acc1")
 	require.NoError(t, err)
 	assert.True(t, wants, "an imported account keeps the column default (on)")
+}
+
+// importOK runs Import and fails the test on error, returning the summary.
+func importOK(t *testing.T, sqlitePath, snapshotDir string) Summary {
+	t.Helper()
+	summary, err := Import(sqlitePath, snapshotDir)
+	require.NoError(t, err)
+	return summary
 }
 
 // writeCollection writes a Sandstorm-style BSON collection file: a sequence
@@ -213,7 +225,7 @@ func TestImportPackagesCarryAppIdentity(t *testing.T) {
 	writeCollection(t, snapshotDir, "grains")
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
@@ -292,7 +304,12 @@ func TestImportPackagesWithoutAppIdNeverUpdate(t *testing.T) {
 	})
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	summary := importOK(t, sqlitePath, snapshotDir)
+	require.Len(t, summary.Warnings, 2,
+		"a package without an appId is reported, not silently imported")
+	for _, w := range summary.Warnings {
+		assert.Contains(t, w, "no appId")
+	}
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
@@ -337,7 +354,7 @@ func TestImportGrainAttachIsIdempotent(t *testing.T) {
 	})
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
@@ -380,7 +397,7 @@ func TestImportGrainsAreLive(t *testing.T) {
 	})
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
@@ -411,7 +428,7 @@ func TestImportGrainLimitsDefault(t *testing.T) {
 	})
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 	db, err := database.OpenPath(sqlitePath)
 	require.NoError(t, err)
 	defer db.Close()
@@ -443,7 +460,7 @@ func TestImportGrainDiskQuotaDefault(t *testing.T) {
 	})
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 	db, err := database.OpenPath(sqlitePath)
 	require.NoError(t, err)
 	defer db.Close()
@@ -491,7 +508,7 @@ func TestImportPackageDeletionBlockedWhileGrainExists(t *testing.T) {
 	})
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
@@ -565,7 +582,7 @@ func TestImportOAuthCredentials(t *testing.T) {
 	writeCollection(t, snapshotDir, "grains")
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
@@ -626,7 +643,7 @@ func TestImportSignupKeysRedeem(t *testing.T) {
 	)
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
@@ -694,7 +711,7 @@ func TestImportOrganization(t *testing.T) {
 	})
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
@@ -730,7 +747,7 @@ func TestImportWithoutOrganization(t *testing.T) {
 	writeCollection(t, snapshotDir, "grains")
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 }
 
 // TestImportMigratesToLatest covers M5-03's legacy-parity gate: the importer
@@ -743,7 +760,7 @@ func TestImportMigratesToLatest(t *testing.T) {
 	writeCollection(t, snapshotDir, "grains")
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
@@ -787,7 +804,7 @@ func TestImportPublicId(t *testing.T) {
 	)
 
 	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
-	require.NoError(t, Import(sqlitePath, snapshotDir))
+	importOK(t, sqlitePath, snapshotDir)
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
@@ -811,4 +828,421 @@ func TestImportPublicId(t *testing.T) {
 	_, err = tx.PublishedSiteForGrainPath("grain2", "")
 	assert.ErrorIs(t, err, database.ErrNoSuchPublishedSite,
 		"a grain with no publicId imports no site row")
+}
+
+// useFixtureApps points the package-manifest directory at the committed
+// fixture's unpacked package manifests for the duration of the test.
+func useFixtureApps(t *testing.T) string {
+	t.Helper()
+	old := appsDir
+	appsDir = filepath.Join("testdata", "apps")
+	t.Cleanup(func() { appsDir = old })
+	return appsDir
+}
+
+// TestImportFixtureMatrix is the M7-05a parity gate: the committed,
+// deterministic Sandstorm fixture imports with every supported feature
+// preserved, row by row. It asserts the counts, roles, credentials, package
+// identities and versions, grains, exact grant permission sets, the
+// redeemable invite, the published site and the imported API token.
+//
+// "Grains openable" is asserted at the data layer here: each grain has its
+// grain row, owner keyring entry, ready package and resolvable app info (the
+// join the shell uses before starting a container). Container startup itself
+// is covered by internal/server/main's M0-05 fake-container tests.
+func TestImportFixtureMatrix(t *testing.T) {
+	useFixtureApps(t)
+	snapshotDir := filepath.Join("testdata", "snapshot")
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+
+	summary := importOK(t, sqlitePath, snapshotDir)
+
+	// The fixture has three accounts (one admin, two users): R2 asks for at
+	// least two users and a grain shared with two grantees, which requires the
+	// owner plus two non-owner accounts.
+	assert.Equal(t, 3, summary.Accounts)
+	assert.Equal(t, 1, summary.Admins)
+	assert.Equal(t, 2, summary.Users)
+	assert.Zero(t, summary.Visitors)
+	assert.Equal(t, 5, summary.Credentials)
+	assert.Equal(t, map[types.CredentialType]int{
+		types.DevCredential:    1,
+		types.EmailCredential:  2,
+		types.GoogleCredential: 1,
+		types.GitHubCredential: 1,
+	}, summary.CredentialTypes)
+	assert.Equal(t, 2, summary.Packages)
+	assert.Equal(t, 3, summary.Grains)
+	assert.Equal(t, 2, summary.Grants)
+	assert.Equal(t, 1, summary.Invites)
+	assert.Equal(t, 1, summary.APITokens)
+	assert.Zero(t, summary.Orgs)
+	assert.Equal(t, 1, summary.PublishedSites)
+	assert.Empty(t, summary.Warnings, "the fixture contains only supported data")
+
+	db, err := database.OpenPath(sqlitePath)
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	t.Cleanup(func() { tx.Rollback() })
+
+	// Accounts: roles, profiles and enabled state.
+	accounts, total, err := tx.ListAccounts("", 0, 0)
+	require.NoError(t, err)
+	require.Equal(t, 3, total)
+	byID := make(map[types.AccountID]database.AccountSummary, len(accounts))
+	for _, a := range accounts {
+		byID[a.ID] = a
+	}
+	admin := byID[fixturegen.AdminAccountID]
+	assert.Equal(t, types.RoleAdmin, admin.Role)
+	assert.Equal(t, "Ada Admin", admin.DisplayName)
+	assert.Equal(t, "ada", admin.Handle)
+	assert.False(t, admin.Disabled)
+	bob := byID[fixturegen.BobAccountID]
+	assert.Equal(t, types.RoleUser, bob.Role)
+	assert.Equal(t, "Bob Builder", bob.DisplayName)
+	assert.Equal(t, "bob", bob.Handle)
+	assert.Equal(t, "bob@example.com", bob.Email)
+	assert.False(t, bob.Disabled)
+	carol := byID[fixturegen.CarolAccountID]
+	assert.Equal(t, types.RoleUser, carol.Role)
+	assert.Equal(t, "Carol Coder", carol.DisplayName)
+	assert.Equal(t, "carol@example.com", carol.Email)
+	assert.False(t, carol.Disabled)
+
+	adminProfile, err := tx.AccountProfile(fixturegen.AdminAccountID)
+	require.NoError(t, err)
+	assert.Equal(t, identity.Profile_Pronouns_female, adminProfile.Pronouns())
+	bobProfile, err := tx.AccountProfile(fixturegen.BobAccountID)
+	require.NoError(t, err)
+	assert.Equal(t, identity.Profile_Pronouns_male, bobProfile.Pronouns())
+
+	// Credentials: all four supported services land on the right account.
+	for _, tc := range []struct {
+		cred types.Credential
+		want types.AccountID
+	}{
+		{types.Credential{Type: types.DevCredential, ScopedID: "Ada Admin"}, fixturegen.AdminAccountID},
+		{types.Credential{Type: types.GoogleCredential, ScopedID: "google-sub-ada-001"}, fixturegen.AdminAccountID},
+		{types.Credential{Type: types.EmailCredential, ScopedID: "bob@example.com"}, fixturegen.BobAccountID},
+		{types.Credential{Type: types.GitHubCredential, ScopedID: "424242"}, fixturegen.BobAccountID},
+		{types.Credential{Type: types.EmailCredential, ScopedID: "carol@example.com"}, fixturegen.CarolAccountID},
+	} {
+		got, err := tx.CredentialAccountID(tc.cred)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, got, "credential %s/%s", tc.cred.Type, tc.cred.ScopedID)
+	}
+	bobLogin, err := tx.LoginCredentials(fixturegen.BobAccountID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []types.Credential{
+		{Type: types.EmailCredential, ScopedID: "bob@example.com"},
+		{Type: types.GitHubCredential, ScopedID: "424242"},
+	}, bobLogin)
+
+	// Packages: two distinct apps, versions from the unpacked manifests.
+	alphaPkg, ready, err := tx.PackageByID(fixturegen.AlphaPackageID)
+	require.NoError(t, err)
+	assert.True(t, ready)
+	assert.Equal(t, fixturegen.AlphaAppID, alphaPkg.AppID)
+	assert.Equal(t, uint32(2), alphaPkg.AppVersion)
+	assert.Equal(t, uint32(0), alphaPkg.MinUpgradableAppVersion)
+	assert.Equal(t, types.AccountID(""), alphaPkg.Owner, "imported packages are global")
+	assert.Equal(t, fixturegen.BaseTime.Unix(), alphaPkg.InstallTime.Unix())
+
+	betaPkg, ready, err := tx.PackageByID(fixturegen.BetaPackageID)
+	require.NoError(t, err)
+	assert.True(t, ready)
+	assert.Equal(t, fixturegen.BetaAppID, betaPkg.AppID)
+	assert.Equal(t, uint32(5), betaPkg.AppVersion)
+	assert.Equal(t, uint32(1), betaPkg.MinUpgradableAppVersion)
+	assert.NotEqual(t, alphaPkg.AppID, betaPkg.AppID)
+	allPkgs, err := tx.AllPackages()
+	require.NoError(t, err)
+	assert.Len(t, allPkgs, 2)
+
+	// Grains: three rows with the right owners, packages and titles.
+	allGrains, err := tx.ListGrainsWithLimits()
+	require.NoError(t, err)
+	require.Len(t, allGrains, 3)
+	for _, tc := range []struct {
+		id     types.GrainID
+		title  string
+		owner  types.AccountID
+		pkg    types.ID[database.Package]
+		appID  string
+		appVer uint32
+	}{
+		{fixturegen.AlphaGrainID, "Alpha Shared", fixturegen.AdminAccountID, fixturegen.AlphaPackageID, fixturegen.AlphaAppID, 2},
+		{fixturegen.BetaGrainID, "Beta Published", fixturegen.AdminAccountID, fixturegen.BetaPackageID, fixturegen.BetaAppID, 5},
+		{fixturegen.GammaGrainID, "Bob's Notes", fixturegen.BobAccountID, fixturegen.BetaPackageID, fixturegen.BetaAppID, 5},
+	} {
+		info, err := tx.GrainInfo(tc.id)
+		require.NoError(t, err)
+		assert.Equal(t, tc.title, info.Title)
+		assert.Equal(t, string(tc.owner), info.Owner)
+		pkgID, err := tx.GrainPackageID(tc.id)
+		require.NoError(t, err)
+		assert.Equal(t, string(tc.pkg), pkgID)
+		// The join the shell uses to open the grain: package app identity.
+		appID, appVer, joinedPkg, err := tx.GrainAppInfo(tc.id)
+		require.NoError(t, err)
+		assert.Equal(t, tc.appID, appID)
+		assert.Equal(t, tc.appVer, appVer)
+		assert.Equal(t, tc.pkg, joinedPkg)
+	}
+
+	// Grants: one shared grain, two grantees, different exact permission sets.
+	grants, err := tx.GrantsForGrain(fixturegen.AlphaGrainID)
+	require.NoError(t, err)
+	require.Len(t, grants, 2)
+	byGrantee := make(map[types.AccountID]database.Grant, len(grants))
+	for _, g := range grants {
+		byGrantee[g.GranteeID] = g
+	}
+	bobGrant, ok := byGrantee[fixturegen.BobAccountID]
+	require.True(t, ok, "Bob must have a grant on the shared grain")
+	assert.Equal(t, []bool{true, false, false}, bobGrant.Permissions)
+	assert.Equal(t, types.AccountID(fixturegen.AdminAccountID), bobGrant.GrantorID)
+	carolGrant, ok := byGrantee[fixturegen.CarolAccountID]
+	require.True(t, ok, "Carol must have a grant on the shared grain")
+	assert.Equal(t, []bool{true, true, true}, carolGrant.Permissions)
+	assert.Equal(t, types.AccountID(fixturegen.AdminAccountID), carolGrant.GrantorID)
+	assert.NotEqual(t, bobGrant.Permissions, carolGrant.Permissions)
+
+	// Keyrings: owners see their grains and grantees see the shared grain with
+	// their exact permission set (so the grain list can open it).
+	adminViews, err := tx.AccountKeyring(fixturegen.AdminAccountID).AllUiViews()
+	require.NoError(t, err)
+	assert.Len(t, adminViews, 2)
+	for _, v := range adminViews {
+		assert.Contains(t, []types.GrainID{fixturegen.AlphaGrainID, fixturegen.BetaGrainID}, v.Grain.ID)
+	}
+	bobViews, err := tx.AccountKeyring(fixturegen.BobAccountID).AllUiViews()
+	require.NoError(t, err)
+	require.Len(t, bobViews, 2)
+	bobViewsByID := map[types.GrainID]database.UiViewInfo{}
+	for _, v := range bobViews {
+		bobViewsByID[v.Grain.ID] = v
+	}
+	assert.Equal(t, []bool{true, false, false}, bobViewsByID[fixturegen.AlphaGrainID].Permissions)
+	assert.Equal(t, "Bob's Notes", bobViewsByID[fixturegen.GammaGrainID].Grain.Title)
+	carolViews, err := tx.AccountKeyring(fixturegen.CarolAccountID).AllUiViews()
+	require.NoError(t, err)
+	require.Len(t, carolViews, 1)
+	assert.Equal(t, types.GrainID(fixturegen.AlphaGrainID), carolViews[0].Grain.ID)
+	assert.Equal(t, []bool{true, true, true}, carolViews[0].Permissions)
+
+	// Invite: one unused key that still redeems, created by the imported admin.
+	inv, err := tx.InviteByToken(tokenutil.HashToken(fixturegen.InviteToken))
+	require.NoError(t, err)
+	assert.Equal(t, types.RoleUser, inv.Role)
+	assert.Equal(t, types.AccountID(fixturegen.AdminAccountID), inv.CreatedBy)
+	assert.Equal(t, "fixture invite", inv.Note)
+	assert.Equal(t, "invitee@example.com", inv.Email)
+	assert.False(t, inv.Used())
+	require.NoError(t, tx.AddAccount(database.NewAccount{
+		ID:   "fixture-newcomer",
+		Role: types.RoleUser,
+	}))
+	role, err := tx.RedeemInvite(
+		tokenutil.HashToken(fixturegen.InviteToken), "fixture-newcomer", time.Now())
+	require.NoError(t, err, "the unused imported invite must be redeemable")
+	assert.Equal(t, types.RoleUser, role)
+
+	// Published site (M6-02) matches the grain's publicId.
+	site, err := tx.PublishedSiteForGrainPath(fixturegen.BetaGrainID, "")
+	require.NoError(t, err)
+	assert.Equal(t, fixturegen.BetaPublicID, site.PublicID)
+	assert.Equal(t, types.AccountID(fixturegen.AdminAccountID), site.AccountID)
+	assert.True(t, site.Published)
+	assert.True(t, site.AllowScripts)
+
+	// Webkey API token (M6-03a) is keyed by the raw sha256 of the token.
+	apiHash := sha256.Sum256([]byte(fixturegen.APIToken))
+	tok, err := tx.APITokenByHash(apiHash[:])
+	require.NoError(t, err)
+	assert.Equal(t, types.AccountID(fixturegen.AdminAccountID), tok.AccountID)
+	assert.Equal(t, types.GrainID(fixturegen.AlphaGrainID), tok.GrainID)
+	assert.Equal(t, "fixture api token", tok.Label)
+	assert.Equal(t, []bool{true, false, false}, tok.Permissions)
+	assert.Equal(t, database.APITokenDeliveryBearer, tok.Delivery)
+	assert.Equal(t, fixturegen.APITokenTime.Unix(), tok.CreatedAt.Unix())
+	assert.False(t, tok.Revoked())
+	assert.Nil(t, tok.ExpiresAt)
+}
+
+// TestImportTwiceRefused covers M7-05a R4: a fresh database imports the same
+// fixture deterministically, while a second import into an already-populated
+// database is refused with a clear error and leaves the data untouched.
+func TestImportTwiceRefused(t *testing.T) {
+	useFixtureApps(t)
+	snapshotDir := filepath.Join("testdata", "snapshot")
+
+	firstPath := filepath.Join(t.TempDir(), "first.sqlite3")
+	first := importOK(t, firstPath, snapshotDir)
+
+	secondPath := filepath.Join(t.TempDir(), "second.sqlite3")
+	second := importOK(t, secondPath, snapshotDir)
+	assert.Equal(t, first, second, "two fresh imports of the same fixture agree")
+
+	// Second import into the populated database must be refused.
+	summary, err := Import(firstPath, snapshotDir)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, database.ErrDatabaseNotEmpty)
+	assert.Contains(t, err.Error(), "refusing to import")
+	assert.Zero(t, summary.Accounts, "a refused import must not report imported rows")
+
+	// The existing rows are unchanged.
+	db, err := database.OpenPath(firstPath)
+	require.NoError(t, err)
+	defer db.Close()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	_, total, err := tx.ListAccounts("", 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 3, total)
+	grants, err := tx.GrantsForGrain(fixturegen.AlphaGrainID)
+	require.NoError(t, err)
+	assert.Len(t, grants, 2)
+}
+
+// TestImportReportsUnknownCredentialService covers M7-05a R6: a credential
+// whose Sandstorm service has no Tempest provider (here LDAP) is skipped and
+// reported by name, and the report carries no credential secret.
+func TestImportReportsUnknownCredentialService(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users",
+		bson.M{
+			"_id":              "acc_ldap",
+			"type":             "account",
+			"signupKey":        true,
+			"profile":          bson.M{"name": "Ldap User", "handle": "ldapuser"},
+			"loginCredentials": []bson.M{{"id": "cred_ldap"}},
+		},
+		bson.M{
+			"_id":  "cred_ldap",
+			"type": "credential",
+			"services": bson.M{
+				"ldap": bson.M{
+					"id":    "secret-ldap-dn",
+					"email": "ldapuser@example.com",
+				},
+			},
+		},
+	)
+	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "grains")
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	summary, err := Import(sqlitePath, snapshotDir)
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Accounts)
+	assert.Zero(t, summary.Credentials, "an unsupported credential must not be imported")
+	require.Len(t, summary.Warnings, 1)
+	assert.Contains(t, summary.Warnings[0], "ldap")
+	assert.NotContains(t, summary.Warnings[0], "secret-ldap-dn",
+		"the summary must not leak credential material")
+	assert.NotContains(t, summary.Warnings[0], "ldapuser@example.com",
+		"the summary must not leak credential material")
+
+	db, err := database.OpenPath(sqlitePath)
+	require.NoError(t, err)
+	defer db.Close()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	creds, err := tx.LoginCredentials("acc_ldap")
+	require.NoError(t, err)
+	assert.Empty(t, creds)
+}
+
+// TestImportDoesNotStartContainers covers the M7-05a pitfall that import must
+// not start containers: it runs the fixture import with a decoy
+// tempest-sandbox-launcher on PATH and a temporary localstatedir, then asserts
+// the decoy never ran and no grain runtime directory was created.
+func TestImportDoesNotStartContainers(t *testing.T) {
+	useFixtureApps(t)
+	oldRoot := config.Localstatedir
+	config.SetLocalstatedir(t.TempDir())
+	t.Cleanup(func() { config.SetLocalstatedir(oldRoot) })
+
+	decoyDir := t.TempDir()
+	marker := filepath.Join(decoyDir, "launcher-ran")
+	decoy := "#!/bin/sh\n: > " + marker + "\n"
+	require.NoError(t, os.WriteFile(
+		filepath.Join(decoyDir, "tempest-sandbox-launcher"), []byte(decoy), 0o755))
+	t.Setenv("PATH", decoyDir)
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	summary := importOK(t, sqlitePath, filepath.Join("testdata", "snapshot"))
+	assert.Equal(t, 3, summary.Grains)
+
+	_, err := os.Stat(marker)
+	assert.True(t, os.IsNotExist(err), "import must not invoke the sandbox launcher")
+	_, err = os.Stat(config.GrainsDir)
+	assert.True(t, os.IsNotExist(err), "import must not create grain runtime directories")
+}
+
+// readTree returns every file under root keyed by its relative path.
+func readTree(t *testing.T, root string) map[string][]byte {
+	t.Helper()
+	files := make(map[string][]byte)
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files[rel] = data
+		return nil
+	})
+	require.NoError(t, err)
+	return files
+}
+
+// assertDirBytesEqual compares two directory trees byte for byte.
+func assertDirBytesEqual(t *testing.T, wantDir, gotDir string) {
+	t.Helper()
+	want := readTree(t, wantDir)
+	got := readTree(t, gotDir)
+	require.Equal(t, len(want), len(got), "file count differs between %s and %s", wantDir, gotDir)
+	for rel, wantBytes := range want {
+		gotBytes, ok := got[rel]
+		if !assert.True(t, ok, "missing file %s", rel) {
+			continue
+		}
+		assert.True(t, bytes.Equal(wantBytes, gotBytes), "file %s differs", rel)
+	}
+}
+
+// TestImportFixtureIsDeterministic covers the M7-05a fixture requirement:
+// regenerating the fixture produces byte-identical collections and package
+// manifests, matching the committed copy under testdata/.
+func TestImportFixtureIsDeterministic(t *testing.T) {
+	genSnap := filepath.Join(t.TempDir(), "snapshot")
+	genApps := filepath.Join(t.TempDir(), "apps")
+	require.NoError(t, fixturegen.WriteFixture(genSnap, genApps))
+
+	assertDirBytesEqual(t, filepath.Join("testdata", "snapshot"), genSnap)
+	assertDirBytesEqual(t, filepath.Join("testdata", "apps"), genApps)
+
+	// A second generation in the same process also agrees, so a map
+	// iteration order or a clock read cannot leak into the output.
+	againSnap := filepath.Join(t.TempDir(), "snapshot")
+	againApps := filepath.Join(t.TempDir(), "apps")
+	require.NoError(t, fixturegen.WriteFixture(againSnap, againApps))
+	assertDirBytesEqual(t, genSnap, againSnap)
+	assertDirBytesEqual(t, genApps, againApps)
 }

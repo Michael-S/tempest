@@ -4,7 +4,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sort"
 
+	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/database/legacy"
 	"zenhack.net/go/util"
@@ -31,6 +33,36 @@ func main() {
 	case "export":
 		util.Chkfatal(legacy.Export(*mongoHost, *mongoPort, *passwdFile, *snapshotDir))
 	case "import":
-		util.Chkfatal(legacy.Import(*sqlitePath, *snapshotDir))
+		summary, err := legacy.Import(*sqlitePath, *snapshotDir)
+		util.Chkfatal(err)
+		printSummary(summary)
+	}
+}
+
+// printSummary prints only counts and warning names; the summary never
+// contains credentials, invite tokens, or API token secrets (M7-05a R5).
+func printSummary(s legacy.Summary) {
+	fmt.Printf(
+		"imported: accounts=%d (admin %d, user %d, visitor %d) "+
+			"credentials=%d packages=%d grains=%d grants=%d invites=%d "+
+			"apiTokens=%d orgs=%d publishedSites=%d\n",
+		s.Accounts, s.Admins, s.Users, s.Visitors,
+		s.Credentials, s.Packages, s.Grains, s.Grants, s.Invites,
+		s.APITokens, s.Orgs, s.PublishedSites,
+	)
+	if len(s.CredentialTypes) > 0 {
+		names := make([]string, 0, len(s.CredentialTypes))
+		for t := range s.CredentialTypes {
+			names = append(names, string(t))
+		}
+		sort.Strings(names)
+		fmt.Print("credentials by type:")
+		for _, name := range names {
+			fmt.Printf(" %s=%d", name, s.CredentialTypes[types.CredentialType(name)])
+		}
+		fmt.Println()
+	}
+	for _, w := range s.Warnings {
+		fmt.Fprintln(os.Stderr, "warning:", w)
 	}
 }
