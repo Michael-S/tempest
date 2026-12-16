@@ -472,6 +472,20 @@ type GrainUsage struct {
 	DiskQuotaBytes    uint64
 	DiskOverQuota     bool
 	DiskQuotaEnforced bool
+	// Memory details (M9-02); all zero when the kernel did not expose the
+	// optional cgroup files or cgroup v2 is unavailable.
+	MemoryPeak          uint64
+	MemoryAnon          uint64
+	MemoryFile          uint64
+	MemoryKernel        uint64
+	MemorySlab          uint64
+	MemorySock          uint64
+	MemoryShmem         uint64
+	MemoryEventsHigh    uint64
+	MemoryEventsMax     uint64
+	MemoryEventsOOM     uint64
+	MemoryEventsOOMKill uint64
+	SampledAt           time.Time
 }
 
 // DebugLogLine is a plain-Go copy of external.LogLine.

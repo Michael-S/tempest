@@ -2101,23 +2101,38 @@ func fetchGrainUsage(ctrl external.UiView_Controller, id types.GrainID, epoch ui
 			sendMsg(NewError{Err: err})
 			return
 		}
+		usage := GrainUsage{
+			Available:           u.Available(),
+			MemoryCurrent:       u.MemoryCurrent(),
+			MemoryMax:           u.MemoryMax(),
+			CPUUsageUsec:        u.CpuUsageUsec(),
+			CPUMaxQuota:         u.CpuMaxQuota(),
+			CPUMaxPeriod:        u.CpuMaxPeriod(),
+			PidsCurrent:         u.PidsCurrent(),
+			PidsMax:             u.PidsMax(),
+			DiskUsedBytes:       u.DiskUsedBytes(),
+			DiskQuotaBytes:      u.DiskQuotaBytes(),
+			DiskOverQuota:       u.DiskOverQuota(),
+			DiskQuotaEnforced:   u.DiskQuotaEnforced(),
+			MemoryPeak:          u.MemoryPeak(),
+			MemoryAnon:          u.MemoryAnon(),
+			MemoryFile:          u.MemoryFile(),
+			MemoryKernel:        u.MemoryKernel(),
+			MemorySlab:          u.MemorySlab(),
+			MemorySock:          u.MemorySock(),
+			MemoryShmem:         u.MemoryShmem(),
+			MemoryEventsHigh:    u.MemoryEventsHigh(),
+			MemoryEventsMax:     u.MemoryEventsMax(),
+			MemoryEventsOOM:     u.MemoryEventsOom(),
+			MemoryEventsOOMKill: u.MemoryEventsOomKill(),
+		}
+		if ms := u.SampledAtMillis(); ms != 0 {
+			usage.SampledAt = time.UnixMilli(int64(ms))
+		}
 		sendMsg(GrainUsageReceived{
 			ID:    id,
 			Epoch: epoch,
-			Usage: GrainUsage{
-				Available:         u.Available(),
-				MemoryCurrent:     u.MemoryCurrent(),
-				MemoryMax:         u.MemoryMax(),
-				CPUUsageUsec:      u.CpuUsageUsec(),
-				CPUMaxQuota:       u.CpuMaxQuota(),
-				CPUMaxPeriod:      u.CpuMaxPeriod(),
-				PidsCurrent:       u.PidsCurrent(),
-				PidsMax:           u.PidsMax(),
-				DiskUsedBytes:     u.DiskUsedBytes(),
-				DiskQuotaBytes:    u.DiskQuotaBytes(),
-				DiskOverQuota:     u.DiskOverQuota(),
-				DiskQuotaEnforced: u.DiskQuotaEnforced(),
-			},
+			Usage: usage,
 		})
 	}
 }

@@ -667,11 +667,15 @@ struct UiView {
     getUsage @13 () -> (usage :GrainUsage);
     # Read the grain's live cgroup v2 resource usage and effective limits
     # (M6-05a): memory.current/memory.max, cpu.stat usage_usec and cpu.max,
-    # and pids.current/pids.max. The shell polls this for the focused grain.
-    # When cgroup v2 is unavailable (or the grain's container is not running)
+    # and pids.current/pids.max; plus the optional memory details (M9-02):
+    # memory.peak, the memory.stat breakdown (anon, file, kernel, slab, sock,
+    # shmem), the running memory.events counters (high, max, oom, oom_kill)
+    # and the sample time. The shell polls this for the focused grain. When
+    # cgroup v2 is unavailable (or the grain's container is not running)
     # available is false and the limit fields carry the effective configured
-    # limits while the usage counters are zero. Requires the caller to own
-    # the grain or hold the admin role, like getDebugLog.
+    # limits while the usage counters and the memory details are zero.
+    # Requires the caller to own the grain or hold the admin role, like
+    # getDebugLog.
 
     listCapabilities @14 () -> (offered :List(OfferedCapability), saved :List(SavedCapabilityInfo));
     # List the capabilities this grain offers and the capabilities it has
@@ -792,6 +796,48 @@ struct GrainUsage {
   # True when a filesystem project quota is enforcing the limit for this
   # grain (the grains filesystem supports project quotas and the grain has a
   # project id). When false, enforcement is the periodic size check.
+
+  memoryPeak @12 :UInt64;
+  # memory.peak high-water mark in bytes since the cgroup was created, when
+  # the kernel exposes it (older kernels lack memory.peak); 0 when missing.
+
+  memoryAnon @13 :UInt64;
+  # memory.stat anon in bytes. Zero when memory.stat is missing.
+
+  memoryFile @14 :UInt64;
+  # memory.stat file in bytes (page cache). Zero when memory.stat is missing.
+
+  memoryKernel @15 :UInt64;
+  # memory.stat kernel in bytes. Zero when memory.stat is missing.
+
+  memorySlab @16 :UInt64;
+  # memory.stat slab in bytes. Zero when memory.stat is missing.
+
+  memorySock @17 :UInt64;
+  # memory.stat sock in bytes. Zero when memory.stat is missing.
+
+  memoryShmem @18 :UInt64;
+  # memory.stat shmem in bytes. Zero when memory.stat is missing.
+
+  memoryEventsHigh @19 :UInt64;
+  # memory.events high: times the high watermark was hit. Zero when
+  # memory.events is missing.
+
+  memoryEventsMax @20 :UInt64;
+  # memory.events max: times the hard limit was hit. Zero when memory.events
+  # is missing.
+
+  memoryEventsOom @21 :UInt64;
+  # memory.events oom: times an allocation triggered an OOM. Zero when
+  # memory.events is missing.
+
+  memoryEventsOomKill @22 :UInt64;
+  # memory.events oom_kill: processes killed by the OOM killer. Zero when
+  # memory.events is missing.
+
+  sampledAtMillis @23 :UInt64;
+  # Unix time in milliseconds at which the server read the counters; 0 when
+  # available is false (nothing was sampled).
 }
 
 struct OfferedCapability {

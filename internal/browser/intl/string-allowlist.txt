@@ -254,6 +254,8 @@
 "grain-update-badge grain-update-badge--unavailable"
 "grain-usage"
 "grain-usage__row"
+"grain-usage__row grain-usage__breakdown"
+"grain-usage__row grain-usage__limit-hit"
 "grain-usage__unavailable"
 "grain/"
 "grainId"

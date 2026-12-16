@@ -375,6 +375,20 @@ func (c uiViewControllerImpl) GetUsage(ctx context.Context, p external.UiView_Co
 		out.SetDiskQuotaBytes(disk.QuotaBytes)
 		out.SetDiskOverQuota(disk.OverQuota)
 		out.SetDiskQuotaEnforced(disk.Enforced)
+		out.SetMemoryPeak(usage.MemoryPeak)
+		out.SetMemoryAnon(usage.MemoryAnon)
+		out.SetMemoryFile(usage.MemoryFile)
+		out.SetMemoryKernel(usage.MemoryKernel)
+		out.SetMemorySlab(usage.MemorySlab)
+		out.SetMemorySock(usage.MemorySock)
+		out.SetMemoryShmem(usage.MemoryShmem)
+		out.SetMemoryEventsHigh(usage.MemoryEventsHigh)
+		out.SetMemoryEventsMax(usage.MemoryEventsMax)
+		out.SetMemoryEventsOom(usage.MemoryEventsOOM)
+		out.SetMemoryEventsOomKill(usage.MemoryEventsOOMKill)
+		if !usage.SampledAt.IsZero() {
+			out.SetSampledAtMillis(uint64(usage.SampledAt.UnixMilli()))
+		}
 	})
 }
 

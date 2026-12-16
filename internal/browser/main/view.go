@@ -1516,6 +1516,24 @@ func viewGrainUsagePanel(l10n intl.L10N, og OpenGrain) vdom.VNode {
 		h("div", a{"class": "grain-usage__row"}, nil,
 			builder.T(diskRow)),
 	)
+	if u.MemoryPeak != 0 {
+		rows = append(rows, h("div", a{"class": "grain-usage__row"}, nil,
+			builder.T(l10n.T("grain.memory_peak", formatBytes(u.MemoryPeak)))))
+	}
+	if u.MemoryAnon != 0 || u.MemoryFile != 0 || u.MemoryKernel != 0 ||
+		u.MemorySlab != 0 || u.MemorySock != 0 || u.MemoryShmem != 0 {
+		rows = append(rows, h("div", a{"class": "grain-usage__row grain-usage__breakdown"}, nil,
+			builder.T(l10n.T("grain.memory_breakdown",
+				formatBytes(u.MemoryAnon), formatBytes(u.MemoryFile),
+				formatBytes(u.MemoryKernel), formatBytes(u.MemorySlab),
+				formatBytes(u.MemorySock), formatBytes(u.MemoryShmem)))))
+	}
+	if u.MemoryEventsMax > 0 || u.MemoryEventsOOMKill > 0 {
+		rows = append(rows, h("div", a{"class": "grain-usage__row grain-usage__limit-hit"}, nil,
+			builder.T(l10n.T("grain.memory_limit_hit",
+				strconv.FormatUint(u.MemoryEventsMax, 10),
+				strconv.FormatUint(u.MemoryEventsOOMKill, 10)))))
+	}
 	return h("div", a{"class": "grain-usage"}, nil,
 		append([]vdom.VNode{h("h3", nil, nil, builder.T(l10n.T("grain.resource_usage")))}, rows...)...,
 	)

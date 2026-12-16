@@ -35,12 +35,16 @@ Relevant facts in the tree (useful as a baseline for any option below):
   init, `tempest-grain-agent`, `sandstorm-http-bridge`, and the app process.
 - **What the shell reads today.** `cgroup.ReadUsage` reads `memory.current`,
   `memory.max`, `cpu.stat` (`usage_usec`), `cpu.max`, `pids.current`,
-  `pids.max`. `UiView.Controller.getUsage @13` (`capnp/external.capnp`,
-  `internal/server/main/viewcontroller.go`) returns those plus disk fields;
-  it is owner-or-admin only. The shell polls it every 5 s while a grain is
-  focused and renders a Resource usage panel (`internal/browser/main/view.go`).
-  `ReadOOMEvents` reads `memory.events` on container exit only
-  (`internal/server/container/container.go`).
+  `pids.max`, and (since M9-02) the optional `memory.peak`, the `memory.stat`
+  breakdown (`anon`, `file`, `kernel`, `slab`, `sock`, `shmem`) and the
+  running `memory.events` counters (`high`, `max`, `oom`, `oom_kill`).
+  `UiView.Controller.getUsage @13` (`capnp/external.capnp`,
+  `internal/server/main/viewcontroller.go`) returns those plus disk fields and
+  a sample timestamp; it is owner-or-admin only. The shell polls it every 5 s
+  while a grain is focused and renders a Resource usage panel
+  (`internal/browser/main/view.go`), adding peak, breakdown and limit-hit
+  rows when those values are non-zero. `ReadOOMEvents` reads `memory.events`
+  on container exit only (`internal/server/container/container.go`).
 - **Nothing measures the server process or the browser.** There is no
   `/metrics` endpoint, no pprof handler, no self-memory accounting, and no
   client telemetry. `/health` is the only operational endpoint.

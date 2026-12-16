@@ -211,6 +211,30 @@ type Usage struct {
 	CPUMaxPeriod  uint64
 	PidsCurrent   uint64
 	PidsMax       uint64 // 0 means unlimited ("max")
+
+	// Memory detail fields (M9-02). Each comes from an optional kernel file,
+	// so zero means either "not used" or "the kernel does not expose it".
+	MemoryPeak uint64 // memory.peak high-water mark, when exposed
+
+	MemoryAnon   uint64 // memory.stat anon
+	MemoryFile   uint64 // memory.stat file
+	MemoryKernel uint64 // memory.stat kernel
+	MemorySlab   uint64 // memory.stat slab
+	MemorySock   uint64 // memory.stat sock
+	MemoryShmem  uint64 // memory.stat shmem
+
+	MemoryEventsHigh    uint64 // memory.events high
+	MemoryEventsMax     uint64 // memory.events max
+	MemoryEventsOOM     uint64 // memory.events oom
+	MemoryEventsOOMKill uint64 // memory.events oom_kill
+
+	// MemoryEventsOOMGroupKill is memory.events oom_group_kill. It has no
+	// capnp field; M9-03's exit path uses it.
+	MemoryEventsOOMGroupKill uint64
+
+	// SampledAt is when ReadUsage observed the counters. Zero when
+	// Available is false.
+	SampledAt time.Time
 }
 
 // ReadUsage reads the live cgroup counters and limits of grainID. A missing
@@ -266,7 +290,83 @@ func ReadUsage(grainID types.GrainID) (Usage, error) {
 	if err != nil {
 		return Usage{}, fmt.Errorf("cgroup %s cpu.stat: %w", dir, err)
 	}
+	if u.MemoryPeak, err = readOptionalValue(filepath.Join(dir, "memory.peak")); err != nil {
+		return Usage{}, err
+	}
+	if memStat, ok, err := readOptionalFile(filepath.Join(dir, "memory.stat")); err != nil {
+		return Usage{}, err
+	} else if ok {
+		vals := parseKeyedUint64(memStat)
+		u.MemoryAnon = vals["anon"]
+		u.MemoryFile = vals["file"]
+		u.MemoryKernel = vals["kernel"]
+		u.MemorySlab = vals["slab"]
+		u.MemorySock = vals["sock"]
+		u.MemoryShmem = vals["shmem"]
+	}
+	if memEvents, ok, err := readOptionalFile(filepath.Join(dir, "memory.events")); err != nil {
+		return Usage{}, err
+	} else if ok {
+		vals := parseKeyedUint64(memEvents)
+		u.MemoryEventsHigh = vals["high"]
+		u.MemoryEventsMax = vals["max"]
+		u.MemoryEventsOOM = vals["oom"]
+		u.MemoryEventsOOMKill = vals["oom_kill"]
+		u.MemoryEventsOOMGroupKill = vals["oom_group_kill"]
+	}
+	u.SampledAt = time.Now()
 	return u, nil
+}
+
+// readOptionalFile reads an optional cgroup file. A missing file is reported
+// as ok=false with a nil error; other read errors are returned.
+func readOptionalFile(path string) ([]byte, bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return data, true, nil
+}
+
+// readOptionalValue reads a single-value optional cgroup file; a missing file
+// maps to 0. "max" also maps to 0, as readValue does.
+func readOptionalValue(path string) (uint64, error) {
+	data, ok, err := readOptionalFile(path)
+	if err != nil || !ok {
+		return 0, err
+	}
+	s := strings.TrimSpace(string(data))
+	if s == "max" {
+		return 0, nil
+	}
+	v, err := strconv.ParseUint(s, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s: malformed value %q", path, s)
+	}
+	return v, nil
+}
+
+// parseKeyedUint64 parses newline-separated "key value" pairs such as
+// memory.stat and memory.events. Malformed lines and non-numeric values are
+// skipped rather than failing the snapshot. Unknown keys are preserved; the
+// caller picks the ones it needs.
+func parseKeyedUint64(data []byte) map[string]uint64 {
+	ret := make(map[string]uint64)
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			continue
+		}
+		v, err := strconv.ParseUint(fields[1], 10, 64)
+		if err != nil {
+			continue
+		}
+		ret[fields[0]] = v
+	}
+	return ret
 }
 
 // readValue reads a single-value cgroup file; "max" maps to 0 (unlimited).

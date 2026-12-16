@@ -118,8 +118,28 @@ func TestGetUsage(t *testing.T) {
 		return u.Available(), u.MemoryCurrent(), u.MemoryMax(), u.CpuUsageUsec(),
 			u.CpuMaxQuota(), u.CpuMaxPeriod(), u.PidsCurrent(), u.PidsMax()
 	}
+	type memDetails struct {
+		peak, anon, file, kernel, slab, sock, shmem      uint64
+		evHigh, evMax, evOOM, evOOMKill, sampledAtMillis uint64
+	}
+	getMemDetails := func(c external.UiView_Controller) memDetails {
+		fut, rel := c.GetUsage(context.Background(), nil)
+		defer rel()
+		res, err := fut.Struct()
+		require.NoError(t, err)
+		u, err := res.Usage()
+		require.NoError(t, err)
+		return memDetails{
+			peak: u.MemoryPeak(), anon: u.MemoryAnon(), file: u.MemoryFile(),
+			kernel: u.MemoryKernel(), slab: u.MemorySlab(), sock: u.MemorySock(),
+			shmem: u.MemoryShmem(), evHigh: u.MemoryEventsHigh(),
+			evMax: u.MemoryEventsMax(), evOOM: u.MemoryEventsOom(),
+			evOOMKill: u.MemoryEventsOomKill(), sampledAtMillis: u.SampledAtMillis(),
+		}
+	}
 
-	// No cgroup directory: unavailable, configured limits shown.
+	// No cgroup directory: unavailable, configured limits shown, and the
+	// M9-02 memory details are all zero (nothing was sampled).
 	avail, memCur, memMax, cpuUsec, cpuQuota, cpuPeriod, pidsCur, pidsMax := getUsageVals(ctrl)
 	assert.False(t, avail)
 	assert.Zero(t, memCur)
@@ -129,6 +149,7 @@ func TestGetUsage(t *testing.T) {
 	assert.Equal(t, uint64(100000), cpuPeriod)
 	assert.Zero(t, pidsCur)
 	assert.Equal(t, uint64(512), pidsMax)
+	assert.Zero(t, getMemDetails(ctrl), "unavailable usage must leave the memory details zero")
 
 	// A live cgroup directory supplies the counters and its own limits.
 	dir := filepath.Join(cgroup.BasePath, string(limitsTestGrainID))
@@ -140,6 +161,9 @@ func TestGetUsage(t *testing.T) {
 		"cpu.stat":       "usage_usec 5000000\n",
 		"pids.current":   "3\n",
 		"pids.max":       "128\n",
+		"memory.peak":    "4194304\n",
+		"memory.stat":    "anon 1000\nfile 2000\nkernel 300\nslab 150\nsock 50\nshmem 25\n",
+		"memory.events":  "high 2\nmax 1\noom 1\noom_kill 3\n",
 	} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 	}
@@ -152,6 +176,19 @@ func TestGetUsage(t *testing.T) {
 	assert.Equal(t, uint64(100000), cpuPeriod)
 	assert.Equal(t, uint64(3), pidsCur)
 	assert.Equal(t, uint64(128), pidsMax)
+	details := getMemDetails(ctrl)
+	assert.Equal(t, uint64(4194304), details.peak)
+	assert.Equal(t, uint64(1000), details.anon)
+	assert.Equal(t, uint64(2000), details.file)
+	assert.Equal(t, uint64(300), details.kernel)
+	assert.Equal(t, uint64(150), details.slab)
+	assert.Equal(t, uint64(50), details.sock)
+	assert.Equal(t, uint64(25), details.shmem)
+	assert.Equal(t, uint64(2), details.evHigh)
+	assert.Equal(t, uint64(1), details.evMax)
+	assert.Equal(t, uint64(1), details.evOOM)
+	assert.Equal(t, uint64(3), details.evOOMKill)
+	assert.NotZero(t, details.sampledAtMillis, "a live sample carries its timestamp")
 
 	// Another user cannot read this grain's usage.
 	bobCtrl := external.UiView_Controller_ServerToClient(uiViewControllerImpl{

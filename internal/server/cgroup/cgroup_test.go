@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -85,6 +86,105 @@ func TestReadUsageReadsCountersAndLimits(t *testing.T) {
 	assert.Equal(t, uint64(100000), u.CPUMaxPeriod)
 	assert.Equal(t, uint64(7), u.PidsCurrent)
 	assert.Equal(t, uint64(512), u.PidsMax)
+}
+
+// TestReadUsageMemoryDetails covers M9-02 R1: memory.peak, the memory.stat
+// breakdown, the running memory.events counters and SampledAt are populated
+// from the optional kernel files.
+func TestReadUsageMemoryDetails(t *testing.T) {
+	base := withTempBase(t)
+	dir := filepath.Join(base, string(testGrainID))
+	writeCgroupFiles(t, dir, map[string]string{
+		"memory.current": "1048576\n",
+		"memory.max":     "2147483648\n",
+		"cpu.max":        "50000 100000\n",
+		"cpu.stat":       "usage_usec 123456\n",
+		"pids.current":   "7\n",
+		"pids.max":       "512\n",
+		"memory.peak":    "9000000\n",
+		"memory.stat":    "anon 300\ndirty 10\nfile 400\nkernel 100\nslab 50\nsock 25\nshmem 75\ninactive_file 400\n",
+		"memory.events":  "low 0\nhigh 4\nmax 3\noom 2\noom_kill 1\noom_group_kill 6\n",
+	})
+	before := time.Now()
+	u, err := ReadUsage(testGrainID)
+	require.NoError(t, err)
+	require.True(t, u.Available)
+	assert.Equal(t, uint64(9000000), u.MemoryPeak)
+	assert.Equal(t, uint64(300), u.MemoryAnon)
+	assert.Equal(t, uint64(400), u.MemoryFile)
+	assert.Equal(t, uint64(100), u.MemoryKernel)
+	assert.Equal(t, uint64(50), u.MemorySlab)
+	assert.Equal(t, uint64(25), u.MemorySock)
+	assert.Equal(t, uint64(75), u.MemoryShmem)
+	assert.Equal(t, uint64(4), u.MemoryEventsHigh)
+	assert.Equal(t, uint64(3), u.MemoryEventsMax)
+	assert.Equal(t, uint64(2), u.MemoryEventsOOM)
+	assert.Equal(t, uint64(1), u.MemoryEventsOOMKill)
+	assert.Equal(t, uint64(6), u.MemoryEventsOOMGroupKill)
+	assert.False(t, u.SampledAt.IsZero())
+	assert.False(t, u.SampledAt.Before(before))
+	assert.False(t, u.SampledAt.After(time.Now()))
+}
+
+// TestReadUsageOptionalFilesMissing covers M9-02 R1: required files only
+// leaves the memory details zero, with Available=true and no error.
+func TestReadUsageOptionalFilesMissing(t *testing.T) {
+	base := withTempBase(t)
+	dir := filepath.Join(base, string(testGrainID))
+	writeCgroupFiles(t, dir, map[string]string{
+		"memory.current": "1048576\n",
+		"memory.max":     "2147483648\n",
+		"cpu.max":        "50000 100000\n",
+		"cpu.stat":       "usage_usec 123456\n",
+		"pids.current":   "7\n",
+		"pids.max":       "512\n",
+	})
+	u, err := ReadUsage(testGrainID)
+	require.NoError(t, err)
+	assert.True(t, u.Available)
+	assert.Zero(t, u.MemoryPeak)
+	assert.Zero(t, u.MemoryAnon)
+	assert.Zero(t, u.MemoryFile)
+	assert.Zero(t, u.MemoryKernel)
+	assert.Zero(t, u.MemorySlab)
+	assert.Zero(t, u.MemorySock)
+	assert.Zero(t, u.MemoryShmem)
+	assert.Zero(t, u.MemoryEventsHigh)
+	assert.Zero(t, u.MemoryEventsMax)
+	assert.Zero(t, u.MemoryEventsOOM)
+	assert.Zero(t, u.MemoryEventsOOMKill)
+	assert.Zero(t, u.MemoryEventsOOMGroupKill)
+	assert.False(t, u.SampledAt.IsZero(), "a live snapshot has a sample time even without optional files")
+}
+
+// TestReadUsageStatsParserSkipsMalformed covers M9-02 R1: malformed lines and
+// unknown keys in memory.stat/memory.events do not fail the snapshot.
+func TestReadUsageStatsParserSkipsMalformed(t *testing.T) {
+	base := withTempBase(t)
+	dir := filepath.Join(base, string(testGrainID))
+	writeCgroupFiles(t, dir, map[string]string{
+		"memory.current": "1048576\n",
+		"memory.max":     "2147483648\n",
+		"cpu.max":        "50000 100000\n",
+		"cpu.stat":       "usage_usec 123456\n",
+		"pids.current":   "7\n",
+		"pids.max":       "512\n",
+		"memory.stat":    "junk\nnotanumber xyz\nanon 123\nunknown_key 999\ntoo many fields here\nfile 0\n",
+		"memory.events":  "garbage\noom_kill notint\nmax 2\nextra\n",
+	})
+	u, err := ReadUsage(testGrainID)
+	require.NoError(t, err)
+	require.True(t, u.Available)
+	assert.Equal(t, uint64(123), u.MemoryAnon)
+	assert.Zero(t, u.MemoryFile, "a zero value parses as zero")
+	assert.Zero(t, u.MemoryKernel)
+	assert.Equal(t, uint64(2), u.MemoryEventsMax)
+	assert.Zero(t, u.MemoryEventsOOMKill, "a non-numeric value is skipped")
+
+	// The parser itself skips junk, unknown keys are kept, and malformed
+	// values are dropped.
+	vals := parseKeyedUint64([]byte("anon 42\nbroken\nbad value\nneg -1\n  spaced   7  \n"))
+	assert.Equal(t, map[string]uint64{"anon": 42, "spaced": 7}, vals)
 }
 
 func TestReadUsageUnlimitedMapsToZero(t *testing.T) {
