@@ -701,12 +701,22 @@ func (s *server) Handler() http.Handler {
 			// M6-06 R2: capnp-rpc messages from the browser are capped at
 			// 16 MiB and read with a 64 MiB traversal limit. The codec
 			// checks the websocket frame length before allocating it.
-			codec, err := capnplimit.UpgradeWebsocketHTTP(
-				ws.HTTPUpgrader{
-					Protocol: func(s string) bool {
-						return s == "capnp-rpc"
-					},
-				}, req, w)
+			//
+			// The upgrade hijacks the connection and writes its own 101
+			// response, so Set-Cookie headers written to w above (the
+			// guest cookie minted for an anonymous caller, or the expired
+			// cookie for a rejected session) would otherwise be dropped.
+			// Hand them to the upgrader so they ride on the handshake.
+			upgrader := ws.HTTPUpgrader{
+				Protocol: func(s string) bool {
+					return s == "capnp-rpc"
+				},
+				Header: make(http.Header),
+			}
+			for _, cookie := range w.Header().Values("Set-Cookie") {
+				upgrader.Header.Add("Set-Cookie", cookie)
+			}
+			codec, err := capnplimit.UpgradeWebsocketHTTP(upgrader, req, w)
 			if err != nil {
 				s.log.Error("Failed to upgrade http connection",
 					"error", err)
@@ -1038,6 +1048,12 @@ func (s *server) getWebSessionWithOptions(
 		c, err := newContainer(context.Background(), s.log, s.db, sess.GrainID)
 		if err != nil {
 			return thunk.Ready(orerr.New(websession.WebSession{}, err))
+		}
+		// Remember the container so restart/trash/purge can stop it even
+		// when it came from an injected test factory instead of
+		// ContainerSet.Start (which records it itself).
+		if _, ok := state.containers.containersByGrainID[sess.GrainID]; !ok {
+			state.containers.containersByGrainID[sess.GrainID] = c
 		}
 		webSessionThunk := thunk.Go(func() orerr.OrErr[websession.WebSession] {
 			mainView := grain.MainView(c.Bootstrap.AddRef())

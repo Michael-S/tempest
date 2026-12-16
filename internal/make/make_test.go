@@ -95,6 +95,39 @@ func TestTestAppSpkArgsReadsIncludeEnv(t *testing.T) {
 	}
 }
 
+func TestTestAppV2SpkArgsReadsIncludeEnv(t *testing.T) {
+	t.Setenv("SANDSTORM_INCLUDE", "/sandstorm/src/bundle/usr/include")
+
+	got := testAppV2SpkArgs()
+	want := []string{
+		"pack",
+		"-I", "/sandstorm/src/bundle/usr/include",
+		"--keyring", "./sandstorm-keyring",
+		"../../_build/test-app-v2.spk",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("testAppV2SpkArgs() = %q, want %q", got, want)
+	}
+}
+
+func TestRewritePkgDefAppVersion(t *testing.T) {
+	in := []byte("manifest = (\n  appVersion = 0,  # Increment this for every release.\n)\n")
+	got, err := rewritePkgDefAppVersion(in, 1)
+	if err != nil {
+		t.Fatalf("rewritePkgDefAppVersion: %v", err)
+	}
+	want := "manifest = (\n  appVersion = 1,  # Increment this for every release.\n)\n"
+	if string(got) != want {
+		t.Fatalf("rewritePkgDefAppVersion() = %q, want %q", got, want)
+	}
+	if _, err := rewritePkgDefAppVersion([]byte("no version here"), 1); err == nil {
+		t.Fatal("rewritePkgDefAppVersion accepted a pkgdef with no appVersion field")
+	}
+	if _, err := rewritePkgDefAppVersion([]byte("appVersion = 0, appVersion = 0,"), 1); err == nil {
+		t.Fatal("rewritePkgDefAppVersion accepted an ambiguous pkgdef")
+	}
+}
+
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	_, file, _, ok := runtime.Caller(0)

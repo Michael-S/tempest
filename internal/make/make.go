@@ -513,6 +513,71 @@ func buildTestSpk() error {
 	return runInDir("cmd/test-app", "spk", testAppSpkArgs()...)
 }
 
+// testAppV2SpkArgs is the spk argument list for the staged v2 test app
+// (M7-01b). The staging directory sits at _build/test-app-v2, so the same
+// relative keyring and output paths resolve the same way as for part a.
+func testAppV2SpkArgs() []string {
+	return spkPackArgs(
+		os.Getenv("SANDSTORM_INCLUDE"),
+		"./sandstorm-keyring",
+		"../../_build/test-app-v2.spk",
+	)
+}
+
+// rewritePkgDefAppVersion sets the manifest's appVersion in a test-app
+// package definition to version (M7-01b). spk pack has no version flag, so
+// the v2 package is built from a staged copy of cmd/test-app with this one
+// field raised; the same keyring signs it, so it is an update of the same
+// app rather than an unrelated package. The version comment on the line is
+// preserved.
+func rewritePkgDefAppVersion(pkgDef []byte, version uint32) ([]byte, error) {
+	const old = "appVersion = 0,"
+	if strings.Count(string(pkgDef), old) != 1 {
+		return nil, fmt.Errorf("test-app pkgdef: expected exactly one %q, found %d",
+			old, strings.Count(string(pkgDef), old))
+	}
+	replacement := fmt.Sprintf("appVersion = %d,", version)
+	return []byte(strings.Replace(string(pkgDef), old, replacement, 1)), nil
+}
+
+// buildTestSpkV2 builds _build/test-app-v2.spk: the same test app with
+// appVersion 1, signed by the same keyring, for the app-update journey.
+func buildTestSpkV2() error {
+	const (
+		src   = "cmd/test-app"
+		stage = "_build/test-app-v2"
+	)
+	if err := os.RemoveAll(stage); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(stage, 0o755); err != nil {
+		return err
+	}
+	for _, name := range []string{
+		"main.go", "sandstorm-files.list", "sandstorm-keyring",
+		"sandstorm-pkgdef.capnp",
+	} {
+		data, err := os.ReadFile(filepath.Join(src, name))
+		if err != nil {
+			return err
+		}
+		mode := os.FileMode(0o644)
+		if name == "sandstorm-keyring" {
+			mode = 0o600
+		}
+		if name == "sandstorm-pkgdef.capnp" {
+			data, err = rewritePkgDefAppVersion(data, 1)
+			if err != nil {
+				return err
+			}
+		}
+		if err := os.WriteFile(filepath.Join(stage, name), data, mode); err != nil {
+			return err
+		}
+	}
+	return runInDir(stage, "spk", testAppV2SpkArgs()...)
+}
+
 // Run configure if its outputs aren't already present.
 func maybeConfigure() {
 	_, errJson := os.Stat("./config.json")
@@ -537,6 +602,7 @@ func run(args ...string) {
 	case "test-app":
 		run("build")
 		chkfatal(buildTestSpk())
+		chkfatal(buildTestSpkV2())
 	case "export-import":
 		maybeConfigure()
 		run("build")

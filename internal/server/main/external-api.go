@@ -995,6 +995,14 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 		})
 		c, err := start(context.TODO(), pc.server.log, pc.server.db, grainID, []string{startArg})
 		exn.WrapThrow(th, "starting container", err)
+		// Track the container so lifecycle operations (restart, trash,
+		// purge) can stop it; ContainerSet.Start already records its
+		// own, this covers an injected test factory.
+		pc.server.state.With(func(st *serverState) {
+			if _, ok := st.containers.containersByGrainID[grainID]; !ok {
+				st.containers.containersByGrainID[grainID] = c
+			}
+		})
 
 		// Cache the app's ViewInfo now, so the share dialog can show the
 		// app's permissions before the grain has been opened once. This is

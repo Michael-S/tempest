@@ -127,6 +127,14 @@ func (c Container) Wait() {
 // exited channel Wait blocks on. Tests in other packages use it to exercise
 // code that stops a container and waits for it to exit.
 func NewTestContainer(bootstrap capnp.Client) Container {
+	return NewTestContainerWithPid(bootstrap, 0)
+}
+
+// NewTestContainerWithPid is NewTestContainer with a caller-chosen synthetic
+// pid (M7-01b). No process exists behind the test double, so the pid is only
+// an identity handle that lets a test tell one container instance from another
+// across a restart. It never reaches the OS.
+func NewTestContainerWithPid(bootstrap capnp.Client, pid int) Container {
 	ctx, cancel := context.WithCancel(context.Background())
 	exited := make(chan struct{})
 	go func() {
@@ -135,6 +143,7 @@ func NewTestContainer(bootstrap capnp.Client) Container {
 	}()
 	return Container{
 		Bootstrap: bootstrap,
+		pid:       pid,
 		cancel:    cancel,
 		exited:    exited,
 	}

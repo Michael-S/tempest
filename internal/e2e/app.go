@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"capnproto.org/go/capnp/v3"
@@ -15,6 +16,7 @@ import (
 	"zenhack.net/go/tempest/capnp/identity"
 	websession "zenhack.net/go/tempest/capnp/web-session"
 	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/server/database"
 )
 
 // The e2e harness runs an in-process test double for the sandboxed app
@@ -29,8 +31,9 @@ import (
 var errFakeAppUnimplemented = errors.New("fake app: unimplemented")
 
 type fakeAppMainView struct {
-	h       *Harness
-	grainID types.GrainID
+	h           *Harness
+	grainID     types.GrainID
+	instancePID int
 }
 
 func (a *fakeAppMainView) Restore(context.Context, grain.MainView_restore) error {
@@ -78,8 +81,11 @@ func (a *fakeAppMainView) NewSession(_ context.Context, p grain.UiView_newSessio
 		return err
 	}
 	ws := &fakeWebSession{
-		headers:    headers,
-		sandboxDir: filepath.Join(a.h.grainsDir, string(a.grainID), "sandbox"),
+		headers:     headers,
+		sandboxDir:  filepath.Join(a.h.grainsDir, string(a.grainID), "sandbox"),
+		h:           a.h,
+		grainID:     a.grainID,
+		instancePID: a.instancePID,
 	}
 	return results.SetSession(grain.UiSession(
 		websession.WebSession_ServerToClient(ws),
@@ -144,8 +150,11 @@ func bridgeHeaders(userInfo identity.UserInfo, tabID string) (map[string]string,
 }
 
 type fakeWebSession struct {
-	headers    map[string]string
-	sandboxDir string
+	headers     map[string]string
+	sandboxDir  string
+	h           *Harness
+	grainID     types.GrainID
+	instancePID int
 }
 
 func setResponseHeader(res websession.Response, key, value string) error {
@@ -224,6 +233,20 @@ func (s *fakeWebSession) Get(_ context.Context, p websession.WebSession_get) err
 			return err
 		}
 		writeFakeResponse(res, websession.SuccessCode_ok, "text/plain", data)
+		return nil
+	case "pid":
+		// The container instance's synthetic pid (M7-01b). It changes
+		// whenever the server starts a fresh container for this grain.
+		writeFakeResponse(res, websession.SuccessCode_ok, "text/plain",
+			[]byte(strconv.Itoa(s.instancePID)))
+		return nil
+	case "version":
+		version, err := s.h.grainAppVersion(s.grainID)
+		if err != nil {
+			return err
+		}
+		writeFakeResponse(res, websession.SuccessCode_ok, "text/plain",
+			[]byte(strconv.FormatUint(uint64(version), 10)))
 		return nil
 	default:
 		fakeNotFound(res, "no such path: /"+path)
@@ -334,3 +357,23 @@ func (fakeWebSession) Options(context.Context, websession.WebSession_options) er
 
 var _ grain.MainView_Server = (*fakeAppMainView)(nil)
 var _ websession.WebSession_Server = (*fakeWebSession)(nil)
+
+// grainAppVersion reads the appVersion of the package the grain currently
+// runs, straight from the database the server wrote, so the update journey
+// observes the switch without trusting the double.
+func (h *Harness) grainAppVersion(grainID types.GrainID) (uint32, error) {
+	tx, err := h.DB.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	pkgID, err := tx.GrainPackageID(grainID)
+	if err != nil {
+		return 0, err
+	}
+	pkg, _, err := tx.PackageByID(types.ID[database.Package](pkgID))
+	if err != nil {
+		return 0, err
+	}
+	return pkg.AppVersion, nil
+}

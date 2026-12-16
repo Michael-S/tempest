@@ -27,14 +27,15 @@ always gets a green unit run.
 ## End-to-end journeys (`internal/e2e`)
 
 ```sh
-make test-app                   # builds _build/test-app.spk
+make test-app                   # builds _build/test-app.spk and _build/test-app-v2.spk
 ./scripts/run-e2e.sh            # optionally: ./scripts/run-e2e.sh -v -run TestJourney
 ```
 
-`scripts/run-e2e.sh` runs the M7-01a core journey suite. Each test starts its
-own `Harness` (`internal/e2e/harness.go`): a real `servermain.Server` built by
-`NewForTest`, an `httptest` server, a temporary localstatedir, a SQLite
-database and a fresh session key. Tests call `t.Parallel()` and share nothing.
+`scripts/run-e2e.sh` runs the core journey suite (`M7-01a` and `M7-01b`). Each
+test starts its own `Harness` (`internal/e2e/harness.go`): a real
+`servermain.Server` built by `NewForTest`, an `httptest` server, a temporary
+localstatedir, a SQLite database and a fresh session key. Tests call
+`t.Parallel()` and share nothing.
 
 The harness speaks the real protocols:
 
@@ -47,9 +48,22 @@ The harness speaks the real protocols:
 - **Storage**: the database, package directory and grain sandboxes live under
   the harness's temporary root, never the configured install path.
 
-The five M7-01a journeys are `TestJourneyInstallOpenWhoAmI`,
+The five `M7-01a` journeys are `TestJourneyInstallOpenWhoAmI`,
 `TestJourneyShareLinkOnePermission`, `TestJourneyRevokeLinkDeniesB`,
 `TestJourneyRenameTrashRestoreDelete` and `TestJourneyBackupRestoreDataIntact`.
+The five `M7-01b` lifecycle journeys are `TestJourneyRestartNewPid`
+(restart -> new pid -> app works; plus `TestRestartChangesPid`),
+`TestJourneyUpdateAppDataIntact` (install v2 -> `updateApp` -> data intact; the
+v2 package is `_build/test-app-v2.spk`, built by `make test-app` with the same
+keyring and `appVersion = 1`), `TestJourneyUninstallBlockedByGrain`
+(uninstall refused -> delete grain -> uninstall succeeds),
+`TestJourneyAnonymousVisitorRedeemsLink` (guest identity redeems a link and
+reaches the app) and `TestJourneyLogoutRejectsSession` (logout -> replaying the
+old cookie is rejected).
+
+`M7-01b` also added `TestRealAppsSkippedWithoutSpks`, which proves the opt-in
+real-app gate reports a visible SKIP (not a pass) when no packages are
+present.
 
 ### The in-process app double
 
@@ -68,6 +82,12 @@ The double is faithful at the platform boundary:
 - `GET /whoami` returns those headers as JSON; `GET /` returns the test app's
   greeting; `PUT`/`POST /note` write a file in the grain's sandbox and
   `GET /note` reads it, so backup/restore can assert data survival.
+- `GET /pid` returns the container instance's **synthetic** pid (a monotonic
+  counter per harness; there is no OS process behind the double), so a restart
+  is observable as a changed pid. Real OS pids stay covered by the privileged
+  sandbox suite.
+- `GET /version` reads the grain's current package `appVersion` from the
+  database, so the update journey observes the package switch.
 
 Everything else in the journey is real. Real sandbox behaviour (privilege
 drop, namespaces, cgroup limits, bridge headers from the actual bundle) stays
@@ -81,13 +101,55 @@ harness calls in `t.Cleanup`. `scripts/run-e2e.sh` snapshots
 the run leaves a new one behind. `TestHarnessCleanupLeavesNoProcesses` checks
 the same after an explicit `Harness.Close`.
 
+### Real-app smoke tests (opt-in)
+
+`internal/e2e/apps_test.go` drives the real EtherCalc, Davros, Wekan and ttrss
+packages: install the `.spk`, create a grain, open it, probe a known response,
+restart the grain and probe again. They are smoke tests (the app boots, serves
+its UI, survives a restart); deep app behaviour belongs in the apps' own
+repositories.
+
+They only run in the **real sandbox**, which needs the installed layout
+(`make install` puts `tempest-sandbox-launcher` in place with its file
+capabilities and creates `sandstorm/mnt`) and `TEMPEST_PRIVILEGED_TESTS=1`.
+Because the C launcher resolves packages and grains from its compile-time
+`LOCALSTATEDIR`, these tests run against the installed state directories
+(`Options{RealSandbox: true}`), not a temp localstatedir; the database and
+session key are still temporary. They delete the grain and uninstall the
+package when they finish.
+
+Fetch the packages from the Sandstorm App Market (<https://apps.sandstorm.org/>):
+open each app's page and use its **Download SPK** button (or copy the `url=`
+target of its install link, which is an `app-index.sandstorm.io/packages/<id>`
+URL; rename the download to end in `.spk`). Put them in one directory with
+these names (matched case-insensitively):
+
+- `ethercalc.spk`
+- `davros.spk`
+- `wekan.spk`
+- `ttrss.spk`
+
+Then run:
+
+```sh
+TEMPEST_APPS_DIR=/path/to/spks TEMPEST_PRIVILEGED_TESTS=1 ./scripts/run-e2e.sh -apps
+```
+
+`-apps` runs only the four real-app tests with `-v` so each SKIP is visible,
+and it exits with an error if `TEMPEST_APPS_DIR` is unset, any of the four
+packages is missing, or `TEMPEST_PRIVILEGED_TESTS` is not `1`; it also sets
+`TEMPEST_APPS_REQUIRED=1`, which turns a missing sandbox install into a test
+failure instead of a skip. A missing package or unavailable sandbox can never
+turn into an all-skipped green run. Without `-apps` the core suite still lists
+the real-app tests, and they skip with the reason.
+
 ### Adding a journey
 
 Create a `*_test.go` file in `internal/e2e`, call `New(t, Options{})`, and use
-`LoginDev`, `InstallSPK`, `CreateGrain`, `OpenGrain`, `GrainRequest` and the
-shell helpers. Keep assertions at the user-visible boundary (HTTP status/body,
-capnp results) rather than reaching into server internals. `M7-01b` adds
-lifecycle, visitor/logout and opt-in real-app journeys on the same harness.
+`LoginDev`, `InstallSPK`, `CreateGrain`, `OpenGrain`, `GrainRequest`,
+`AnonymousClient`, `Logout`, `RestartGrain`, `UpdateApp`, `UninstallPackage`
+and the shell helpers. Keep assertions at the user-visible boundary (HTTP
+status/body, capnp results) rather than reaching into server internals.
 
 `make check` runs the documentation check, the FIXME check, the unit suite and
 then `scripts/run-e2e.sh` (after `make test-app`), so both layers are required

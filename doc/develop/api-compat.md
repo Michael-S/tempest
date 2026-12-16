@@ -5,19 +5,21 @@ compatibility target (decision 1 in `doc/plan-steps/00-index.md`) and the known
 gaps. Update the date/commit line when you re-measure the matrix.
 
 Status as of the M5-08 documentation step (2026-12-14, on top of `2af7137`).
-Automated end-to-end coverage for real third-party apps is tracked by `M7-01b`
-and the privileged CI runner by `M7-02`; entries below say whether a target is
-exercised by automated tests or only built/tested at the platform seam.
+`M7-01b` added opt-in real-app smoke tests (`internal/e2e/apps_test.go`,
+`scripts/run-e2e.sh -apps`), gated on `TEMPEST_APPS_DIR` and a privileged
+sandbox install; they were not run on the authoring host. The privileged CI
+runner is `M7-02`. Entries below say whether a target is exercised by
+automated tests or only built/tested at the platform seam.
 
 ## Compatibility matrix
 
 | App | What it needs from the platform | Status in this tree |
 |---|---|---|
 | `test-app` (`cmd/test-app`) | HTTP/WebSession, response header whitelist, `X-Sandstorm-*` headers via `sandstorm-http-bridge`, one permission `editor` | **Covered by automated tests.** Install/create/open, permission sharing and redemption, header/identity, backup/restore, app update, and sandbox tests use this package. `/whoami`, `/sandbox-probe`, `/sandbox-fs` are diagnostics. |
-| EtherCalc | Basic HTTP app UI over `WebSession`, sharing permissions, grains persisting to `/var`, `sandstorm-http-bridge` headers, restored grains | **Platform pieces implemented; no committed e2e run.** HTTP proxying, WebSession methods, permission enforcement, grain storage, and sharing are implemented. Run the manual compatibility check on an installed server. |
-| Davros | WebDAV: `GET`/`PUT`/`DELETE`, `PROPFIND`, `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `OPTIONS`, `LOCK`, `UNLOCK`, `ACL`, plus WebSession and basic auth/permissions; `sandstorm-http-bridge` | **Platform pieces implemented; no committed e2e run.** All `web-session.capnp` HTTP methods are routed (`M4-08`); `OPTIONS` advertises `DAV` classes/extensions, `Allow`, and `MS-Author-Via: DAV`; `Lock-Token` is forwarded and whitelisted; `Depth` maps to `shallow`. |
-| Wekan | HTTP app UI over `WebSession`, `sandstorm-http-bridge` headers, many files/data under `/var`, sharing, background activity, saved capabilities / powerbox flows | **Platform pieces implemented; no committed e2e run.** HTTP, identity headers, sharing/grants, backup/restore, `save`/`restore`/`drop`/`deleted`, `shareView`, `stayAwake`, `schedule`, activity, and email-from-apps are implemented. Remaining gaps: powerbox create-new/publish and `shareCap` (below), per-view row limitations. |
-| ttrss | HTTP app UI, `sandstorm-http-bridge` headers, outbound network access to fetch feeds, email sending from the app, sharing | **Platform pieces implemented; no committed e2e run.** Email sending from apps is implemented (`EmailSendPort`), outbound network goes through the IP network capability and host allowlist (`M4-09a`/`M4-09b`), and sharing/identity are implemented. DNS answers are policy-checked; loopback/private targets are refused unless `ALLOW_PRIVATE_NETWORK` is enabled. |
+| EtherCalc | Basic HTTP app UI over `WebSession`, sharing permissions, grains persisting to `/var`, `sandstorm-http-bridge` headers, restored grains | **Platform pieces implemented; opt-in smoke test exists, not run here.** HTTP proxying, WebSession methods, permission enforcement, grain storage, and sharing are implemented. Run the manual compatibility check on an installed server. |
+| Davros | WebDAV: `GET`/`PUT`/`DELETE`, `PROPFIND`, `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `OPTIONS`, `LOCK`, `UNLOCK`, `ACL`, plus WebSession and basic auth/permissions; `sandstorm-http-bridge` | **Platform pieces implemented; opt-in smoke test exists, not run here.** All `web-session.capnp` HTTP methods are routed (`M4-08`); `OPTIONS` advertises `DAV` classes/extensions, `Allow`, and `MS-Author-Via: DAV`; `Lock-Token` is forwarded and whitelisted; `Depth` maps to `shallow`. |
+| Wekan | HTTP app UI over `WebSession`, `sandstorm-http-bridge` headers, many files/data under `/var`, sharing, background activity, saved capabilities / powerbox flows | **Platform pieces implemented; opt-in smoke test exists, not run here.** HTTP, identity headers, sharing/grants, backup/restore, `save`/`restore`/`drop`/`deleted`, `shareView`, `stayAwake`, `schedule`, activity, and email-from-apps are implemented. Remaining gaps: powerbox create-new/publish and `shareCap` (below), per-view row limitations. |
+| ttrss | HTTP app UI, `sandstorm-http-bridge` headers, outbound network access to fetch feeds, email sending from the app, sharing | **Platform pieces implemented; opt-in smoke test exists, not run here.** Email sending from apps is implemented (`EmailSendPort`), outbound network goes through the IP network capability and host allowlist (`M4-09a`/`M4-09b`), and sharing/identity are implemented. DNS answers are policy-checked; loopback/private targets are refused unless `ALLOW_PRIVATE_NETWORK` is enabled. |
 
 "Platform pieces implemented" means the relevant unit/integration tests pass
 and the seam the app uses exists; it is not a claim that the third-party

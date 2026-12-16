@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,6 +46,7 @@ import (
 	utilcp "zenhack.net/go/tempest/capnp/util"
 	"zenhack.net/go/tempest/internal/common/capnplimit"
 	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/config"
 	"zenhack.net/go/tempest/internal/server/container"
 	"zenhack.net/go/tempest/internal/server/database"
 	servermain "zenhack.net/go/tempest/internal/server/main"
@@ -62,6 +64,15 @@ type Options struct {
 	RootDomain string
 	// Log, when non-nil, receives the server's log output. nil discards it.
 	Log io.Writer
+	// RealSandbox runs the real sandboxed app instead of the in-process test
+	// double (M7-01b). The C sandbox launcher resolves packages and grains
+	// from its compile-time LOCALSTATEDIR, so this mode points the server's
+	// app-data directories at the configured install paths (config.PackagesDir,
+	// config.GrainsDir, ...) and leaves the real container factories in place.
+	// The database and session key still live under Dir. The caller must have
+	// checked the sandbox preconditions first (see RequireRealSandbox in
+	// apps_test.go).
+	RealSandbox bool
 }
 
 const defaultRootDomain = "tempest.test"
@@ -99,6 +110,17 @@ type Harness struct {
 	shellList       []*shell
 	pkgControllers  map[string]external.Package_Controller
 	closed          bool
+
+	// fakeContainers caches one in-process container per grain, like
+	// ContainerSet does for real ones, so a new tab does not conjure a new
+	// container; a killed container's Bootstrap becomes invalid and the
+	// next request starts a fresh instance (M7-01b).
+	fakeContainers map[types.GrainID]container.Container
+
+	// nextInstancePID hands each in-process container instance a distinct
+	// synthetic pid (M7-01b): the double has no OS process, so the pid is
+	// just an identity handle for restart assertions.
+	nextInstancePID atomic.Int64
 }
 
 // New starts a Harness and registers its teardown with t.Cleanup.
@@ -117,21 +139,37 @@ func New(t *testing.T, opts Options) *Harness {
 		Dir:             dir,
 		t:               t,
 		rootDomain:      root,
-		tempDir:         filepath.Join(dir, "tmp", "tempest"),
-		packagesDir:     filepath.Join(dir, "sandstorm", "apps"),
-		grainsDir:       filepath.Join(dir, "sandstorm", "grains"),
-		backupsDir:      filepath.Join(dir, "sandstorm", "backups"),
-		avatarsDir:      filepath.Join(dir, "sandstorm", "avatars"),
-		orgsDir:         filepath.Join(dir, "sandstorm", "orgs"),
-		indexDir:        filepath.Join(dir, "sandstorm", "index"),
 		accountByClient: make(map[*http.Client]types.AccountID),
 		shells:          make(map[*http.Client]*shell),
 		pkgControllers:  make(map[string]external.Package_Controller),
+		fakeContainers:  make(map[types.GrainID]container.Container),
 	}
-	for _, d := range []string{
-		h.tempDir, h.packagesDir, h.grainsDir, h.backupsDir, h.avatarsDir,
-		h.orgsDir, h.indexDir, filepath.Join(dir, "sandstorm"),
-	} {
+	dirsToCreate := []string{filepath.Join(dir, "sandstorm")}
+	if opts.RealSandbox {
+		// The C launcher resolves packages and grains from its
+		// compile-time LOCALSTATEDIR, so the real sandbox can only see
+		// the configured install directories, not a temp tree.
+		h.tempDir = config.TempDir
+		h.packagesDir = config.PackagesDir
+		h.grainsDir = config.GrainsDir
+		h.backupsDir = config.BackupsDir
+		h.avatarsDir = config.AvatarsDir
+		h.orgsDir = config.OrgsDir
+		h.indexDir = config.IndexDir
+	} else {
+		h.tempDir = filepath.Join(dir, "tmp", "tempest")
+		h.packagesDir = filepath.Join(dir, "sandstorm", "apps")
+		h.grainsDir = filepath.Join(dir, "sandstorm", "grains")
+		h.backupsDir = filepath.Join(dir, "sandstorm", "backups")
+		h.avatarsDir = filepath.Join(dir, "sandstorm", "avatars")
+		h.orgsDir = filepath.Join(dir, "sandstorm", "orgs")
+		h.indexDir = filepath.Join(dir, "sandstorm", "index")
+		dirsToCreate = append(dirsToCreate,
+			h.tempDir, h.packagesDir, h.grainsDir, h.backupsDir, h.avatarsDir,
+			h.orgsDir, h.indexDir, filepath.Join(dir, "sandstorm"),
+		)
+	}
+	for _, d := range dirsToCreate {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatalf("creating %s: %v", d, err)
 		}
@@ -179,19 +217,37 @@ func New(t *testing.T, opts Options) *Harness {
 	}
 	h.Server = servermain.NewForTest(cfg, lg, db, h.store)
 
-	// Inject the in-process app double as both container seams.
-	startFake := func(grainID types.GrainID) (container.Container, error) {
-		view := grain.MainView_ServerToClient(&fakeAppMainView{h: h, grainID: grainID})
-		return container.NewTestContainer(capnp.Client(view)), nil
+	if !opts.RealSandbox {
+		// Inject the in-process app double as both container seams. The
+		// container is cached per grain and registered with the server so
+		// restart/trash/purge kill it like a real one; each fresh start
+		// gets a synthetic pid (M7-01b), observable through /pid.
+		startFake := func(grainID types.GrainID) (container.Container, error) {
+			h.mu.Lock()
+			if c, ok := h.fakeContainers[grainID]; ok && c.Bootstrap.IsValid() {
+				h.mu.Unlock()
+				return c, nil
+			}
+			pid := int(h.nextInstancePID.Add(1))
+			view := grain.MainView_ServerToClient(&fakeAppMainView{
+				h:           h,
+				grainID:     grainID,
+				instancePID: pid,
+			})
+			c := container.NewTestContainerWithPid(capnp.Client(view), pid)
+			h.fakeContainers[grainID] = c
+			h.mu.Unlock()
+			return c, nil
+		}
+		h.Server.SetContainerFactories(
+			func(_ context.Context, _ *slog.Logger, _ database.DB, grainID types.GrainID) (container.Container, error) {
+				return startFake(grainID)
+			},
+			func(_ context.Context, _ *slog.Logger, _ database.DB, grainID types.GrainID, _ []string) (container.Container, error) {
+				return startFake(grainID)
+			},
+		)
 	}
-	h.Server.SetContainerFactories(
-		func(_ context.Context, _ *slog.Logger, _ database.DB, grainID types.GrainID) (container.Container, error) {
-			return startFake(grainID)
-		},
-		func(_ context.Context, _ *slog.Logger, _ database.DB, grainID types.GrainID, _ []string) (container.Container, error) {
-			return startFake(grainID)
-		},
-	)
 
 	h.httpServer = httptest.NewServer(h.Server.Handler())
 	h.addr = h.httpServer.Listener.Addr().String()
@@ -377,6 +433,36 @@ func (h *Harness) AccountID(client *http.Client) types.AccountID {
 	return h.accountByClient[client]
 }
 
+// AnonymousClient returns a fresh client with no login. Dialling the shell
+// mints a guest identity (M2-05) and stores its cookie in the client's jar,
+// exactly as a private browser window does when it opens a share link.
+func (h *Harness) AnonymousClient() *http.Client {
+	h.t.Helper()
+	client := h.newClient()
+	h.shellFor(client)
+	rootU, _ := url.Parse(h.rootURL("/"))
+	require.NotEmpty(h.t, client.Jar.Cookies(rootU),
+		"guest session cookie was not set on the websocket upgrade")
+	return client
+}
+
+// Logout POSTs /logout and returns the response without following its
+// redirect, so the caller can assert the status. The client's jar drops the
+// session cookie; a fresh client with the old cookie is how a test proves
+// the session itself was revoked rather than merely forgotten.
+func (h *Harness) Logout(client *http.Client) *http.Response {
+	h.t.Helper()
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	req, err := http.NewRequest(http.MethodPost, h.rootURL("/logout"), nil)
+	require.NoError(h.t, err)
+	resp, err := c.Do(req)
+	require.NoError(h.t, err, "POST /logout")
+	return resp
+}
+
 // shell is an open capnp-over-websocket connection to /_capnp-api.
 type shell struct {
 	conn *rpc.Conn
@@ -435,6 +521,7 @@ func (h *Harness) shellFor(client *http.Client) *shell {
 		header = make(http.Header)
 	}
 	header.Set("Origin", "http://"+h.rootDomain)
+	var setCookies []string
 	dialer := ws.Dialer{
 		Timeout:   30 * time.Second,
 		Protocols: []string{"capnp-rpc"},
@@ -443,9 +530,26 @@ func (h *Harness) shellFor(client *http.Client) *shell {
 		NetDial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "tcp", h.addr)
 		},
+		// A guest connection is minted on the upgrade request, so its
+		// Set-Cookie arrives in the 101 response, not in a page load
+		// (M2-05, M7-01b). Keep it in the client's jar so later requests
+		// and grain opens authenticate as the same guest.
+		OnHeader: func(key, value []byte) error {
+			if strings.EqualFold(string(key), "Set-Cookie") {
+				setCookies = append(setCookies, string(value))
+			}
+			return nil
+		},
 	}
 	conn, br, _, err := dialer.Dial(context.Background(), "ws://"+h.rootDomain+"/_capnp-api")
 	require.NoError(h.t, err, "dialling /_capnp-api")
+	if len(setCookies) > 0 && client.Jar != nil {
+		resp := &http.Response{Header: make(http.Header)}
+		for _, v := range setCookies {
+			resp.Header.Add("Set-Cookie", v)
+		}
+		client.Jar.SetCookies(rootU, resp.Cookies())
+	}
 	rwc := io.ReadWriteCloser(conn)
 	if br != nil && br.Buffered() > 0 {
 		rwc = &bufferedConn{Conn: conn, r: br}
@@ -909,6 +1013,60 @@ func (h *Harness) RestoreGrain(client *http.Client, grainID types.GrainID) {
 	defer rel()
 	_, err = fut.Struct()
 	require.NoError(h.t, err)
+}
+
+// RestartGrain asks the server to restart the grain's app
+// (UiView.Controller.restart): the container is stopped and cached sessions
+// are dropped; the next request starts a fresh container.
+func (h *Harness) RestartGrain(client *http.Client, grainID types.GrainID) {
+	h.t.Helper()
+	view, err := h.viewForGrain(client, grainID, false)
+	require.NoError(h.t, err)
+	defer view.Release()
+	fut, rel := view.Controller.Restart(context.Background(), nil)
+	defer rel()
+	_, err = fut.Struct()
+	require.NoError(h.t, err)
+}
+
+// UpdateApp updates the grain to the newest installed version of its app
+// (UiView.Controller.updateApp) and returns the reported ok/message.
+func (h *Harness) UpdateApp(client *http.Client, grainID types.GrainID) (bool, string) {
+	h.t.Helper()
+	view, err := h.viewForGrain(client, grainID, false)
+	require.NoError(h.t, err)
+	defer view.Release()
+	fut, rel := view.Controller.UpdateApp(context.Background(), nil)
+	defer rel()
+	res, err := fut.Struct()
+	require.NoError(h.t, err)
+	msg, err := res.Message_()
+	require.NoError(h.t, err)
+	return res.Ok(), msg
+}
+
+// UninstallPackage uninstalls packageID through UserSession.uninstallPackage
+// and returns the server's ok/reason result.
+func (h *Harness) UninstallPackage(client *http.Client, packageID string) (bool, string) {
+	h.t.Helper()
+	sh := h.shellFor(client)
+	visitor, user, err := h.sessions(sh)
+	require.NoError(h.t, err)
+	defer visitor.Release()
+	defer user.Release()
+	require.True(h.t, capnp.Client(user).IsValid(),
+		"uninstallPackage needs a user-role account")
+
+	fut, rel := user.UninstallPackage(context.Background(),
+		func(p external.UserSession_uninstallPackage_Params) error {
+			return p.SetId(packageID)
+		})
+	defer rel()
+	res, err := fut.Struct()
+	require.NoError(h.t, err)
+	reason, err := res.Reason()
+	require.NoError(h.t, err)
+	return res.Ok(), reason
 }
 
 // DeleteGrainPermanently deletes the grain and its data.
