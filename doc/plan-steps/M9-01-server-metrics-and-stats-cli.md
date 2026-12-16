@@ -323,5 +323,5 @@ Implemented on 2026-12-16 on branch `step/M9-01-server-metrics-and-stats-cli`
   non-empty and parseable) and against a missing socket (exit 1 with
   `tempest: stats: ...`). The manual dev-server check was not run (no installed
   launcher/sudo); the real server path is covered by the control-socket tests.
-- Next step in plan order is `M9-02` (`Depends on: M6-05a, M7-03a`, both
-  implemented).
+- Next step in plan order was `M9-02` (`Depends on: M6-05a, M7-03a`, both
+  implemented; `M9-02` has since been implemented, and `M9-03` is next).

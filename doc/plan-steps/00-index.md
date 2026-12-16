@@ -124,7 +124,7 @@ name; look the table up in the migration that creates it.
 | `M8-02` | implemented |
 | `M8-03` | implemented |
 | `M9-01` | implemented |
-| `M9-02` | planned |
+| `M9-02` | implemented |
 | `M9-03` | planned |
 | `M9-04` | planned |
 | `M9-05` | planned |
@@ -1927,7 +1927,7 @@ Notes on ordering that differ from the plan's numbering:
   `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
   pass. Every non-conditional step in M0-M8 is now implemented (`M6-04`
   remains conditional/unscheduled; `M6-07` is a scope marker); `M9-01` has
-  since been implemented below and `M9-02` is next. See `M8-03`'s
+  since been implemented below and `M9-02` has also been implemented below. See `M8-03`'s
   Implementation notes.
 - `M9-01` (server self-metrics and `tempest stats`) is implemented and was the
   first M9 step. New host-buildable `internal/server/resourcemon` (exported
@@ -1946,7 +1946,34 @@ Notes on ordering that differ from the plan's numbering:
   documents the command and notes that Prometheus output is textfile-collector
   friendly, with no `/metrics` HTTP listener added. No database schema change,
   so the legacy importer and `M7-05a` parity table are untouched.
-  **`M9-02` is next in plan order.** See `M9-01`'s Implementation notes.
+  **`M9-02` has since been implemented (below).** See `M9-01`'s Implementation notes.
+- `M9-02` (grain memory details in cgroup usage and the shell panel) is
+  implemented. `cgroup.Usage` gains `MemoryPeak`, the six `memory.stat`
+  breakdown fields (`anon`, `file`, `kernel`, `slab`, `sock`, `shmem`), the
+  four running `memory.events` counters (`high`, `max`, `oom`, `oom_kill`),
+  the internal `MemoryEventsOOMGroupKill`, and `SampledAt`; missing optional
+  files (`memory.peak`, `memory.stat`, `memory.events`) degrade to zero
+  without making `Available` false, malformed lines are skipped by the shared
+  `parseKeyedUint64`, and required-file behaviour is unchanged.
+  `capnp/external.capnp` appends `memoryPeak @12` through
+  `sampledAtMillis @23` to `GrainUsage` (next free field **@24**;
+  `UiView.Controller` method ordinals unchanged, next free **@16**), and
+  `GetUsage` sets them (timestamp 0 when unavailable). The shell copies the
+  fields and shows a peak row (when non-zero), a breakdown row (when any field
+  is non-zero), and a limit-hit note (when `memory.events max` or `oom_kill` is
+  non-zero); new catalog keys `grain.memory_peak`, `grain.memory_breakdown`,
+  `grain.memory_limit_hit`, plus two combined CSS class literals in
+  `string-allowlist.txt`. `doc/resource-monitoring-options.md` "What the shell
+  reads today" updated. No schema change, so no importer mapping/deviations.
+  Tests: `TestReadUsageMemoryDetails`, `TestReadUsageOptionalFilesMissing`,
+  `TestReadUsageStatsParserSkipsMalformed` (cgroup) and the extended
+  `TestGetUsage`/`TestNoCgroupV2Degrades`; RED proven by six compiling
+  mutations. `make build`, `./scripts/run-tests.sh -count=1` (after the
+  pre-existing `TestConnectProxiesBytes` flake passed standalone),
+  `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
+  pass; the manual browser check was not run (panel verified by reading).
+  **`M9-03` is next in plan order** (`Depends on: M9-02`, now merged). See
+  `M9-02`'s Implementation notes.
 
 ## M9 resource monitoring
 
@@ -1959,7 +1986,7 @@ C1-C5 were not selected; do not implement them as part of M9.
 | Step | File | Status | Depends on |
 |---|---|---|---|
 | `M9-01` | `M9-01-server-metrics-and-stats-cli.md` | implemented | M5-02, M5-04 |
-| `M9-02` | `M9-02-grain-usage-details.md` | planned | M6-05a, M7-03a |
+| `M9-02` | `M9-02-grain-usage-details.md` | implemented | M6-05a, M7-03a |
 | `M9-03` | `M9-03-grain-resource-sampler.md` | planned | M9-02 |
 | `M9-04` | `M9-04-admin-resources-overview.md` | planned | M9-01, M9-03 |
 | `M9-05` | `M9-05-grain-process-breakdown.md` | planned | M9-04 |

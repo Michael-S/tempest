@@ -5,7 +5,7 @@ Plan item: M9.2 (option A1 from `doc/resource-monitoring-options.md`)
 Depends on: M6-05a (cgroup limits and `getUsage`), M7-03a (i18n catalog)
 Blocks: M9-03
 Size: 1-2 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -207,3 +207,54 @@ are untouched.
   allowlist.
 - Keep `GrainUsage` JSON/host tests unaffected: any existing test constructing
   `GrainUsage` by field name keeps compiling if new fields are additive.
+
+## Implementation notes
+
+Implemented. `internal/server/cgroup/cgroup.go` (`ReadUsage` now at
+lines 243-322) adds the R1 fields to `Usage`, reads `memory.peak`,
+`memory.stat` and `memory.events` through `readOptionalFile`/
+`readOptionalValue` (lines 323-355), parses keyed values with
+`parseKeyedUint64` (lines 356-372), and sets `SampledAt` at the end of every
+live snapshot. `ReadOOMEvents` (lines 401-431) is unchanged for the exit path.
+`capnp/external.capnp` appends `memoryPeak @12` through
+`sampledAtMillis @23` to `GrainUsage` (struct at line 754; next free field is
+`@24`, `UiView.Controller` still free at `@16`) and updates the `getUsage`
+comment. `uiViewControllerImpl.GetUsage` is now lines 335-393 and sets all
+twelve new fields (`SampledAtMillis` only when `SampledAt` is non-zero, so the
+unavailable fallback leaves them zero). Shell: `GrainUsage` (`model.go:462`)
+gains the same fields plus `SampledAt time.Time`, `fetchGrainUsage`
+(`message.go:2088`) copies them, `viewGrainUsagePanel` (`view.go:1466`) adds a
+peak row only when `MemoryPeak != 0`, a breakdown row when any of the six
+breakdown fields is non-zero, and a limit-hit note when
+`MemoryEventsMax > 0 || MemoryEventsOOMKill > 0`. Catalog keys:
+`grain.memory_peak`, `grain.memory_breakdown`, `grain.memory_limit_hit` in
+`en.json`; the two combined CSS class literals
+(`grain-usage__row grain-usage__breakdown` /
+`grain-usage__row grain-usage__limit-hit`) were added to
+`string-allowlist.txt` after the AST gate flagged them. `doc/resource-monitoring-options.md`
+"What the shell reads today" bullet was updated (R6); option definitions were
+left unchanged.
+
+Deviations/choices: (1) a missing (`ENOENT`) optional file maps to zero as
+required, while a non-ENOENT read error on an optional file is propagated like
+the required-file errors, and malformed `memory.peak` is an error; malformed
+or unknown lines inside `memory.stat`/`memory.events` are skipped by the
+shared parser as R1 requires. (2) the peak row is only rendered when
+`MemoryPeak` is non-zero (the step allowed either choice). (3) `memory.stat`
+counters are read from the same cgroup read as `memory.current`; no pressure
+fields were added (not in R1). No schema change, so the importer and the
+`M7-05a` parity table are untouched.
+
+Tests: `TestReadUsageMemoryDetails`, `TestReadUsageOptionalFilesMissing`,
+`TestReadUsageStatsParserSkipsMalformed` in `cgroup_test.go`; `TestGetUsage`
+extended with the new files/getters and a zero-assertion for the unavailable
+path (`TestNoCgroupV2Degrades` still passes). RED proven by six compiling
+mutations (drop `MemoryAnon` assignment, ignore `memory.peak`, make missing
+optional files an error, fail the parser on a non-numeric line, drop
+`SetMemoryPeak`, disable `SetSampledAtMillis`). `make build`,
+`./scripts/run-tests.sh -count=1` (after the pre-existing
+`TestConnectProxiesBytes` TempDir flake, which passed standalone and on the
+rerun), `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and
+`scripts/ci-lint.sh` pass. The manual browser check was not run (no browser);
+the panel wiring was verified by reading and type-checked by `make build`.
+Next step in plan order is `M9-03`.
