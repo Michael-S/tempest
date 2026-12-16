@@ -42,7 +42,7 @@ func (a adminSessionImpl) Users(ctx context.Context, p external.AdminSession_use
 	p.Go()
 	into := p.Args().Into()
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := a.api.server.db.Begin()
+		tx, err := a.api.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		if _, err := a.actor(tx); err != nil {
@@ -101,7 +101,7 @@ func (a adminSessionImpl) SetRole(ctx context.Context, p external.AdminSession_s
 		throw(err)
 		role, err := p.Args().Role()
 		throw(err)
-		tx, err := a.api.server.db.Begin()
+		tx, err := a.api.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		actor, err := a.actor(tx)
@@ -124,7 +124,7 @@ func (a adminSessionImpl) Disable(ctx context.Context, p external.AdminSession_d
 		accountID, err := p.Args().AccountId()
 		throw(err)
 		disabled := p.Args().Disabled()
-		tx, err := a.api.server.db.Begin()
+		tx, err := a.api.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		actor, err := a.actor(tx)
@@ -153,7 +153,7 @@ func (a adminSessionImpl) DeleteUser(ctx context.Context, p external.AdminSessio
 		// Resolve and authorize the actor in a short transaction, then
 		// release it before any purge runs (purgeGrain writes in its own
 		// transactions).
-		tx, err := a.api.server.db.Begin()
+		tx, err := a.api.server.db.BeginTx(ctx)
 		throw(err)
 		actor, actorErr := a.actor(tx)
 		tx.Rollback()
@@ -175,7 +175,7 @@ func (a adminSessionImpl) Stats(ctx context.Context, p external.AdminSession_sta
 	return exn.Try0(func(throw exn.Thrower) {
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := a.api.server.db.Begin()
+		tx, err := a.api.server.db.BeginTx(ctx)
 		throw(err)
 		if _, err := a.actor(tx); err != nil {
 			tx.Rollback()

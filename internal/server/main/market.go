@@ -269,7 +269,7 @@ func (s *server) handleAdminInstallURL(w http.ResponseWriter, req *http.Request)
 		http.Error(w, msg, status)
 		return
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err == nil {
 		detail := fmt.Sprintf("appId=%s version=%d source=url", resp.AppID, resp.AppVersion)
 		if auditErr := s.writeAudit(tx, actor, auditActionAppInstall, resp.PackageID, detail); auditErr != nil {
@@ -301,7 +301,7 @@ func (s *server) installFromURL(
 			"offline mode is enabled; installing packages from a URL is disabled")
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return resp, err
 	}

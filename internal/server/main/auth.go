@@ -189,7 +189,7 @@ func (s *server) recordOrgMembership(cred types.Credential, email string) error 
 func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken string) (session.UserSession, error) {
 	now := time.Now()
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		return session.UserSession{}, err
 	}

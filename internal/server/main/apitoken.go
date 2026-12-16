@@ -126,7 +126,7 @@ func (s *server) authenticateAPIToken(
 	}
 	hash := tokenutil.HashToken(tokenPlain)
 	now := time.Now()
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("authenticating API token: begin", "error", err,
 			"hashPrefix", apiTokenIDPrefix(hash))
@@ -311,7 +311,7 @@ func (s *server) recordAPITokenUse(auth authenticatedAPIToken, req *http.Request
 		return
 	}
 	detail := truncateString(foldLine(req.Method+" "+req.URL.Path), 200)
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("auditing API token use: begin", "error", err,
 			"hashPrefix", apiTokenIDPrefix(auth.token.TokenHash))
@@ -462,7 +462,7 @@ func (s *server) handleAPITokenList(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("listing API tokens: begin", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not list API tokens")
@@ -527,7 +527,7 @@ func (s *server) handleAPITokenCreate(w http.ResponseWriter, req *http.Request) 
 	grainID := types.GrainID(strings.TrimSpace(body.GrainID))
 
 	now := time.Now()
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("creating API token: begin", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not create API token")
@@ -673,7 +673,7 @@ func (s *server) handleAPITokenRevoke(w http.ResponseWriter, req *http.Request) 
 		s.writeJSONError(w, http.StatusBadRequest, "invalid API token id")
 		return
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("revoking API token: begin", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not revoke API token")

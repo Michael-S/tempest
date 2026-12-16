@@ -293,7 +293,7 @@ func (s *server) handleAdminOrgs(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "could not load the organizations page", http.StatusInternalServerError)
 		return
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin orgs: beginning transaction", "error", err)
 		http.Error(w, "could not load the organizations page", http.StatusInternalServerError)
@@ -363,7 +363,7 @@ func (s *server) handleAdminCreateOrg(w http.ResponseWriter, req *http.Request) 
 		Domain:    domain,
 		CreatedAt: time.Now(),
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("create org: beginning transaction", "error", err)
 		http.Error(w, "could not create the organization", http.StatusInternalServerError)
@@ -426,7 +426,7 @@ func (s *server) handleAdminOrg(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "could not load the organization", http.StatusInternalServerError)
 		return
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin org: beginning transaction", "error", err)
 		http.Error(w, "could not load the organization", http.StatusInternalServerError)
@@ -517,7 +517,7 @@ func (s *server) handleAdminUpdateOrg(w http.ResponseWriter, req *http.Request) 
 	}
 	policy := req.FormValue("disallowOutsideCollaboration") == "on"
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("update org: beginning transaction", "error", err)
 		http.Error(w, "could not update the organization", http.StatusInternalServerError)
@@ -614,7 +614,7 @@ func (s *server) handleAdminOrgBranding(kind string) http.HandlerFunc {
 			return
 		}
 
-		tx, err := s.db.Begin()
+		tx, err := s.db.BeginTx(req.Context())
 		if err != nil {
 			s.log.Error("org branding: beginning transaction", "error", err)
 			http.Error(w, "could not save the image", http.StatusInternalServerError)
@@ -677,7 +677,7 @@ func (s *server) handleAdminRemoveOrgMember(w http.ResponseWriter, req *http.Req
 		return
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("remove org member: beginning transaction", "error", err)
 		http.Error(w, "could not update the organization", http.StatusInternalServerError)
@@ -727,7 +727,7 @@ func (s *server) handleAdminDeleteOrg(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 	id := mux.Vars(req)["id"]
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("delete org: beginning transaction", "error", err)
 		http.Error(w, "could not delete the organization", http.StatusInternalServerError)

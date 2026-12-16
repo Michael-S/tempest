@@ -153,7 +153,7 @@ func (s *server) handleGetProfile(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("get profile: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not read your profile")
@@ -220,7 +220,7 @@ func (s *server) handleUpdateProfile(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("update profile: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not save your profile")

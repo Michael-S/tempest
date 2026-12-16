@@ -192,7 +192,7 @@ func (s *server) handleAvatarGet(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("avatar: beginning transaction", "error", err)
 		http.Error(w, "could not serve the avatar", http.StatusInternalServerError)

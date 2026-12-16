@@ -63,7 +63,7 @@ func (s *server) handleAdminApps(w http.ResponseWriter, req *http.Request) {
 	// Read the package list before starting the write-free transaction below:
 	// an in-memory SQLite database gives every connection its own tables, so
 	// two transactions must not be open at once.
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin apps: beginning transaction", "error", err)
 		http.Error(w, "could not load the app list", http.StatusInternalServerError)
@@ -158,7 +158,7 @@ func (s *server) handleAdminUninstallApp(w http.ResponseWriter, req *http.Reques
 		return
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin app uninstall: beginning transaction", "error", err)
 		http.Error(w, "could not uninstall the app", http.StatusInternalServerError)
@@ -238,7 +238,7 @@ func (s *server) handleAdminSettings(w http.ResponseWriter, req *http.Request) {
 
 	// Stored overrides are read first and the transaction is closed, because
 	// the Layered source below queries the database per name.
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin settings: beginning transaction", "error", err)
 		http.Error(w, "could not load the settings", http.StatusInternalServerError)
@@ -367,7 +367,7 @@ func (s *server) handleAdminSettingsSave(w http.ResponseWriter, req *http.Reques
 		return
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin settings: beginning transaction", "error", err)
 		http.Error(w, "could not save the settings", http.StatusInternalServerError)
@@ -482,7 +482,7 @@ func (s *server) handleAdminSMTPTest(w http.ResponseWriter, req *http.Request) {
 	if sendErr != nil {
 		detail = "failed: " + sendErr.Error()
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin smtp test: beginning transaction", "error", err)
 	} else {

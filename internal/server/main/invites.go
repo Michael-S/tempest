@@ -60,7 +60,7 @@ func (s *server) requireAdmin(w http.ResponseWriter, req *http.Request) (session
 	if !ok {
 		return sess, "", false
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin check: beginning transaction", "error", err)
 		http.Error(w, "could not verify admin access", http.StatusInternalServerError)
@@ -110,7 +110,7 @@ func (s *server) handleSignupForm(w http.ResponseWriter, req *http.Request) {
 	// database on its own connection (M5-07).
 	demoBanner, demoNotice := s.demoPageBanner()
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("signup form: beginning transaction", "error", err)
 		http.Error(w, "could not load this invite", http.StatusInternalServerError)
@@ -176,7 +176,7 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 	// Read settings before the transaction (M5-07).
 	demoBanner, demoNotice := s.demoPageBanner()
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("signup: beginning transaction", "error", err)
 		http.Error(w, "could not create your account", http.StatusInternalServerError)
@@ -495,7 +495,7 @@ func (s *server) handleCreateInvite(w http.ResponseWriter, req *http.Request) {
 	token := tokenutil.Gen128Base64()
 	url := s.cfg.HTTP.BaseURL() + "/signup/" + token
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("create invite: beginning transaction", "error", err)
 		http.Error(w, "could not create invite", http.StatusInternalServerError)
@@ -615,7 +615,7 @@ func (s *server) handleRevokeInvite(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "invalid invite id", http.StatusBadRequest)
 		return
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("revoke invite: beginning transaction", "error", err)
 		http.Error(w, "could not revoke invite", http.StatusInternalServerError)

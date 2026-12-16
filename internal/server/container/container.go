@@ -192,7 +192,7 @@ func (cmd Command) Start(ctx context.Context) (Container, error) {
 		"grainID", cmd.GrainID,
 	)
 	return exn.Try(func(throw exn.Thrower) Container {
-		tx, err := cmd.DB.Begin()
+		tx, err := cmd.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		pkgID, err := tx.GrainPackageID(cmd.GrainID)

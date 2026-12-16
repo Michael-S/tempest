@@ -46,7 +46,7 @@ func (s *server) handleAdminGrains(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin grains: beginning transaction", "error", err)
 		http.Error(w, "could not load the grain list", http.StatusInternalServerError)
@@ -164,7 +164,7 @@ func (s *server) handleAdminGrainLimits(w http.ResponseWriter, req *http.Request
 		}
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin grain limits: beginning transaction", "error", err)
 		http.Error(w, "could not save the limits", http.StatusInternalServerError)

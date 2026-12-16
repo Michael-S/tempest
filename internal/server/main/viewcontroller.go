@@ -234,7 +234,7 @@ func (c uiViewControllerImpl) MakeSharingToken(ctx context.Context, p external.U
 
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(c.Session.Credential)
@@ -252,7 +252,7 @@ func (c uiViewControllerImpl) ListSharingTokens(ctx context.Context, p external.
 	return exn.Try0(func(throw exn.Thrower) {
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(c.Session.Credential)
@@ -275,7 +275,7 @@ func (c uiViewControllerImpl) RevokeSharingToken(ctx context.Context, p external
 	return exn.Try0(func(throw exn.Thrower) {
 		id, err := p.Args().Id()
 		throw(err)
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(c.Session.Credential)
@@ -296,7 +296,7 @@ func (c uiViewControllerImpl) RevokeSharingToken(ctx context.Context, p external
 func (c uiViewControllerImpl) GetDebugLog(ctx context.Context, p external.UiView_Controller_getDebugLog) error {
 	return exn.Try0(func(throw exn.Thrower) {
 		since := p.Args().SinceSeq()
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -334,7 +334,7 @@ func (c uiViewControllerImpl) GetDebugLog(ctx context.Context, p external.UiView
 // call.
 func (c uiViewControllerImpl) GetUsage(ctx context.Context, p external.UiView_Controller_getUsage) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -396,7 +396,7 @@ func (c uiViewControllerImpl) Rename(ctx context.Context, p external.UiView_Cont
 	return exn.Try0(func(throw exn.Thrower) {
 		title, err := p.Args().Title()
 		throw(err)
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(renameGrain(tx, c.Session.Credential, c.GrainID, title))
@@ -406,7 +406,7 @@ func (c uiViewControllerImpl) Rename(ctx context.Context, p external.UiView_Cont
 
 func (c uiViewControllerImpl) Trash(ctx context.Context, p external.UiView_Controller_trash) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -424,7 +424,7 @@ func (c uiViewControllerImpl) Trash(ctx context.Context, p external.UiView_Contr
 
 func (c uiViewControllerImpl) Restore(ctx context.Context, p external.UiView_Controller_restore) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -440,7 +440,7 @@ func (c uiViewControllerImpl) Restore(ctx context.Context, p external.UiView_Con
 // same path the 30-day purge uses.
 func (c uiViewControllerImpl) DeletePermanently(ctx context.Context, p external.UiView_Controller_deletePermanently) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -470,7 +470,7 @@ var errNoServer = errors.New("controller has no server")
 // too).
 func (c uiViewControllerImpl) Restart(ctx context.Context, p external.UiView_Controller_restart) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -552,7 +552,7 @@ func (c uiViewControllerImpl) UpdateApp(ctx context.Context, p external.UiView_C
 		results, err := p.AllocResults()
 		throw(err)
 
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -634,7 +634,7 @@ func (c uiViewControllerImpl) UpdateApp(ctx context.Context, p external.UiView_C
 			throw(exc.WrapError("writing grain backup", err))
 		}
 
-		writeTx, err := c.DB.Begin()
+		writeTx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer writeTx.Rollback()
 		throw(grainPackageSwitcher(writeTx, c.GrainID, target.ID))
@@ -673,7 +673,7 @@ func (c uiViewControllerImpl) AddGrant(ctx context.Context, p external.UiView_Co
 			perms[i] = permList.At(i)
 		}
 
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -710,7 +710,7 @@ func (c uiViewControllerImpl) ListGrants(ctx context.Context, p external.UiView_
 	return exn.Try0(func(throw exn.Thrower) {
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -749,7 +749,7 @@ func (c uiViewControllerImpl) RemoveGrant(ctx context.Context, p external.UiView
 	return exn.Try0(func(throw exn.Thrower) {
 		grantee, err := p.Args().Grantee()
 		throw(err)
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -766,7 +766,7 @@ func (c uiViewControllerImpl) RemoveGrant(ctx context.Context, p external.UiView
 // arbitrary app pointer is ever copied into the response.
 func (c uiViewControllerImpl) ListCapabilities(ctx context.Context, p external.UiView_Controller_listCapabilities) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -838,7 +838,7 @@ func (c uiViewControllerImpl) RevokeCapability(ctx context.Context, p external.U
 			return
 		}
 
-		tx, err := c.DB.Begin()
+		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))

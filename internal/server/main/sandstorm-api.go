@@ -107,7 +107,7 @@ func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.
 		Owner:     types.AccountID(api.grainID),
 	}
 
-	tx, err := api.db.Begin()
+	tx, err := api.db.BeginTx(ctx)
 	if err != nil {
 		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
 	}
@@ -204,7 +204,7 @@ func (api sandstormApiImpl) Restore(ctx context.Context, p grain.SandstormApi_re
 	if err != nil {
 		return exc.WrapError("SandstormApi.restore", err)
 	}
-	tx, err := api.db.Begin()
+	tx, err := api.db.BeginTx(ctx)
 	if err != nil {
 		return exc.WrapError("SandstormApi.restore", err)
 	}
@@ -259,7 +259,7 @@ func (api sandstormApiImpl) Drop(ctx context.Context, p grain.SandstormApi_drop)
 	if err != nil {
 		return exc.WrapError("SandstormApi.drop", err)
 	}
-	tx, err := api.db.Begin()
+	tx, err := api.db.BeginTx(ctx)
 	if err != nil {
 		return exc.WrapError("SandstormApi.drop", err)
 	}
@@ -304,7 +304,7 @@ func (api sandstormApiImpl) Deleted(ctx context.Context, p grain.SandstormApi_de
 		return exc.New(exc.Failed, "SandstormApi.deleted",
 			"the object id is not a struct; Tempest can only persist struct object ids")
 	}
-	tx, err := api.db.Begin()
+	tx, err := api.db.BeginTx(ctx)
 	if err != nil {
 		return exc.WrapError("SandstormApi.deleted", err)
 	}
@@ -394,7 +394,7 @@ func notifyMainViewDropped(
 // drops the returned handle or the owner cancels the ongoing notification
 // (grain.capnp). Both paths release the same keepalive, and the notification
 // is kept in memory: the schema says neither it nor the handle is persistent.
-func (api sandstormApiImpl) StayAwake(_ context.Context, p grain.SandstormApi_stayAwake) error {
+func (api sandstormApiImpl) StayAwake(ctx context.Context, p grain.SandstormApi_stayAwake) error {
 	args := p.Args()
 	notification := args.Notification()
 	if !notification.IsValid() {
@@ -419,7 +419,7 @@ func (api sandstormApiImpl) StayAwake(_ context.Context, p grain.SandstormApi_st
 	// notification (M4-06b's Implementation notes, decision 2).
 	var owner types.AccountID
 	if api.db != (database.DB{}) {
-		tx, err := api.db.Begin()
+		tx, err := api.db.BeginTx(ctx)
 		if err != nil {
 			return exc.WrapError("SandstormApi.stayAwake: beginning transaction", err)
 		}
@@ -448,12 +448,12 @@ func (api sandstormApiImpl) StayAwake(_ context.Context, p grain.SandstormApi_st
 // BackgroundActivity posts an event with no acting user (grain.capnp):
 // the only recipient is the grain owner, because there is nobody else the
 // platform can say the event concerns.
-func (api sandstormApiImpl) BackgroundActivity(_ context.Context, p grain.SandstormApi_backgroundActivity) error {
+func (api sandstormApiImpl) BackgroundActivity(ctx context.Context, p grain.SandstormApi_backgroundActivity) error {
 	ev, err := p.Args().Event()
 	if err != nil {
 		return err
 	}
-	tx, err := api.db.Begin()
+	tx, err := api.db.BeginTx(ctx)
 	if err != nil {
 		return err
 	}

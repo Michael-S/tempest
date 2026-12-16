@@ -252,7 +252,7 @@ func (s *server) handleAdminSetRole(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin role: beginning transaction", "error", err)
 		http.Error(w, "could not change the role", http.StatusInternalServerError)
@@ -306,7 +306,7 @@ func (s *server) setAdminDisabled(w http.ResponseWriter, req *http.Request, disa
 		return
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin disable: beginning transaction", "error", err)
 		http.Error(w, "could not update the account", http.StatusInternalServerError)
@@ -353,7 +353,7 @@ func (s *server) handleAdminDeleteForm(w http.ResponseWriter, req *http.Request)
 		http.Error(w, "could not load the delete form", http.StatusInternalServerError)
 		return
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin delete form: beginning transaction", "error", err)
 		http.Error(w, "could not load the user", http.StatusInternalServerError)
@@ -455,7 +455,7 @@ func (s *server) handleAdminDelete(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, "could not load the delete form", http.StatusInternalServerError)
 			return
 		}
-		tx, err := s.db.Begin()
+		tx, err := s.db.BeginTx(req.Context())
 		if err != nil {
 			s.log.Error("admin delete: beginning transaction", "error", err)
 			http.Error(w, "could not load the delete form", http.StatusInternalServerError)
@@ -510,7 +510,7 @@ func (s *server) handleAdminAudit(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "could not load the audit log", http.StatusInternalServerError)
 		return
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin audit: beginning transaction", "error", err)
 		http.Error(w, "could not load the audit log", http.StatusInternalServerError)

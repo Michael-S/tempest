@@ -45,7 +45,7 @@ func (api sandstormApiImpl) ShareView(ctx context.Context, p grain.SandstormApi_
 		}
 	}
 
-	tx, err := api.db.Begin()
+	tx, err := api.db.BeginTx(ctx)
 	if err != nil {
 		return exc.WrapError("SandstormApi.shareView", err)
 	}

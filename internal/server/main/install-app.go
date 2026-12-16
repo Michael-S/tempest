@@ -134,7 +134,7 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 		// AddPackage is idempotent: reinstalling an already-present package
 		// updates its metadata (notably appId and the version columns) and
 		// keeps the original install time.
-		tx, err := db.Begin()
+		tx, err := db.BeginTx(ctx)
 		throw(err)
 		// Sandstorm packages are signed by an app key; the AppID is only
 		// available here, from the verified signature, and is stored in
@@ -175,7 +175,7 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 			throw(err)
 		}
 
-		tx, err = db.Begin()
+		tx, err = db.BeginTx(ctx)
 		throw(err)
 		throw(tx.ReadyPackage(types.ID[database.Package](id)))
 		dbPkg, _, err := tx.PackageByID(types.ID[database.Package](id))

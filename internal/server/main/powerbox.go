@@ -806,7 +806,7 @@ func (api externalApiImpl) BeginPowerboxRequest(ctx context.Context, p external.
 
 		// Both ends must be the caller's: a shell can only offer what the
 		// user holds, and the token is claimable on the requesting grain.
-		tx, err := api.server.db.Begin()
+		tx, err := api.server.db.BeginTx(ctx)
 		throw(err)
 		if _, _, err := lookupPermissions(tx, accountID, requestingGrain); err != nil {
 			tx.Rollback()
@@ -888,7 +888,7 @@ func (api externalApiImpl) BeginNetworkCapabilityRequest(ctx context.Context, p 
 
 		// The grant is made against the grain the app asked from, so the
 		// caller must still hold it.
-		tx, err := api.server.db.Begin()
+		tx, err := api.server.db.BeginTx(ctx)
 		throw(err)
 		_, _, permErr := lookupPermissions(tx, accountID, grainID)
 		tx.Rollback()

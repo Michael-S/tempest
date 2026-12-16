@@ -98,7 +98,7 @@ func (c sessionCtxImpl) GetPublicId(ctx context.Context, p hacksession.HackSessi
 	if c.grainID == "" {
 		return exc.New(exc.Failed, "HackSessionContext.getPublicId", "no grain")
 	}
-	tx, err := c.server.db.Begin()
+	tx, err := c.server.db.BeginTx(ctx)
 	if err != nil {
 		return exc.New(exc.Failed, "HackSessionContext.getPublicId", err.Error())
 	}
@@ -317,7 +317,7 @@ func (s *server) handlePublishedSitesList(w http.ResponseWriter, req *http.Reque
 	if !ok {
 		return
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("listing published sites: begin", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not list published sites")
@@ -369,7 +369,7 @@ func (s *server) handlePublishSite(w http.ResponseWriter, req *http.Request) {
 		s.writeJSONError(w, http.StatusBadRequest, "grainId is required")
 		return
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("publishing site: begin", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not publish site")
@@ -406,7 +406,7 @@ func (s *server) handleUnpublishSite(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	publicID := mux.Vars(req)["publicId"]
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("unpublishing site: begin", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not unpublish site")

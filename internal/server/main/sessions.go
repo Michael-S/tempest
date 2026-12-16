@@ -116,7 +116,7 @@ func (s *server) startSession(req *http.Request, cred types.Credential) (session
 	}
 	now := time.Now()
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		return session.UserSession{}, err
 	}
@@ -244,7 +244,7 @@ func (s *server) handleListSessions(w http.ResponseWriter, req *http.Request) {
 	}
 	current := session.IDKey(sess.SessionID)
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("list sessions: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not list sessions")
@@ -293,7 +293,7 @@ func (s *server) handleRevokeSession(w http.ResponseWriter, req *http.Request) {
 	target := mux.Vars(req)["id"]
 	current := session.IDKey(sess.SessionID)
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("revoke session: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not revoke session")
@@ -335,7 +335,7 @@ func (s *server) handleRevokeAllSessions(w http.ResponseWriter, req *http.Reques
 	}
 	current := session.IDKey(sess.SessionID)
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("revoke all sessions: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not revoke sessions")

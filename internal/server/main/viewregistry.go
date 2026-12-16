@@ -123,7 +123,7 @@ func attachView(
 			"the app returned an object id that is not a struct; Tempest can only open saved struct views")
 	}
 
-	tx, err := srv.db.Begin()
+	tx, err := srv.db.BeginTx(ctx)
 	if err != nil {
 		return "", exc.WrapError(op, err)
 	}
@@ -183,7 +183,7 @@ func (c sessionCtxImpl) Close(ctx context.Context, p grain.SessionContext_close)
 		return nil
 	}
 
-	tx, err := c.server.db.Begin()
+	tx, err := c.server.db.BeginTx(ctx)
 	if err != nil {
 		return exc.WrapError("SessionContext.close", err)
 	}

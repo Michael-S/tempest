@@ -631,7 +631,7 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/login/email/{token}").
 		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			token := mux.Vars(req)["token"]
-			tx, err := s.db.Begin()
+			tx, err := s.db.BeginTx(req.Context())
 			if err != nil {
 				w.WriteHeader(http.StatusInternalServerError)
 				s.log.Error("failed to open database transaction",
@@ -1125,7 +1125,7 @@ func (s *server) getWebSessionWithOptions(
 			if err != nil {
 				return orerr.New(websession.WebSession{}, err)
 			}
-			tx, err := s.db.Begin()
+			tx, err := s.db.BeginTx(ctx)
 			if err != nil {
 				return orerr.New(websession.WebSession{}, err)
 			}

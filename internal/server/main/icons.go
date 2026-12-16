@@ -49,7 +49,7 @@ func (s *server) appIcon(req *http.Request, key, context string) ([]byte, string
 		return nil, "", false
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("app icon: beginning transaction", "error", err)
 		return nil, "", false

@@ -28,7 +28,7 @@ func (s *server) handleAdminGrainResources(w http.ResponseWriter, req *http.Requ
 		return
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin grain resources: beginning transaction", "error", err)
 		http.Error(w, "could not load the grain resources", http.StatusInternalServerError)

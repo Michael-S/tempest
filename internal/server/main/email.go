@@ -728,7 +728,7 @@ func (c sessionCtxImpl) GetUserAddress(ctx context.Context, p hacksession.HackSe
 		name  string
 		first string
 	)
-	tx, err := c.server.db.Begin()
+	tx, err := c.server.db.BeginTx(ctx)
 	if err != nil {
 		return exc.WrapError("HackSessionContext.getUserAddress", err)
 	}

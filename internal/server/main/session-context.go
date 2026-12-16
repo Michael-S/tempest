@@ -256,7 +256,7 @@ func (c sessionCtxImpl) ClaimRequest(ctx context.Context, p grain.SessionContext
 	// Clamp with the *current* database resolution, not the permission set
 	// cached in the session (Pitfall): a grant revoked since login must
 	// refuse the claim.
-	tx, err := c.server.db.Begin()
+	tx, err := c.server.db.BeginTx(ctx)
 	if err != nil {
 		return exc.WrapError("SessionContext.claimRequest", err)
 	}
@@ -333,7 +333,7 @@ func (c sessionCtxImpl) Activity(ctx context.Context, p grain.SessionContext_act
 	if err != nil {
 		return err
 	}
-	tx, err := c.server.db.Begin()
+	tx, err := c.server.db.BeginTx(ctx)
 	if err != nil {
 		return err
 	}

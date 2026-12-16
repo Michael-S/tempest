@@ -25,7 +25,7 @@ func (s *server) handleAdminResources(w http.ResponseWriter, req *http.Request) 
 
 	snap := s.Snapshot()
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin resources: beginning transaction", "error", err)
 		http.Error(w, "could not load the resource overview", http.StatusInternalServerError)

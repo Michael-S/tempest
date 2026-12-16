@@ -112,7 +112,7 @@ func (api sandstormApiImpl) Schedule(ctx context.Context, p grain.SandstormApi_s
 		return exc.New(exc.Failed, "SandstormApi.schedule", "no schedule was set")
 	}
 
-	tx, err := api.db.Begin()
+	tx, err := api.db.BeginTx(ctx)
 	if err != nil {
 		return exc.WrapError("SandstormApi.schedule", err)
 	}

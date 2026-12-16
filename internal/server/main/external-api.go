@@ -74,7 +74,7 @@ func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalA
 		bannerText, resetInterval := demoBannerInfo(api.server.settings)
 		offlineMode := api.server.offlineModeEnabled()
 
-		tx, err := api.server.db.Begin()
+		tx, err := api.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		role, err := tx.CredentialRole(api.userSession.Credential)
@@ -127,7 +127,7 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 		throw(err)
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := api.server.db.Begin()
+		tx, err := api.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		v, err := tx.RestoreSturdyRef(database.SturdyRefKey{
@@ -283,7 +283,7 @@ func (a authenticatorImpl) SendEmailAuthToken(ctx context.Context, p external.Au
 			throw(exc.New(exc.Failed, "Authenticator.sendEmailAuthToken", err.Error()))
 		}
 		db := a.api.server.db
-		tx, err := db.Begin()
+		tx, err := db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 
@@ -369,7 +369,7 @@ func cacheGrainViewInfo(
 		viewInfo, err := viewInfoFut.Struct()
 		throw(err)
 
-		tx, err := db.Begin()
+		tx, err := db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(tx.SetGrainViewInfo(string(grainID), viewInfo))
@@ -427,7 +427,7 @@ func (vp viewsPuller) Sync(ctx context.Context, p collection.Puller_sync) error 
 	return exn.Try0(func(throw exn.Thrower) {
 		// TODO(cleanup): update our wrapper to support one-off queries without having to
 		// create a whole transaction; this is too much boilerplate.
-		tx, err := vp.server.db.Begin()
+		tx, err := vp.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(vp.userSession.Credential)
@@ -510,7 +510,7 @@ func (vp viewsPuller) Attach(ctx context.Context, p external.UiView_Keyring_atta
 		return fmt.Errorf("not a view controller impl (type %T)", srv)
 	}
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := vp.server.db.Begin()
+		tx, err := vp.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(ctrl.Session.Credential)
@@ -531,7 +531,7 @@ func (s userSessionImpl) ListPackages(ctx context.Context, p external.UserSessio
 	p.Go()
 	into := p.Args().Into()
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := s.visitor.server.db.Begin()
+		tx, err := s.visitor.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		dbPkgs, err := tx.CredentialPackages(s.visitor.userSession.Credential)
@@ -576,7 +576,7 @@ func (s userSessionImpl) UninstallPackage(ctx context.Context, p external.UserSe
 			throw(results.SetReason(reason))
 		}
 
-		tx, err := s.visitor.server.db.Begin()
+		tx, err := s.visitor.server.db.BeginTx(ctx)
 		exn.WrapThrow(throw, "starting transaction", err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
@@ -619,7 +619,7 @@ func (s userSessionImpl) FindAccounts(ctx context.Context, p external.UserSessio
 		throw(err)
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := s.visitor.server.db.Begin()
+		tx, err := s.visitor.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		role, err := tx.CredentialRole(s.visitor.userSession.Credential)
@@ -654,7 +654,7 @@ func (s userSessionImpl) ListSharingTokens(ctx context.Context, p external.UserS
 	return exn.Try0(func(throw exn.Thrower) {
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := s.visitor.server.db.Begin()
+		tx, err := s.visitor.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
@@ -722,7 +722,7 @@ func (s userSessionImpl) Activity(ctx context.Context, p external.UserSession_ac
 		since := int64(p.Args().Since())
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := s.visitor.server.db.Begin()
+		tx, err := s.visitor.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
@@ -757,7 +757,7 @@ func (s userSessionImpl) UnreadCount(ctx context.Context, p external.UserSession
 	return exn.Try0(func(throw exn.Thrower) {
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := s.visitor.server.db.Begin()
+		tx, err := s.visitor.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
@@ -779,7 +779,7 @@ func (s userSessionImpl) MarkActivityRead(ctx context.Context, p external.UserSe
 		}
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := s.visitor.server.db.Begin()
+		tx, err := s.visitor.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
@@ -801,7 +801,7 @@ func (s userSessionImpl) OngoingNotifications(ctx context.Context, p external.Us
 	return exn.Try0(func(throw exn.Thrower) {
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := s.visitor.server.db.Begin()
+		tx, err := s.visitor.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
@@ -829,14 +829,14 @@ func (s userSessionImpl) OngoingNotifications(ctx context.Context, p external.Us
 // caller's account in the predicate, so another account's id is a silent
 // no-op; a dismissed or already-ended id is too, because the shell may click
 // a notification the app cancelled between polls.
-func (api externalApiImpl) DismissNotification(_ context.Context, p external.ExternalApi_dismissNotification) error {
+func (api externalApiImpl) DismissNotification(ctx context.Context, p external.ExternalApi_dismissNotification) error {
 	if api.userSession.Credential.Type == "" {
 		return ErrNotLoggedIn
 	}
 	return exn.Try0(func(throw exn.Thrower) {
 		id, err := p.Args().Id()
 		throw(err)
-		tx, err := api.server.db.Begin()
+		tx, err := api.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(api.userSession.Credential)
@@ -912,7 +912,7 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 		diskQuotaAvailable := projectQuotaAvailable(pc.server.grainsDir())
 		var projectID int64
 
-		tx, err := pc.server.db.Begin()
+		tx, err := pc.server.db.BeginTx(ctx)
 		exn.WrapThrow(th, "creating database transaction", err)
 
 		defer tx.Rollback()
@@ -1037,7 +1037,7 @@ func (s userSessionImpl) InstallPackage(ctx context.Context, p external.UserSess
 	if global {
 		// Reject before creating the stream: an unauthorized global install
 		// must fail at the call, not asynchronously through getPackage.
-		tx, err := s.visitor.server.db.Begin()
+		tx, err := s.visitor.server.db.BeginTx(ctx)
 		if err != nil {
 			return err
 		}
