@@ -14,6 +14,7 @@ nav:
   - Demo: demo.md
   - Offline: offline.md
   - Troubleshoot: troubleshoot.md
+  - Resource monitoring options: resource-monitoring-options.md
   - Hardening: hardening.md
   - Developer guide:
       - Packaging apps: develop/packaging.md
