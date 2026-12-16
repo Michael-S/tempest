@@ -5,7 +5,7 @@ Plan item: M10.6 (review finding 6)
 Depends on: M10-05 (workflow edits; do that first to avoid merge conflicts)
 Blocks: M10-13 (enables errcheck on top of this toolchain)
 Size: 1 day
-Status: not started
+Status: implemented
 
 ## Context
 
@@ -199,3 +199,101 @@ importer tests (`go test ./internal/server/database/legacy/...`).
   keyed on `scripts/ci-install-tools.sh` so version bumps invalidate it.
 - `ci-install-tools.sh --minimal` is used by the lint job; if you install the
   new tools only in the non-minimal path, the lint job will not have them.
+
+## Implementation notes
+
+Implemented on branch `step/M10-06-static-analysis` (commit
+`M10-06: add staticcheck/gosec, govulncheck, and actionlint to CI lint`,
+merged to `main`).
+
+Tools and versions:
+
+- `golangci-lint` **v2.16.0** (official release tarball for `linux-amd64`,
+  extracted as `$prefix/bin/golangci-lint`; version-checked with
+  `golangci-lint version`). Not `go install`: the tarball is the release the
+  config was tested against and keeps the install fast.
+- `actionlint` **v1.7.12** (official `linux_amd64` release tarball,
+  version-checked with `actionlint -version`).
+- `govulncheck` **v1.11.0** (`GOBIN="$prefix/bin" go install
+  golang.org/x/vuln/cmd/govulncheck@v1.11.0`, version-checked via
+  `go version -m`).
+- All three are installed in both default and `--minimal` modes; the script's
+  header/`--help` range was widened for the new tool line.
+
+`.golangci.yml` (v2 schema) — deviations from R2's list, all documented inline:
+
+1. Enabled linters: `staticcheck`, `govet`, `gosec`, `misspell`, `revive`,
+   `bodyclose`, `unconvert`, `errorlint`, `unused`, `ineffassign`. `errcheck`
+   stays disabled for `M10-13`. Generated paths (`^capnp/.*\.capnp\.go$`,
+   `^internal/config/config\.go$`) and `testdata/` are excluded via
+   `linters.exclusions.paths`.
+2. gosec rules disabled in `linters.settings.gosec.excludes` with reasons in
+   the YAML (repeated in `doc/develop/ci.md`): `G104` (unchecked errors,
+   overlaps `errcheck`, deferred to `M10-13`), `G115` (bounded integer
+   conversions), `G304` (data-driven paths), `G301`/`G302`/`G306` (deliberate
+   0755/0644 modes), `G204`/`G702` (configured subprocesses), `G201`/`G202`
+   (SQL built from constant column lists/placeholders), and the
+   taint-analysis rules `G703`-`G710` (data-driven paths/redirects/proxied
+   app traffic). Every remaining finding is fixed or carries an inline
+   `//nolint:gosec // reason` (G101/G124/G120/G122/G404/G114/G103/G402/G118/
+   G501/G401).
+3. revive runs an explicit list of correctness rules (`blank-imports`,
+   `context-as-argument`, `error-naming`, `error-return`, `error-strings`,
+   `errorf`, `indent-error-flow`, `receiver-naming`, `redefines-builtin-id`,
+   `superfluous-else`, `time-naming`, `unreachable-code`, `empty-block`,
+   `range`, `increment-decrement`, `dot-imports`, `unexported-return`) and
+   omits the style rules this codebase does not enforce (`exported`,
+   `unused-parameter`, `package-comments`, `var-naming`). `unused` and
+   `ineffassign` are also enabled.
+
+Findings fixed (all real, no blanket silence):
+
+- `staticcheck`: `bsontype.*` deprecated constants -> `bson.Type*` in
+  `legacy/import.go`; `errors.Is`/`context.TODO()`/tagged-switch/conversion
+  fixes; `internal/browser/main/apps.go` **real bug**: `appinfo.Group`'s
+  warnings were assigned over the per-package warnings; they are now
+  appended. Two unused wrapper functions (`avatarPath`, `orgBrandingFile`)
+  removed.
+- `errorlint`: `%v` -> `%w` for wrapped errors, `err == X` -> `errors.Is`
+  (including all `sql.ErrNoRows`/`io.EOF` checks), and the `sign.go` error
+  switch.
+- `misspell`: six comment/string typos fixed.
+- `unconvert`: 23 redundant conversions removed.
+- `revive`: blank-import comments, builtin-id renames (`min`/`max`/`cap`/
+  `close`), `emailPerMinute`/`emailPerHour` -> `emailMinuteWindow`/
+  `emailHourWindow`, empty-block restructures, indent-error-flow cleanups,
+  receiver naming.
+
+`scripts/ci-lint.sh`: runs gofmt -> vet -> golangci-lint (host list and
+`GOOS=js GOARCH=wasm ./internal/browser/... ./cmd/webui/`) -> shellcheck ->
+actionlint -> intlgen -> fixmes -> check-workflows -> govulncheck (host and
+wasm). Missing `golangci-lint`, `actionlint` or `govulncheck` is a failure
+when `CI` is set and a warning+skip locally (shellcheck keeps its existing
+optional policy). `GOVULNCHECK_OFFLINE=1` skips the vulnerability DB locally
+only (CI never skips). `make check` is unchanged and no `lint` Makefile target
+was added (R5 optional; `doc/develop/ci.md` documents the local commands).
+
+govulncheck dependency bumps (R3): the scan found 9 reachable vulnerabilities
+in 5 modules; fixed by upgrading `github.com/klauspost/compress` 1.17.0 ->
+1.20.2, `golang.org/x/image` -> v0.45.0, `go.opentelemetry.io/otel`/`trace`/
+`metric`/`log` -> v1.47.0, `github.com/go-jose/go-jose/v4` -> v4.1.6 and
+`google.golang.org/grpc` -> v1.83.2 (`go mod tidy` updated `go.sum`). Final
+`govulncheck` output is "No vulnerabilities found." on both host and wasm;
+no accepted-risk entries were needed in `doc/hardening.md`. The legacy
+importer tests (`go test ./internal/server/database/legacy/...`) pass after
+the bumps; no schema/column changed, so `import.go` and the `M7-05a` parity
+table are untouched.
+
+Verification: `./scripts/ci-install-tools.sh --minimal` installed the three
+tools and a second run printed no reinstall lines (it still stops at the
+pre-existing `bpf_asm` build on this host because `bison` is not installed;
+CI installs `bison` via apt); `./scripts/ci-lint.sh` passes; negative checks
+confirmed a deliberate gosec finding fails golangci-lint and a malformed
+workflow fails actionlint; `make build`, `doc-check.sh` and
+`check-fixmes.sh` pass. `./scripts/run-tests.sh -count=1` passes on a final
+run; one earlier run failed only on the pre-existing `TestConnectProxiesBytes`
+`t.TempDir` cleanup flake (`directory not empty`: a `test.sqlite3-journal`
+from the still-open network connection's audit write), which reproduces on a
+clean worktree of `HEAD` (before this step) and passes standalone. The manual
+DoD's "clean CI run" was not run here (no CI dispatch); next step in plan
+order is `M10-07`.
