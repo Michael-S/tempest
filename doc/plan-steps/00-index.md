@@ -132,7 +132,7 @@ name; look the table up in the migration that creates it.
 | `M10-01` | implemented |
 | `M10-02` | implemented |
 | `M10-03` | implemented |
-| `M10-04` | planned |
+| `M10-04` | implemented |
 | `M10-05` | planned |
 | `M10-06` | planned |
 | `M10-07` | planned |
@@ -2187,9 +2187,16 @@ Implementation notes for all M10 steps:
   `BeginTx(context.Background())`, and ~100 `Begin()` sites with a context in
   scope now use `BeginTx(ctx)`. `database.go` moved: see `M10-03`'s
   Implementation notes for the post-step line map, and `M10-04`'s context now
-  cites `database.go:57-82`. Lowest-numbered unblocked step now is `M10-04`
-  (`M10-05`, `M10-07`, `M10-08`,
-  `M10-09`, `M10-10` and `M10-12` are also unblocked).
+  cites `database.go:57-82`. `M10-04` is implemented: the four stale
+  FK comments (`queries.go` x3, `admin.go` x1) and the `purge_test.go`
+  comment now describe enforced FKs and why explicit checks/ordering remain
+  (friendly error types; `keyringEntries.sha256`, `grants.grainId` and
+  `publishedSites.grainId` have no `ON DELETE` clause), and
+  `TestForeignKeyCascadeAndNoCascade` locks enforcement, cascade and
+  no-cascade behaviour; no production logic or schema changed. Lowest-numbered
+  unblocked step now is `M10-05`
+  (`M10-07`, `M10-08`, `M10-09`, `M10-10` and `M10-12` are also unblocked;
+  `M10-06` waits on `M10-05`).
 - `M10-08` deliberately leaves the `internal/server/main` package split out of
   scope (mechanical file splits and template extraction only) because moving
   handlers into subpackages is a large, risky change; record the remaining

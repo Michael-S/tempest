@@ -5,7 +5,7 @@ Plan item: M10.4 (review finding 4)
 Depends on: nothing (coordinate with M10-03, which edits `database.go`)
 Blocks: nothing
 Size: 2-3 hours
-Status: not started
+Status: implemented
 
 ## Context
 
@@ -168,3 +168,44 @@ untouched.
   including `ALTER TABLE` additions, not only the first `CREATE TABLE`.
 - Do not change error types/messages that tests assert (`ErrPackageInUse`,
   `ErrNoSuchPackage`, `ErrNoSuchGrain`) while "fixing" comments.
+
+## Implementation notes
+
+Implemented on branch `step/M10-04-fk-comments`. Comments and tests only; no
+production query logic changed (R4).
+
+- `queries.go` `DeletePackage`: the comment now states FKs are enforced and the
+  explicit count is kept because `grains.packageId` has no `ON DELETE` clause:
+  a raw delete would fail with `FOREIGN KEY constraint failed` instead of
+  returning the documented `ErrPackageInUse`.
+- `queries.go` `SetGrainPackage`: the explicit target-package check is kept so
+  a missing package returns `ErrNoSuchPackage` rather than SQLite's raw FK
+  error.
+- `queries.go` `PermanentlyDeleteGrain`: documents the verified DDL —
+  `keyringEntries.sha256` -> `sturdyRefs(sha256)` and `grants.grainId` /
+  `publishedSites.grainId` -> `grains(id)` have no `ON DELETE` clause and
+  block a parent delete; only `sturdyRefs.grainId` declares `ON DELETE
+  CASCADE`; `activity`, `ongoingNotifications`, `scheduledJobs` and
+  `apiTokens` have no FK on `grainId`, so the explicit deletes keep the purge
+  complete and schema-version independent.
+- `admin.go` `DeleteAccount`: states FKs are enforced; the ordering and NULLs
+  clear every row referencing `accounts(id)` (credentials, sessions,
+  keyringEntries, grants, orgMembers, invites, activity, ongoingNotifications,
+  publishedSites, settings, auditLog, with `grains.ownerId` guarded above)
+  before the account delete.
+- `purge_test.go`: comment now frames the test as a guard for the required
+  delete order now that FKs are enforced.
+- R2 grep found no other stale "not enforced" / "no cascade" / "PRAGMA
+  foreign_keys" statements in `internal/server/database` (`database.go` and
+  `legacy/import_test.go` already described enforcement correctly).
+- Tests: `TestForeignKeysEnforced` kept, and new
+  `TestForeignKeyCascadeAndNoCascade` in `migrations_test.go` asserts a
+  dangling `keyringEntries.sha256` insert is refused, deleting a referenced
+  `sturdyRefs` row or a `grains` row with a `grants` row fails with
+  `FOREIGN KEY constraint failed`, and after the grant is removed the grain
+  delete succeeds and cascades its `sturdyRefs` row. RED: flipping the DSN to
+  `_foreign_keys=off` fails the new test; the file was restored byte-for-byte.
+- No schema change, so `import.go` and the `M7-05a` parity table are
+  untouched. `go test ./internal/server/database/... -count=1`, `make build`,
+  `./scripts/run-tests.sh -count=1`, `scripts/check-fixmes.sh`,
+  `scripts/ci-lint.sh` and the DoD grep pass.
