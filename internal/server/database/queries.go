@@ -21,6 +21,7 @@ import (
 	"zenhack.net/go/tempest/capnp/identity"
 	spk "zenhack.net/go/tempest/capnp/package"
 	"zenhack.net/go/tempest/internal/capnp/system"
+	"zenhack.net/go/tempest/internal/common/appids"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
 	"zenhack.net/go/util/exn"
@@ -193,6 +194,41 @@ func (tx Tx) PackagesByAppId(appID string) ([]Package, error) {
 		ret = append(ret, pkg)
 	}
 	return ret, exc.WrapError("PackagesByAppId", rows.Err())
+}
+
+// PackagesByAppIDs returns every installed package whose appId is one of
+// appIDs, newest appVersion first. It is the alias-aware counterpart of
+// PackagesByAppId: callers pass appids.Aliases(appID) so packages signed with
+// a replacement app ID are considered alongside the original. An empty list
+// yields an empty result and no error.
+func (tx Tx) PackagesByAppIDs(appIDs []string) ([]Package, error) {
+	if len(appIDs) == 0 {
+		return nil, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(appIDs)), ",")
+	args := make([]any, 0, len(appIDs))
+	for _, appID := range appIDs {
+		args = append(args, appID)
+	}
+	rows, err := tx.sqlTx.Query(
+		`SELECT `+packageColumns+` FROM packages
+		WHERE appId IN (`+placeholders+`)
+		ORDER BY appVersion DESC, id`,
+		args...,
+	)
+	if err != nil {
+		return nil, exc.WrapError("PackagesByAppIDs", err)
+	}
+	defer rows.Close()
+	var ret []Package
+	for rows.Next() {
+		pkg, err := scanPackage(rows)
+		if err != nil {
+			return nil, exc.WrapError("PackagesByAppIDs", err)
+		}
+		ret = append(ret, pkg)
+	}
+	return ret, exc.WrapError("PackagesByAppIDs", rows.Err())
 }
 
 // NewestPackageForApp returns the installed package with the highest
@@ -415,10 +451,12 @@ func (tx Tx) UpdatableGrains(accountID types.AccountID) ([]GrainUpdate, error) {
 		return nil, exc.WrapError("UpdatableGrains: role", err)
 	}
 
-	// newestVisible maps appId to the newest ready package the account may
-	// use. Only the columns the comparison needs are read: this runs on
-	// every keyring sync, and decoding every package's manifest here would
-	// be wasted work.
+	// newestVisible maps canonical appId to the newest ready package the
+	// account may use. Only the columns the comparison needs are read: this
+	// runs on every keyring sync, and decoding every package's manifest here
+	// would be wasted work. Keys are resolved through the Sandstorm app-ID
+	// replacement table so an old package and its replacement compete by
+	// appVersion under one app.
 	type target struct {
 		id            types.ID[Package]
 		appVersion    uint32
@@ -451,9 +489,10 @@ func (tx Tx) UpdatableGrains(accountID types.AccountID) ([]GrainUpdate, error) {
 		if appID.String == "" {
 			continue
 		}
-		// Ordered newest first, so the first row per appId wins.
-		if _, ok := newestVisible[appID.String]; !ok {
-			newestVisible[appID.String] = target{
+		canonical := appids.Resolve(appID.String)
+		// Ordered newest first, so the first row per canonical appId wins.
+		if _, ok := newestVisible[canonical]; !ok {
+			newestVisible[canonical] = target{
 				id:            id,
 				appVersion:    uint32(appVersion.Int64),
 				minUpgradable: uint32(minUpgradable.Int64),
@@ -513,7 +552,7 @@ func (tx Tx) UpdatableGrains(accountID types.AccountID) ([]GrainUpdate, error) {
 			// Unknown app identity: never match it to another package.
 			continue
 		}
-		target, ok := newestVisible[update.AppID]
+		target, ok := newestVisible[appids.Resolve(update.AppID)]
 		if !ok || target.id == pkgID || target.appVersion <= update.FromVersion {
 			continue
 		}

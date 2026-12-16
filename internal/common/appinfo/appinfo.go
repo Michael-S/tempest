@@ -14,6 +14,7 @@ import (
 	"capnproto.org/go/capnp/v3"
 	spk "zenhack.net/go/tempest/capnp/package"
 	"zenhack.net/go/tempest/capnp/util"
+	"zenhack.net/go/tempest/internal/common/appids"
 )
 
 // Icon contexts. The manifest stores one icon per context; the shell asks
@@ -108,6 +109,10 @@ func Group(pkgs []Package) ([]App, []string) {
 		if unknown {
 			key = p.ID
 			title = ""
+		} else {
+			// Group packages signed with a replacement app ID (Sandstorm's
+			// app-ID replacement table) under the canonical ID.
+			key = appids.Resolve(key)
 		}
 		g, ok := groups[key]
 		if !ok {

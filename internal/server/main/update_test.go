@@ -226,6 +226,142 @@ func TestUpdateStopsContainerFirst(t *testing.T) {
 	})
 }
 
+const (
+	mediaWikiOldAppID = "p04q48xd2kgkystkrda5n77kdns6u569wnactgh904tf7s3vev70"
+	mediaWikiNewAppID = "yzsw82ka30zwtv4xvq6pkm71zdz19rwx7dgm5qvm5hvjudq8g0a0"
+)
+
+// seedReplacementFixture installs an old MediaWiki package (v1) with Alice's
+// grain on it, plus a v2 package signed with the replacement app ID owned by
+// owner ("" = global).
+func seedReplacementFixture(t *testing.T, db database.DB, owner types.AccountID) types.Credential {
+	t.Helper()
+	tx := beginTestTx(t, db)
+	addTestAccount(t, tx, "id_alice")
+	addUpdatePackage(t, tx, "pkg_old", mediaWikiOldAppID, 1, 0, "")
+	addUpdatePackage(t, tx, "pkg_new", mediaWikiNewAppID, 2, 0, owner)
+	require.NoError(t, tx.AddGrain(database.NewGrain{
+		GrainID: "grain123",
+		PkgID:   "pkg_old",
+		OwnerID: "id_alice",
+		Title:   "Wiki",
+	}))
+	cred := addTestCredential(t, tx, "id_alice")
+	require.NoError(t, tx.Commit())
+	return cred
+}
+
+// TestUpdateAppSwitchesToReplacementPackage covers M8-01 R3: updateApp finds
+// the replacement package through the alias table and switches the grain to
+// it, leaving stored app IDs untouched.
+func TestUpdateAppSwitchesToReplacementPackage(t *testing.T) {
+	db := openTestDB(t)
+	cred := seedReplacementFixture(t, db, "")
+	dir := redirectGrainsDir(t)
+	redirectBackupsDir(t)
+	grainDir := makeGrainDir(t, dir, "grain123")
+
+	srv, _ := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	ok, message, err := callUpdateApp(t, restartController(t, db, srv, cred))
+	require.NoError(t, err)
+	require.True(t, ok, message)
+	assert.Contains(t, message, "updated from v1 to v2")
+
+	tx := beginTestTx(t, db)
+	_, version, pkgID, err := tx.GrainAppInfo("grain123")
+	require.NoError(t, err)
+	assert.Equal(t, uint32(2), version)
+	assert.Equal(t, types.ID[database.Package]("pkg_new"), pkgID)
+
+	oldPkg, _, err := tx.PackageByID("pkg_old")
+	require.NoError(t, err)
+	assert.Equal(t, mediaWikiOldAppID, oldPkg.AppID,
+		"the old package row keeps its historical app ID")
+	newPkg, _, err := tx.PackageByID("pkg_new")
+	require.NoError(t, err)
+	assert.Equal(t, mediaWikiNewAppID, newPkg.AppID,
+		"the replacement package row keeps its app ID")
+
+	data, err := os.ReadFile(filepath.Join(grainDir, "sandbox", "data"))
+	require.NoError(t, err)
+	assert.Equal(t, []byte("precious"), data, "the grain's var/ data survives")
+}
+
+// TestUpdateAppRespectsReplacementVisibility covers M8-01 R5/M1-07: another
+// user's private replacement package is not an update target, while a global
+// one is visible to everyone and an admin sees every package.
+func TestUpdateAppRespectsReplacementVisibility(t *testing.T) {
+	t.Run("other user's private replacement is not offered", func(t *testing.T) {
+		db := openTestDB(t)
+		cred := seedReplacementFixture(t, db, "id_bob")
+		redirectGrainsDir(t)
+		redirectBackupsDir(t)
+
+		tx := beginTestTx(t, db)
+		addTestAccount(t, tx, "id_bob")
+		require.NoError(t, tx.Commit())
+
+		srv, _ := newTestServer(t, db)
+		t.Cleanup(srv.Release)
+
+		ok, message, err := callUpdateApp(t, restartController(t, db, srv, cred))
+		require.NoError(t, err)
+		assert.True(t, ok)
+		assert.Equal(t, "already up to date", message)
+
+		tx = beginTestTx(t, db)
+		_, version, pkgID, err := tx.GrainAppInfo("grain123")
+		require.NoError(t, err)
+		assert.Equal(t, uint32(1), version)
+		assert.Equal(t, types.ID[database.Package]("pkg_old"), pkgID)
+	})
+
+	t.Run("global replacement is visible", func(t *testing.T) {
+		db := openTestDB(t)
+		cred := seedReplacementFixture(t, db, "")
+		redirectGrainsDir(t)
+		redirectBackupsDir(t)
+
+		srv, _ := newTestServer(t, db)
+		t.Cleanup(srv.Release)
+
+		ok, message, err := callUpdateApp(t, restartController(t, db, srv, cred))
+		require.NoError(t, err)
+		require.True(t, ok, message)
+
+		tx := beginTestTx(t, db)
+		_, _, pkgID, err := tx.GrainAppInfo("grain123")
+		require.NoError(t, err)
+		assert.Equal(t, types.ID[database.Package]("pkg_new"), pkgID)
+	})
+
+	t.Run("admin sees another user's private replacement", func(t *testing.T) {
+		db := openTestDB(t)
+		seedReplacementFixture(t, db, "id_bob")
+		redirectGrainsDir(t)
+		redirectBackupsDir(t)
+
+		tx := beginTestTx(t, db)
+		addTestAccount(t, tx, "id_bob")
+		adminCred := addTestAccountWithCredential(t, tx, "id_admin", types.RoleAdmin)
+		require.NoError(t, tx.Commit())
+
+		srv, _ := newTestServer(t, db)
+		t.Cleanup(srv.Release)
+
+		ok, message, err := callUpdateApp(t, restartController(t, db, srv, adminCred))
+		require.NoError(t, err)
+		require.True(t, ok, message)
+
+		tx = beginTestTx(t, db)
+		_, _, pkgID, err := tx.GrainAppInfo("grain123")
+		require.NoError(t, err)
+		assert.Equal(t, types.ID[database.Package]("pkg_new"), pkgID)
+	})
+}
+
 func TestUpdateNotOwner(t *testing.T) {
 	db := openTestDB(t)
 	seedUpdateFixture(t, db, 0)

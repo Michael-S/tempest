@@ -55,6 +55,39 @@ func TestUpdatableGrainsFindsNewerVersion(t *testing.T) {
 	})
 }
 
+// TestUpdatableGrainsUsesAppIdReplacement covers M8-01: a grain running a
+// package with an old app ID is offered an update to a visible package signed
+// with the replacement app ID from Sandstorm's table.
+func TestUpdatableGrainsUsesAppIdReplacement(t *testing.T) {
+	const (
+		mediaWikiOld = "p04q48xd2kgkystkrda5n77kdns6u569wnactgh904tf7s3vev70"
+		mediaWikiNew = "yzsw82ka30zwtv4xvq6pkm71zdz19rwx7dgm5qvm5hvjudq8g0a0"
+	)
+	testWithTx(t, func(tx Tx) {
+		addTestAccount(t, tx, "id_alice")
+		addVersionedPackage(t, tx, "pkg_old", mediaWikiOld, 1, 0, "")
+		addVersionedPackage(t, tx, "pkg_new", mediaWikiNew, 2, 0, "")
+		require.NoError(t, tx.AddGrain(NewGrain{
+			GrainID: "grain1",
+			PkgID:   "pkg_old",
+			OwnerID: "id_alice",
+			Title:   "Wiki",
+		}))
+
+		updates, err := tx.UpdatableGrains("id_alice")
+		require.NoError(t, err)
+		require.Len(t, updates, 1)
+		update := updates[0]
+		assert.Equal(t, types.GrainID("grain1"), update.GrainID)
+		assert.Equal(t, mediaWikiOld, update.AppID,
+			"the grain's stored app ID is reported unchanged")
+		assert.Equal(t, uint32(1), update.FromVersion)
+		assert.Equal(t, uint32(2), update.ToVersion)
+		assert.Equal(t, types.ID[Package]("pkg_new"), update.ToPackageID)
+		assert.True(t, update.Upgradable)
+	})
+}
+
 func TestUpdatableGrainsIgnoresSameVersion(t *testing.T) {
 	testWithTx(t, func(tx Tx) {
 		addTestAccount(t, tx, "id_alice")

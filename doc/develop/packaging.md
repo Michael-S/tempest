@@ -57,6 +57,41 @@ padding). The `id` in `sandstorm-pkgdef.capnp` must match a key in the keyring.
   offline and treat it as a release credential. `spk` itself warns when it
   creates or appends to a keyring.
 
+### App-ID replacements (repackaged apps)
+
+When an app's signing key is lost or compromised, Sandstorm lets the app
+publish a replacement key and records the pair `original -> replacement` in
+`src/sandstorm/appid-replacements.capnp` (in Sandstorm's source tree, branch
+`dev`; packages signed with the replacement key are treated as the same app).
+Well-known entries include Paperwork, draw.io, Wekan, WordPress, MediaWiki,
+Dillinger and MediaGoblin.
+
+Tempest applies the same pairs **at read time** from
+`internal/common/appids/appids.go`, which carries a verbatim copy of
+Sandstorm's `appIdReplacementList` (provenance and pinned commit are in the
+file comment). Stored `packages.appId` and grain package references are never
+rewritten, so imported rows keep their historical provenance. Resolver
+behaviour:
+
+- listing/grouping in the shell (`internal/common/appinfo`) groups packages
+  whose app IDs resolve to one canonical ID under a single app, showing the
+  newest package's metadata and icon while still listing every package version
+  for uninstall;
+- update detection (`UpdatableGrains`) and `updateApp` compare versions across
+  all alias packages of an app, while still enforcing per-user/global package
+  visibility and `minUpgradableAppVersion`;
+- chains resolve to a fixed point and a cycle falls back to the input ID;
+  unknown IDs match only themselves.
+
+To add an entry (for example after installing an app from Sandstorm's
+replacement table that Tempest does not know yet), edit
+`internal/common/appids/appids.go`: append the `original` and `replacement`
+app IDs exactly as printed (52-character lowercase base32; never fuzzy-match
+or truncate), and add a test case in `internal/common/appids/appids_test.go`.
+This table is a compatibility exception for repackaged or re-keyed apps, not a
+general rename or alias mechanism: do not add entries for a new app or a
+voluntary rename, and do not use it to hide a wrong key.
+
 Verify or inspect a package without installing it:
 
 ```sh

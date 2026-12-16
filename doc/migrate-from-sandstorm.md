@@ -96,7 +96,11 @@ a verification mismatch. Usage errors exit 2. A dry run never writes.
 
 The table below matches the legacy import parity table in
 `doc/plan-steps/M7-05a-import-fixtures-and-mappings.md` row for row. A row that
-is not fully imported states its consequence for users.
+is not fully imported states its consequence for users. Imported grains of
+apps that Sandstorm repackaged under a replacement app ID keep their historical
+ID but become updatable once a visible package signed with the replacement key
+is installed, because Tempest applies Sandstorm's app-ID replacement table at
+read time.
 
 | Sandstorm data | Tempest result | Consequence |
 |---|---|---|
@@ -114,6 +118,7 @@ is not fully imported states its consequence for users.
 | package install time | `packages.installTime` from `createdAt`/`updatedAt`; NULL when the snapshot has no timestamp | — |
 | package owner | `packages.ownerAccountId` is NULL, so imported apps are global and visible to every account | — |
 | app updates for imported grains | `UpdatableGrains` skips grains whose package `appId` is empty, so two unknown packages never match each other | — |
+| Sandstorm app-ID replacement pairs (read-time aliases) | replacement pairs from Sandstorm's table are applied at read time; imported package and grain `appId` values are not rewritten, and a grain of an old app ID is offered a visible replacement package as an update | — |
 | grains (id, package, title, owner) | `grains` rows with their id, package, title and owner | — |
 | grain trash state | not imported: the export drops trashed grains; imported grains are live | Trashed grains from Sandstorm cannot be restored through the migration; only live grains arrive. |
 | grain sharing (`apiTokens` named shares; legacy `grains.users` array when present) | `grants` rows: grantee from `owner.user.accountId`, grantor from `accountId`, permissions resolved from `roleAssignment` against the grain's cached view info | Shares whose permissions cannot be resolved (for example "all access" on a grain that was never opened) are skipped with a warning and must be re-created. |

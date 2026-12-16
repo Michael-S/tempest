@@ -12,6 +12,7 @@ import (
 
 	"capnproto.org/go/capnp/v3/exc"
 	"zenhack.net/go/tempest/capnp/external"
+	"zenhack.net/go/tempest/internal/common/appids"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/cgroup"
 	"zenhack.net/go/tempest/internal/server/database"
@@ -486,16 +487,18 @@ func (c uiViewControllerImpl) Restart(ctx context.Context, p external.UiView_Con
 var grainPackageSwitcher = database.Tx.SetGrainPackage
 
 // newestVisiblePackage returns the newest ready package for appID that the
-// account may use. PackagesByAppId is ordered newest first; the first
-// accessible one is the update target. Visibility follows M1-07: an admin may
-// use every package, everyone else their own plus global rows.
+// account may use, including packages signed with an app ID that the Sandstorm
+// replacement table maps to the same canonical app (appids.Aliases).
+// PackagesByAppIDs is ordered newest first; the first accessible one is the
+// update target. Visibility follows M1-07: an admin may use every package,
+// everyone else their own plus global rows.
 func newestVisiblePackage(
 	tx database.Tx,
 	role types.Role,
 	accountID types.AccountID,
 	appID string,
 ) (database.Package, error) {
-	pkgs, err := tx.PackagesByAppId(appID)
+	pkgs, err := tx.PackagesByAppIDs(appids.Aliases(appID))
 	if err != nil {
 		return database.Package{}, err
 	}

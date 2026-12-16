@@ -139,6 +139,39 @@ func TestGroupPackagesByAppID(t *testing.T) {
 	assert.Equal(t, 1, app.Actions[1].Index)
 }
 
+func TestAppInfoGroupsReplacementAppIds(t *testing.T) {
+	const (
+		mediaWikiOld = "p04q48xd2kgkystkrda5n77kdns6u569wnactgh904tf7s3vev70"
+		mediaWikiNew = "yzsw82ka30zwtv4xvq6pkm71zdz19rwx7dgm5qvm5hvjudq8g0a0"
+	)
+	old := newManifest(t)
+	setTitle(t, old, "MediaWiki")
+	setMarketingVersion(t, old, "1.35")
+	setDescription(t, old, "old description")
+
+	newest := newManifest(t)
+	setTitle(t, newest, "MediaWiki")
+	setMarketingVersion(t, newest, "1.42")
+	setDescription(t, newest, "new description")
+
+	apps, warnings := Group([]Package{
+		{ID: "pkg-old", AppID: mediaWikiOld, Version: 1, Manifest: old},
+		{ID: "pkg-new", AppID: mediaWikiNew, Version: 2, Manifest: newest},
+	})
+	assert.Empty(t, warnings)
+	require.Len(t, apps, 1, "replacement app IDs must group as one app")
+	app := apps[0]
+	assert.Equal(t, mediaWikiNew, app.Key, "the canonical replacement ID is the group key")
+	assert.False(t, app.Unknown)
+	assert.Equal(t, "MediaWiki", app.Title)
+	assert.Equal(t, "1.42", app.MarketingVersion)
+	assert.Equal(t, "new description", app.Description)
+	assert.Equal(t, []Installed{
+		{ID: "pkg-new", Version: 2},
+		{ID: "pkg-old", Version: 1},
+	}, app.Packages, "individual package versions stay visible, newest first")
+}
+
 func TestGroupLegacyPackagesStaySeparate(t *testing.T) {
 	a := newManifest(t)
 	setTitle(t, a, "Same Title")

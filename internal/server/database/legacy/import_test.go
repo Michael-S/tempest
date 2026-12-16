@@ -334,6 +334,78 @@ func TestImportPackagesWithoutAppIdNeverUpdate(t *testing.T) {
 		"unknown app ids must never be matched to each other")
 }
 
+// TestImportOldAppIdBecomesUpdatable covers M8-01 R6: imported app IDs are not
+// rewritten, but a grain whose imported package carries an old Sandstorm app
+// ID is offered an update once a package signed with the replacement app ID is
+// installed.
+func TestImportOldAppIdBecomesUpdatable(t *testing.T) {
+	const (
+		mediaWikiOld = "p04q48xd2kgkystkrda5n77kdns6u569wnactgh904tf7s3vev70"
+		mediaWikiNew = "yzsw82ka30zwtv4xvq6pkm71zdz19rwx7dgm5qvm5hvjudq8g0a0"
+	)
+	apps := t.TempDir()
+	oldApps := appsDir
+	appsDir = apps
+	t.Cleanup(func() { appsDir = oldApps })
+
+	writeManifest(t, apps, "pkgOld", 1, 0)
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id":       "id_alice",
+		"type":      "account",
+		"signupKey": true,
+		"profile":   bson.M{"name": "Alice", "handle": "alice"},
+	})
+	writeCollection(t, snapshotDir, "packages", bson.M{
+		"_id":   "pkgOld",
+		"appId": mediaWikiOld,
+	})
+	writeCollection(t, snapshotDir, "grains", bson.M{
+		"_id":       "grain123",
+		"packageId": "pkgOld",
+		"title":     "Imported Wiki",
+		"userId":    "id_alice",
+	})
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	importOK(t, sqlitePath, snapshotDir)
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	db, err := database.InitDB(sqlDB)
+	require.NoError(t, err)
+	defer db.Close()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+
+	oldPkg, _, err := tx.PackageByID("pkgOld")
+	require.NoError(t, err)
+	assert.Equal(t, mediaWikiOld, oldPkg.AppID,
+		"the imported app ID must not be rewritten")
+
+	// Install the replacement package into the imported database.
+	_, seg := capnp.NewSingleSegmentMessage(nil)
+	manifest, err := spk.NewRootManifest(seg)
+	require.NoError(t, err)
+	manifest.SetAppVersion(2)
+	require.NoError(t, tx.AddPackage(database.Package{
+		ID:       "pkgNew",
+		AppID:    mediaWikiNew,
+		Manifest: manifest,
+	}))
+	require.NoError(t, tx.ReadyPackage("pkgNew"))
+
+	updates, err := tx.UpdatableGrains("id_alice")
+	require.NoError(t, err)
+	require.Len(t, updates, 1)
+	assert.Equal(t, types.GrainID("grain123"), updates[0].GrainID)
+	assert.Equal(t, types.ID[database.Package]("pkgNew"), updates[0].ToPackageID)
+	assert.Equal(t, uint32(2), updates[0].ToVersion)
+}
+
 // TestImportGrainAttachIsIdempotent imports a grain and then re-attaches it
 // to its owner (what happens when a share link is redeemed by the owner, or
 // when attach() follows a sync()). The keyring entry must be updated in
