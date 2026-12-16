@@ -5,7 +5,7 @@ Plan item: M9.4 (option A3 from `doc/resource-monitoring-options.md`)
 Depends on: M9-01 (server snapshot), M9-03 (grain sampler/history)
 Blocks: M9-05, M9-06 (both link from this page)
 Size: 2 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -200,3 +200,60 @@ adds no table/column. `import.go` and the `M7-05a` parity table are untouched.
 - Distinguish cgroup `memory.current` (charged memory incl. page cache) from
   host RSS; label totals accordingly so admins do not add grain totals to the
   server's RSS and expect the host total.
+
+## Implementation notes
+
+Implemented as specified (no schema change; `import.go` and the `M7-05a`
+parity table untouched). Code: `AdminGrainRow` gains `PackageID`/`AppID` and
+`ListGrainsWithLimits` (`internal/server/database/queries.go`) selects
+`grains.packageId` plus `COALESCE(packages.appId, '')` from a `LEFT JOIN`
+(existing field order unchanged); `internal/server/main/admin_resources.go`
+holds `handleAdminResources`, `adminResourcesTmpl`, the display structs and
+`formatByteCount`/`byteCount`; the route is registered in `server.go` next to
+`/admin/grains`; `adminHomeTmpl` gains the `/admin/resources` link; catalog
+keys `admin.nav.resources_desc` and the `admin.resources.*` block are in
+`internal/browser/intl/locales/en.json` (normalized with
+`go generate ./internal/browser/intl/...`); `doc/troubleshoot.md` gains the
+"Grain and server memory" subsection under "Server resource snapshot".
+`doc/resource-monitoring-options.md` had no implemented-status prose, so it
+was left unchanged.
+
+Tests added: `TestListGrainsWithLimitsIncludesPackageIdentity` (database;
+seeded app, empty-appId package, and missing package row) and
+`internal/server/main/admin_resources_test.go`:
+`TestAdminResourcesPageShowsServerAndGrains`,
+`TestAdminResourcesPageNoCgroupDegrades`, `TestAdminResourcesPageEmpty`,
+`TestAdminResourcesPageRequiresAdmin`. RED proven by six compiling mutations
+(`COALESCE` appId replaced with `''`; row peak replaced with current; pending
+flag cleared; `requireAdmin` refusal made non-returning; `HasSamples` forced
+true; admin-home link removed). `make build`, `./scripts/run-tests.sh
+-count=1`, `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and
+`scripts/ci-lint.sh` pass on the committed tree (the baseline run's only
+failure was the pre-existing `TestConnectProxiesBytes` flake, which passed on
+the final run). The manual browser DoD was not run; the page is covered by
+the httptest tests and the shell has no admin resource surface to verify by
+reading.
+
+Deviations:
+
+1. Grain rows include every grain with retained sampler history or a running
+   container; stopped grains with no history are omitted. A running grain
+   with no sample yet (first 15 s tick not happened) shows pending zeros,
+   status "not yet sampled" and limit "unavailable"; the handler never reads
+   cgroup files in the request path (the Design's recommended option).
+2. Peak is the maximum `Usage.MemoryPeak` over the retained history (the
+   latest sample is included), and limit/anon/file/events come from the
+   latest sample's live cgroup limits, not the stored per-grain override or
+   server default (those are on `/admin/grains`).
+3. "By app" groups by `AppID` when non-empty, else `PackageID` (Design);
+   groups sort by current descending then app id, and grain rows by current
+   descending then title and id, so map iteration cannot randomise the page.
+4. Numbers use the shell's KiB/MiB shape (`%.1f MiB` at or above 1 MiB,
+   integer KiB below); `memory.max` 0 displays `unlimited`. A pending row
+   shows `unavailable` for its limit instead of `unlimited`.
+5. The snapshot is read before the database transaction, and the sampler and
+   running-container locks are taken after it is rolled back; no transaction
+   is held while rendering.
+6. Test name `TestAdminResourcesPageEmpty` satisfies R3's
+   "UnknownOrEmpty"; `TestAdminResourcesPageRequiresAdmin` is separate from
+   the combined page test as the Tests list names it.

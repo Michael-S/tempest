@@ -126,7 +126,7 @@ name; look the table up in the migration that creates it.
 | `M9-01` | implemented |
 | `M9-02` | implemented |
 | `M9-03` | implemented |
-| `M9-04` | planned |
+| `M9-04` | implemented |
 | `M9-05` | planned |
 | `M9-06` | planned |
 
@@ -1992,8 +1992,33 @@ Notes on ordering that differ from the plan's numbering:
   mutations. `make build`, `./scripts/run-tests.sh -count=1`,
   `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
   pass; the manual dev-server/sandbox check was not run (fake-cgroup tests
-  cover the path). **`M9-04` is next in plan order** (`Depends on: M9-01,
-  M9-03`, both merged). See `M9-03`'s Implementation notes.
+  cover the path). **`M9-04` has since been implemented (below); `M9-05` is
+  next in plan order** (`Depends on: M9-04`, merged). See `M9-03`'s
+  Implementation notes.
+- `M9-04` (admin resources overview page) is implemented and was next in plan
+  order once `M9-03` merged. `database.AdminGrainRow`/`ListGrainsWithLimits`
+  gained `PackageID` and joined `AppID` (no schema change; importer and
+  `M7-05a` parity table untouched). `internal/server/main/admin_resources.go`
+  serves the admin-only read-only `GET /admin/resources` (linked from
+  `/admin`): the M9-01 server snapshot, grain rows from the M9-03 sampler
+  history (current/peak/limit/anon-file/limit events/sample count/last
+  sample, sorted by current descending), totals labelled as charged cgroup
+  memory, and a by-app table; a running grain with no sample yet shows
+  pending zeros/`not yet sampled` without reading cgroup files in the
+  request path. `adminResourcesTmpl` uses new `admin.resources.*` catalog
+  keys (normalized via `go generate ./internal/browser/intl/...`),
+  `doc/troubleshoot.md` gained the "Grain and server memory" subsection.
+  Tests: `TestListGrainsWithLimitsIncludesPackageIdentity`,
+  `TestAdminResourcesPageShowsServerAndGrains`,
+  `TestAdminResourcesPageNoCgroupDegrades`, `TestAdminResourcesPageEmpty`,
+  `TestAdminResourcesPageRequiresAdmin`; RED proven by six compiling
+  mutations. `make build`, `./scripts/run-tests.sh -count=1`,
+  `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
+  pass (the baseline's only failure was the pre-existing
+  `TestConnectProxiesBytes` flake, green on the final run); the manual
+  browser DoD was not run and the page is test-covered. **`M9-05` is next in
+  plan order** (`Depends on: M9-04`, merged). See `M9-04`'s Implementation
+  notes.
 
 ## M9 resource monitoring
 
@@ -2008,7 +2033,7 @@ C1-C5 were not selected; do not implement them as part of M9.
 | `M9-01` | `M9-01-server-metrics-and-stats-cli.md` | implemented | M5-02, M5-04 |
 | `M9-02` | `M9-02-grain-usage-details.md` | implemented | M6-05a, M7-03a |
 | `M9-03` | `M9-03-grain-resource-sampler.md` | implemented | M9-02 |
-| `M9-04` | `M9-04-admin-resources-overview.md` | planned | M9-01, M9-03 |
+| `M9-04` | `M9-04-admin-resources-overview.md` | implemented | M9-01, M9-03 |
 | `M9-05` | `M9-05-grain-process-breakdown.md` | planned | M9-04 |
 | `M9-06` | `M9-06-interface-cost-attribution.md` | planned | M9-01, M9-04 |
 

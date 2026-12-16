@@ -290,5 +290,5 @@ forget, grain-cap eviction, and the exit-hook call). `make build`,
 standalone; the final full run passed), `scripts/doc-check.sh`,
 `scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass. The manual
 dev-server/sandbox check was not run (no installed launcher); the fake-cgroup
-tests cover the same code path. **`M9-04` is next in plan order** (its
-dependencies, M9-01 and M9-03, are merged).
+tests cover the same code path. **`M9-04` has since been implemented (its
+dependencies, M9-01 and M9-03, are merged); `M9-05` is next in plan order.**
