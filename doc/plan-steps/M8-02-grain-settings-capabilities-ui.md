@@ -5,7 +5,7 @@ Plan item: M8.2 (added 2026-12-16 from the Sandstorm `dev` baseline review)
 Depends on: M4-03a, M4-03b, M4-04a, M4-04b, M7-03a
 Blocks: nothing
 Size: 3-5 days
-Status: not started (added 2026-12-16); see Corrections in `00-index.md`.
+Status: implemented (2026-12-16); see Implementation notes at the end.
 
 ## Context
 
@@ -165,3 +165,108 @@ the owner check).
 - Cached `ViewInfo` may be missing or hold arbitrary app-provided pointers;
   decode defensively and never panic on malformed tags.
 - Respect the append-only capnp rule and do not commit generated files.
+
+## Implementation notes
+
+Implemented 2026-12-16. No database schema change (no migration; next free
+migration version is still **20**), so `import.go` is unchanged; the `M7-05a`
+parity table row for saved capabilities notes that the capability settings UI is
+runtime state, not imported.
+
+Where things live (post-step line numbers):
+
+- `capnp/external.capnp` (865 lines): `UiView.Controller.listCapabilities @14
+  () -> (offered :List(OfferedCapability), saved :List(SavedCapabilityInfo))`
+  and `revokeCapability @15 (tokenHashPrefix :Data) -> (ok :Bool, message
+  :Text)` appended after `getUsage @13`; new structs `OfferedCapability` (@793),
+  `OfferedCapabilityTag`, `SavedCapabilityInfo`. **Controller ordinals @0-@15 are
+  now taken; the next free method is @16.** Generated `external.capnp.go` stays
+  gitignored.
+- `internal/common/powerbox/capabilities.go` (host-tested, in
+  `scripts/run-tests.sh`): `OfferedFromDescriptors` (58-82) and `summarizeTag`
+  (83-146), plus `OfferedTag`/`OfferedCapability`. `capabilities_test.go` adds
+  `TestOfferedFromDescriptorsDecodesTags`.
+- `internal/server/database/queries.go`: `SavedCapability` gained `GrainID`
+  (and `GrainSavedCapabilities` now selects `grainId`, 2522-2573);
+  `ErrAmbiguousCapabilityPrefix` and `DeleteGrainRefByHashPrefix` (2393-2458)
+  delete one `ownerType='grain' AND owner=grainID` row by a 1-32-byte sha256
+  prefix (SQL `substr(sha256, 1, ?) = ?`), refusing >1 match.
+- `internal/server/main/capabilities.go`: `offeredCapabilities` (25-42),
+  `savedCapabilityKind` (43-55), `foldCapabilityLabel` (56-80), and
+  `server.notifyDroppedObject` (81-87).
+- `internal/server/main/viewcontroller.go`: `ListCapabilities` (753-813) and
+  `RevokeCapability` (814-887). `notifyObjectDropped` in `sandstorm-api.go` now
+  delegates to `notifyMainViewDropped`, shared by `drop`/`deleted` and revoke;
+  `ContainerSet.viewForGrain` exposes the running view holder without starting a
+  container. `auditActionCapabilityRevoke = "capability.revoke"` is in
+  `admin.go`.
+- Shell (`internal/browser/main`): `FocusGrainSettings`, `Model.GrainSettings`
+  (`GrainSettingsState`, plain-Go copies), messages/handlers in `message.go`
+  (`LoadCapabilities` 2794-2906, result/confirm handlers 2908-3000), view
+  `viewGrainSettings` (view.go 2144-2178), `viewOfferedCapabilities`
+  (2179-2261), `viewSavedCapabilities` (2262-2330),
+  `viewRevokeCapabilityDialog` (2345-2389); menu item and modal wiring in
+  `View`, `modalKey`/Escape handling in `a11y.go`/`message.go`; 30 new
+  `capabilities.*` and 2 `grain.settings*` catalog keys in `en.json`; CSS in
+  `internal/server/embed/style.css`.
+- Docs (R7): `doc/powerbox.md` "Grain settings: offered and saved capabilities
+  (M8-02)" section; `doc/develop/api-compat.md` capability-lifecycle bullet;
+  `doc/migrate-from-sandstorm.md` saved-capabilities row mentions the runtime UI.
+
+**Tests (R8).** `internal/server/main/capabilities_test.go`:
+`TestListCapabilitiesOfferedDecodesDescriptors` (quality/tags/ApiSession
+details/opaque and non-struct unreadable/unacceptable skipped, absent and
+corrupt cache empty), `TestListCapabilitiesSavedOmitsToken` (hash prefix, folded
+and capped label, keyring rows excluded, no token), `TestRevokeCapabilityRequiresOwnerOrAdmin`,
+`TestRevokeCapabilityPrefixAmbiguousRejected`,
+`TestRevokeCapabilityDropsWhenLastRefGone` (keyring ref prevents drop; last ref
+drops once), `TestRevokeCapabilityWritesAudit`,
+`TestRevokeCapabilityScopedToGrain`. `internal/common/powerbox/capabilities_test.go`:
+`TestOfferedFromDescriptorsDecodesTags`. RED proven by seven compiling
+mutations (skip owner check, drop on every revoke, accept ambiguous prefix,
+skip/rename audit action, send full hash, unscoped lookup, include unacceptable
+descriptors): each failed its named test.
+
+**Deviations (numbered).**
+
+1. **Offered list reads `matchRequests` only.** R3 says
+   "`matchRequests`/`matchOffers` ... mirroring Sandstorm's
+   `offeredCapabilityFields`"; Sandstorm's function decodes `matchRequests`
+   (the capabilities the grain offers to fulfil). `matchOffers` is the kinds of
+   offers the grain accepts, the opposite direction, so it is not merged into
+   the offered list.
+2. **Unreadable is conservative.** Any non-null tag value on a tag id other
+   than `ApiSession` is marked `unreadable` (Tempest decodes no other payload);
+   known interface names are `ApiSession` and `IpNetwork`. A non-struct
+   `ApiSession` value is unreadable; a null value is simply "no details".
+3. **Saved provider/role summary.** `SavedCapabilityInfo` carries
+   `providerGrainId` (the row's `grainId`) and `providerRole`, but the latter is
+   always empty: `sturdyRefs` stores no role assignment in Tempest. Kinds are
+   `grainObject` when the row has a valid object id, `grainView` when it has a
+   grain and no object id, else `unknown`.
+4. **Revoke outcomes.** An ambiguous prefix returns `ok=false` with a clear
+   message (no exception) and deletes nothing; a prefix matching no row returns
+   `ok=true` with "the capability was already gone" (idempotent); a trashed
+   grain throws `ErrGrainTrashed` like other writes; prefix lengths 1-32 bytes
+   are accepted (the listing sends 8). The last-reference count runs in the
+   delete transaction, the audit row is written in the same transaction, and
+   `MainView.drop` runs after commit only when the count is zero and the grain
+   is running; a drop failure is logged, not turned into a rollback.
+5. **Shared drop helper.** `notifyMainViewDropped` was extracted from
+   `sandstormApiImpl.notifyObjectDropped` so `drop`, `deleted` and
+   `revokeCapability` share one `MainView.drop` call shape; no behaviour change
+   for M4-03b.
+6. **Route and confirmation.** The shell route is `#/grain-settings/<id>`
+   (with `FocusGrainSettings`), not `#/grain/<id>/settings`, because the
+   `grain/` route treats the remainder as an in-grain path. Revoke asks for
+   confirmation in an in-shell `viewModal` (focus-trapped, closes on Escape)
+   rather than browser `confirm()`; the shell refreshes both lists after a
+   successful revoke and shows a failed revoke inline.
+7. **Manual browser DoD not run** (no browser/installed launcher); the shell is
+   type-checked by `make build` (TinyGo wasm) and verified by reading; the
+   server seam is covered by the tests above.
+
+**Verification.** `make build`, `./scripts/run-tests.sh -count=1`,
+`scripts/doc-check.sh` and `scripts/ci-lint.sh` (shellcheck not installed here)
+pass. Next unimplemented step in plan order is **`M8-03`** (`M8-03`'s
+dependencies `M0-06` and `M2-01` are merged).

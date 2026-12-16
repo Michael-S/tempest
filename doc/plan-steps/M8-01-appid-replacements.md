@@ -185,6 +185,6 @@ R8. Docs: `doc/develop/packaging.md` explains app-ID replacement and how to add
   and the tree was restored.
 - **No schema change** (no migration; next free migration version stays **20**).
   No new capnp ordinals. `make build`, `./scripts/run-tests.sh -count=1` and
-  `scripts/doc-check.sh` pass. Next unimplemented step in plan order is
-  `M8-02` (`M8-02` has all dependencies merged, and `M8-03` is also unblocked
-  but higher-numbered).
+  `scripts/doc-check.sh` pass. `M8-02` has since been implemented; next
+  unimplemented step in plan order is `M8-03` (`M8-03`'s dependencies are
+  merged).

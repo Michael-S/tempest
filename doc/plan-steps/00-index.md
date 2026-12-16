@@ -121,7 +121,7 @@ name; look the table up in the migration that creates it.
 | `M7-05a` | implemented |
 | `M7-05b` | implemented |
 | `M8-01` | implemented |
-| `M8-02` | not started (added 2026-12-16) |
+| `M8-02` | implemented |
 | `M8-03` | not started (added 2026-12-16) |
 
 Update this table in the same commit as the step.
@@ -672,7 +672,8 @@ Notes on ordering that differ from the plan's numbering:
   rows in place (not the grain's to delete; invisible in the shell because the
   grain list joins `grains`) but counts them. R6's owner listing is the query
   `database.GrainSavedCapabilities` (8-byte sha256 prefix, label, object id,
-  created time; no token); no UI. R2's "drop cached clients" had no target:
+  created time; no token); no UI at the time (`M8-02` has since added the grain
+  settings listing and revoke surface). R2's "drop cached clients" had no target:
   `restore` never caches a capability. New queries in
   `internal/server/database/queries.go`: `DeleteGrainRefByToken`,
   `CountRefsToObject`, `DeleteRefsToObject`, `GrainSavedCapabilities`. No schema
@@ -1838,8 +1839,53 @@ Notes on ordering that differ from the plan's numbering:
   `TestAppInfoGroupsReplacementAppIds`, `TestImportOldAppIdBecomesUpdatable`;
   RED proven by three compiling mutations. `make build`,
   `./scripts/run-tests.sh -count=1` and `scripts/doc-check.sh` pass. Next
-  unimplemented step in plan order is **`M8-02`** (`M8-02` and `M8-03` are both
-  unblocked; `M8-02` is lower-numbered). See `M8-01`'s Implementation notes.
+  unimplemented step in plan order was **`M8-02`** (`M8-02` and `M8-03` were
+  both unblocked; `M8-02` was lower-numbered and has since been implemented
+  below). See `M8-01`'s Implementation notes.
+- `M8-02` (grain settings: offered and saved capabilities) is implemented and
+  was next in plan order once `M8-01` merged. `capnp/external.capnp` appends
+  `UiView.Controller.listCapabilities @14` and `revokeCapability @15`
+  (**Controller ordinals @0-@15 taken; next free @16**) plus
+  `OfferedCapability`, `OfferedCapabilityTag` and `SavedCapabilityInfo`
+  structs. The host-tested decoder lives in
+  `internal/common/powerbox/capabilities.go` (`OfferedFromDescriptors`), the
+  server bodies in `internal/server/main/viewcontroller.go` with helpers in
+  `internal/server/main/capabilities.go`, and the DB prefix delete in
+  `database.DeleteGrainRefByHashPrefix`. Offered capabilities decode cached
+  `ViewInfo.matchRequests` (quality/tags, ApiSession details, `unreadable` for
+  opaque or undecodable tag values; missing/corrupt cache -> empty). Saved
+  capabilities list only the grain's `ownerType='grain'` rows with a token
+  **hash prefix**, folded/capped label, kind (`grainObject`/`grainView`/
+  `unknown`), created time and provider grain id; keyring rows are excluded and
+  no token/object id reaches the browser. Revoke resolves one prefix scoped to
+  the grain (ambiguous -> `ok=false`, no match -> idempotent `ok=true`), deletes
+  the row and writes `capability.revoke` (target grain id, detail prefix +
+  folded label, never a token) in one transaction, then calls
+  `MainView.drop` outside it only when `CountRefsToObject` is zero (keyring
+  views count) via a shared `notifyMainViewDropped` helper; a trashed grain is
+  refused with `ErrGrainTrashed`. The shell adds `#/grain-settings/<id>`
+  (`FocusGrainSettings`), a **Settings** item in the open-grain menu, offered
+  and saved tables, an in-shell focus-trapped confirmation modal, inline
+  errors and refresh, with 32 new catalog keys and CSS. Deviations (in its
+  Implementation notes): offered list reads `matchRequests` only (Sandstorm's
+  `offeredCapabilityFields` does; `matchOffers` is the opposite direction),
+  non-ApiSession tag payloads are marked `unreadable`, `providerRole` stays
+  empty (sturdyRefs has no role assignment), route is `#/grain-settings/<id>`
+  rather than `#/grain/<id>/settings`, revoke confirmation is an in-shell modal
+  (not `confirm()`), and the manual browser DoD was not run (verified by
+  reading; wasm type-checked by `make build`). Docs: `doc/powerbox.md`,
+  `doc/develop/api-compat.md`, `doc/migrate-from-sandstorm.md`. Tests:
+  `TestListCapabilitiesOfferedDecodesDescriptors`,
+  `TestListCapabilitiesSavedOmitsToken`, `TestRevokeCapabilityRequiresOwnerOrAdmin`,
+  `TestRevokeCapabilityPrefixAmbiguousRejected`,
+  `TestRevokeCapabilityDropsWhenLastRefGone`, `TestRevokeCapabilityWritesAudit`,
+  `TestRevokeCapabilityScopedToGrain`,
+  `TestOfferedFromDescriptorsDecodesTags`; RED proven by seven compiling
+  mutations. No schema change, so no importer mapping; the `M7-05a` parity row
+  notes the capability UI is runtime state. `make build`,
+  `./scripts/run-tests.sh -count=1`, `scripts/doc-check.sh` and
+  `scripts/ci-lint.sh` pass. Next unimplemented step in plan order is
+  **`M8-03`** (its dependencies are merged). See `M8-02`'s Implementation notes.
 
 ## Step file template
 
