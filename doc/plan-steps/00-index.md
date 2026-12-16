@@ -123,6 +123,12 @@ name; look the table up in the migration that creates it.
 | `M8-01` | implemented |
 | `M8-02` | implemented |
 | `M8-03` | implemented |
+| `M9-01` | planned |
+| `M9-02` | planned |
+| `M9-03` | planned |
+| `M9-04` | planned |
+| `M9-05` | planned |
+| `M9-06` | planned |
 
 Update this table in the same commit as the step.
 
@@ -228,6 +234,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | M6 advanced platform | 10 | P2 | Optional; M6-07 is a scope marker, not work. |
 | M7 quality/i18n/a11y | 8 | P1 | M7-05 is the v1.0.0 import gate. |
 | M8 post-baseline parity | 3 | P2 | Added 2026-12-16 after re-running the comparison against Sandstorm `dev`; see Corrections at the end. |
+| M9 resource monitoring | 6 | P2 | Added 2026-12-16 from `doc/resource-monitoring-options.md` (selected options S2, A1-A4, C6). See "M9 resource monitoring" below. |
 
 ## Critical path
 
@@ -1920,6 +1927,23 @@ Notes on ordering that differ from the plan's numbering:
   pass. Every non-conditional step is now implemented (`M6-04` remains
   conditional/unscheduled; `M6-07` is a scope marker). See `M8-03`'s
   Implementation notes.
+
+## M9 resource monitoring
+
+These steps implement the options selected from
+`doc/resource-monitoring-options.md`: S2 (server self-metrics), A1-A4
+(per-grain usage details, sampler/history, admin overview, per-process PSS),
+and C6 (server-side per-interface cost attribution). S1/S3/S4, A5, and
+C1-C5 were not selected; do not implement them as part of M9.
+
+| Step | File | Status | Depends on |
+|---|---|---|---|
+| `M9-01` | `M9-01-server-metrics-and-stats-cli.md` | planned | M5-02, M5-04 |
+| `M9-02` | `M9-02-grain-usage-details.md` | planned | M6-05a, M7-03a |
+| `M9-03` | `M9-03-grain-resource-sampler.md` | planned | M9-02 |
+| `M9-04` | `M9-04-admin-resources-overview.md` | planned | M9-01, M9-03 |
+| `M9-05` | `M9-05-grain-process-breakdown.md` | planned | M9-04 |
+| `M9-06` | `M9-06-interface-cost-attribution.md` | planned | M9-01, M9-04 |
 
 ## Step file template
 
