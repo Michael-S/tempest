@@ -27,8 +27,9 @@ R1. Catalog format: JSON per locale (`internal/browser/intl/locales/en.json`),
    catalog for the request's `Accept-Language` (the server already parses it in
    `webSessionParams`, `server.go:43-46`). Embed catalogs with `go:embed`.
 R2. Extraction: a `go generate` tool that scans for `intl.T("key")` and fails on
-   literals in view code. Add a CI check (`M7-02` lint job) that fails when a
-   key is used but missing from `en.json`, or present but unused.
+   literals in view code. Add the check to `scripts/ci-lint.sh` (the `M7-02`
+   lint job) that fails when a key is used but missing from `en.json`, or
+   present but unused.
 R3. Server-rendered pages (login, signup, admin) use the same catalog through a
    small `html/template` func map.
 R4. Pluralisation and interpolation: support `{count}` placeholders and simple

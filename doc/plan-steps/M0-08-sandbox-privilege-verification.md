@@ -220,6 +220,7 @@ privileged `ubuntu:24.04` container with `make install`'s layout reproduced
 (launcher copied to `Libexecdir`, `cap_sys_admin,cap_net_admin,cap_mknod+ep` set
 with `setcap`), both as `uid 1000` (file capabilities) and as root; all three
 tests pass in both modes. Unprivileged `./scripts/run-tests.sh` passes with the
-three tests skipped. Not yet exercised by CI: `M7-02` should run this suite as
-the `sandstorm` user; until then this host's unprivileged run only proves the
-skip path.
+three tests skipped. CI now runs this suite as the `sandstorm` user in the
+privileged job added by `M7-02` (with a skip gate that turns a skipped
+`TestSandbox*` into a failure); that job had not been run on a VM when this
+note was written - see `M7-02`'s Implementation notes.
