@@ -8,6 +8,9 @@ today, with file paths and line numbers as of 2026-12-11 (commit `54663de`).
 Repository: `/home/mswierczek/Documents/projects/tempest`
 Plan: `/home/mswierczek/Documents/projects/tempest_plan.md`
 Reference implementation (read-only): `/home/mswierczek/Documents/projects/sandstorm_code`
+  (branch `dev`, HEAD `9e77f23f9`; its `docs/` tree was removed from the repo
+  and is hosted at `https://docs.sandstorm.org/`. See **Corrections** at the
+  end of this file.)
 
 ## How to use a step file
 
@@ -117,6 +120,9 @@ name; look the table up in the migration that creates it.
 | `M7-04` | implemented |
 | `M7-05a` | implemented |
 | `M7-05b` | implemented |
+| `M8-01` | implemented |
+| `M8-02` | not started (added 2026-12-16) |
+| `M8-03` | not started (added 2026-12-16) |
 
 Update this table in the same commit as the step.
 
@@ -221,6 +227,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | M5 deployment/ops | 9 | P1 | Mostly independent; can run in parallel after M0. |
 | M6 advanced platform | 10 | P2 | Optional; M6-07 is a scope marker, not work. |
 | M7 quality/i18n/a11y | 8 | P1 | M7-05 is the v1.0.0 import gate. |
+| M8 post-baseline parity | 3 | P2 | Added 2026-12-16 after re-running the comparison against Sandstorm `dev`; see Corrections at the end. |
 
 ## Critical path
 
@@ -1807,6 +1814,32 @@ Notes on ordering that differ from the plan's numbering:
   writing, real import migrates/imports/verifies and exits 0, parity doc
   matches row for row); tagging v1.0.0 is the remaining release action. See
   `M7-05b`'s Implementation notes.
+- `M8-01` (app-ID replacements) is implemented. New host-buildable
+  `internal/common/appids` carries Sandstorm's `appIdReplacementList` verbatim
+  from `src/sandstorm/appid-replacements.capnp` (`dev` HEAD `9e77f23f9`):
+  `Resolve` follows `original -> replacement` chains to a fixed point (cycles
+  return the input) and `Aliases` returns the input plus every table ID with the
+  same canonical ID (stable order). `database.PackagesByAppIDs` does a
+  placeholder `IN` query; `UpdatableGrains` keys its newest-visible map by
+  canonical ID; `newestVisiblePackage` queries all aliases and still applies
+  `packageAccessibleTo`/readiness/`minUpgradableAppVersion`; `UpdateApp` picks
+  the replacement package through that helper and switches `grains.packageId`
+  without rewriting stored `appId` values; `appinfo.Group` groups alias packages
+  under the canonical replacement ID with the newest metadata/icon while
+  keeping every package version visible. No schema change, so `import.go` did
+  not change: the `M7-05a` parity table gains a `done` row (matching
+  `doc/migrate-from-sandstorm.md`) and `TestImportOldAppIdBecomesUpdatable`
+  proves an imported old-app-ID grain becomes updatable after the replacement
+  package is installed. `doc/develop/packaging.md` documents the table and how
+  to add an entry. New tests: `TestResolveAppID`, `TestAliases`,
+  `TestUpdatableGrainsUsesAppIdReplacement`,
+  `TestUpdateAppSwitchesToReplacementPackage`,
+  `TestUpdateAppRespectsReplacementVisibility`,
+  `TestAppInfoGroupsReplacementAppIds`, `TestImportOldAppIdBecomesUpdatable`;
+  RED proven by three compiling mutations. `make build`,
+  `./scripts/run-tests.sh -count=1` and `scripts/doc-check.sh` pass. Next
+  unimplemented step in plan order is **`M8-02`** (`M8-02` and `M8-03` are both
+  unblocked; `M8-02` is lower-numbered). See `M8-01`'s Implementation notes.
 
 ## Step file template
 
@@ -1841,3 +1874,96 @@ Milestone / Plan item / Depends on / Blocks / Size
   tests use it; CI must run `make test-app` before `./scripts/run-tests.sh`.
 - Dev server: `sudo --preserve-env make dev`. Config is environment-only; see
   `capnp/settings.capnp` and `env.sh.example`.
+
+## Corrections from the Sandstorm `dev` baseline review (2026-12-16)
+
+The comparison was re-run with Sandstorm at branch `dev`, HEAD
+`9e77f23f96ae69d138028c62b9456aaba3415e01`. The previous baseline was
+`026f0d7f9` (on `mongo-upgrade-clean`). The Tempest target is unchanged
+(`eb917ce`). All M0-M7 steps remain implemented and valid; the notes below
+correct references and assumptions for future work, and M8 files cover gaps
+that need new code. Do not rewrite completed step files retroactively unless a
+step is reopened.
+
+### Corrections to existing steps
+
+- **M5-07 / M5-08 (docs paths).** Sandstorm removed its in-repo `docs/` tree
+  in `57fb50148`; documentation now lives at `https://docs.sandstorm.org/`.
+  Where M5-07 cites `docs/administering/demo.md`, and M5-08 says Sandstorm
+  ships an extensive `docs/` tree, treat those as external docs-site
+  references rather than files under `sandstorm_code`. No implementation
+  change is required.
+- **M6-01a / M6-01b (app index).** Sandstorm deleted its in-tree app-index
+  service (`src/sandstorm/app-index/*`, `343eca123`); `spk publish` now targets
+  the hosted endpoint (`src/sandstorm/spk.c++`). The shell still consumes a
+  remote app index/marketplace, whose default URLs now use
+  `apps.sandstorm.org` (`9d50570ed`, `427e3bc1b`). The
+  `app-index.sandstorm.io/apps/index.json` reference in M6-01a is a legacy
+  endpoint/field-alias note; do not look for `app-index.c++` in the reference
+  tree. Tempest's own index implementation and tests stand.
+- **M5-05a / M5-05b (update signatures).** Sandstorm `dev` replaced its
+  Ed25519 update signatures/`update-tool.c++` with GPG verification
+  (`src/sandstorm/release-signature.c++`, `keys/release-keyring.gpg`,
+  `keys/release-key-fingerprint`; `f4433b0b9`, `f6e2303bd`), and moved update
+  URLs from `install.sandstorm.io`/`dl.sandstorm.io` to the `.org` domain.
+  Tempest's signed release *manifest* remains Ed25519 by design (M5-05a/b);
+  this is a recorded implementation difference, not a required change. If
+  Tempest ever consumes Sandstorm's release bundles directly, GPG
+  verification would be a new step.
+- **M3-06 (LDAP/SAML, deferred).** When scheduled, LDAP login must reject an
+  empty password before binding (`22611cde3`), covering R4's TLS/plaintext
+  rule. Add this to the LDAP provider requirements at that time.
+- **M6-04 (inbound email, conditional).** When scheduled, include Sandstorm
+  `dev`'s mailing-list/group address parsing (`90d4e6768`) and handling of
+  `undisclosed-recipients` (`8eff5cc97`) in the SMTP receive/parser
+  requirements (R2/R5). No action while M6-04 stays conditional.
+- **M4-03b (capability data).** Its R6 deliberately added no owner UI. The
+  owner-facing offered/saved capability view and revoke action are now
+  **M8-02**, built on `GrainSavedCapabilities` and M4-03b's last-reference
+  drop rules.
+- **M1-08 (app updates).** Exact-`appId` matching is insufficient for apps
+  whose signing key changed; Sandstorm's app-ID replacement list (MediaWiki,
+  Dillinger and MediaGoblin entries added on `dev`) is now **M8-01**.
+- **M7-02 (CI Sandstorm bundle URL).** The pinned bundle download URL still
+  says `dl.sandstorm.io/sandstorm-308.tar.xz`; Sandstorm `dev` uses
+  `dl.sandstorm.org`. Verify the pinned build is still served or mirror it;
+  do not silently change the pinned build number.
+- **M5-08 / hardening docs (Ubuntu 24.04 AppArmor).** Sandstorm's installer
+  now installs an AppArmor profile for unprivileged user namespaces on Ubuntu
+  24.04+ (`5a3021ad6`). Tempest's sandbox does not use user namespaces (it
+  drops privileges with file capabilities, see `doc/hardening.md`), so no
+  profile is required today. Note the Ubuntu 24.04 restriction in install or
+  hardening troubleshooting if user namespaces are ever added.
+- **M7-03b (responsive).** Sandstorm `dev` lowered its mobile breakpoint below
+  900px and added a compact layout (`b85341c87`). Tempest's 640px narrow
+  layout already satisfies M7-03b's 360px DoD; no correction is required
+  (matching the 900px compact layout is optional visual parity).
+- **M5-06 (TLS).** Sandstorm `dev` updated BoringSSL for hybrid post-quantum
+  key exchange (`f6e2303bd`). Tempest uses Go `crypto/tls`; no plan change,
+  optional future hardening only.
+- **M3-07c / admin (system logs).** Sandstorm `dev` changed admin system-log
+  downloads to single-use, Map-backed tokens (`fc11776b0`). Tempest does not
+  have an admin system-log download surface; if one is added later, use
+  single-use tokens, not static URLs.
+
+### New work added in M8
+
+- **M8-01 `M8-01-appid-replacements.md`** - support Sandstorm's app-ID
+  replacement pairs so grains of repackaged apps (MediaWiki, Dillinger,
+  MediaGoblin, older entries) can be found and updated.
+- **M8-02 `M8-02-grain-settings-capabilities-ui.md`** - grain settings page
+  listing offered and saved capabilities, with owner revoke (Sandstorm
+  `c7f98049b`).
+- **M8-03 `M8-03-restore-open-grain-tabs.md`** - persist and restore open
+  grain tabs across reload, matching Sandstorm's `pagehide` save behavior
+  (`92fb8bd69`).
+
+### Findings that require no adjustment
+
+- Sandstorm's Meteor 3.6 migration and async conversion are internal; no
+  parity feature change.
+- Account suspension, invite/admin audit, sharing, and notifications were
+  already covered by M2/M3/M4 steps; `dev` only added tests/fixes.
+- Russian and Finnish translation additions (`1c02a8eba`, `d557c8c77`) are
+  i18n progress; Tempest's M7-03a catalog remains the mechanism, with no new
+  strings required for existing features.

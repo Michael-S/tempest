@@ -43,6 +43,7 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | package install time | `packages.installTime` (from `createdAt`/`updatedAt`; NULL when absent, which is the common case) | done, gap: NULL means unknown | M1-06 |
 | package owner | `packages.ownerAccountId` = NULL, so imported apps are global and visible to every account | done | M1-07 |
 | app updates for imported grains | `UpdatableGrains` skips grains whose package `appId` is empty, so two unknown packages never match each other | done | M1-08 |
+| Sandstorm app-ID replacement pairs (read-time aliases) | `appids` resolves Sandstorm's replacement pairs at read time; imported package and grain `appId` values are not rewritten, and a grain of an old app ID is offered a visible replacement package as an update | done | M8-01 |
 | grains (id, package, title, owner) | `grains` | done | baseline |
 | grain trash state | not imported (dropped by export) | accepted | M1-02a |
 | grain sharing (`apiTokens` named shares; legacy `grains.users` array when present) | `grants` (grantee = `owner.user.accountId`, grantor = `accountId` or owner, permissions from `roleAssignment` resolved against `cachedViewInfo`) | done; shares whose permissions cannot be resolved are skipped | M2-04 |
