@@ -5,7 +5,7 @@ Plan item: M10.2 (review finding 2)
 Depends on: nothing
 Blocks: nothing
 Size: 1 hour
-Status: not started
+Status: implemented
 
 ## Context
 
@@ -61,10 +61,13 @@ R2. Replace the `find *` invocations with an explicit repository-rooted
 
    ```sh
    find . \( -path ./.git -o -path ./_build -o -path ./node_modules \) -prune -o \
-       -type f -name '*.capnp.go' -delete
+       -type f -name '*.capnp.go' -exec rm -f {} +
    find . \( -path ./.git -o -path ./_build -o -path ./node_modules \) -prune -o \
-       -type f -name '*.cgr' -delete
+       -type f -name '*.cgr' -exec rm -f {} +
    ```
+
+   (`-delete` cannot be combined with `-prune`: GNU find rejects the
+   combination because `-delete` implies `-depth`; see Implementation notes.)
 
    Do not delete `*.capnp.go` outside generated locations if any hand-written
    file matches that suffix (search first: `git ls-files '*.capnp.go'` must be
@@ -134,3 +137,37 @@ No database schema or column change; no effect on the importer.
 - `internal/config/.gitignore` may ignore `config.go`; `git status` will not
   show it, so check with `test -e` rather than relying on git status for that
   file.
+- GNU `find` refuses `-prune` together with `-delete` ("The -delete action
+  automatically turns on -depth, but -prune does nothing when -depth is in
+  effect"); use `-exec rm -f {} +` for the file patterns instead.
+
+## Implementation notes
+
+- `Makefile` `clean` target (now lines 26-40): the `rm -f` list names
+  `internal/server/embed/webui.wasm`, `c/config.h` and
+  `internal/config/config.go`. R2's example used `-delete`, which GNU find
+  rejects together with `-prune`; the committed form uses `-exec rm -f {} +`
+  for `*.capnp.go` and `*.cgr`. The empty-directory prune uses
+  `find . -depth` with explicit exclusion paths (`.git`, `_build`,
+  `node_modules` and their contents) because `-depth` (needed to remove nested
+  empty dirs) also disables `-prune`; the exclusion paths are quoted so the
+  shell does not glob-expand `./.git/*`.
+- R1's `c/` check: `c/Makefile` `clean` removes `*.o *.d` and
+  `../_build/tempest-sandbox-launcher`, so no extra paths were added.
+- Confirmed `git ls-files '*.capnp.go' '*.cgr'` is empty (generated, ignored);
+  no hand-written file matches those suffixes.
+- Deviation from the step's R2 example wording (the `-delete` command) and its
+  Pitfalls note; the R2 snippet was corrected above.
+- Verification: after a fresh `make build`, `make clean` removed all three
+  files, all 21 `*.capnp.go` and the `*.cgr` files, left no `c/*.o`/`*.d` and
+  no `_build/`; `git status --short` showed only the Makefile edit. `make build`
+  after `make clean` exited 0 and regenerated all three files;
+  `scripts/doc-check.sh` passed. `internal/server/embed/wasm_exec.js` is also
+  ignored and generated, but it was not part of this step's list and is left
+  untouched.
+- Line-number shift for later steps: `Makefile` grew by 5 lines, so `check` is
+  now line 41 (was 36), `nuke` line 46 (was 41) and the `.PHONY` line 49 (was
+  44); `clean` still starts at line 26 but its body ends at line 40.
+  `M10-11`'s cited line numbers were updated to match.
+- No schema change, so the legacy importer and the `M7-05a` parity table are
+  untouched.

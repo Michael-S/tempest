@@ -9,7 +9,7 @@ Status: not started
 
 ## Context
 
-`Makefile:44` (commit `a39ffae`) declares:
+`Makefile:49` (commit `a39ffae`; was 44 before `M10-02`) declares:
 
 ```make
 .PHONY: all configure build run check clean nuke install uninstall
@@ -18,7 +18,8 @@ Status: not started
 Targets defined in the Makefile: `all` (delegates to `build`), `build install
 uninstall dev test-app export-import` (line 2, shell out to `go run
 ./internal/make $@`), `update-deps` (line 5), `clean` (line 26), `check`
-(line 36), `nuke` (line 41).
+(line 41), `nuke` (line 46) — after `M10-02`; at `a39ffae` `check` was 36 and
+`nuke` 41.
 
 Missing from `.PHONY`: `dev`, `test-app`, `export-import`, `update-deps`.
 Without `.PHONY`, a file or directory with one of those names would suppress
