@@ -11,7 +11,10 @@ permissions:
 # Slow and needs licensed app packages, so this does not run on every PR
 # (M7-02 R6). It runs the full privileged suite and the opt-in real-app smoke
 # tests on the self-hosted VM runner; see doc/develop/ci.md, including how to
-# seed the cached app package directory.
+# seed the cached app package directory. There is deliberately no
+# pull_request trigger: untrusted PR code must never run on the self-hosted
+# runner. Every uses: line is pinned to a full commit SHA (checked by
+# scripts/check-workflows.sh; Dependabot refreshes the pins).
 jobs:
   real-apps:
     name: real-apps
@@ -28,7 +31,7 @@ jobs:
           sudo sh -c 'for d in /sys/fs/cgroup/tempest/*; do [ -d "$d" ] && rmdir "$d" 2>/dev/null || true; done'
           sudo rmdir /sys/fs/cgroup/tempest 2>/dev/null || true
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Put installed toolchain on PATH
         run: |
@@ -42,7 +45,7 @@ jobs:
         run: mkdir -p "$TEMPEST_APPS_DIR"
 
       - name: Restore cached real-app packages
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: /var/lib/tempest-ci/apps
           key: tempest-apps-v1
@@ -104,7 +107,7 @@ jobs:
 
       - name: Upload failure artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: real-apps-failure-artifacts
           path: ci-artifacts

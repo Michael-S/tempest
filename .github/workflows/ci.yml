@@ -9,9 +9,14 @@ on:
 permissions:
   contents: read
 
-# The unit and lint jobs run on GitHub-hosted Ubuntu runners. The privileged
-# job runs the real-sandbox suite on a self-hosted VM labelled
-# tempest-privileged; see doc/develop/ci.md for its setup and requirements.
+# The unit and lint jobs run on GitHub-hosted Ubuntu runners for every push to
+# main, pull request and manual dispatch. The privileged job runs the
+# real-sandbox suite on a self-hosted VM labelled tempest-privileged; it is
+# gated to push to main and manual dispatch only, so untrusted pull-request
+# code never executes with sudo on the self-hosted runner. See
+# doc/develop/ci.md for its setup, requirements and required-check advice.
+# Every uses: line is pinned to a full commit SHA (checked by
+# scripts/check-workflows.sh; Dependabot refreshes the pins).
 jobs:
   unit:
     name: unit
@@ -22,7 +27,7 @@ jobs:
       # "1"; never download external packages in CI (M7-02 R4).
       NETWORK_TEST_OK: "0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install system packages
         run: |
@@ -31,7 +36,7 @@ jobs:
             build-essential bison flex capnproto curl xz-utils ca-certificates
 
       - name: Cache toolchain
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.local/go
@@ -48,7 +53,7 @@ jobs:
         run: echo "release=$(uname -r)" >>"$GITHUB_OUTPUT"
 
       - name: Cache bpf_asm
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.local/ci-bpf
           key: bpf-asm-${{ runner.os }}-${{ steps.kernel.outputs.release }}
@@ -75,7 +80,7 @@ jobs:
 
       - name: Upload failure artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: unit-failure-artifacts
           path: ci-artifacts
@@ -87,7 +92,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install system packages
         run: |
@@ -96,7 +101,7 @@ jobs:
             build-essential bison flex capnproto curl xz-utils ca-certificates shellcheck
 
       - name: Cache toolchain
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.local/go
@@ -113,7 +118,7 @@ jobs:
         run: echo "release=$(uname -r)" >>"$GITHUB_OUTPUT"
 
       - name: Cache bpf_asm
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.local/ci-bpf
           key: bpf-asm-${{ runner.os }}-${{ steps.kernel.outputs.release }}
@@ -131,6 +136,7 @@ jobs:
 
   privileged:
     name: privileged
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, linux, tempest-privileged]
     timeout-minutes: 90
     env:
@@ -143,7 +149,7 @@ jobs:
           sudo sh -c 'for d in /sys/fs/cgroup/tempest/*; do [ -d "$d" ] && rmdir "$d" 2>/dev/null || true; done'
           sudo rmdir /sys/fs/cgroup/tempest 2>/dev/null || true
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Put installed toolchain on PATH
         run: |
@@ -209,7 +215,7 @@ jobs:
 
       - name: Upload failure artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: privileged-failure-artifacts
           path: ci-artifacts

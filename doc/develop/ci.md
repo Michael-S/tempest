@@ -4,12 +4,23 @@ Two GitHub Actions workflows run the checks:
 
 | Workflow | Jobs | Runs on |
 |---|---|---|
-| `.github/workflows/ci.yml` | `unit`, `lint`, `privileged` | every push to `main`, every pull request, manual dispatch |
+| `.github/workflows/ci.yml` | `unit`, `lint` | every push to `main`, every pull request, manual dispatch |
+| `.github/workflows/ci.yml` | `privileged` | push to `main` and manual dispatch only — **not** on pull requests |
 | `.github/workflows/nightly.yml` | `real-apps` | nightly schedule (03:17 UTC) and manual dispatch |
 
 Results appear on pull requests as ordinary check runs. `unit` and `lint` run
 on GitHub-hosted `ubuntu-latest` runners; `privileged` and `real-apps` run on
 a self-hosted VM runner labelled `tempest-privileged`.
+
+The `privileged` job is guarded by
+`if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'`,
+so untrusted pull-request code never executes with `sudo` on the self-hosted
+runner. Because the job is skipped (not failed) on pull requests, branch
+protection must require only `unit` and `lint` on pull requests: do not make
+`privileged` a required status check. Contributors who need sandbox proof run
+`make check` and the privileged commands locally; a maintainer can dispatch
+the workflow on a branch when a PR needs the self-hosted suite. The nightly
+workflow deliberately has no `pull_request` trigger.
 
 ## Jobs
 
@@ -48,11 +59,13 @@ runs `scripts/ci-lint.sh`:
   for `internal/browser/...` and `cmd/webui/`. `go vet ./...` cannot be used:
   `cmd/webui` imports `internal/browser`, which only builds for `GOOS=js`;
 - `shellcheck scripts/*.sh`;
-- `scripts/check-fixmes.sh`.
+- `scripts/check-fixmes.sh`;
+- `scripts/check-workflows.sh` (workflow supply-chain gate, see below).
 
 ### `privileged`
 
-Runs on the self-hosted VM runner, where the toolchain is installed under
+Runs only on push to `main` and manual dispatch (never on pull requests), on
+the self-hosted VM runner, where the toolchain is installed under
 `/usr/local` (see [Self-hosted runner VM](#self-hosted-runner-vm)). Steps:
 
 1. Clean state from the previous run: lazily unmount
@@ -124,6 +137,30 @@ sandbox coverage.
 
 A `TestProjectQuotaAssigned` skip for a filesystem mounted without project
 quotas is allowed; the runner is not required to use `prjquota`/`pquota`.
+
+## Supply-chain hardening
+
+Untrusted pull-request code must not run on the self-hosted runner, and
+third-party actions must not change underneath the workflows:
+
+- Every `uses:` line in `.github/workflows/*.yml` is pinned to a full 40-hex
+  commit SHA with a trailing `# vX.Y.Z` comment (for example
+  `actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`). A
+  floating tag such as `@v4` can be retagged upstream, so it is rejected. Local
+  `./` actions are accepted only when the referenced path exists in the tree.
+  To resolve a new pin, use
+  `git ls-remote --tags https://github.com/actions/<repo> refs/tags/vX.Y.Z`
+  (annotated tag objects must be dereferenced to their commit SHA) or
+  `gh api repos/actions/<repo>/git/ref/tags/vX.Y.Z`.
+- `.github/dependabot.yml` enables weekly Dependabot updates for `gomod` and
+  `github-actions`. Dependabot updates pinned SHAs and their version comments
+  together; review those PRs like any other dependency bump.
+- `scripts/check-workflows.sh` enforces these rules offline (no network, no
+  `actionlint` dependency) and is called from `scripts/ci-lint.sh`. It fails
+  when any `uses:` is not SHA-pinned, when Dependabot is missing or lacks a
+  `gomod`/`github-actions` entry, or when the `privileged` job in `ci.yml`
+  loses its `pull_request` guard. Run it directly with
+  `./scripts/check-workflows.sh`.
 
 ## Hermetic tests
 

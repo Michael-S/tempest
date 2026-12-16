@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Lint checks for CI (M7-02 R1): gofmt on tracked Go files, go vet on every
 # package that builds on this host plus the GOOS=js wasm packages, shellcheck
-# on scripts/*.sh, and the bare-FIXME gate. Expects generated capnp code to
+# on scripts/*.sh, the bare-FIXME gate and the workflow supply-chain gate
+# (M10-05). Expects generated capnp code to
 # exist (the workflow runs ./configure --use-tinygo=false && make build first).
 #
 # Usage: scripts/ci-lint.sh
@@ -55,5 +56,9 @@ go run ./internal/browser/intl/cmd/intlgen -root . -check
 
 # 5. Bare-FIXME allowlist gate.
 ./scripts/check-fixmes.sh
+
+# 6. Workflow supply-chain gate (pinned actions, Dependabot, privileged job
+# gated off pull requests).
+./scripts/check-workflows.sh
 
 echo "ci-lint: OK"
