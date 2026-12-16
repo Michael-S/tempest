@@ -133,7 +133,7 @@ name; look the table up in the migration that creates it.
 | `M10-02` | implemented |
 | `M10-03` | implemented |
 | `M10-04` | implemented |
-| `M10-05` | planned |
+| `M10-05` | implemented |
 | `M10-06` | planned |
 | `M10-07` | planned |
 | `M10-08` | planned |
@@ -2193,10 +2193,17 @@ Implementation notes for all M10 steps:
   (friendly error types; `keyringEntries.sha256`, `grants.grainId` and
   `publishedSites.grainId` have no `ON DELETE` clause), and
   `TestForeignKeyCascadeAndNoCascade` locks enforcement, cascade and
-  no-cascade behaviour; no production logic or schema changed. Lowest-numbered
-  unblocked step now is `M10-05`
-  (`M10-07`, `M10-08`, `M10-09`, `M10-10` and `M10-12` are also unblocked;
-  `M10-06` waits on `M10-05`).
+  no-cascade behaviour; no production logic or schema changed. `M10-05` is
+  implemented: the `privileged` job is gated off pull requests
+  (`if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'`),
+  all 12 `uses:` lines are pinned to full commit SHAs with version comments,
+  `.github/dependabot.yml` tracks `gomod` and `github-actions`,
+  `scripts/check-workflows.sh` enforces all three rules from
+  `scripts/ci-lint.sh`, and `doc/develop/ci.md` documents the policy and the
+  required-checks advice; see its Implementation notes (the R4 `uses:` regex
+  was widened to catch the `- uses:` list form). Lowest-numbered unblocked
+  step now is `M10-06`
+  (`M10-07`, `M10-08`, `M10-09`, `M10-10` and `M10-12` are also unblocked).
 - `M10-08` deliberately leaves the `internal/server/main` package split out of
   scope (mechanical file splits and template extraction only) because moving
   handlers into subpackages is a large, risky change; record the remaining

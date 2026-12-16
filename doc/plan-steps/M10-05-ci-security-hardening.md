@@ -5,7 +5,7 @@ Plan item: M10.5 (review finding 5)
 Depends on: nothing
 Blocks: M10-06 (both edit workflow/lint plumbing; do M10-05 first)
 Size: half a day
-Status: not started
+Status: implemented
 
 ## Context
 
@@ -191,3 +191,47 @@ No database schema or column change; no importer impact.
   (it is part of M10-06); keep it a plain shell check.
 - `nightly.yml` also runs on the self-hosted runner but only on schedule and
   manual dispatch; do not add a `pull_request` trigger.
+
+## Implementation notes
+
+Implemented on `step/M10-05-ci-security` (merged to `main`).
+
+- `.github/workflows/ci.yml`: the `privileged` job gained
+  `if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'`;
+  the top comment now explains the PR gate and the SHA-pin policy.
+  `.github/workflows/nightly.yml` comment notes there is deliberately no
+  `pull_request` trigger and that actions are SHA-pinned.
+- All 12 `uses:` lines across the two workflows are pinned with resolved
+  commits (verified with `git ls-remote --tags`; the tags are lightweight, no
+  dereference needed):
+  - `actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`
+  - `actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0`
+  - `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2`
+  The floating `v4` tags pointed at the same commits at resolution time.
+- `.github/dependabot.yml` (new): weekly `gomod` and `github-actions` updates.
+- `scripts/check-workflows.sh` (new, executable, `set -euo pipefail`, no
+  network, optional `ROOT` argument like `scripts/check-fixmes.sh`) fails when
+  a `uses:` line is not a 40-hex SHA pin (or an existing repo-relative `./`
+  action), when Dependabot is missing or lacks `gomod`/`github-actions`, or
+  when the `privileged` job in `ci.yml` lacks the exact guard line. Called from
+  `scripts/ci-lint.sh` as step 6.
+- `doc/develop/ci.md`: the trigger table separates `privileged` from
+  `unit`/`lint`, documents the security rationale and that branch protection
+  must require only `unit` and `lint` on PRs, adds `scripts/check-workflows.sh`
+  to the lint list, and has a new "Supply-chain hardening" section covering the
+  pinning policy, SHA resolution, Dependabot and the check script.
+- Deviation 1 (R4 regex): the requirement's pattern
+  `^[[:space:]]*uses:` misses the YAML list-item form `- uses:` that every
+  step in these workflows actually uses, so it would silently skip 8 of 12
+  lines. The script matches `^[[:space:]]*(-[[:space:]]+)?uses:` and strips
+  the optional dash before validating, so all action lines are enforced.
+- Tests: negative cases run on temp copies of the tree — unpinning `checkout`
+  in `ci.yml` fails (3 errors), unpinning `cache` in `nightly.yml` fails,
+  deleting the `if:` guard fails, deleting the `github-actions` Dependabot
+  entry fails; the edited tree prints
+  `check-workflows: OK (12 uses: line(s) pinned, 2 workflow(s), dependabot
+  configured, privileged job gated)`. Both workflows and `dependabot.yml`
+  parse with Python `yaml.safe_load` (`gh` and `actionlint` are not installed
+  on this host; M10-06 wires `actionlint`). `./scripts/doc-check.sh` and
+  `./scripts/ci-lint.sh` pass (shellcheck is not installed locally, so that
+  step skipped as it does by design). No Go tests or schema changes.
