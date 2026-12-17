@@ -139,7 +139,7 @@ name; look the table up in the migration that creates it.
 | `M10-08` | implemented |
 | `M10-09` | implemented |
 | `M10-10` | implemented |
-| `M10-11` | planned |
+| `M10-11` | implemented |
 | `M10-12` | planned |
 | `M10-13` | planned |
 
@@ -2243,8 +2243,9 @@ Implementation notes for all M10 steps:
   and uploads the `coverage` artifact; `make check` runs the wasm tests;
   `doc/develop/testing.md`, `CONTRIBUTING.md` and `doc/develop/ci.md` document
   them. No schema change. See its Implementation notes.
-  **Lowest-numbered unblocked step now is `M10-11`** (`M10-12` and `M10-13` are
-  also unblocked). `M10-10` is implemented: the generated systemd unit no
+  `M10-11` has since been implemented (below); **lowest-numbered unblocked step
+  now is `M10-12`** (`M10-13` is also unblocked). `M10-10` is implemented: the
+  generated systemd unit no
   longer sets `NoNewPrivileges=yes` (the kernel ignores the sandbox launcher's
   file capabilities on exec under it, breaking namespace/mount/cgroup setup and
   disk-quota project assignment); the unit template comment records why, and
@@ -2260,6 +2261,13 @@ Implementation notes for all M10 steps:
   unit template changes) now agree; the launcher's in-sandbox
   `PR_SET_NO_NEW_PRIVS` is untouched. No schema change. See its Implementation
   notes.
+- `M10-11` is implemented: `Makefile`'s `.PHONY` now includes `dev`,
+  `test-app`, `export-import` and `update-deps` (existing entries kept,
+  including the harmless `configure`/`run`), and `scripts/run-tests.sh` opens
+  with `set -euo pipefail` while keeping `cd ... || exit 1`, the exact package
+  list and `go test "$@"` as the last command. No CI check for `.PHONY` was
+  added (R2 optional; verified with `make -n`). No schema change. See its
+  Implementation notes.
 
 ## Step file template
 

@@ -5,7 +5,7 @@ Plan item: M10.11 (review finding 11)
 Depends on: M10-02 (also edits the Makefile `clean` target)
 Blocks: nothing
 Size: 1 hour
-Status: not started
+Status: implemented
 
 ## Context
 
@@ -148,3 +148,24 @@ No database schema or column change; importer untouched.
 - If you add a CI check for `.PHONY`, avoid fragile Makefile parsing; the
   existing doc-check parser at `scripts/doc-check.sh` already shows the regex
   used for targets — reuse it if needed.
+
+## Implementation notes
+
+- `.PHONY` now lists `dev`, `test-app`, `export-import` and `update-deps` in
+  addition to the existing entries (`all configure build run check clean nuke
+  install uninstall`). `configure` was kept: there is a checked-in `./configure`
+  script, not a target, and the entry is harmless; `run` also has no target in
+  the Makefile today and was kept for the same reason.
+- `scripts/run-tests.sh` gained `set -euo pipefail` before `cd`. The package
+  list is unchanged and still matches `scripts/coverage.sh`.
+- The optional `.PHONY` CI check (R2) was not added; verification is manual
+  with `make -n`.
+- Verified: `make -n dev`, `make -n update-deps` and `make -n test-app` print
+  the `go run ./internal/make ...` recipes; `touch dev && make -n dev` still
+  printed the recipe and the file was removed afterwards; `bash -n
+  scripts/run-tests.sh` is clean. `shellcheck` is not installed on this host
+  (`scripts/ci-lint.sh` skipped it; CI installs it), so the shellcheck DoD item
+  was not run locally. `./scripts/run-tests.sh -count=1`,
+  `scripts/check-fixmes.sh`, `scripts/doc-check.sh` and `scripts/ci-lint.sh`
+  all pass. No new test was added (static change); no database schema change,
+  importer untouched.
