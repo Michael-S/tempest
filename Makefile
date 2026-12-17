@@ -47,4 +47,4 @@ check: all test-app
 nuke: clean
 	rm -f config.json
 
-.PHONY: all configure build run check clean nuke install uninstall
+.PHONY: all configure build run check clean nuke install uninstall dev test-app export-import update-deps

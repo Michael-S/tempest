@@ -5,6 +5,8 @@
 # Annoyingly, we can't just do `go test ./...`, because that will pull in
 # frontend code that doesn't build if GOOS != js.
 
+set -euo pipefail
+
 cd "$(dirname "$0")/.." || exit 1
 go test "$@" \
 	./internal/server/... \
