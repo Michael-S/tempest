@@ -5,7 +5,7 @@ Plan item: M10.13 (review finding 13)
 Depends on: M10-06 (golangci-lint toolchain/config)
 Blocks: nothing
 Size: 1 day
-Status: not started
+Status: implemented
 
 ## Context
 
@@ -229,3 +229,56 @@ annotations do not alter transaction behavior.
   turning cleanup failures into primary errors may change rollback behavior.
 - Template `Execute` errors can be nil even when the response writer fails
   late; do not over-engineer a fatal 500 after headers are sent.
+
+## Implementation notes
+
+- **Scale and policy (chosen with the user).** Enabling `errcheck` reported 918
+  findings (608 non-test, 304 in tests), far above the Context's ~143 grep
+  estimate. The user chose the strict policy: exclude only `Rollback` and
+  `fmt.Fprint*`, resolve every other finding, and mark deliberate best-effort
+  cleanup with explicit `_ =` / wrapped `defer func() { _ = ... }()` (not
+  line-level `//nolint`). `.golangci.yml` enables `errcheck` with
+  `check-blank: false` and an `exclude-functions` list of
+  `(zenhack.net/go/tempest/internal/server/database.Tx).Rollback`,
+  `(*database/sql.Tx).Rollback` (the migration runner uses `*sql.Tx` directly),
+  `fmt.Fprint`, `fmt.Fprintf` and `fmt.Fprintln`; each has its reason inline.
+  No `Close`/`Remove`/`Write` exclusion was added, and `check-blank` stays
+  false so `_ =` is the documented marker for an intentional ignore. After the
+  exclusions, ~451 findings remained (291 non-test, 161 test), all resolved
+  (mechanical cleanup markers plus the real handling below).
+- **R2 user-visible handling.** `renderHTML` (`invites.go:655`) and
+  `authErrorPage` (`auth.go:346`) are now `(s *server)` methods that log
+  template `Clone`/`Execute` errors with `tmpl.Name()` and status (guarding
+  `s.log != nil` for minimal test servers); all 16 and 11 call sites became
+  `s.renderHTML`/`s.authErrorPage`. `health.go` checks both JSON encodes and
+  logs at Error; `restore.go` checks the 201 JSON encode and logs with the new
+  grain id; `server.go` (init cookie) and `invites.go` (signup cookie) check
+  `session.WriteCookie` and log the error with grain id / signup context
+  (never the cookie payload); `update/apply.go` logs `svc.Stop`, `os.Rename`
+  and `os.RemoveAll` failures in the rollback/staging paths (`rollback` now
+  takes the apply logger). Other response-body writes the linter found
+  (`avatar.go`, `icons.go`, `orgs.go` branding, the two `server.go` token
+  error bodies) check the error and log at Debug; the websession adapter and
+  test writes use explicit `_, _ = w.Write(...)`.
+- **Other real fixes.** `internal/make/make.go` wraps `r.RecordFile` in
+  `chkfatal` (`fs.Parse` is `flag.ExitOnError`, so `_ =` is explicit intent;
+  the informational `du` call is `_ =`); `powerbox.go`'s `out.Set` and the
+  shell's `p.SetInto`/`p.SetTitle` propagate their errors; the shell's
+  `json.Unmarshal` of the revoke response is explicitly `_ =` (a missing body
+  is documented as success). `responsestream.go` ignores the documented
+  idempotent `commitSize` result explicitly. All remaining findings, including
+  test files, convert `defer x.Close()`/`defer os.Remove(...)` to wrapped
+  defers and bare cleanup calls to `_ =` markers; no behavior was changed.
+- **Tests / RED.** Added `internal/server/main/render_logging_test.go`
+  `TestRenderHTMLLogsExecuteError` (write-failure and execute-failure
+  subcases, capturing slog output). Reconstructing RED by reverting the
+  `Execute` check in `renderHTML` to `_ = ...` made both subcases fail with no
+  logged error; restoring it passes. No schema change, so the legacy importer
+  and `M7-05a` parity table are untouched.
+- **DoD.** `GOVULNCHECK_OFFLINE=1 ./scripts/ci-lint.sh` passes (both
+  golangci-lint invocations report 0 issues; shellcheck is not installed on
+  this host and was skipped by the script), as do `make build`,
+  `./scripts/run-tests.sh -count=1`, `scripts/doc-check.sh` and
+  `scripts/check-fixmes.sh`. `doc/develop/ci.md` records that `errcheck` is
+  enabled and the exclusion policy. This was the last planned step; branch
+  `step/M10-13-errcheck` was merged into `main`.

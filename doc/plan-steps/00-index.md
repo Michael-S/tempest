@@ -141,7 +141,7 @@ name; look the table up in the migration that creates it.
 | `M10-10` | implemented |
 | `M10-11` | implemented |
 | `M10-12` | implemented |
-| `M10-13` | planned |
+| `M10-13` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -2243,8 +2243,9 @@ Implementation notes for all M10 steps:
   and uploads the `coverage` artifact; `make check` runs the wasm tests;
   `doc/develop/testing.md`, `CONTRIBUTING.md` and `doc/develop/ci.md` document
   them. No schema change. See its Implementation notes.
-  `M10-11`, `M10-10` and `M10-12` have since been implemented (below);
-  **lowest-numbered unblocked step now is `M10-13`**. `M10-10` is implemented: the
+  `M10-11`, `M10-10` and `M10-12` have since been implemented (below), and
+  `M10-13` too (below; no planned steps remain, while `M6-04` stays
+  conditional and unscheduled). `M10-10` is implemented: the
   generated systemd unit no
   longer sets `NoNewPrivileges=yes` (the kernel ignores the sandbox launcher's
   file capabilities on exec under it, breaking namespace/mount/cgroup setup and
@@ -2288,6 +2289,27 @@ Implementation notes for all M10 steps:
   `./scripts/run-tests.sh -count=1`, `scripts/doc-check.sh`,
   `scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass (shellcheck skipped:
   not installed on this host). See its Implementation notes.
+- `M10-13` is implemented, the last planned step. `errcheck` is enabled in
+  `.golangci.yml` (`check-blank: false`, so explicit `_ =` marks a deliberate
+  ignore) with only two documented `exclude-functions` groups:
+  `database.Tx.Rollback`/`*sql.Tx.Rollback` (commit is checked) and
+  `fmt.Fprint`/`Fprintf`/`Fprintln`. Enabling it surfaced 918 findings (608
+  non-test, 304 test), far above the step's estimate; the user chose the
+  strict policy (fix everything else, no `Close`/`Remove`/`Write` exclusions).
+  User-visible paths now handle and log errors: `renderHTML` and
+  `authErrorPage` are `(s *server)` methods logging clone/execute failures,
+  `health.go`/`restore.go` check JSON encodes, the init/signup cookie writes
+  log failures, `update/apply.go`'s rollback/staging paths log `Stop`/`Rename`/
+  `RemoveAll` failures, and remaining response-body writes log at Debug.
+  Deliberate cleanup everywhere (including tests) is an explicit `_ =` or
+  wrapped `defer func() { _ = ... }()`. New test
+  `TestRenderHTMLLogsExecuteError` in `render_logging_test.go`; RED proven by
+  reverting the `Execute` check. No schema change, so no importer mapping.
+  `doc/develop/ci.md` documents the lint policy.
+  `make build`, `./scripts/run-tests.sh -count=1`, `scripts/doc-check.sh`,
+  `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
+  (`GOVULNCHECK_OFFLINE=1`, shellcheck not installed) pass. See its
+  Implementation notes.
 
 ## Step file template
 

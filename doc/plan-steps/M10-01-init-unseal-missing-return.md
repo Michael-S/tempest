@@ -143,7 +143,7 @@ and the `M7-05a` parity table are untouched.
 - A test that checks only `rec.Code` will pass on the buggy tree because the
   401 header is written first. Always assert the cookie and `Location` too.
 - Do not call `session.WriteCookie` before deciding the response is valid;
-  its error is currently ignored, which is handled separately in `M10-13`.
+  its error is checked and logged at the call sites since M10-13.
 - Preserve the existing debug log fields (`error`, `reason`) so operators keep
   the same diagnostics.
 
