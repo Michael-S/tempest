@@ -77,5 +77,22 @@ func uiContentSecurityPolicy(isSecure bool, rootHost string) string {
 
 		// 'self' alone does not allow websocket connections; see:
 		// https://github.com/w3c/webappsec-csp/issues/7
-		"connect-src 'self' " + wsHost + ";"
+		"connect-src 'self' " + wsHost + "; " +
+
+		// The shell frames the app from the root host, which is a different
+		// origin (ui-<grainID>.<root> vs <root>). Allow both root schemes so
+		// framing keeps working even when isSecure is not derived from the
+		// real client connection (ServeApp receives req.URL.Scheme, which is
+		// empty on ordinary server requests). The requested scheme comes
+		// first; the other is emitted for the same reason.
+		"frame-ancestors 'self' " + rootHttpHost + " " + otherRootScheme(isSecure, rootHost) + ";"
+}
+
+// otherRootScheme returns the root origin with the scheme not already used by
+// uiContentSecurityPolicy, for the frame-ancestors fallback.
+func otherRootScheme(isSecure bool, rootHost string) string {
+	if isSecure {
+		return "http://" + rootHost
+	}
+	return "https://" + rootHost
 }

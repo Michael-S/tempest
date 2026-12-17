@@ -962,7 +962,7 @@ func (s *server) Handler() http.Handler {
 	// router so it cannot be shadowed by a shell route of the same path. The
 	// token host route above is separate; a bearer header on a token host is
 	// not consulted (one delivery form per token).
-	return s.observeInterfaces(s.checkExternalHost(s.languageOverride(s.dispatchBearerToken(r))))
+	return s.securityHeaders(s.observeInterfaces(s.checkExternalHost(s.languageOverride(s.dispatchBearerToken(r)))))
 }
 
 // dispatchBearerToken routes requests that present an `Authorization: Bearer`

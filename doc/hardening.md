@@ -82,6 +82,39 @@ HTTP/WebSocket, email, and other platform capabilities.
   requests are filtered by a whitelist that does not include `x-sandstorm-*`
   (only app-defined `x-sandstorm-app-*` headers pass).
 
+## HTTP response headers
+
+`securityHeaders` in `internal/server/main/headers.go` wraps the whole HTTP
+handler (outside the Host check) and sets a baseline on every response,
+including 403 host rejections and 404s:
+
+- `X-Content-Type-Options: nosniff`;
+- `Referrer-Policy: strict-origin-when-cross-origin` (public sites override
+  this with `no-referrer`, which still wins);
+- `Strict-Transport-Security: max-age=31536000; includeSubDomains` on HTTPS
+  responses only. `preload` is not sent, because preload is effectively
+  irreversible and needs an explicit operator decision. All subdomains of the
+  root domain are served by this instance (grain views, public sites, API
+  token hosts) over the same HTTPS listeners, so `includeSubDomains` is safe.
+  `isHTTPS` treats a request as HTTPS when it arrived over TLS or when
+  `TRUST_PROXY=true` and the proxy sent `X-Forwarded-Proto: https`; a plain
+  HTTP request never receives HSTS. If a proxy terminates TLS but
+  `TRUST_PROXY` is unset, or the proxy sends the wrong `X-Forwarded-Proto`,
+  HSTS is missing or (with a spoofable proxy header) may be sent to clients
+  that did not use HTTPS — configure `TRUST_PROXY` only behind a trusted
+  reverse proxy;
+- `X-Frame-Options: DENY` on the root host only. Grain UIs live on
+  `ui-<grainID>.<root>`, which the root shell frames, and public sites carry
+  their own CSP; neither gets `X-Frame-Options`. The grain app CSP
+  (`uiContentSecurityPolicy`) allows framing by the shell with
+  `frame-ancestors 'self' <root origin>` (both the `http://` and `https://`
+  root origins are listed, since the app proxy's scheme detection can fall
+  back to `http`).
+
+Existing per-surface `Content-Security-Policy` headers (grain app proxy,
+public sites) are unchanged and remain the source of truth; this middleware
+sets no CSP.
+
 ## Known limitations (be honest)
 
 - **Partial resource isolation.** Every grain gets cgroup v2 memory, CPU and
