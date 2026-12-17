@@ -24,7 +24,7 @@ func newTestSession(id string, account types.AccountID, at time.Time) Session {
 // and deletion, and checks that the ownership filter on revoke holds.
 func TestSessionLifecycle(t *testing.T) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	now := time.Unix(1_700_000_000, 0)
 	tx, err := db.Begin()
@@ -85,7 +85,7 @@ func TestSessionLifecycle(t *testing.T) {
 // only live sessions, most recently used first, and only the caller's.
 func TestListSessionsHidesRevoked(t *testing.T) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	now := time.Unix(1_700_000_000, 0)
 	tx, err := db.Begin()
@@ -128,7 +128,7 @@ func TestListSessionsHidesRevoked(t *testing.T) {
 // accounts are untouched.
 func TestRevokeAllSessionsKeepsOne(t *testing.T) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	now := time.Unix(1_700_000_000, 0)
 	tx, err := db.Begin()
@@ -168,7 +168,7 @@ func TestRevokeAllSessionsKeepsOne(t *testing.T) {
 // rows and recent revocations stay.
 func TestDeleteSessionsRevokedBefore(t *testing.T) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	now := time.Unix(1_700_000_000, 0)
 	tx, err := db.Begin()

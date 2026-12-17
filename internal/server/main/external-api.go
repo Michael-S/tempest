@@ -86,24 +86,24 @@ func (api externalApiImpl) GetSessions(ctx context.Context, p external.ExternalA
 		visitor := visitorSessionImpl{
 			externalApiImpl: api,
 		}
-		results.SetVisitor(external.VisitorSession_ServerToClient(visitor))
+		_ = results.SetVisitor(external.VisitorSession_ServerToClient(visitor))
 
 		if role.Encompasses(types.RoleUser) {
 			user := userSessionImpl{visitor: visitor}
-			results.SetUser(external.UserSession_ServerToClient(user))
+			_ = results.SetUser(external.UserSession_ServerToClient(user))
 		}
 
 		results.SetIsAdmin(role.Encompasses(types.RoleAdmin))
 		results.SetIsAnonymous(api.userSession.IsAnonymous())
-		results.SetDemoBannerText(bannerText)
-		results.SetDemoResetInterval(resetInterval)
+		_ = results.SetDemoBannerText(bannerText)
+		_ = results.SetDemoResetInterval(resetInterval)
 		results.SetOfflineMode(offlineMode)
-		results.SetLocale(api.locale)
+		_ = results.SetLocale(api.locale)
 
 		// M3-09: admin is a capability, not just a flag. It is set only for
 		// admins, and adminSessionImpl re-checks the role on every call.
 		if role.Encompasses(types.RoleAdmin) {
-			results.SetAdmin(external.AdminSession_ServerToClient(
+			_ = results.SetAdmin(external.AdminSession_ServerToClient(
 				adminSessionImpl{api: api},
 			))
 		}
@@ -237,7 +237,7 @@ func (api externalApiImpl) Authenticator(ctx context.Context, p external.Externa
 	if err != nil {
 		return err
 	}
-	results.SetAuthenticator(external.Authenticator_ServerToClient(authenticatorImpl{
+	_ = results.SetAuthenticator(external.Authenticator_ServerToClient(authenticatorImpl{
 		api: api,
 	}))
 	return nil
@@ -456,10 +456,10 @@ func (vp viewsPuller) Sync(ctx context.Context, p collection.Puller_sync) error 
 			throw(into.Upsert(ctx, func(p utilcp.KeyValue) error {
 				key, err := capnp.NewText(p.Segment(), string(uiViewInfo.Grain.ID))
 				throw(err)
-				p.SetKey(key.ToPtr())
+				_ = p.SetKey(key.ToPtr())
 				g, err := external.NewUiView(p.Segment())
 				throw(err)
-				g.SetTitle(uiViewInfo.Grain.Title)
+				_ = g.SetTitle(uiViewInfo.Grain.Title)
 				throw(setUiViewViewInfo(tx, uiViewInfo.Grain.ID, g))
 				if update, ok := updatesByGrain[uiViewInfo.Grain.ID]; ok {
 					g.SetAppVersion(update.FromVersion)
@@ -473,15 +473,15 @@ func (vp viewsPuller) Sync(ctx context.Context, p collection.Puller_sync) error 
 					AccountID: string(accountID),
 				}.Seal(vp.sessionStore)
 				throw(err)
-				g.SetSessionToken(sessionToken)
-				g.SetSubdomain(string(uiViewInfo.Grain.ID))
-				g.SetController(external.UiView_Controller_ServerToClient(uiViewControllerImpl{
+				_ = g.SetSessionToken(sessionToken)
+				_ = g.SetSubdomain(string(uiViewInfo.Grain.ID))
+				_ = g.SetController(external.UiView_Controller_ServerToClient(uiViewControllerImpl{
 					GrainID: uiViewInfo.Grain.ID,
 					Session: vp.userSession,
 					DB:      vp.server.db,
 					Server:  vp.server,
 				}))
-				p.SetValue(g.ToPtr())
+				_ = p.SetValue(g.ToPtr())
 				return nil
 			}))
 		}
@@ -543,17 +543,17 @@ func (s userSessionImpl) ListPackages(ctx context.Context, p external.UserSessio
 			throw(into.Upsert(ctx, func(p utilcp.KeyValue) error {
 				key, err := capnp.NewText(p.Segment(), string(dbPkg.ID))
 				throw(err)
-				p.SetKey(key.ToPtr())
+				_ = p.SetKey(key.ToPtr())
 				pkg, err := external.NewPackage(p.Segment())
 				throw(err)
 				throw(pkg.SetManifest(dbPkg.Manifest))
 				throw(pkg.SetAppId(dbPkg.AppID))
-				pkg.SetController(external.Package_Controller_ServerToClient(pkgController{
+				_ = pkg.SetController(external.Package_Controller_ServerToClient(pkgController{
 					visitorSessionImpl: s.visitor,
 					pkg:                dbPkg,
 				}))
 				// TODO: controller
-				p.SetValue(pkg.ToPtr())
+				_ = p.SetValue(pkg.ToPtr())
 				return nil
 			}))
 		}
@@ -959,7 +959,7 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 		results, err := p.AllocResults()
 		th(err)
 
-		results.SetId(string(grainID))
+		_ = results.SetId(string(grainID))
 		v, err := results.NewView()
 		th(err)
 		th(v.SetTitle(title))
@@ -1054,7 +1054,7 @@ func (s userSessionImpl) InstallPackage(ctx context.Context, p external.UserSess
 	if err != nil {
 		return err
 	}
-	results.SetStream(external.Package_InstallStream_ServerToClient(
+	_ = results.SetStream(external.Package_InstallStream_ServerToClient(
 		newInstallStream(s, global),
 	))
 	return nil

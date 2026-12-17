@@ -212,7 +212,7 @@ func serve(ctx context.Context, lg *slog.Logger, srv *http.Server, l net.Listene
 	if ctx != nil {
 		go func() {
 			<-ctx.Done()
-			l.Close()
+			_ = l.Close()
 		}()
 	}
 	if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -254,7 +254,7 @@ func (h *hijackTracker) closeAll() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.conns {
-		c.Close()
+		_ = c.Close()
 	}
 	n := len(h.conns)
 	h.conns = nil
@@ -307,7 +307,7 @@ func awaitShutdown(lg *slog.Logger, sigs <-chan os.Signal, servers []*http.Serve
 	case <-abort:
 		lg.Warn("second signal: closing connections without draining")
 		for _, s := range servers {
-			s.Close()
+			_ = s.Close()
 		}
 	case err = <-done:
 		if err != nil {

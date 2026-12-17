@@ -116,7 +116,7 @@ func doRequest(client *http.Client, req *http.Request) ([]byte, error) {
 	if err != nil {
 		return nil, &ProviderError{Message: "could not reach the login provider", Cause: err}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOAuthResponseBody))
 	if err != nil {
 		return nil, &ProviderError{Message: "could not read the login provider's response", Cause: err}

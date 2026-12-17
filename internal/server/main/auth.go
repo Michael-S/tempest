@@ -40,20 +40,20 @@ func (s *server) beginAuth(p auth.Provider) http.HandlerFunc {
 		st, err := auth.NewState(inviteToken)
 		if err != nil {
 			s.log.Error("auth: generating login state", "provider", p.Type(), "error", err)
-			authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.start_failed"))
+			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.start_failed"))
 			return
 		}
 		target, err := p.LoginURL(st)
 		if err != nil {
 			s.log.Error("auth: building provider URL", "provider", p.Type(), "error", err)
-			authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.start_failed"))
+			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.start_failed"))
 			return
 		}
 		if err := auth.WriteStateCookie(
 			s.sessionStore, w, p.Type(), st, time.Now(), s.cfg.HTTP.isHTTPS(req),
 		); err != nil {
 			s.log.Error("auth: writing state cookie", "provider", p.Type(), "error", err)
-			authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.start_failed"))
+			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.start_failed"))
 			return
 		}
 		http.Redirect(w, req, target, http.StatusFound)
@@ -72,13 +72,13 @@ func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 		st, issuedAt, err := auth.ReadStateCookie(s.sessionStore, req, t)
 		if err != nil {
 			s.log.Debug("auth: callback without state cookie", "provider", t, "error", err)
-			authErrorPage(req, w, http.StatusBadRequest, err.Error())
+			s.authErrorPage(req, w, http.StatusBadRequest, err.Error())
 			return
 		}
 		auth.ClearStateCookie(w, t, isHTTPS)
 		if err := auth.CheckState(st, issuedAt, req.URL.Query().Get("state"), now); err != nil {
 			s.log.Debug("auth: state check failed", "provider", t, "error", err)
-			authErrorPage(req, w, http.StatusBadRequest, err.Error())
+			s.authErrorPage(req, w, http.StatusBadRequest, err.Error())
 			return
 		}
 
@@ -91,7 +91,7 @@ func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 			if errors.As(err, &pe) && pe.Cause != nil {
 				s.log.Debug("auth: provider callback detail", "provider", t, "cause", pe.Cause)
 			}
-			authErrorPage(req, w, http.StatusUnauthorized, l10n.T("login_error.failed_detail", err.Error()))
+			s.authErrorPage(req, w, http.StatusUnauthorized, l10n.T("login_error.failed_detail", err.Error()))
 			return
 		}
 		if string(res.Credential.Type) != t || res.Credential.ScopedID == "" {
@@ -100,7 +100,7 @@ func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 				"credentialType", res.Credential.Type,
 				"hasScopedId", res.Credential.ScopedID != "",
 			)
-			authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.failed"))
+			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.failed"))
 			return
 		}
 
@@ -109,21 +109,21 @@ func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 			var le *loginError
 			if errors.As(err, &le) {
 				s.log.Debug("auth: login refused", "provider", t, "error", le.msg)
-				authErrorPage(req, w, le.status, le.msg)
+				s.authErrorPage(req, w, le.status, le.msg)
 				return
 			}
 			if errors.Is(err, errAccountDisabled) {
 				s.log.Debug("auth: login refused, account disabled", "provider", t)
-				authErrorPage(req, w, http.StatusForbidden, err.Error())
+				s.authErrorPage(req, w, http.StatusForbidden, err.Error())
 				return
 			}
 			s.log.Error("auth: recording login", "provider", t, "error", err)
-			authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.complete_failed"))
+			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.complete_failed"))
 			return
 		}
 		if err := session.WriteCookie(s.sessionStore, w, sess, isHTTPS); err != nil {
 			s.log.Error("auth: writing session cookie", "provider", t, "error", err)
-			authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.complete_failed"))
+			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.complete_failed"))
 			return
 		}
 		http.Redirect(w, req, "/", http.StatusSeeOther)
@@ -341,13 +341,23 @@ func isUniqueCredentialError(err error) bool {
 }
 
 // authErrorPage renders the plain-HTML failure page for a login. It carries a
-// link back to / and never a stack trace.
-func authErrorPage(req *http.Request, w http.ResponseWriter, status int, msg string) {
+// link back to / and never a stack trace. As with renderHTML, the status is
+// committed before the template runs, so clone/execute failures are logged.
+func (s *server) authErrorPage(req *http.Request, w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if tmpl, err := loginErrorTmpl.Clone(); err == nil {
-		_ = tmpl.Funcs(templateFuncMap(requestL10N(req))).Execute(w, msg)
+	tmpl, err := loginErrorTmpl.Clone()
+	if err != nil {
+		if s.log != nil {
+			s.log.Error("rendering login error: cloning template", "template", loginErrorTmpl.Name(), "error", err)
+		}
+		return
+	}
+	if err := tmpl.Funcs(templateFuncMap(requestL10N(req))).Execute(w, msg); err != nil {
+		if s.log != nil {
+			s.log.Error("rendering login error", "template", loginErrorTmpl.Name(), "status", status, "error", err)
+		}
 	}
 }
 

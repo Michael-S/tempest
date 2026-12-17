@@ -33,7 +33,7 @@ func migrateCommand(stdout, stderr io.Writer, args []string) int {
 		fmt.Fprintf(stderr, "tempest: opening %s: %v\n", *dbPath, err)
 		return 1
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 
 	if *dryRun {
 		current, pending, err := database.PendingMigrations(sqlDB)

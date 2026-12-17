@@ -279,7 +279,7 @@ func Apply(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 	if err := downloadArchive(ctx, client, m.URL, archivePath, m.SHA256); err != nil {
 		return res, err
 	}
-	defer os.Remove(archivePath)
+	defer func() { _ = os.Remove(archivePath) }()
 	if err := extractVerified(archivePath, staging, m.Files); err != nil {
 		return res, err
 	}
@@ -310,7 +310,10 @@ func Apply(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 	restartOld := func(cause error) (ApplyResult, error) {
 		// The swap did not complete: put the old directory back under its
 		// own name and start the service again.
-		_ = os.Rename(oldDir, layout.VersionDir(opts.CurrentVersion))
+		if err := os.Rename(oldDir, layout.VersionDir(opts.CurrentVersion)); err != nil {
+			log.Error("update rollback: restoring the old version directory failed",
+				"path", oldDir, "error", err)
+		}
 		if startErr := opts.Service.Start(); startErr != nil {
 			return res, fmt.Errorf("%w; restarting the old version also failed: %w", cause, startErr)
 		}
@@ -330,7 +333,10 @@ func Apply(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 	}
 	staged = false
 	if err := swapSymlink(layout.CurrentLink(), m.Version); err != nil {
-		_ = os.Rename(newDir, staging)
+		if rollbackErr := os.Rename(newDir, staging); rollbackErr != nil {
+			log.Error("update: returning the new version directory to staging failed",
+				"path", newDir, "error", rollbackErr)
+		}
 		staged = true
 		return restartOld(fmt.Errorf("swapping the current symlink: %w", err))
 	}
@@ -353,7 +359,7 @@ func Apply(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 			reason = fmt.Sprintf("the new version failed its health check: %v", healthErr)
 		}
 		log.Error("update failed; rolling back", "reason", reason)
-		rbErr := rollback(layout, opts.Service, opts.CurrentVersion, m.Version)
+		rbErr := rollback(layout, opts.Service, opts.CurrentVersion, m.Version, log)
 		res.RolledBack = rbErr == nil
 		if rbErr != nil {
 			return res, fmt.Errorf("%s; rollback failed: %w", reason, rbErr)
@@ -374,12 +380,16 @@ func Apply(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 // rollback restores oldVersion after newVersion failed to come up. The failed
 // directory is moved aside, the old directory renamed back and the current
 // symlink switched back before the old service is started.
-func rollback(layout Layout, svc ServiceManager, oldVersion, newVersion string) error {
+func rollback(layout Layout, svc ServiceManager, oldVersion, newVersion string, log *slog.Logger) error {
 	// Stop whatever is left of the failed attempt; ignore errors because it
 	// may never have started.
-	_ = svc.Stop()
+	if err := svc.Stop(); err != nil {
+		log.Debug("rollback: stopping the failed update", "error", err)
+	}
 	failedDir := layout.VersionDir(newVersion) + ".failed"
-	_ = os.RemoveAll(failedDir)
+	if err := os.RemoveAll(failedDir); err != nil {
+		log.Warn("rollback: removing a stale failed directory failed", "path", failedDir, "error", err)
+	}
 	if err := os.Rename(layout.VersionDir(newVersion), failedDir); err != nil {
 		return fmt.Errorf("moving the failed version aside: %w", err)
 	}
@@ -392,7 +402,9 @@ func rollback(layout Layout, svc ServiceManager, oldVersion, newVersion string) 
 	if err := svc.Start(); err != nil {
 		return fmt.Errorf("starting the old version: %w", err)
 	}
-	_ = os.RemoveAll(failedDir)
+	if err := os.RemoveAll(failedDir); err != nil {
+		log.Warn("rollback: removing the failed version directory failed", "path", failedDir, "error", err)
+	}
 	return nil
 }
 
@@ -455,7 +467,7 @@ func swapSymlink(linkPath, target string) error {
 		return err
 	}
 	tmpName := tmp.Name()
-	tmp.Close()
+	_ = tmp.Close()
 	if err := os.Remove(tmpName); err != nil {
 		return err
 	}
@@ -463,7 +475,7 @@ func swapSymlink(linkPath, target string) error {
 		return err
 	}
 	if err := os.Rename(tmpName, linkPath); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return err
 	}
 	return nil
@@ -480,7 +492,7 @@ func downloadArchive(ctx context.Context, client *http.Client, url, dest, wantSH
 	if err != nil {
 		return fmt.Errorf("download %s: %w", url, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("download %s: unexpected HTTP status %s", url, resp.Status)
 	}
@@ -490,8 +502,8 @@ func downloadArchive(ctx context.Context, client *http.Client, url, dest, wantSH
 	}
 	tmpName := out.Name()
 	cleanup := func() {
-		out.Close()
-		os.Remove(tmpName)
+		_ = out.Close()
+		_ = os.Remove(tmpName)
 	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(resp.Body, maxArchiveBytes+1))
@@ -504,16 +516,16 @@ func downloadArchive(ctx context.Context, client *http.Client, url, dest, wantSH
 		return fmt.Errorf("download %s: archive exceeds %d bytes", url, maxArchiveBytes)
 	}
 	if err := out.Close(); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return fmt.Errorf("download %s: %w", url, err)
 	}
 	got := hex.EncodeToString(h.Sum(nil))
 	if !strings.EqualFold(got, wantSHA) {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return fmt.Errorf("archive sha256 mismatch: got %s, want %s", got, wantSHA)
 	}
 	if err := os.Rename(tmpName, dest); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return fmt.Errorf("download %s: %w", url, err)
 	}
 	return nil
@@ -528,7 +540,7 @@ func extractVerified(archivePath, dest string, files map[string]string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	zr, err := zstd.NewReader(f)
 	if err != nil {
 		return fmt.Errorf("opening archive: %w", err)

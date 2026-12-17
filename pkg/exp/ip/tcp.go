@@ -13,7 +13,7 @@ import (
 func ConnectTCP(ctx context.Context, port ip.TcpPort) io.ReadWriteCloser {
 	fromThem, toUs := bytestream.Pipe()
 	res, release := port.Connect(ctx, func(p ip.TcpPort_connect_Params) error {
-		p.SetDownstream(toUs)
+		_ = p.SetDownstream(toUs)
 		return nil
 	})
 	toThem := res.Upstream()
@@ -38,8 +38,8 @@ func (port *tcpPort) Close() error {
 	if port.closed {
 		return nil
 	}
-	port.toThem.Close()
-	port.fromThem.Close()
+	_ = port.toThem.Close()
+	_ = port.fromThem.Close()
 	port.release()
 	port.closed = true
 	return nil

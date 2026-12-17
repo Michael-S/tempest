@@ -199,7 +199,7 @@ func (s *server) handleAdminResources(w http.ResponseWriter, req *http.Request) 
 	}
 	data.HasSamples = len(data.Grains) > 0
 	data.Interfaces = buildAdminResourceInterfaces(snap.Interfaces)
-	renderHTML(req, w, http.StatusOK, adminResourcesTmpl, data)
+	s.renderHTML(req, w, http.StatusOK, adminResourcesTmpl, data)
 }
 
 // adminResourceInterfaceGrainCap bounds the per-grain rows shown on the page.

@@ -90,7 +90,7 @@ func (r *responseStreamImpl) ExpectSize(ctx context.Context, p util.ByteStream_e
 }
 
 func (r *responseStreamImpl) Write(ctx context.Context, p util.ByteStream_write) error {
-	r.commitSize()
+	_ = r.commitSize()
 	if err := r.waitReady(ctx); err != nil {
 		return err
 	}
@@ -103,7 +103,7 @@ func (r *responseStreamImpl) Write(ctx context.Context, p util.ByteStream_write)
 }
 
 func (r *responseStreamImpl) Done(ctx context.Context, _ util.ByteStream_done) error {
-	r.commitSize()
+	_ = r.commitSize()
 	if err := r.waitReady(ctx); err != nil {
 		return err
 	}

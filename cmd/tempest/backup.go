@@ -102,7 +102,7 @@ func backupCommand(stdout, stderr io.Writer, args []string) int {
 		fmt.Fprintf(stderr, "tempest: backup: %v\n", err)
 		return 1
 	}
-	defer lock.Release()
+	defer func() { _ = lock.Release() }()
 
 	if opts.StopGrains {
 		stopper, err := openControlStopper(controlSocket)
@@ -338,7 +338,7 @@ func (s controlStopper) request(command string, timeout time.Duration) (string, 
 	if err != nil {
 		return "", err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
 		return "", err
 	}

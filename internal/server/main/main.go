@@ -60,7 +60,7 @@ func Main() {
 			"error", err,
 		)
 	} else {
-		defer ctl.Close()
+		defer func() { _ = ctl.Close() }()
 	}
 
 	// Login providers whose client settings are present install their

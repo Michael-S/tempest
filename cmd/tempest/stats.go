@@ -84,7 +84,7 @@ func readStatsReply(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if err := conn.SetDeadline(time.Now().Add(statsReplyDeadline)); err != nil {
 		return "", err
 	}

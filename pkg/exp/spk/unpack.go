@@ -60,10 +60,10 @@ func Unpack(tmpDir string, r io.Reader) (ExtractedPackageMetadata, error) {
 		success := false
 		defer func() {
 			if success {
-				os.RemoveAll(filepath.Join(dir, "tmp"))
+				_ = os.RemoveAll(filepath.Join(dir, "tmp"))
 				return
 			}
-			os.RemoveAll(dir)
+			_ = os.RemoveAll(dir)
 		}()
 		tmp := filepath.Join(dir, "tmp")
 		throw(os.Mkdir(tmp, 0700))
@@ -96,8 +96,8 @@ func Unpack(tmpDir string, r io.Reader) (ExtractedPackageMetadata, error) {
 		archivePath := filepath.Join(tmp, "archive-msg")
 		tmpFile, err := os.Create(archivePath)
 		throw(err)
-		defer os.Remove(archivePath)
-		defer tmpFile.Close()
+		defer func() { _ = os.Remove(archivePath) }()
+		defer func() { _ = tmpFile.Close() }()
 
 		archiveSize, err := io.Copy(io.MultiWriter(h, tmpFile), xr)
 		throw(err)
@@ -115,7 +115,7 @@ func Unpack(tmpDir string, r io.Reader) (ExtractedPackageMetadata, error) {
 		}
 		archiveBuf, err := unix.Mmap(int(tmpFile.Fd()), 0, int(archiveSize), unix.PROT_READ, unix.MAP_SHARED)
 		throw(err)
-		defer unix.Munmap(archiveBuf)
+		defer func() { _ = unix.Munmap(archiveBuf) }()
 
 		archiveMsg, err := capnp.Unmarshal(archiveBuf)
 		throw(err)

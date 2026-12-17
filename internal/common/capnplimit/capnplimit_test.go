@@ -146,9 +146,9 @@ func TestCapnpMessageLimitAllowsStreaming(t *testing.T) {
 	srvRPC := rpc.NewConn(NewStreamTransport(srvPipe), &rpc.Options{
 		BootstrapClient: capnp.Client(util.ByteStream_ServerToClient(sink)),
 	})
-	defer srvRPC.Close()
+	defer func() { _ = srvRPC.Close() }()
 	cliRPC := rpc.NewConn(NewStreamTransport(cliPipe), nil)
-	defer cliRPC.Close()
+	defer func() { _ = cliRPC.Close() }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

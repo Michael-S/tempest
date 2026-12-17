@@ -69,8 +69,8 @@ func releaseServer(t *testing.T, version string) (manifestURL, pubHex string) {
 			t.Fatal(err)
 		}
 	}
-	tw.Close()
-	zw.Close()
+	_ = tw.Close()
+	_ = zw.Close()
 	archive := buf.Bytes()
 	archiveSum := sha256.Sum256(archive)
 
@@ -156,7 +156,7 @@ func TestIsTerminalRejectsDevNull(t *testing.T) {
 	if err != nil {
 		t.Skipf("no /dev/null: %v", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if isTerminal(f) {
 		t.Fatal("isTerminal(/dev/null) = true, want false")
 	}

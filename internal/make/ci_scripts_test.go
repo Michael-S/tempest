@@ -212,7 +212,7 @@ func TestCollectCIArtifactsScrubsSessionKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cdb.Close()
+	defer func() { _ = cdb.Close() }()
 	var smtp, pub string
 	if err := cdb.QueryRow(`SELECT value FROM settings WHERE name = 'SMTP_PASSWORD'`).Scan(&smtp); err != nil {
 		t.Fatal(err)

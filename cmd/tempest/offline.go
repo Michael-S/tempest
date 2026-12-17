@@ -32,7 +32,7 @@ func offlineModeActive(sandstormDir, envFile string) bool {
 	if err != nil {
 		return false
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db := database.OpenExistingSQL(sqlDB)
 	v, ok, err := db.SettingValue("OFFLINE_MODE")
 	if err != nil || !ok {

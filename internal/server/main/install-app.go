@@ -116,8 +116,8 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 	var unpackedDir string
 	defer func() {
 		if unpackedDir != "" {
-			os.RemoveAll(unpackedDir)
-			os.RemoveAll(filepath.Dir(unpackedDir))
+			_ = os.RemoveAll(unpackedDir)
+			_ = os.RemoveAll(filepath.Dir(unpackedDir))
 		}
 		close(s.ready)
 	}()
@@ -186,7 +186,7 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 		throw(pkg.SetManifest(dbPkg.Manifest))
 		throw(pkg.SetAppId(dbPkg.AppID))
 
-		pkg.SetController(external.Package_Controller_ServerToClient(pkgController{
+		_ = pkg.SetController(external.Package_Controller_ServerToClient(pkgController{
 			visitorSessionImpl: s.userSession.visitor,
 			pkg:                dbPkg,
 		}))
@@ -197,7 +197,7 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 		s.installErr = err
 		// Unblock the writer, if any, with the real error.
 		if closer, ok := r.(interface{ CloseWithError(error) error }); ok {
-			closer.CloseWithError(err)
+			_ = closer.CloseWithError(err)
 		}
 	}
 }

@@ -25,7 +25,7 @@ func main() {
 
 	db, err := database.Open()
 	util.Chkfatal(err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	util.Chkfatal(err)
 	defer tx.Rollback()

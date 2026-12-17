@@ -235,16 +235,16 @@ func (cmd pkgCommand) Start(ctx context.Context) (ret Container, err error) {
 	}
 
 	grainSock := os.NewFile(uintptr(fds[0]), "grain api socket")
-	defer grainSock.Close()
+	defer func() { _ = grainSock.Close() }()
 	supervisorSock := os.NewFile(uintptr(fds[1]), "supervisor api socket")
 
 	// Pipe to communicate the grain's PID:
 	pidR, pidW, err := os.Pipe()
 	if err != nil {
-		supervisorSock.Close()
+		_ = supervisorSock.Close()
 		return Container{}, err
 	}
-	defer pidR.Close()
+	defer func() { _ = pidR.Close() }()
 
 	limits := cmd.Limits
 	defaults := cgroup.DefaultLimits()
@@ -291,14 +291,14 @@ func (cmd pkgCommand) Start(ctx context.Context) (ret Container, err error) {
 
 	osCmd.ExtraFiles = []*os.File{grainSock, pidW}
 	err = osCmd.Start()
-	pidW.Close() // Close this now, so when the child closes it we hit EOF.
+	_ = pidW.Close() // Close this now, so when the child closes it we hit EOF.
 	if err != nil {
 		cmd.Log.Error("Starting sandbox launcher failed",
 			"error", err,
 			"grainID", cmd.GrainID,
 		)
 		cmd.Api.Release()
-		supervisorSock.Close()
+		_ = supervisorSock.Close()
 		return Container{}, err
 	}
 	cmd.Log.Debug("Started launcher process",
@@ -326,7 +326,7 @@ func (cmd pkgCommand) Start(ctx context.Context) (ret Container, err error) {
 			"launcher-pid", launcherPid,
 			"bad-pid", strconv.Quote(string(pidBuf)),
 		)
-		supervisorSock.Close()
+		_ = supervisorSock.Close()
 		util.Chkfatal(osCmd.Process.Kill())
 		util.Must(osCmd.Process.Wait())
 		if err := cgroup.Remove(cmd.GrainID); err != nil {

@@ -109,7 +109,7 @@ func (s *server) handleGrainRestore(w http.ResponseWriter, req *http.Request) {
 		s.respondRestoreError(w, err)
 		return
 	}
-	defer os.Remove(archivePath)
+	defer func() { _ = os.Remove(archivePath) }()
 
 	meta, err := readGrainBackupMetadata(archivePath)
 	if err != nil {
@@ -139,9 +139,13 @@ func (s *server) handleGrainRestore(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(struct {
+	if err := json.NewEncoder(w).Encode(struct {
 		ID string `json:"id"`
-	}{ID: string(newID)})
+	}{ID: string(newID)}); err != nil {
+		// The grain is already restored and the 201 is committed; logging is
+		// all that is left.
+		s.log.Error("restore: writing response", "grainID", newID, "error", err)
+	}
 }
 
 // errRestoreNeedsUserRole reports that the caller authenticated but does not
@@ -190,15 +194,15 @@ func (s *server) receiveRestoreUpload(req *http.Request) (string, error) {
 	n, err := io.Copy(f, io.LimitReader(req.Body, int64(maxRestoreArchiveBytes)+1))
 	closeErr := f.Close()
 	if err != nil {
-		os.Remove(path)
+		_ = os.Remove(path)
 		return "", restoreErr(http.StatusBadRequest, "reading backup upload: %v", err)
 	}
 	if closeErr != nil {
-		os.Remove(path)
+		_ = os.Remove(path)
 		return "", closeErr
 	}
 	if uint64(n) > maxRestoreArchiveBytes {
-		os.Remove(path)
+		_ = os.Remove(path)
 		return "", restoreErr(http.StatusRequestEntityTooLarge,
 			"backup is larger than the %d byte limit", maxRestoreArchiveBytes)
 	}
@@ -215,7 +219,7 @@ func readGrainBackupMetadata(archivePath string) (grainBackupMetadata, error) {
 		return grainBackupMetadata{}, restoreErr(http.StatusBadRequest,
 			"backup is not a zip archive: %v", err)
 	}
-	defer zr.Close()
+	defer func() { _ = zr.Close() }()
 
 	var (
 		metaBytes []byte
@@ -406,7 +410,7 @@ func (s *server) restoreGrainData(
 	}
 	// RemoveAll is a no-op once the staging directory has been renamed into
 	// place, and cleans up after any failure before that.
-	defer os.RemoveAll(staging)
+	defer func() { _ = os.RemoveAll(staging) }()
 
 	if err := extractGrainBackup(archivePath, staging); err != nil {
 		return "", err
@@ -418,13 +422,13 @@ func (s *server) restoreGrainData(
 		return "", err
 	}
 	if err := os.Rename(staging, filepath.Join(grainDir, "sandbox")); err != nil {
-		os.RemoveAll(grainDir)
+		_ = os.RemoveAll(grainDir)
 		return "", err
 	}
 
 	tx, err := s.db.Begin()
 	if err != nil {
-		os.RemoveAll(grainDir)
+		_ = os.RemoveAll(grainDir)
 		return "", err
 	}
 	defer tx.Rollback()
@@ -437,11 +441,11 @@ func (s *server) restoreGrainData(
 		OwnerID: accountID,
 		Title:   title,
 	}); err != nil {
-		os.RemoveAll(grainDir)
+		_ = os.RemoveAll(grainDir)
 		return "", fmt.Errorf("creating restored grain: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		os.RemoveAll(grainDir)
+		_ = os.RemoveAll(grainDir)
 		return "", fmt.Errorf("creating restored grain: %w", err)
 	}
 	s.log.Debug("restored grain from backup",
@@ -468,7 +472,7 @@ func extractGrainBackup(archivePath, dest string) error {
 	if err != nil {
 		return restoreErr(http.StatusBadRequest, "backup is not a zip archive: %v", err)
 	}
-	defer zr.Close()
+	defer func() { _ = zr.Close() }()
 
 	var total uint64
 	for _, f := range zr.File {
@@ -556,7 +560,7 @@ func extractZipFile(f *zip.File, dst string) (uint64, error) {
 		return 0, restoreErr(http.StatusBadRequest,
 			"backup entry %q: %v", f.Name, err)
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 
 	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return 0, restoreErr(http.StatusBadRequest,
@@ -617,7 +621,7 @@ func readZipEntry(f *zip.File, limit uint64) ([]byte, error) {
 		return nil, restoreErr(http.StatusBadRequest,
 			"backup entry %q: %v", f.Name, err)
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	data, err := io.ReadAll(io.LimitReader(rc, int64(limit)+1))
 	if err != nil {
 		return nil, restoreErr(http.StatusBadRequest,

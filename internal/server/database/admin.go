@@ -45,7 +45,7 @@ func (tx Tx) accountSummaries() ([]AccountSummary, error) {
 	if err != nil {
 		return nil, exc.WrapError("accountSummaries", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []AccountSummary
 	for rows.Next() {
 		var (
@@ -242,7 +242,7 @@ func (tx Tx) GrainsOwnedBy(accountID types.AccountID) ([]types.GrainID, error) {
 	if err != nil {
 		return nil, exc.WrapError("GrainsOwnedBy", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []types.GrainID
 	for rows.Next() {
 		var id types.GrainID
@@ -284,7 +284,7 @@ func (tx Tx) AccountSessionIDs(accountID types.AccountID) ([]string, error) {
 	if err != nil {
 		return nil, exc.WrapError("AccountSessionIDs", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []string
 	for rows.Next() {
 		var id string
@@ -441,7 +441,7 @@ func (tx Tx) ListAudit(limit int) ([]AuditEntry, error) {
 	if err != nil {
 		return nil, exc.WrapError("ListAudit", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []AuditEntry
 	for rows.Next() {
 		var (

@@ -473,7 +473,12 @@ func (s *server) Handler() http.Handler {
 				// missing or malformed value gets a fresh id rather than
 				// a rejection, so old bookmarks and share links work.
 				sess.TabID = tabIDFromQuery(query.Get("sandstorm-tab"))
-				session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req))
+				if err := session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req)); err != nil {
+					s.log.Error("failed to write grain session cookie",
+						"error", err,
+						"grainID", sess.GrainID,
+					)
+				}
 				http.Redirect(w, req, query.Get("path"), http.StatusSeeOther)
 				// TODO(perf): when doing the redirect,
 				// Use http/2 push to avoid a round trip.
@@ -606,7 +611,7 @@ func (s *server) Handler() http.Handler {
 				branding = s.brandingForOrg(org)
 			}
 			banner, notice := s.demoPageBanner()
-			renderHTML(req, w, http.StatusOK, loginDevTmpl, loginDevData{
+			s.renderHTML(req, w, http.StatusOK, loginDevTmpl, loginDevData{
 				Branding:   branding,
 				DemoBanner: banner,
 				DemoNotice: notice,
@@ -647,7 +652,9 @@ func (s *server) Handler() http.Handler {
 			ref, err := tx.RestoreSturdyRef(key)
 			if err != nil {
 				w.WriteHeader(http.StatusBadRequest)
-				w.Write([]byte("No such token (maybe expired?)"))
+				if _, err := w.Write([]byte("No such token (maybe expired?)")); err != nil {
+					s.log.Debug("writing response body", "error", err)
+				}
 				s.log.Debug("failed to restore token",
 					"error", err,
 				)
@@ -668,7 +675,9 @@ func (s *server) Handler() http.Handler {
 			oid := system.SystemObjectId(ref.ObjectID)
 			if oid.Which() != system.SystemObjectId_Which_emailLoginToken {
 				w.WriteHeader(http.StatusBadRequest)
-				w.Write([]byte("token has the wrong type"))
+				if _, err := w.Write([]byte("token has the wrong type")); err != nil {
+					s.log.Debug("writing response body", "error", err)
+				}
 				return
 			}
 			addr, err := oid.EmailLoginToken()
@@ -769,7 +778,7 @@ func (s *server) Handler() http.Handler {
 				s.interfaceMetrics.capnpConnectionClosed(stats)
 			}()
 			transport := transport.New(codec)
-			defer transport.Close()
+			defer func() { _ = transport.Close() }()
 			// Event subscriptions live as long as the connection: the
 			// registry holds a reference to the shell's sink, and a push
 			// to a connection that is gone would hang on a dead client.
@@ -1202,14 +1211,14 @@ func (s *server) getWebSessionWithOptions(
 					}
 
 					p.SetSessionType(websession.WebSession_TypeID)
-					p.SetContext(grain.SessionContext(sessionCtx))
-					p.SetTabId([]byte(sess.TabID))
+					_ = p.SetContext(grain.SessionContext(sessionCtx))
+					_ = p.SetTabId([]byte(sess.TabID))
 					params, err := websession.NewParams(p.Segment())
 					if err != nil {
 						return err
 					}
-					wsp.Insert(params)
-					p.SetSessionParams(params.ToPtr())
+					_ = wsp.Insert(params)
+					_ = p.SetSessionParams(params.ToPtr())
 					return nil
 				})
 			defer rel()
@@ -1430,7 +1439,7 @@ func (s *server) Release() {
 	if s.ipConns != nil {
 		s.ipConns.closeAll()
 	}
-	s.db.Close()
+	_ = s.db.Close()
 	s.state.With(func(state *serverState) {
 		state.containers.Release()
 		for _, sess := range state.grainSessions {

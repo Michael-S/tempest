@@ -37,7 +37,7 @@ func controlRequest(t *testing.T, path, command string) string {
 	t.Helper()
 	conn, err := net.DialTimeout("unix", path, 5*time.Second)
 	require.NoError(t, err)
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
 	_, err = fmt.Fprintf(conn, "%s\n", command)
 	require.NoError(t, err)

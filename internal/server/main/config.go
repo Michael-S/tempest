@@ -187,20 +187,20 @@ func (c SMTPConfig) SendMailContext(ctx context.Context, to []string, msg []byte
 	go func() {
 		select {
 		case <-ctx.Done():
-			conn.Close()
+			_ = conn.Close()
 		case <-stop:
 		}
 	}()
 	if deadline, ok := ctx.Deadline(); ok {
-		conn.SetDeadline(deadline)
+		_ = conn.SetDeadline(deadline)
 	}
 
 	client, err := smtp.NewClient(conn, c.Host)
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return err
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	if c.Username != "" {
 		if err := client.Auth(c.getAuth()); err != nil {

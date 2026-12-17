@@ -298,7 +298,11 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 			http.StatusInternalServerError)
 		return
 	}
-	session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req))
+	if err := session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req)); err != nil {
+		// The account exists and the session is recorded; without the cookie
+		// the redirect lands unauthenticated, so log the failure with context.
+		s.log.Error("signup: writing session cookie", "error", err)
+	}
 	http.Redirect(w, req, "/", http.StatusSeeOther)
 }
 
@@ -364,7 +368,7 @@ type signupPageData struct {
 // renderSignup renders the signup page. The demo banner fields are filled by
 // the caller before its transaction is open (see handleSignupForm).
 func (s *server) renderSignup(req *http.Request, w http.ResponseWriter, status int, data signupPageData) {
-	renderHTML(req, w, status, signupTmpl, data)
+	s.renderHTML(req, w, status, signupTmpl, data)
 }
 
 // handleListInvites implements GET /admin/invites.
@@ -386,7 +390,7 @@ func (s *server) handleListInvites(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	data.CSRFToken = csrfToken
-	renderHTML(req, w, http.StatusOK, inviteListTmpl, data)
+	s.renderHTML(req, w, http.StatusOK, inviteListTmpl, data)
 }
 
 // inviteListData reads the invites and formats them for the admin page.
@@ -559,7 +563,7 @@ func (s *server) handleCreateInvite(w http.ResponseWriter, req *http.Request) {
 		// link the admin must copy. 502 tells a script this needs attention.
 		status = http.StatusBadGateway
 	}
-	renderHTML(req, w, status, inviteListTmpl, data)
+	s.renderHTML(req, w, status, inviteListTmpl, data)
 }
 
 // emailInvite sends the invite link to addr. It returns a warning message for
@@ -645,16 +649,25 @@ func (s *server) handleRevokeInvite(w http.ResponseWriter, req *http.Request) {
 	http.Redirect(w, req, "/admin/invites", http.StatusSeeOther)
 }
 
-// renderHTML writes tmpl with data. Encoding errors can only come from
-// values that cannot fail to decode, so they are logged rather than turned
-// into a second status code.
-func renderHTML(req *http.Request, w http.ResponseWriter, status int, tmpl *template.Template, data any) {
+// renderHTML writes tmpl with data. WriteHeader commits the status before the
+// template runs, so a clone or execute error cannot become a second status
+// code; it is logged rather than silently leaving a truncated page.
+func (s *server) renderHTML(req *http.Request, w http.ResponseWriter, status int, tmpl *template.Template, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Add("Vary", "Accept-Language, Cookie")
 	w.WriteHeader(status)
-	if cloned, err := tmpl.Clone(); err == nil {
-		_ = cloned.Funcs(templateFuncMap(requestL10N(req))).Execute(w, data)
+	cloned, err := tmpl.Clone()
+	if err != nil {
+		if s.log != nil {
+			s.log.Error("rendering page: cloning template", "template", tmpl.Name(), "error", err)
+		}
+		return
+	}
+	if err := cloned.Funcs(templateFuncMap(requestL10N(req))).Execute(w, data); err != nil {
+		if s.log != nil {
+			s.log.Error("rendering page", "template", tmpl.Name(), "status", status, "error", err)
+		}
 	}
 }
 

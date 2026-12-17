@@ -587,7 +587,7 @@ func TestScheduleSurvivesRestart(t *testing.T) {
 	// A new process reopens the database: the job must be found from the
 	// table, not from memory.
 	db2 := reopenTestDB(t, path)
-	defer db2.Close()
+	defer func() { _ = db2.Close() }()
 	srv2, _ := newTestServer(t, db2)
 	defer srv2.Release()
 	fake2 := &fakeScheduledCallback{marker: 10}

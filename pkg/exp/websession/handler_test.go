@@ -180,12 +180,12 @@ func (t testWebSessionImpl) Get(ctx context.Context, p websession.WebSession_get
 	response.SetContent()
 	content := response.Content()
 	content.SetStatusCode(websession.SuccessCode_ok)
-	content.SetMimeType("text/plain")
+	_ = content.SetMimeType("text/plain")
 
 	body := content.Body()
 	if t.stream {
 		ctx, hndl := handle.WithCancel(context.Background())
-		body.SetStream(hndl)
+		_ = body.SetStream(hndl)
 		responseStream := wsCtx.ResponseStream().AddRef()
 		go func() {
 			if t.callExpectSize {
@@ -204,7 +204,7 @@ func (t testWebSessionImpl) Get(ctx context.Context, p websession.WebSession_get
 			defer rel()
 		}()
 	} else {
-		body.SetBytes([]byte(actualBody))
+		_ = body.SetBytes([]byte(actualBody))
 	}
 	return nil
 }
@@ -321,7 +321,7 @@ func (f *fakeDAVSession) Options(ctx context.Context, p websession.WebSession_op
 	exts, err := res.NewDavExtensions(int32(len(f.options.extensions)))
 	util.Chkfatal(err)
 	for i, e := range f.options.extensions {
-		exts.Set(i, e)
+		_ = exts.Set(i, e)
 	}
 	return nil
 }
@@ -336,17 +336,17 @@ func (f *fakeDAVSession) replyEmptyContent(
 	res.SetContent()
 	content := res.Content()
 	content.SetStatusCode(websession.SuccessCode_ok)
-	content.Body().SetBytes([]byte{})
+	_ = content.Body().SetBytes([]byte{})
 	if f.lockTokenHeader != "" {
 		headers, err := res.NewAdditionalHeaders(1)
 		util.Chkfatal(err)
 		h := headers.At(0)
 		key, err := capnp.NewText(h.Segment(), "Lock-Token")
 		util.Chkfatal(err)
-		h.SetKey(key.ToPtr())
+		_ = h.SetKey(key.ToPtr())
 		val, err := capnp.NewText(h.Segment(), f.lockTokenHeader)
 		util.Chkfatal(err)
-		h.SetValue(val.ToPtr())
+		_ = h.SetValue(val.ToPtr())
 	}
 	return nil
 }

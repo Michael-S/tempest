@@ -51,7 +51,7 @@ func (tx Tx) ListGrainDisks() ([]GrainDiskRecord, error) {
 	if err != nil {
 		return nil, exc.WrapError("ListGrainDisks", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []GrainDiskRecord
 	for rows.Next() {
 		var (

@@ -54,7 +54,7 @@ func TestOpenPathUsesWALAndBoundedPool(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "wal.sqlite3")
 	db, err := OpenPath(path)
 	require.NoError(t, err)
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
 	var mode string
 	require.NoError(t, db.sqlDB.QueryRow("PRAGMA journal_mode").Scan(&mode))
@@ -65,7 +65,7 @@ func TestOpenPathUsesWALAndBoundedPool(t *testing.T) {
 func TestOpenSQLMemorySingleConnection(t *testing.T) {
 	sqlDB, err := OpenSQL(":memory:")
 	require.NoError(t, err)
-	t.Cleanup(func() { sqlDB.Close() })
+	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	require.Equal(t, 1, sqlDB.Stats().MaxOpenConnections)
 	_, err = sqlDB.Exec(`CREATE TABLE t (x INTEGER)`)
@@ -84,7 +84,7 @@ func TestOpenSQLMemorySingleConnection(t *testing.T) {
 func TestBeginTxCanceledContext(t *testing.T) {
 	sqlDB, err := OpenSQL(":memory:")
 	require.NoError(t, err)
-	t.Cleanup(func() { sqlDB.Close() })
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	db, err := InitDB(sqlDB)
 	require.NoError(t, err)
 

@@ -233,7 +233,7 @@ func (s *server) demoReset() error {
 	if err != nil {
 		return fmt.Errorf("acquiring backup lock: %w", err)
 	}
-	defer lock.Release()
+	defer func() { _ = lock.Release() }()
 
 	patterns := keepPatterns(s.settings.GetString("DEMO_KEEP_ACCOUNTS"))
 	resetApps := s.settings.GetBool("DEMO_RESET_APPS")

@@ -136,7 +136,7 @@ func installTestApp(t *testing.T, us userSessionImpl, spkPath string) string {
 	t.Helper()
 	f, err := os.Open(spkPath)
 	require.NoError(t, err)
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	stream := external.Package_InstallStream_ServerToClient(
 		startInstallStream(us, nil, f, false),
@@ -239,7 +239,7 @@ func installTestAppViaUserSession(
 	t.Helper()
 	f, err := os.Open(spkPath)
 	require.NoError(t, err)
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	sess := external.UserSession_ServerToClient(us)
 	defer sess.Release()

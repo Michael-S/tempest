@@ -13,7 +13,7 @@ import (
 // grain), the listing, and unknown-grain errors.
 func TestGrainDiskQuotaCRUD(t *testing.T) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	addTestData(t, tx)

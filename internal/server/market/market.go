@@ -267,7 +267,7 @@ func (s *Service) refreshLocked(ctx context.Context) ([]IndexApp, error) {
 	if err != nil {
 		return nil, fmt.Errorf("fetching app index: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	switch resp.StatusCode {
 	case http.StatusNotModified:
@@ -381,7 +381,7 @@ func (s *Service) Icon(ctx context.Context, appID string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("fetching app icon: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("fetching app icon: unexpected HTTP status %s", resp.Status)
 	}
@@ -497,7 +497,7 @@ func readLimitedFile(name string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return readLimited(f, limit)
 }
 
@@ -523,21 +523,21 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	}
 	tmp := f.Name()
 	if err := f.Chmod(mode); err != nil {
-		f.Close()
-		os.Remove(tmp)
+		_ = f.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(tmp)
+		_ = f.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	return nil

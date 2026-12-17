@@ -564,7 +564,7 @@ func addTestData(t *testing.T, tx Tx) {
 // the test if the commit fails.
 func testWithTx(t *testing.T, f func(tx Tx)) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	assert.NoError(t, err)
 	defer mustCommit(t, tx)

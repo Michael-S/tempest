@@ -106,14 +106,14 @@ func (h Handler) doWebsocket(w http.ResponseWriter, req *http.Request) {
 				return err
 			}
 			for i, v := range clientProtos {
-				argProtos.Set(i, v)
+				_ = argProtos.Set(i, v)
 			}
 			return p.SetClientStream(streamPromise)
 		})
 	defer rel()
 	replyErr := func(err error) {
 		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte(err.Error()))
+		_, _ = w.Write([]byte(err.Error()))
 		streamResolver.Reject(err)
 	}
 	res, err := fut.Struct()
@@ -159,7 +159,7 @@ func (h Handler) doWebsocket(w http.ResponseWriter, req *http.Request) {
 		Context: req.Context(),
 		Stream:  res.ServerStream(),
 	}
-	io.Copy(srvW, conn)
+	_, _ = io.Copy(srvW, conn)
 	<-req.Context().Done()
 }
 
@@ -601,7 +601,7 @@ func callStreamingPostLike[Params streamingPostLikeParams, Results_Future stream
 	reqStream.SetFlowLimiter(flowcontrol.NewFixedLimiter(64 * 1024)) // arbitrary
 	reqWriter := bytestream.ToWriteCloser(ctx, util.ByteStream(reqStream))
 	go func() {
-		defer reqWriter.Close()
+		defer func() { _ = reqWriter.Close() }()
 		if _, err := io.Copy(reqWriter, req.Body); err != nil {
 			cancel()
 		}
@@ -748,7 +748,7 @@ func relayResponse(
 	}
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(status)
-	w.Write(data)
+	_, _ = w.Write(data)
 }
 
 // responseStatus returns the correct HTTP status code for the the response.
@@ -1074,7 +1074,7 @@ func replyErr(w http.ResponseWriter, err error) {
 	hdr.Set("Content-Length", strconv.Itoa(len(body)))
 
 	w.WriteHeader(http.StatusInternalServerError)
-	w.Write([]byte(err.Error()))
+	_, _ = w.Write([]byte(err.Error()))
 }
 
 // placeContext populates a websession context based on the request, using the supplied
@@ -1092,16 +1092,16 @@ func placeContext(wsCtx websession.Context, req *http.Request, responseStream ut
 		if err != nil {
 			return err
 		}
-		wsC.SetKey(k.ToPtr())
+		_ = wsC.SetKey(k.ToPtr())
 		v, err := capnp.NewText(wsC.Segment(), c.Value)
 		if err != nil {
 			return err
 		}
-		wsC.SetValue(v.ToPtr())
+		_ = wsC.SetValue(v.ToPtr())
 	}
 
 	// Rig up the response body
-	wsCtx.SetResponseStream(responseStream)
+	_ = wsCtx.SetResponseStream(responseStream)
 
 	// Process the Accept header
 	if accept := req.Header.Get("Accept"); accept != "" {
@@ -1116,7 +1116,7 @@ func placeContext(wsCtx websession.Context, req *http.Request, responseStream ut
 				return fmt.Errorf("error parsing media type at index %v (%q): %w", i, t, err)
 			}
 			acceptedType := wsTypes.At(i)
-			acceptedType.SetMimeType(mimeType)
+			_ = acceptedType.SetMimeType(mimeType)
 			qStr, ok := params["q"]
 			if ok {
 				q, err := strconv.ParseFloat(qStr, 32)
@@ -1150,7 +1150,7 @@ func placeContext(wsCtx websession.Context, req *http.Request, responseStream ut
 		for i, v := range tags {
 			tag := capnpTags.At(i)
 			tag.SetWeak(v.Weak)
-			tag.SetValue(v.Value)
+			_ = tag.SetValue(v.Value)
 		}
 	}
 	ifNoneMatch := req.Header.Get("If-None-Match")
@@ -1171,7 +1171,7 @@ func placeContext(wsCtx websession.Context, req *http.Request, responseStream ut
 		for i, v := range tags {
 			tag := capnpTags.At(i)
 			tag.SetWeak(v.Weak)
-			tag.SetValue(v.Value)
+			_ = tag.SetValue(v.Value)
 		}
 	}
 

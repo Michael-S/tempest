@@ -100,7 +100,7 @@ func (c *Config) ParseFlags(args []string, name string, errorHandling flag.Error
 	fs.String("pdfdir", "", "unused")
 	fs.String("psdir", "", "unused")
 
-	fs.Parse(args[1:])
+	_ = fs.Parse(args[1:])
 	c.Normalize()
 }
 
@@ -186,13 +186,13 @@ func installExe(cfg Config, exe, dir, caps string) {
 	destDir := os.Getenv("DESTDIR")
 	src, err := os.Open("./_build/" + exe)
 	chkfatal(err)
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 	dstPathDir := destDir + dir + "/"
 	chkfatal(os.MkdirAll(dstPathDir, 0755))
 	dstPath := dstPathDir + exe
 	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0750)
 	chkfatal(err)
-	defer dst.Close()
+	defer func() { _ = dst.Close() }()
 	_, err = io.Copy(dst, src)
 	chkfatal(err)
 	// OpenFile only applies the mode on create; make a reinstall keep 0750.
@@ -235,7 +235,7 @@ func buildConfig(r *BuildRecord) {
 				content = formatted
 			}
 			chkfatal(os.WriteFile(f.path, content, 0600))
-			r.RecordFile(f.path)
+			chkfatal(r.RecordFile(f.path))
 		}
 	}
 }
@@ -401,7 +401,7 @@ func buildWebui(r *BuildRecord, cfg Config) error {
 		return nil
 	}
 	chkfatal(r.RecordFile(tmpPath))
-	runInDir(".", "du", "-hs", tmpPath)
+	_ = runInDir(".", "du", "-hs", tmpPath)
 	chkfatal(copyFile(finalPath, tmpPath))
 	return copyFile("internal/server/embed/wasm_exec.js", wasmExecSrc)
 }
@@ -411,12 +411,12 @@ func copyFile(dest, src string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	out, err := os.Create(dest)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	defer func() { _ = out.Close() }()
 	_, err = io.Copy(out, in)
 	return err
 }
@@ -810,7 +810,7 @@ func HashFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	_, err = io.Copy(h, f)
 	if err != nil {

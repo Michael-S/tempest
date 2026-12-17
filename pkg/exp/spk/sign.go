@@ -46,7 +46,7 @@ func (k Key) AddToFile(path string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return capnp.NewEncoder(f).Encode(spk.KeyFile(k).Message())
 }
 
@@ -100,7 +100,7 @@ func LoadKeyring(filename string) (Keyring, error) {
 	if err != nil {
 		return Keyring{}, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	ret := Keyring{}
 	dec := capnp.NewDecoder(file)

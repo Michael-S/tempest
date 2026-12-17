@@ -102,7 +102,7 @@ func TestListenAddressIPv6Loopback(t *testing.T) {
 	if err != nil {
 		t.Skipf("IPv6 loopback is not available: %v", err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	if !strings.HasPrefix(l.Addr().String(), "[::1]:") {
 		t.Errorf("listener bound to %q, want an [::1] address", l.Addr())
 	}

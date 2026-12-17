@@ -23,10 +23,10 @@ func importSnapshot(t *testing.T, snapshotDir string) database.Tx {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	t.Cleanup(func() { sqlDB.Close() })
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	t.Cleanup(func() { tx.Rollback() })

@@ -350,7 +350,7 @@ func (tx Tx) GrainsTrashedBefore(t time.Time) ([]types.GrainID, error) {
 	if err != nil {
 		return nil, exc.WrapError("GrainsTrashedBefore", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []types.GrainID
 	for rows.Next() {
 		var id types.GrainID
@@ -443,7 +443,7 @@ func (tx Tx) ListGrainsWithLimits() ([]AdminGrainRow, error) {
 	if err != nil {
 		return nil, exc.WrapError("ListGrainsWithLimits", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []AdminGrainRow
 	for rows.Next() {
 		var (

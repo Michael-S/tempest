@@ -317,7 +317,7 @@ func TestSubscribeSendsCurrentValue(t *testing.T) {
 	// use an on-disk database: a ":memory:" database gives every pooled
 	// connection its own empty schema.
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	seedGrain(t, db, "id_alice", "id_bob")
 	tieTestGrant(t, db, []bool{true, false})
 	client, _ := newViewSession(t, db, []bool{true, false})
@@ -337,7 +337,7 @@ func TestSubscribeSendsCurrentValue(t *testing.T) {
 // waiting for its first callback would otherwise hang).
 func TestSubscribeSendsEmptySet(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	seedGrain(t, db, "id_alice", "id_bob")
 	grantGrain(t, db, "id_bob", []bool{true})
 	client, _ := newViewSession(t, db, []bool{})
@@ -353,7 +353,7 @@ func TestSubscribeSendsEmptySet(t *testing.T) {
 
 func TestSubscribeFiresOnPermissionChange(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	seedGrain(t, db, "id_alice", "id_bob")
 	tieTestGrant(t, db, []bool{true, false})
 	client, _ := newViewSession(t, db, []bool{true, false})
@@ -394,7 +394,7 @@ func watchCount(srv *server) int {
 
 func TestSubscribeStopsAfterHandleRelease(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	seedGrain(t, db, "id_alice", "id_bob")
 	tieTestGrant(t, db, []bool{true, false})
 	client, srv := newViewSession(t, db, []bool{true, false})
@@ -419,7 +419,7 @@ func TestSubscribeStopsAfterHandleRelease(t *testing.T) {
 
 func TestSubscribeStopsOnSessionShutdown(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	seedGrain(t, db, "id_alice", "id_bob")
 	tieTestGrant(t, db, []bool{true})
 	srv, _ := newTestServer(t, db)
@@ -455,7 +455,7 @@ func TestSubscribeStopsOnSessionShutdown(t *testing.T) {
 
 func TestSubscribeSharesWatchPerAccountGrain(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	seedGrain(t, db, "id_alice", "id_bob")
 	tieTestGrant(t, db, []bool{true, false})
 	first, srv := newViewSession(t, db, []bool{true, false})

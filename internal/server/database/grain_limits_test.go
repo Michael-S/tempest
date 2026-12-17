@@ -14,7 +14,7 @@ import (
 // unknown grain.
 func TestGrainLimitsCRUD(t *testing.T) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	addTestData(t, tx)
@@ -63,7 +63,7 @@ func TestGrainLimitsCRUD(t *testing.T) {
 // whose package row has an empty or missing appId still scans as empty.
 func TestListGrainsWithLimitsIncludesPackageIdentity(t *testing.T) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	require.NoError(t, tx.AddAccount(NewAccount{

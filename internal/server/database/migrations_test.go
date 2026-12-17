@@ -20,7 +20,7 @@ func openMigrateTestDB(t *testing.T) (*sql.DB, string) {
 	path := filepath.Join(t.TempDir(), "test.sqlite3")
 	sqlDB, err := OpenSQL(path)
 	require.NoError(t, err)
-	t.Cleanup(func() { sqlDB.Close() })
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	return sqlDB, path
 }
 
@@ -33,7 +33,7 @@ func quietLog() *slog.Logger {
 func TestFreshDatabaseMigratesToLatest(t *testing.T) {
 	db, err := OpenPath(filepath.Join(t.TempDir(), "fresh.sqlite3"))
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -98,7 +98,7 @@ func TestPendingMigrationAppliedInOrder(t *testing.T) {
 
 	rows, err := sqlDB.Query(`SELECT step FROM marker ORDER BY step`)
 	require.NoError(t, err)
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var got []int
 	for rows.Next() {
 		var step int
@@ -111,7 +111,7 @@ func TestPendingMigrationAppliedInOrder(t *testing.T) {
 	var versions []int
 	rows2, err := sqlDB.Query(`SELECT version FROM schemaVersion ORDER BY version`)
 	require.NoError(t, err)
-	defer rows2.Close()
+	defer func() { _ = rows2.Close() }()
 	for rows2.Next() {
 		var v int
 		require.NoError(t, rows2.Scan(&v))
@@ -201,7 +201,7 @@ func TestBackupCreatedBeforeMigration(t *testing.T) {
 	// is created before the backup so the backup is a complete SQLite file).
 	backup, err := OpenSQL(backupPath)
 	require.NoError(t, err)
-	defer backup.Close()
+	defer func() { _ = backup.Close() }()
 	var n int
 	require.NoError(t, backup.QueryRow(
 		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'packages'`,
@@ -222,7 +222,7 @@ func TestBackupCreatedBeforeMigration(t *testing.T) {
 func TestForeignKeysEnforced(t *testing.T) {
 	db, err := OpenPath(filepath.Join(t.TempDir(), "fk.sqlite3"))
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	// A grain whose package does not exist is refused.
 	_, err = db.sqlDB.Exec(
@@ -261,7 +261,7 @@ func TestForeignKeysEnforced(t *testing.T) {
 func TestForeignKeyCascadeAndNoCascade(t *testing.T) {
 	db, err := OpenPath(filepath.Join(t.TempDir(), "fk-invariants.sqlite3"))
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	_, err = db.sqlDB.Exec(`INSERT INTO accounts(id, role, profile) VALUES ('acc1', 'user', x'00')`)
 	require.NoError(t, err)

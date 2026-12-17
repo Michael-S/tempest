@@ -608,7 +608,9 @@ func setOfferInfo(dst external.OfferInfo, s offerSnapshot) error {
 			return err
 		}
 		for i := 0; i < tags.Len(); i++ {
-			out.Set(i, tags.At(i))
+			if err := out.Set(i, tags.At(i)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

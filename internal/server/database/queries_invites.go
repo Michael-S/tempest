@@ -138,7 +138,7 @@ func (tx Tx) ListInvites() ([]Invite, error) {
 	if err != nil {
 		return nil, exc.WrapError("ListInvites", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []Invite
 	for rows.Next() {
 		inv, err := scanInvite(rows)

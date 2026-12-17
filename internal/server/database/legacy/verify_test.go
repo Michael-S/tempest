@@ -133,7 +133,7 @@ func TestVerificationMismatchFailsImport(t *testing.T) {
 	// Nothing was committed: every table the importer fills is still empty.
 	db, err := database.OpenPath(sqlitePath)
 	require.NoError(t, err)
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	counts, err := tx.ImportCounts()

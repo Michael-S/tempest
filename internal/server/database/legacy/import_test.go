@@ -48,10 +48,10 @@ func TestImportUserProfileRoundTrip(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -98,10 +98,10 @@ func TestImportLeavesAccountsEnabled(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -133,10 +133,10 @@ func TestImportAccountsWantEmailNotifications(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -229,10 +229,10 @@ func TestImportPackagesCarryAppIdentity(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -313,10 +313,10 @@ func TestImportPackagesWithoutAppIdNeverUpdate(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -372,10 +372,10 @@ func TestImportOldAppIdBecomesUpdatable(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -430,10 +430,10 @@ func TestImportGrainAttachIsIdempotent(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -473,7 +473,7 @@ func TestImportGrainsAreLive(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 
 	var deletedAt sql.NullInt64
 	require.NoError(t, sqlDB.QueryRow(
@@ -503,7 +503,7 @@ func TestImportGrainLimitsDefault(t *testing.T) {
 	importOK(t, sqlitePath, snapshotDir)
 	db, err := database.OpenPath(sqlitePath)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	defer tx.Rollback()
@@ -535,7 +535,7 @@ func TestImportGrainDiskQuotaDefault(t *testing.T) {
 	importOK(t, sqlitePath, snapshotDir)
 	db, err := database.OpenPath(sqlitePath)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	defer tx.Rollback()
@@ -584,10 +584,10 @@ func TestImportPackageDeletionBlockedWhileGrainExists(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -658,10 +658,10 @@ func TestImportOAuthCredentials(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -719,10 +719,10 @@ func TestImportSignupKeysRedeem(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -787,10 +787,10 @@ func TestImportOrganization(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -836,7 +836,7 @@ func TestImportMigratesToLatest(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 
 	var version int
 	require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schemaVersion`).Scan(&version))
@@ -880,10 +880,10 @@ func TestImportPublicId(t *testing.T) {
 
 	sqlDB, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -954,7 +954,7 @@ func TestImportFixtureMatrix(t *testing.T) {
 
 	db, err := database.OpenPath(sqlitePath)
 	require.NoError(t, err)
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	t.Cleanup(func() { tx.Rollback() })
@@ -1169,7 +1169,7 @@ func TestImportTwiceRefused(t *testing.T) {
 	// The existing rows are unchanged.
 	db, err := database.OpenPath(firstPath)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	defer tx.Rollback()
@@ -1222,7 +1222,7 @@ func TestImportReportsUnknownCredentialService(t *testing.T) {
 
 	db, err := database.OpenPath(sqlitePath)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	defer tx.Rollback()

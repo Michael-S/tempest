@@ -59,7 +59,7 @@ func (a adminSessionImpl) Users(ctx context.Context, p external.AdminSession_use
 				if err != nil {
 					return err
 				}
-				kv.SetKey(key.ToPtr())
+				_ = kv.SetKey(key.ToPtr())
 				info, err := external.NewAccountInfo(kv.Segment())
 				if err != nil {
 					return err
@@ -80,7 +80,7 @@ func (a adminSessionImpl) Users(ctx context.Context, p external.AdminSession_use
 					return err
 				}
 				info.SetDisabled(account.Disabled)
-				kv.SetValue(info.ToPtr())
+				_ = kv.SetValue(info.ToPtr())
 				return nil
 			}))
 		}

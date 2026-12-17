@@ -47,7 +47,7 @@ func Export(mongoHost string, mongoPort int, passwdFile string, snapshotDir stri
 			),
 		)
 		throw(err)
-		defer client.Disconnect(ctx)
+		defer func() { _ = client.Disconnect(ctx) }()
 		db := client.Database("meteor")
 		collectionNames, err := db.ListCollectionNames(ctx, bson.D{})
 		throw(err)

@@ -255,7 +255,9 @@ func (s *server) serveOrgBranding(
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Write(data)
+	if _, err := w.Write(data); err != nil {
+		s.log.Debug("org branding: writing response body", "error", err)
+	}
 }
 
 // Admin: list and create -----------------------------------------------------
@@ -328,7 +330,7 @@ func (s *server) handleAdminOrgs(w http.ResponseWriter, req *http.Request) {
 			Logo:    logo,
 		})
 	}
-	renderHTML(req, w, http.StatusOK, adminOrgsTmpl, data)
+	s.renderHTML(req, w, http.StatusOK, adminOrgsTmpl, data)
 }
 
 // handleAdminCreateOrg implements POST /admin/orgs.
@@ -476,7 +478,7 @@ func (s *server) handleAdminOrg(w http.ResponseWriter, req *http.Request) {
 			Removed:     m.Removed,
 		})
 	}
-	renderHTML(req, w, http.StatusOK, adminOrgTmpl, data)
+	s.renderHTML(req, w, http.StatusOK, adminOrgTmpl, data)
 }
 
 // handleAdminUpdateOrg implements POST /admin/orgs/{id}.
@@ -585,7 +587,7 @@ func (s *server) handleAdminOrgBranding(kind string) http.HandlerFunc {
 			http.Error(w, "an image file is required", http.StatusBadRequest)
 			return
 		}
-		defer file.Close()
+		defer func() { _ = file.Close() }()
 		data, err := io.ReadAll(io.LimitReader(file, int64(maxBytes)+1))
 		if err != nil {
 			http.Error(w, "could not read the image upload", http.StatusBadRequest)
@@ -812,13 +814,13 @@ func writeOrgImageAt(root, rel string, img image.Image) error {
 		return err
 	}
 	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer func() { _ = os.Remove(tmpName) }()
 	if err := tmp.Chmod(0600); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if _, err := tmp.Write(buf.Bytes()); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {

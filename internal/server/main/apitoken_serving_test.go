@@ -89,7 +89,7 @@ func (w *apiTokenTestWebSession) writeResponse(
 	response.SetContent()
 	content := response.Content()
 	content.SetStatusCode(websession.SuccessCode_ok)
-	content.SetMimeType("text/plain")
+	_ = content.SetMimeType("text/plain")
 	if err := content.Body().SetBytes([]byte(w.body)); err != nil {
 		return err
 	}

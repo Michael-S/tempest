@@ -216,7 +216,7 @@ func Backup(dest string, opts Options) (Summary, error) {
 	if err != nil {
 		return sum, fmt.Errorf("creating staging directory: %w", err)
 	}
-	defer os.RemoveAll(staging)
+	defer func() { _ = os.RemoveAll(staging) }()
 
 	// 1. A consistent database snapshot (R2). VACUUM INTO is safe while the
 	// server keeps reading and writing.
@@ -285,13 +285,13 @@ func Backup(dest string, opts Options) (Summary, error) {
 	// The archive is a secret: it carries the session key and every grain's
 	// data (Pitfalls).
 	if err := out.Chmod(0600); err != nil {
-		out.Close()
-		os.Remove(tmpName)
+		_ = out.Close()
+		_ = os.Remove(tmpName)
 		return sum, err
 	}
 	cleanup := func() {
-		out.Close()
-		os.Remove(tmpName)
+		_ = out.Close()
+		_ = os.Remove(tmpName)
 	}
 
 	zw, err := zstd.NewWriter(out)
@@ -302,21 +302,21 @@ func Backup(dest string, opts Options) (Summary, error) {
 	tw := tar.NewWriter(zw)
 
 	if err := addBytes(tw, ManifestPath, manifestBytes); err != nil {
-		tw.Close()
-		zw.Close()
+		_ = tw.Close()
+		_ = zw.Close()
 		cleanup()
 		return sum, err
 	}
 	if err := addFile(tw, "sandstorm.sqlite3", snapPath, 0600); err != nil {
-		tw.Close()
-		zw.Close()
+		_ = tw.Close()
+		_ = zw.Close()
 		cleanup()
 		return sum, err
 	}
 	if _, err := os.Stat(filepath.Join(staging, "session-key")); err == nil {
 		if err := addFile(tw, "session-key", filepath.Join(staging, "session-key"), 0600); err != nil {
-			tw.Close()
-			zw.Close()
+			_ = tw.Close()
+			_ = zw.Close()
 			cleanup()
 			return sum, err
 		}
@@ -333,15 +333,15 @@ func Backup(dest string, opts Options) (Summary, error) {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			tw.Close()
-			zw.Close()
+			_ = tw.Close()
+			_ = zw.Close()
 			cleanup()
 			return sum, fmt.Errorf("reading %s: %w", root, err)
 		}
 		n, size, err := addTree(tw, root, name)
 		if err != nil {
-			tw.Close()
-			zw.Close()
+			_ = tw.Close()
+			_ = zw.Close()
 			cleanup()
 			return sum, fmt.Errorf("archiving %s: %w", name, err)
 		}
@@ -358,8 +358,8 @@ func Backup(dest string, opts Options) (Summary, error) {
 	}
 	entries, err := os.ReadDir(opts.PackagesDir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		tw.Close()
-		zw.Close()
+		_ = tw.Close()
+		_ = zw.Close()
 		cleanup()
 		return sum, fmt.Errorf("reading %s: %w", opts.PackagesDir, err)
 	}
@@ -375,8 +375,8 @@ func Backup(dest string, opts Options) (Summary, error) {
 		}
 		n, size, err := addTree(tw, filepath.Join(opts.PackagesDir, pkgID), "apps/"+pkgID)
 		if err != nil {
-			tw.Close()
-			zw.Close()
+			_ = tw.Close()
+			_ = zw.Close()
 			cleanup()
 			return sum, fmt.Errorf("archiving package %s: %w", pkgID, err)
 		}
@@ -395,8 +395,8 @@ func Backup(dest string, opts Options) (Summary, error) {
 			}
 			if opts.StopGrains {
 				if err := opts.Stopper.StopGrain(grainID); err != nil {
-					tw.Close()
-					zw.Close()
+					_ = tw.Close()
+					_ = zw.Close()
 					cleanup()
 					return sum, fmt.Errorf("stopping grain %s: %w", grainID, err)
 				}
@@ -404,8 +404,8 @@ func Backup(dest string, opts Options) (Summary, error) {
 			sandboxDir := filepath.Join(opts.GrainsDir, string(grainID), "sandbox")
 			n, size, err := addTree(tw, sandboxDir, "grains/"+string(grainID)+"/sandbox")
 			if err != nil {
-				tw.Close()
-				zw.Close()
+				_ = tw.Close()
+				_ = zw.Close()
 				cleanup()
 				return sum, fmt.Errorf("archiving grain %s: %w", grainID, err)
 			}
@@ -424,15 +424,15 @@ func Backup(dest string, opts Options) (Summary, error) {
 
 	if envPath != "" {
 		if err := addFile(tw, "env", envPath, 0600); err != nil {
-			tw.Close()
-			zw.Close()
+			_ = tw.Close()
+			_ = zw.Close()
 			cleanup()
 			return sum, err
 		}
 	}
 
 	if err := tw.Close(); err != nil {
-		zw.Close()
+		_ = zw.Close()
 		cleanup()
 		return sum, err
 	}
@@ -445,14 +445,14 @@ func Backup(dest string, opts Options) (Summary, error) {
 		return sum, err
 	}
 	if err := out.Close(); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return sum, err
 	}
 	if info, err := os.Stat(tmpName); err == nil {
 		sum.Bytes = info.Size()
 	}
 	if err := os.Rename(tmpName, dest); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return sum, err
 	}
 
@@ -468,7 +468,7 @@ func snapshotDatabase(dbPath, snapshot string) error {
 	if err != nil {
 		return fmt.Errorf("opening %s: %w", dbPath, err)
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	if err := database.VacuumInto(sqlDB, snapshot); err != nil {
 		return fmt.Errorf("snapshotting %s: %w", dbPath, err)
 	}
@@ -481,7 +481,7 @@ func listSnapshotIDs(snapshot string) ([]types.GrainID, []types.ID[database.Pack
 	if err != nil {
 		return nil, nil, fmt.Errorf("opening the database snapshot: %w", err)
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 
 	tx, err := database.OpenExistingSQL(sqlDB).Begin()
 	if err != nil {
@@ -543,7 +543,7 @@ func addTree(tw *tar.Writer, root, prefix string) (files int, size int64, err er
 			if oerr != nil {
 				return oerr
 			}
-			defer f.Close()
+			defer func() { _ = f.Close() }()
 			n, cerr := io.Copy(tw, f)
 			files++
 			size += n
@@ -567,7 +567,7 @@ func addFile(tw *tar.Writer, name, path string, mode fs.FileMode) error {
 	if err != nil {
 		return fmt.Errorf("reading %s: %w", path, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
 		return err
@@ -610,7 +610,7 @@ func copyFile(src, dst string, mode fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
 		return err
 	}
@@ -619,12 +619,12 @@ func copyFile(src, dst string, mode fs.FileMode) error {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(dst)
+		_ = out.Close()
+		_ = os.Remove(dst)
 		return err
 	}
 	if err := out.Close(); err != nil {
-		os.Remove(dst)
+		_ = os.Remove(dst)
 		return err
 	}
 	return os.Chmod(dst, mode)

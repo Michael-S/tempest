@@ -34,7 +34,7 @@ func projectIDOf(t *testing.T, path string) (projid, xflags uint32) {
 	t.Helper()
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	require.NoError(t, err)
-	defer unix.Close(fd)
+	defer func() { _ = unix.Close(fd) }()
 	var attr testFsxattr
 	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd),
 		uintptr(fsIOCFSGetXattr), uintptr(unsafe.Pointer(&attr))) //nolint:gosec // ioctl argument for the project-quota test
@@ -54,7 +54,7 @@ func TestProjectQuotaAssigned(t *testing.T) {
 	}
 	dir, err := os.MkdirTemp(config.GrainsDir, "quota-test-")
 	require.NoError(t, err)
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 
 	require.NoError(t, container.ApplyProjectQuota(dir, 4242, "1048576", true))
 	projid, xflags := projectIDOf(t, dir)

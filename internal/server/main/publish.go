@@ -185,7 +185,7 @@ func (s *server) servePublic(w http.ResponseWriter, req *http.Request, publicID 
 		http.NotFound(w, req)
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		http.NotFound(w, req)

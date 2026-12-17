@@ -46,7 +46,7 @@ func writable(dir string) (bool, string) {
 		return false, err.Error()
 	}
 	name := f.Name()
-	f.Close()
+	_ = f.Close()
 	if err := os.Remove(name); err != nil {
 		return false, err.Error()
 	}
@@ -97,7 +97,7 @@ func handleFS(w http.ResponseWriter, req *http.Request) {
 		} else {
 			resp.CpuInfoReadable = true
 		}
-		f.Close()
+		_ = f.Close()
 	}
 
 	// /proc should contain nothing but the bind-mounted cpuinfo: no host
@@ -160,7 +160,7 @@ func handleAllocate(w http.ResponseWriter, req *http.Request) {
 		buf[i] = 1
 	}
 	w.Header().Set("Content-Type", "text/plain")
-	w.Write([]byte("allocated"))
+	_, _ = w.Write([]byte("allocated"))
 	// Keep the buffer alive until after the response is written.
 	_ = buf
 }
@@ -180,7 +180,7 @@ func main() {
 
 		w.Header().Set("X-Sandstorm-App-Custom-Header", "some value")
 		w.Header().Set("Content-Type", "text/plain")
-		w.Write([]byte("Test!"))
+		_, _ = w.Write([]byte("Test!"))
 	})
 	http.HandleFunc("/sandbox-probe", handleProbe)
 	http.HandleFunc("/sandbox-fs", handleFS)

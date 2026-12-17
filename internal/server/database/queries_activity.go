@@ -135,7 +135,7 @@ func (tx Tx) ActivityForAccount(accountID types.AccountID, since int64, limit in
 	if err != nil {
 		return nil, exc.WrapError("ActivityForAccount", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []ActivityEntry
 	for rows.Next() {
@@ -263,7 +263,7 @@ func (tx Tx) UnreadMentionsForAccount(accountID types.AccountID, limit int) ([]A
 	if err != nil {
 		return nil, exc.WrapError("UnreadMentionsForAccount", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []ActivityDigestEntry
 	for rows.Next() {

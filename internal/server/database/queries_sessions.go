@@ -170,7 +170,7 @@ func (tx Tx) ListSessions(accountID types.AccountID) ([]Session, error) {
 	if err != nil {
 		return nil, exc.WrapError("ListSessions", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []Session
 	for rows.Next() {
 		s, err := scanSession(rows)

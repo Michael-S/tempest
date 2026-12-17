@@ -132,7 +132,7 @@ func ipTestServer(t *testing.T, db database.DB, answers map[string][]string) (*s
 func ipTestDB(t *testing.T) database.DB {
 	t.Helper()
 	db, _ := openTestDBFile(t)
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
 
@@ -524,7 +524,7 @@ func TestAuditOnServerShutdown(t *testing.T) {
 
 	srv, dialer := ipTestServer(t, db, map[string][]string{"example.com": {"93.184.216.34"}})
 	serverSide, peer := net.Pipe()
-	defer peer.Close()
+	defer func() { _ = peer.Close() }()
 	dialer.conn = serverSide
 
 	netClient := testNetwork(t, srv, "example.com")
@@ -699,7 +699,7 @@ func TestConnectProxiesBytes(t *testing.T) {
 	t.Parallel()
 	srv, dialer := ipTestServer(t, ipTestDB(t), map[string][]string{"example.com": {"93.184.216.34"}})
 	serverSide, peer := net.Pipe()
-	defer peer.Close()
+	defer func() { _ = peer.Close() }()
 	dialer.conn = serverSide
 
 	netClient := testNetwork(t, srv, "example.com")
@@ -755,7 +755,7 @@ func TestUpstreamShutdownEndsConnection(t *testing.T) {
 
 	srv, dialer := ipTestServer(t, db, map[string][]string{"example.com": {"93.184.216.34"}})
 	serverSide, peer := net.Pipe()
-	defer peer.Close()
+	defer func() { _ = peer.Close() }()
 	dialer.conn = serverSide
 
 	netClient := testNetwork(t, srv, "example.com")

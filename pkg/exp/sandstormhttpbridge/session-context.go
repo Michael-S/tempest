@@ -14,7 +14,7 @@ type hasId interface {
 
 func setId(p hasId, req *http.Request) {
 	val := req.Header.Get("X-Sandstorm-Session-Id")
-	p.SetId(val)
+	_ = p.SetId(val)
 }
 
 func GetSessionContext(

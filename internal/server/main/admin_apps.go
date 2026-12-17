@@ -126,7 +126,7 @@ func (s *server) handleAdminApps(w http.ResponseWriter, req *http.Request) {
 		}
 		rows = append(rows, row)
 	}
-	renderHTML(req, w, http.StatusOK, adminAppsTmpl, adminAppsData{
+	s.renderHTML(req, w, http.StatusOK, adminAppsTmpl, adminAppsData{
 		CSRFToken: csrfToken,
 		Apps:      rows,
 		Offline:   s.offlineModeEnabled(),
@@ -282,7 +282,7 @@ func (s *server) handleAdminSettings(w http.ResponseWriter, req *http.Request) {
 		}
 		rows = append(rows, row)
 	}
-	renderHTML(req, w, http.StatusOK, adminSettingsTmpl, adminSettingsData{
+	s.renderHTML(req, w, http.StatusOK, adminSettingsTmpl, adminSettingsData{
 		CSRFToken: csrfToken,
 		Rows:      rows,
 		SMTPHost:  s.settings.GetString("SMTP_HOST"),
@@ -500,7 +500,7 @@ func (s *server) handleAdminSMTPTest(w http.ResponseWriter, req *http.Request) {
 		status = http.StatusBadGateway
 		message = sendErr.Error()
 	}
-	renderHTML(req, w, status, adminSMTPTestTmpl, adminSMTPTestData{
+	s.renderHTML(req, w, status, adminSMTPTestTmpl, adminSMTPTestData{
 		To:      addr,
 		Message: message,
 		Failed:  sendErr != nil,

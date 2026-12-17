@@ -54,7 +54,7 @@ func (tx Tx) AllGrainIDs() ([]types.GrainID, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var ids []types.GrainID
 	for rows.Next() {
@@ -75,7 +75,7 @@ func (tx Tx) AllPackageIDs() ([]types.ID[Package], error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var ids []types.ID[Package]
 	for rows.Next() {

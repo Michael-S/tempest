@@ -59,7 +59,7 @@ func (tx Tx) OngoingNotificationsForAccount(accountID types.AccountID) ([]Ongoin
 	if err != nil {
 		return nil, exc.WrapError("OngoingNotificationsForAccount", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []OngoingNotification
 	for rows.Next() {
 		var (

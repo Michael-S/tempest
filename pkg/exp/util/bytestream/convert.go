@@ -69,7 +69,7 @@ func (bs byteStreamWC) Write(data []byte) (n int, err error) {
 		return 0, err
 	}
 	err = bs.stream.Write(bs.ctx, func(p util.ByteStream_write_Params) error {
-		p.SetData(data)
+		_ = p.SetData(data)
 		return nil
 	})
 	if err != nil {

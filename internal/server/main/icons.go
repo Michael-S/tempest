@@ -30,7 +30,9 @@ func (s *server) handleAppIcon(w http.ResponseWriter, req *http.Request) {
 	// but the content type is chosen by us from the manifest union, never
 	// from a filename. nosniff stops a browser from second-guessing it.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Write(data)
+	if _, err := w.Write(data); err != nil {
+		s.log.Debug("writing response body", "error", err)
+	}
 }
 
 // appIcon resolves key to a package the caller may see and returns its icon.

@@ -291,7 +291,7 @@ func TestDialUsesCheckedAddress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DialContext(%q) = %v", host, err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if addr.String() != "93.184.216.34" {
 		t.Errorf("DialContext returned address %v, want the checked 93.184.216.34", addr)
 	}
@@ -328,7 +328,7 @@ func TestDialFallsBackFromIPv6ToIPv4(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DialContext(%q) = %v", host, err)
 	}
-	defer got.Close()
+	defer func() { _ = got.Close() }()
 	if len(d.addrs) != 2 {
 		t.Fatalf("dialer saw %v, want the IPv6 then the IPv4 address", d.addrs)
 	}
@@ -381,6 +381,6 @@ func (d *failFirstDialer) DialContext(_ context.Context, network, address string
 func newPipeConn(t *testing.T) net.Conn {
 	t.Helper()
 	ours, theirs := net.Pipe()
-	t.Cleanup(func() { theirs.Close() })
+	t.Cleanup(func() { _ = theirs.Close() })
 	return ours
 }

@@ -109,7 +109,7 @@ func (s *server) handleAdminGrains(w http.ResponseWriter, req *http.Request) {
 			DefaultCPU: defaultCPU,
 		})
 	}
-	renderHTML(req, w, http.StatusOK, adminGrainsTmpl, data)
+	s.renderHTML(req, w, http.StatusOK, adminGrainsTmpl, data)
 }
 
 type adminGrainsData struct {

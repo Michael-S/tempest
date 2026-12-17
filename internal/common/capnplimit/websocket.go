@@ -161,11 +161,11 @@ func UpgradeWebsocketHTTP(up ws.HTTPUpgrader, req *http.Request, w http.Response
 		return nil, fmt.Errorf("error upgrading websocket connection: %w", err)
 	}
 	if n := bufRw.Reader.Buffered(); n > 0 {
-		conn.Close()
+		_ = conn.Close()
 		return nil, fmt.Errorf("unsupported buffered data on hijacked connection (%d bytes)", n)
 	}
 	if err := bufRw.Flush(); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, fmt.Errorf("flushing upgraded websocket connection: %w", err)
 	}
 	return NewWebsocketCodec(conn, true), nil

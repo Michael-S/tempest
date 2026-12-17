@@ -19,16 +19,16 @@ func (tx Tx) DeleteAllSessions() ([]string, error) {
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, fmt.Errorf("DeleteAllSessions: %w", err)
 		}
 		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, fmt.Errorf("DeleteAllSessions: %w", err)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if _, err := tx.sqlTx.Exec(`DELETE FROM sessions`); err != nil {
 		return nil, fmt.Errorf("DeleteAllSessions: %w", err)
 	}

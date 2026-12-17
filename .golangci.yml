@@ -9,6 +9,7 @@ linters:
   default: none
   enable:
     - bodyclose
+    - errcheck
     - errorlint
     - gosec
     - govet
@@ -18,8 +19,6 @@ linters:
     - staticcheck
     - unconvert
     - unused
-  # errcheck is deliberately disabled here: the tree still has ignored-error
-  # calls that need triage first. M10-13 audits those and enables it.
   exclusions:
     generated: lax
     paths:
@@ -27,11 +26,26 @@ linters:
       - '^internal/config/config\.go$'
       - '(^|/)testdata/'
   settings:
+    errcheck:
+      # check-blank stays false: an explicit `_ = f()` is this tree's marker
+      # for a deliberately ignored result (best-effort cleanup); the gate
+      # catches calls whose error is dropped without even that marker.
+      check-blank: false
+      # Rollback on an error path is best-effort by contract: the commit is
+      # checked, and a rollback failure after the transaction has already
+      # failed cannot change what the caller sees.
+      exclude-functions:
+        # Both the database package's Tx wrapper and the raw *sql.Tx (used
+        # directly by the migration runner).
+        - (zenhack.net/go/tempest/internal/server/database.Tx).Rollback
+        - (*database/sql.Tx).Rollback
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
     gosec:
       # Rules disabled with reasons (reported in doc/develop/ci.md):
       excludes:
-        # Unchecked errors overlap errcheck, which is deferred to M10-13
-        # (the tree still has ignored-error calls that need triage first).
+        # Unchecked errors overlap errcheck, which is enabled (M10-13).
         - G104
         # Every integer narrowing conversion in this tree feeds a bounded
         # value (SQLite row count, slice length, byte count); auditing all of

@@ -345,7 +345,7 @@ func (msg SpawnGrain) Update(m *Model) Cmd {
 					nounPhraseText, err := nounPhrase.DefaultText()
 					throw(err)
 
-					p.SetTitle(l10n.T("grains.untitled", appTitleText, nounPhraseText))
+					throw(p.SetTitle(l10n.T("grains.untitled", appTitleText, nounPhraseText)))
 					p.SetActionIndex(uint32(msg.Index))
 				})
 			})
@@ -389,11 +389,10 @@ func (msg SetTrashedViews) Update(m *Model) Cmd {
 // the sync completed without an error.
 func syncGrains(ctx context.Context, views external.UiView_Keyring, hooks pusherHooks[types.GrainID, external.UiView], sendMsg func(Msg)) bool {
 	syncFut, rel := views.Sync(ctx, func(p collection.Puller_sync_Params) error {
-		p.SetInto(collection.Pusher_ServerToClient(pusher[types.GrainID, external.UiView]{
+		return p.SetInto(collection.Pusher_ServerToClient(pusher[types.GrainID, external.UiView]{
 			sendMsg: sendMsg,
 			hooks:   hooks,
 		}))
-		return nil
 	})
 	defer rel()
 	if _, err := syncFut.Struct(); err != nil {

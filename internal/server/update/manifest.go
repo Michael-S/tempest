@@ -292,7 +292,7 @@ func fetchMaybeMissing(u string, limit int64, allowMissing bool) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound && allowMissing {
 		return nil, nil
 	}

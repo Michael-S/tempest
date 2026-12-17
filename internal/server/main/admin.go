@@ -127,7 +127,7 @@ func (s *server) handleAdminHome(w http.ResponseWriter, req *http.Request) {
 			disabled++
 		}
 	}
-	renderHTML(req, w, http.StatusOK, adminHomeTmpl, adminHomeData{
+	s.renderHTML(req, w, http.StatusOK, adminHomeTmpl, adminHomeData{
 		Accounts: total,
 		Admins:   admins,
 		Disabled: disabled,
@@ -200,7 +200,7 @@ func (s *server) handleAdminUsers(w http.ResponseWriter, req *http.Request) {
 	for _, a := range accounts {
 		data.Users = append(data.Users, adminRow(a, actor))
 	}
-	renderHTML(req, w, http.StatusOK, adminUsersTmpl, data)
+	s.renderHTML(req, w, http.StatusOK, adminUsersTmpl, data)
 }
 
 type adminUsersData struct {
@@ -391,7 +391,7 @@ func (s *server) renderAdminDelete(
 	actor types.AccountID,
 	grains int,
 ) {
-	renderHTML(req, w, status, adminDeleteTmpl, adminDeleteData{
+	s.renderHTML(req, w, status, adminDeleteTmpl, adminDeleteData{
 		CSRFToken: csrfToken,
 		Target:    adminRow(account, actor),
 		Grains:    grains,
@@ -537,7 +537,7 @@ func (s *server) handleAdminAudit(w http.ResponseWriter, req *http.Request) {
 			Detail: e.Detail,
 		})
 	}
-	renderHTML(req, w, http.StatusOK, adminAuditTmpl, adminAuditData{
+	s.renderHTML(req, w, http.StatusOK, adminAuditTmpl, adminAuditData{
 		CSRFToken: csrfToken,
 		Limit:     limit,
 		Rows:      rows,

@@ -60,7 +60,7 @@ func installPackageCommand(stdout, stderr io.Writer, args []string) int {
 		fmt.Fprintf(stderr, "tempest: install-package: opening database: %v\n", err)
 		return 1
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	owner := types.AccountID(account)
 	id, err := servermain.InstallPackageFile(db, fs.Arg(0), tempDir, packagesDir, owner)
 	if err != nil {

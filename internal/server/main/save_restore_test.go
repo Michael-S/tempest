@@ -118,7 +118,7 @@ func restoreCap(t *testing.T, api grain.SandstormApi, token []byte) capnp.Client
 
 func TestSaveRestoreRoundTrip(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	store := session.NewStore([][32]byte{{}})
 	_, api, view := newSaveTestAPI(db, store, "grain123")
 	defer api.Release()
@@ -149,7 +149,7 @@ func TestSaveRestoreRoundTrip(t *testing.T) {
 
 func TestSaveDedupesByObjectID(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	store := session.NewStore([][32]byte{{}})
 	_, api, _ := newSaveTestAPI(db, store, "grain123")
 	defer api.Release()
@@ -176,7 +176,7 @@ func TestSaveDedupesByObjectID(t *testing.T) {
 
 func TestSaveConcurrent(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	store := session.NewStore([][32]byte{{}})
 	impl, api, _ := newSaveTestAPI(db, store, "grain123")
 	defer api.Release()
@@ -244,7 +244,7 @@ func TestSaveConcurrent(t *testing.T) {
 
 func TestRestoreWrongGrainFails(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	store := session.NewStore([][32]byte{{}})
 	_, api, view := newSaveTestAPI(db, store, "grain123")
 	defer api.Release()
@@ -280,7 +280,7 @@ func TestSaveSurvivesServerRestart(t *testing.T) {
 	// A new server process reopens the database and a new container provides
 	// the app's MainView; the token alone must still restore.
 	db2 := reopenTestDB(t, path)
-	defer db2.Close()
+	defer func() { _ = db2.Close() }()
 	store2 := session.NewStore([][32]byte{{}})
 	_, api2, view2 := newSaveTestAPI(db2, store2, "grain123")
 	defer api2.Release()
@@ -366,7 +366,7 @@ func countRefs(t *testing.T, db database.DB, grainID string, marker uint64) int 
 
 func TestDropIsIdempotent(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	store := session.NewStore([][32]byte{{}})
 	_, api, view := newSaveTestAPI(db, store, "grain123")
 	defer api.Release()
@@ -393,7 +393,7 @@ func TestDropIsIdempotent(t *testing.T) {
 
 func TestDropCallsMainViewDropOnlyWhenLastRef(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	store := session.NewStore([][32]byte{{}})
 	_, api, view := newSaveTestAPI(db, store, "grain123")
 	defer api.Release()
@@ -427,7 +427,7 @@ func TestDropCallsMainViewDropOnlyWhenLastRef(t *testing.T) {
 
 func TestDeletedRemovesAllRefs(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	store := session.NewStore([][32]byte{{}})
 	_, api, view := newSaveTestAPI(db, store, "grain123")
 	defer api.Release()
@@ -470,7 +470,7 @@ func TestDeletedRemovesAllRefs(t *testing.T) {
 
 func TestDeletedIsIdempotent(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	store := session.NewStore([][32]byte{{}})
 	_, api, view := newSaveTestAPI(db, store, "grain123")
 	defer api.Release()
@@ -490,7 +490,7 @@ func TestDeletedIsIdempotent(t *testing.T) {
 
 func TestDropDoesNotDeleteOtherObjects(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	store := session.NewStore([][32]byte{{}})
 	_, api, view := newSaveTestAPI(db, store, "grain123")
 	defer api.Release()
@@ -525,7 +525,7 @@ func TestDropDoesNotDeleteOtherObjects(t *testing.T) {
 
 func TestGrainSavedCapabilitiesOmitsToken(t *testing.T) {
 	db, _ := openTestDBFile(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	store := session.NewStore([][32]byte{{}})
 	_, api, _ := newSaveTestAPI(db, store, "grain123")
 	defer api.Release()

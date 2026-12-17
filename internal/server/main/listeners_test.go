@@ -157,13 +157,13 @@ func TestDualStackBinding(t *testing.T) {
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	srv := newHTTPServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("dual stack"))
+		_, _ = w.Write([]byte("dual stack"))
 	}))
-	go serve(context.TODO(), testLogger(), srv, l, nil)
+	go func() { _ = serve(context.TODO(), testLogger(), srv, l, nil) }()
 
 	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
 	require.NoError(t, err, "an IPv4 client must reach a dual-stack IPv6 listener")
-	resp.Body.Close()
+	_ = resp.Body.Close()
 
 	// The same listener must serve IPv6 too: this is the automated form of the
 	// step's "curl -4 and curl -6 both work" check.
@@ -171,7 +171,7 @@ func TestDualStackBinding(t *testing.T) {
 	require.NoError(t, err, "an IPv6 client must reach the listener")
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	assert.Equal(t, "dual stack", string(body), "both families reach the same handler")
 
 	require.NoError(t, srv.Shutdown(context.Background()))
@@ -256,14 +256,14 @@ func TestServeTLS(t *testing.T) {
 		// Report the negotiated version so a downgrade below TLS 1.2 shows up.
 		fmt.Fprintf(w, "%x", r.TLS.Version)
 	}))
-	go serve(context.TODO(), testLogger(), srv, l, conf)
+	go func() { _ = serve(context.TODO(), testLogger(), srv, l, conf) }()
 
 	client := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test client connects to the test server's self-signed cert
 	}}
 	resp, err := client.Get(fmt.Sprintf("https://127.0.0.1:%d/", port))
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	version, err := strconv.ParseUint(string(body), 16, 16)
@@ -283,7 +283,7 @@ func TestHijackTracker(t *testing.T) {
 	tracker.connState(b, http.StateClosed)
 	assert.Equal(t, 1, tracker.closeAll(), "only the hijacked connection that is still open")
 	// The tracker closed a, so a read on the peer fails instead of blocking.
-	b.SetReadDeadline(time.Now())
+	_ = b.SetReadDeadline(time.Now())
 	_, err := b.Read(make([]byte, 1))
 	assert.Error(t, err, "the tracked connection was closed")
 	assert.Equal(t, 0, tracker.closeAll())
@@ -298,14 +298,14 @@ func TestGracefulShutdownDrains(t *testing.T) {
 	srv := newHTTPServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
 		time.Sleep(300 * time.Millisecond)
-		w.Write([]byte("drained"))
+		_, _ = w.Write([]byte("drained"))
 	}))
 	l, err := bindListener(context.Background(), listenerSpec{
 		Network: "tcp4", Addr: "127.0.0.1:0",
 	})
 	require.NoError(t, err)
 	port := l.Addr().(*net.TCPAddr).Port
-	go serve(context.TODO(), testLogger(), srv, l, nil)
+	go func() { _ = serve(context.TODO(), testLogger(), srv, l, nil) }()
 
 	go func() {
 		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
@@ -316,7 +316,7 @@ func TestGracefulShutdownDrains(t *testing.T) {
 		body := make([]byte, 64)
 		n, _ := resp.Body.Read(body)
 		gotBody = string(body[:n])
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		handlerDone <- nil
 	}()
 
@@ -339,19 +339,19 @@ func TestSecondSignalClosesImmediately(t *testing.T) {
 	srv := newHTTPServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
 		time.Sleep(2 * time.Second)
-		w.Write([]byte("late"))
+		_, _ = w.Write([]byte("late"))
 	}))
 	l, err := bindListener(context.Background(), listenerSpec{
 		Network: "tcp4", Addr: "127.0.0.1:0",
 	})
 	require.NoError(t, err)
 	port := l.Addr().(*net.TCPAddr).Port
-	go serve(context.TODO(), testLogger(), srv, l, nil)
+	go func() { _ = serve(context.TODO(), testLogger(), srv, l, nil) }()
 
 	go func() {
 		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
 		if err == nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 		}
 		handlerDone <- err
 	}()
@@ -380,7 +380,7 @@ func TestShutdownSignalIgnoredForSIGHUP(t *testing.T) {
 		Network: "tcp4", Addr: "127.0.0.1:0",
 	})
 	require.NoError(t, err)
-	go serve(context.TODO(), testLogger(), srv, l, nil)
+	go func() { _ = serve(context.TODO(), testLogger(), srv, l, nil) }()
 
 	sigs := make(chan os.Signal, 2)
 	sigs <- syscall.SIGHUP

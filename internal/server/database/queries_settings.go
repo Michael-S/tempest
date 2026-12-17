@@ -62,7 +62,7 @@ func (tx Tx) Settings() ([]Setting, error) {
 	if err != nil {
 		return nil, exc.WrapError("Settings", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []Setting
 	for rows.Next() {
 		s, err := scanSetting(rows)

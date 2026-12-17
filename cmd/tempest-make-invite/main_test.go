@@ -20,7 +20,7 @@ func testDB(t *testing.T) database.DB {
 	require.NoError(t, err)
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
 

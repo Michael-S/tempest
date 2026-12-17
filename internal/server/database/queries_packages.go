@@ -174,7 +174,7 @@ func (tx Tx) PackagesByAppId(appID string) ([]Package, error) {
 	if err != nil {
 		return nil, exc.WrapError("PackagesByAppId", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []Package
 	for rows.Next() {
 		pkg, err := scanPackage(rows)
@@ -209,7 +209,7 @@ func (tx Tx) PackagesByAppIDs(appIDs []string) ([]Package, error) {
 	if err != nil {
 		return nil, exc.WrapError("PackagesByAppIDs", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []Package
 	for rows.Next() {
 		pkg, err := scanPackage(rows)
@@ -253,7 +253,7 @@ func (tx Tx) PackagesWithoutAppId() ([]Package, error) {
 	if err != nil {
 		return nil, exc.WrapError("PackagesWithoutAppId", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []Package
 	for rows.Next() {
 		pkg, err := scanPackage(rows)
@@ -309,7 +309,7 @@ func (tx Tx) AccountPackages(accountID types.AccountID) ([]Package, error) {
 	if err != nil {
 		return nil, exc.WrapError("AccountPackages", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []Package
 	for rows.Next() {
 		pkg, err := scanPackage(rows)
@@ -343,7 +343,7 @@ func (tx Tx) AllPackages() ([]PackageWithUsage, error) {
 	if err != nil {
 		return nil, exc.WrapError("AllPackages", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []PackageWithUsage
 	for rows.Next() {
 		var row PackageWithUsage
@@ -475,7 +475,7 @@ func (tx Tx) UpdatableGrains(accountID types.AccountID) ([]GrainUpdate, error) {
 			minUpgradable sql.NullInt64
 		)
 		if err := rows.Scan(&id, &appID, &appVersion, &minUpgradable); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, exc.WrapError("UpdatableGrains: packages", err)
 		}
 		if appID.String == "" {
@@ -520,7 +520,7 @@ func (tx Tx) UpdatableGrains(accountID types.AccountID) ([]GrainUpdate, error) {
 	if err != nil {
 		return nil, exc.WrapError("UpdatableGrains: grains", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []GrainUpdate
 	for rows.Next() {
 		var (

@@ -194,8 +194,7 @@ func listPackagesCommand(m *Model) Cmd {
 			hooks:   pkgPusher{},
 		})
 		ret, rel := user.ListPackages(context.Background(), func(p external.UserSession_listPackages_Params) error {
-			p.SetInto(pusher)
-			return nil
+			return p.SetInto(pusher)
 		})
 		defer rel()
 		_, err := ret.Struct()

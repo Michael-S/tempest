@@ -301,7 +301,7 @@ func (kr Keyring) Views() ([]KeyringView, error) {
 	if err != nil {
 		return nil, exc.WrapError("Views", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []KeyringView
 	for rows.Next() {
 		var (
@@ -402,7 +402,7 @@ func (tx Tx) SharingTokensForGrain(grainID types.GrainID) ([]SharingTokenInfo, e
 	if err != nil {
 		return nil, exc.WrapError("SharingTokensForGrain", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var ret []SharingTokenInfo
 	for rows.Next() {
@@ -550,19 +550,19 @@ func (kr Keyring) allUiViews(trashed bool) ([]UiViewInfo, error) {
 			id, title, owner, perm string
 		)
 		if err := rows.Scan(&id, &title, &owner, &perm); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		if err := add(types.GrainID(id), title, owner, perm); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, exc.WrapError("AccountUIViews", err)
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	// Named grants: no sturdyRef and no expiry. deletedAtPredicate is reused
 	// verbatim; grants have no expiry of their own.
@@ -584,7 +584,7 @@ func (kr Keyring) allUiViews(trashed bool) ([]UiViewInfo, error) {
 	if err != nil {
 		return nil, exc.WrapError("AccountUIViews", err)
 	}
-	defer grantRows.Close()
+	defer func() { _ = grantRows.Close() }()
 	for grantRows.Next() {
 		var (
 			id, title, owner, perm string
@@ -624,7 +624,7 @@ func (tx Tx) GrainKeyringAccountIDs(grainID types.GrainID) ([]types.AccountID, e
 	if err != nil {
 		return nil, exc.WrapError("GrainKeyringAccountIDs", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []types.AccountID
 	for rows.Next() {
 		var id types.AccountID
@@ -957,16 +957,16 @@ func (tx Tx) DeleteGrainRefByHashPrefix(grainID types.GrainID, hashPrefix []byte
 	for rows.Next() {
 		var m match
 		if err := rows.Scan(&m.hash, &m.oid, &m.label); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return SturdyRefValue{}, false, exc.WrapError("DeleteGrainRefByHashPrefix", err)
 		}
 		matches = append(matches, m)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return SturdyRefValue{}, false, exc.WrapError("DeleteGrainRefByHashPrefix", err)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if len(matches) == 0 {
 		return SturdyRefValue{}, false, nil
 	}
@@ -1074,7 +1074,7 @@ func (tx Tx) GrainSavedCapabilities(grainID types.GrainID) ([]SavedCapability, e
 	if err != nil {
 		return nil, exc.WrapError("GrainSavedCapabilities", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []SavedCapability
 	for rows.Next() {
 		var (

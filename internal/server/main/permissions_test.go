@@ -22,7 +22,7 @@ func openTestDB(t *testing.T) database.DB {
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		db.Close()
+		_ = db.Close()
 	})
 	return db
 }

@@ -122,7 +122,7 @@ func importWithExpectation(
 			sqlDB, err = database.OpenSQL(sqlitePath)
 			throw(err)
 		}
-		defer sqlDB.Close()
+		defer func() { _ = sqlDB.Close() }()
 		db, err := database.InitDB(sqlDB)
 		throw(err)
 		tx, err := db.Begin()
@@ -182,7 +182,7 @@ func eachEntry(snapshotDir, collection string, tx database.Tx, fn func(bson.Raw)
 	return exn.Try0(func(throw exn.Thrower) {
 		f, err := os.Open(filepath.Join(snapshotDir, collection))
 		throw(err)
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		it := iter{r: f}
 		for {
 			raw, err := it.readValue()

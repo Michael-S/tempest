@@ -208,7 +208,7 @@ func (tx Tx) APITokensForAccount(accountID types.AccountID) ([]APIToken, error) 
 	if err != nil {
 		return nil, exc.WrapError("APITokensForAccount", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []APIToken
 	for rows.Next() {
 		tok, err := scanAPIToken(rows, true)

@@ -34,7 +34,7 @@ func (g fixedGetter) Subscribe(ctx context.Context, p util.Getter_subscribe) err
 	if err != nil {
 		return err
 	}
-	results.SetHandle(handle.CallbackHandle(func() {}))
+	_ = results.SetHandle(handle.CallbackHandle(func() {}))
 	setter := p.Args().Setter()
 	_, rel := setter.Set(ctx, func(p util.Setter_set_Params) error {
 		return p.SetValue(g.ptr)

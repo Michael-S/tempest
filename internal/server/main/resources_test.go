@@ -34,7 +34,7 @@ func TestSnapshotCountsTempestState(t *testing.T) {
 	})
 
 	ring := logging.NewRing(10)
-	ring.WriteStream("stdout", []byte("hello\nworld\n"))
+	_, _ = ring.WriteStream("stdout", []byte("hello\nworld\n"))
 
 	srv.state.With(func(st *serverState) {
 		st.containers.containersByGrainID["grain123"] = container.NewTestContainer(capnp.Client{})
@@ -84,7 +84,7 @@ func TestControlSocketStatsReturnsJSON(t *testing.T) {
 		MemoryCurrentBytes: 99,
 	})
 	ring := logging.NewRing(10)
-	ring.WriteStream("stdout", []byte("hello\nworld\n"))
+	_, _ = ring.WriteStream("stdout", []byte("hello\nworld\n"))
 	srv.state.With(func(st *serverState) {
 		st.containers.rings["grain123"] = ring
 	})

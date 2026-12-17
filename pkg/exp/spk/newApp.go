@@ -48,7 +48,7 @@ func (p *PkgDefParams) Emit() error {
 	if err != nil {
 		return err
 	}
-	defer pkgDefFile.Close()
+	defer func() { _ = pkgDefFile.Close() }()
 	return pkgdefTemplate.Execute(pkgDefFile, p)
 }
 

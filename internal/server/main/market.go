@@ -329,7 +329,7 @@ func (s *server) installFromURL(
 	if err != nil {
 		return resp, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	us := userSessionImpl{visitor: visitorSessionImpl{externalApiImpl: externalApiImpl{
 		server:       s,
@@ -408,7 +408,7 @@ func (s *server) fetchInstallPackage(ctx context.Context, rawURL string) (string
 		return "", nil, installURLErr(http.StatusBadGateway,
 			"could not fetch package URL: %s", err.Error())
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return "", nil, installURLErr(http.StatusBadGateway,
 			"package URL answered %s", resp.Status)
@@ -425,7 +425,7 @@ func (s *server) fetchInstallPackage(ctx context.Context, rawURL string) (string
 		return "", nil, err
 	}
 	path := f.Name()
-	cleanup := func() { os.Remove(path) }
+	cleanup := func() { _ = os.Remove(path) }
 	n, copyErr := io.Copy(f, io.LimitReader(resp.Body, installURLMaxSize+1))
 	closeErr := f.Close()
 	if copyErr != nil {

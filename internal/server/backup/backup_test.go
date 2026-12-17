@@ -161,7 +161,7 @@ func entries(t *testing.T, archive string) (map[string][]byte, map[string]*tar.H
 	t.Helper()
 	f, err := os.Open(archive)
 	require.NoError(t, err)
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	zr, err := zstd.NewReader(f)
 	require.NoError(t, err)
 	defer zr.Close()
@@ -204,7 +204,7 @@ func TestBackupArchiveLayout(t *testing.T) {
 	// recreated and is not persistent data).
 	sockPath := filepath.Join(e.opts.GrainsDir, "grainA", "sandbox", "sock")
 	if l, err := net.Listen("unix", sockPath); err == nil {
-		defer l.Close()
+		defer func() { _ = l.Close() }()
 	}
 
 	sum, err := backup.Backup(e.archive, e.opts)
@@ -294,7 +294,7 @@ func TestBackupDbIsConsistent(t *testing.T) {
 			done <- err
 			return
 		}
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 		for i := 0; ; i++ {
 			select {
 			case <-stop:
@@ -480,7 +480,7 @@ func TestRestoreRoundTrip(t *testing.T) {
 
 	db, err := database.OpenPath(e.opts.DBPath)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	grains, err := tx.AllGrainIDs()
@@ -669,7 +669,7 @@ func TestRestoreRunsMigrations(t *testing.T) {
 
 	sqlDB, err = database.OpenSQL(e.opts.DBPath)
 	require.NoError(t, err)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	current, pending, err := database.PendingMigrations(sqlDB)
 	require.NoError(t, err)
 	require.Empty(t, pending)

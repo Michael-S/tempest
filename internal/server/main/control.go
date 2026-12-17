@@ -71,8 +71,8 @@ func startControlSocket(path string, srv *server, lg *slog.Logger) (*controlServ
 		return nil, fmt.Errorf("listening on %s: %w", path, err)
 	}
 	if err := os.Chmod(path, 0600); err != nil {
-		ln.Close()
-		os.Remove(path)
+		_ = ln.Close()
+		_ = os.Remove(path)
 		return nil, fmt.Errorf("securing %s: %w", path, err)
 	}
 
@@ -105,7 +105,7 @@ func probeControlSocket(path string) error {
 		// still means nothing is listening behind it.
 		return nil
 	}
-	conn.Close()
+	_ = conn.Close()
 	return fmt.Errorf("%s is already in use by another running server", path)
 }
 
@@ -123,7 +123,7 @@ func (c *controlServer) serve() {
 // handle reads one request and writes one reply. Every outcome is a single
 // line, so a client can read a reply without parsing framing.
 func (c *controlServer) handle(conn net.Conn) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	if err := checkPeerCredentials(conn); err != nil {
 		fmt.Fprintf(conn, "error: %v\n", err)

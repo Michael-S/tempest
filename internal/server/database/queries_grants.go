@@ -63,7 +63,7 @@ func (tx Tx) AccountGrainPermissions(accountID types.AccountID, grainID types.Gr
 	if err != nil {
 		return nil, exc.WrapError("AccountGrainPermissions", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var union []bool
 	for rows.Next() {
@@ -140,7 +140,7 @@ func (tx Tx) GrantsForGrain(grainID types.GrainID) ([]Grant, error) {
 	if err != nil {
 		return nil, exc.WrapError("GrantsForGrain", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []Grant
 	for rows.Next() {
 		var (

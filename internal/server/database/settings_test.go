@@ -83,7 +83,7 @@ func TestSettingStorageWrappers(t *testing.T) {
 	require.NoError(t, err)
 	db, err := InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	_, ok, err := db.SettingValue("BASE_URL")
 	assert.NoError(t, err)

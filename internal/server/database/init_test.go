@@ -47,7 +47,7 @@ func TestInitMigratesSturdyRefsCreatedAt(t *testing.T) {
 
 	db, err := InitDB(sqlDB)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)

@@ -267,7 +267,7 @@ func httpHealthCheck(urlStr, host string) (func(context.Context) error, error) {
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("GET %s: HTTP %s", urlStr, resp.Status)
@@ -291,7 +291,7 @@ func localHealthCheck(sandstormDir, envFile string) (func(context.Context) error
 	if err != nil {
 		return nil, err
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	db := database.OpenExistingSQL(sqlDB)
 	// SettingNames is a read-only probe that fails cleanly when the file is
 	// not a Tempest database; settings.Layered would otherwise exit the

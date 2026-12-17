@@ -270,7 +270,7 @@ func applyMigration(sqlDB *sql.DB, m Migration) error {
 	if err != nil {
 		return fmt.Errorf("migration %d (%s): %w", m.Version, m.Description, err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	if err := m.Up(tx); err != nil {
 		return fmt.Errorf("migration %d (%s): %w", m.Version, m.Description, err)
@@ -377,7 +377,7 @@ func databaseFilePath(sqlDB *sql.DB) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var (
 			seq  int
@@ -806,7 +806,7 @@ func addColumnIfMissing(tx *sql.Tx, table, column, decl string) error {
 			pk           int
 		)
 		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &pk); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		if name == column {
@@ -815,7 +815,7 @@ func addColumnIfMissing(tx *sql.Tx, table, column, decl string) error {
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
 	if err := rows.Close(); err != nil {

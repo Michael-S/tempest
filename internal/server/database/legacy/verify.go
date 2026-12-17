@@ -132,7 +132,7 @@ func readSnapshotCollection(snapshotDir, collection string, optional bool, fn fu
 		}
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	it := iter{r: f}
 	for {
 		raw, err := it.readValue()

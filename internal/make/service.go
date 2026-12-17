@@ -294,7 +294,7 @@ func installSymlink(path, target string) error {
 		return err
 	}
 	tmpName := tmp.Name()
-	tmp.Close()
+	_ = tmp.Close()
 	if err := os.Remove(tmpName); err != nil {
 		return err
 	}
@@ -302,7 +302,7 @@ func installSymlink(path, target string) error {
 		return err
 	}
 	if err := os.Rename(tmpName, path); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return err
 	}
 	return nil

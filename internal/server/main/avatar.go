@@ -124,7 +124,7 @@ func (s *server) handleAvatarUpload(w http.ResponseWriter, req *http.Request) {
 		s.writeJSONError(w, http.StatusBadRequest, "an image file is required")
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	data, err := io.ReadAll(io.LimitReader(file, avatarMaxBytes+1))
 	if err != nil {
@@ -213,7 +213,9 @@ func (s *server) handleAvatarGet(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Write(data)
+	if _, err := w.Write(data); err != nil {
+		s.log.Debug("writing response body", "error", err)
+	}
 }
 
 // resizeSquare center-crops img to a square and scales it to size x size.
@@ -265,13 +267,13 @@ func writeAvatarAt(root string, accountID types.AccountID, size string, img imag
 		return err
 	}
 	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer func() { _ = os.Remove(tmpName) }()
 	if err := tmp.Chmod(0600); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if _, err := tmp.Write(buf.Bytes()); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {

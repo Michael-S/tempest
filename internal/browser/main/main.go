@@ -77,7 +77,7 @@ func Main() {
 
 	conn, api := getCapnpApi(ctx)
 	defer api.Release()
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	apiResolver.Fulfill(api.AddRef())
 
 	// Powerbox offers (M4-04b): subscribe first, then fetch what was registered

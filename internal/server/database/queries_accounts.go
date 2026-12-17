@@ -212,7 +212,7 @@ func (tx Tx) AccountIDsForEmail(addr string) ([]types.AccountID, error) {
 	if err != nil {
 		return nil, exc.WrapError("AccountIDsForEmail", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []types.AccountID
 	for rows.Next() {
 		var accountID types.AccountID
@@ -239,7 +239,7 @@ func (tx Tx) LoginCredentials(accountID types.AccountID) ([]types.Credential, er
 	if err != nil {
 		return nil, exc.WrapError("LoginCredentials", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []types.Credential
 	for rows.Next() {
 		var cred types.Credential

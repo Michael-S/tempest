@@ -313,21 +313,21 @@ func writeGrainBackupToFile(path string, metaBytes []byte, sandboxDir string) er
 	}
 	tmpName := tmp.Name()
 	if err := writeGrainBackup(tmp, metaBytes, sandboxDir); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return err
 	}
 	if err := os.Rename(tmpName, path); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return err
 	}
 	return nil
@@ -368,7 +368,7 @@ func addSandboxToZip(zw *zip.Writer, sandboxDir string) error {
 			if err != nil {
 				return err
 			}
-			defer f.Close()
+			defer func() { _ = f.Close() }()
 			dst, err := zw.CreateHeader(hdr)
 			if err != nil {
 				return err

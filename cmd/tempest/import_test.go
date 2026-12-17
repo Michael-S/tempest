@@ -68,7 +68,7 @@ func TestImportExitCodes(t *testing.T) {
 
 		sqlDB, err := database.OpenSQL(dbPath)
 		require.NoError(t, err)
-		defer sqlDB.Close()
+		defer func() { _ = sqlDB.Close() }()
 		var version int
 		require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schemaVersion`).Scan(&version))
 		assert.Equal(t, database.LatestVersion(), version,

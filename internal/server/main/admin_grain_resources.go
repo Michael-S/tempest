@@ -118,7 +118,7 @@ func (s *server) handleAdminGrainResources(w http.ResponseWriter, req *http.Requ
 		}
 	}
 
-	renderHTML(req, w, http.StatusOK, adminGrainResourcesTmpl, data)
+	s.renderHTML(req, w, http.StatusOK, adminGrainResourcesTmpl, data)
 }
 
 type adminGrainResourcesData struct {

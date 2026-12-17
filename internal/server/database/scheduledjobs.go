@@ -78,7 +78,7 @@ func (tx Tx) DueScheduledJobs(now time.Time) ([]ScheduledJob, error) {
 	if err != nil {
 		return nil, exc.WrapError("DueScheduledJobs", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []ScheduledJob
 	for rows.Next() {
 		j, err := scanScheduledJob(rows)
@@ -105,7 +105,7 @@ func (tx Tx) ScheduledJobsForGrain(grainID types.GrainID) ([]ScheduledJob, error
 	if err != nil {
 		return nil, exc.WrapError("ScheduledJobsForGrain", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []ScheduledJob
 	for rows.Next() {
 		j, err := scanScheduledJob(rows)

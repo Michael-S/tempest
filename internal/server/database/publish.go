@@ -259,7 +259,7 @@ func (tx Tx) PublishedSitesForAccount(accountID types.AccountID) ([]PublishedSit
 	if err != nil {
 		return nil, exc.WrapError("PublishedSitesForAccount", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var sites []PublishedSite
 	for rows.Next() {
 		site, err := scanPublishedSite(rows, true)
@@ -286,7 +286,7 @@ func (tx Tx) OwnedGrainsBy(accountID types.AccountID) ([]OwnedGrain, error) {
 	if err != nil {
 		return nil, exc.WrapError("OwnedGrainsBy", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var grains []OwnedGrain
 	for rows.Next() {
 		var g OwnedGrain

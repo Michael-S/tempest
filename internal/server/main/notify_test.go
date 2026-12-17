@@ -70,7 +70,7 @@ func configureSMTP(t *testing.T) {
 func openNotifyTestDB(t *testing.T) database.DB {
 	t.Helper()
 	db, _ := openTestDBFile(t)
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
 

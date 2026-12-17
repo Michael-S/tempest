@@ -135,7 +135,7 @@ func (tx Tx) AccountLoginEmails(accountID types.AccountID) ([]string, error) {
 	if err != nil {
 		return nil, exc.WrapError("AccountLoginEmails", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []string
 	for rows.Next() {
 		var addr string
@@ -171,13 +171,13 @@ func (tx Tx) BackfillOrgMembership(now time.Time) (int, error) {
 	for rows.Next() {
 		var p pending
 		if err := rows.Scan(&p.accountID, &p.email); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return 0, exc.WrapError("BackfillOrgMembership", err)
 		}
 		all = append(all, p)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return 0, exc.WrapError("BackfillOrgMembership", err)
 	}
 	if err := rows.Close(); err != nil {
@@ -205,7 +205,7 @@ func (tx Tx) Orgs() ([]Org, error) {
 	if err != nil {
 		return nil, exc.WrapError("Orgs", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ret []Org
 	for rows.Next() {
 		org, err := scanOrg(rows)
@@ -377,13 +377,13 @@ func (tx Tx) OrgMembers(orgID string) ([]OrgMember, error) {
 	for rows.Next() {
 		var s rowState
 		if err := rows.Scan(&s.accountID, &s.joinedAt, &s.removed); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, exc.WrapError("OrgMembers", err)
 		}
 		states = append(states, s)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, exc.WrapError("OrgMembers", err)
 	}
 	if err := rows.Close(); err != nil {

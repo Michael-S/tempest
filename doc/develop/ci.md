@@ -72,13 +72,23 @@ generates the schema code with `./configure --use-tinygo=false` and
   `cmd/webui` imports `internal/browser`, which only builds for `GOOS=js`;
 - `golangci-lint run` over the same two package groups, configured by
   `.golangci.yml`. Enabled linters are `staticcheck`, `govet`, `gosec`,
-  `misspell`, `revive`, `bodyclose`, `unconvert`, `errorlint`, `unused` and
-  `ineffassign`; generated files (`capnp/*.capnp.go`,
-  `internal/config/config.go`) and `testdata/` are excluded. `errcheck` is
-  deliberately disabled until `M10-13` triages the recorded ignored errors.
+  `misspell`, `revive`, `bodyclose`, `unconvert`, `errcheck`, `errorlint`,
+  `unused` and `ineffassign`; generated files (`capnp/*.capnp.go`,
+  `internal/config/config.go`) and `testdata/` are excluded. `errcheck` runs
+  with `check-blank: false`, so an explicit `_ = f()` is the marker for a
+  deliberately ignored result (best-effort cleanup, deferred `Close`); calls
+  whose error is dropped without even that marker fail the gate. Only two
+  function patterns are excluded, each with its reason inline in
+  `.golangci.yml`: `database.Tx.Rollback`/`*sql.Tx.Rollback` (the commit is
+  always checked; a rollback failure cannot change the caller's error) and
+  `fmt.Fprint`/`Fprintf`/`Fprintln` (terminal/stdout output). Nothing that
+  feeds an HTTP response body (`Write`, `Encode`, `Execute`, `WriteCookie`) or
+  file/row cleanup (`Close`, `Remove`, `RemoveAll`) is excluded; those sites
+  either handle and log the error or write an explicit `_ =` / wrapped
+  `defer func() { _ = ... }()`.
   The gosec rules that are noisy for this codebase are disabled in
-  `.golangci.yml` with their reasons inline (`G104` unchecked errors, deferred
-  to `M10-13`; `G115` bounded integer conversions; `G304`/`G703` data-driven
+  `.golangci.yml` with their reasons inline (`G104` unchecked errors, covered
+  by `errcheck`; `G115` bounded integer conversions; `G304`/`G703` data-driven
   paths; `G301`/`G302`/`G306` deliberate 0755/0644 modes; `G204`/`G702`
   configured subprocesses; `G201`/`G202` SQL built from constant column lists;
   and the taint-analysis rules `G703`-`G710`). Scattered false positives carry

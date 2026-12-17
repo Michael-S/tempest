@@ -53,7 +53,7 @@ func certSettingsSource(sandstormDir string) (settings.Source, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return settings.NewLayered(db), func() { db.Close() }, nil
+	return settings.NewLayered(db), func() { _ = db.Close() }, nil
 }
 
 // certRoot returns the root host name the server serves, from BASE_URL in the

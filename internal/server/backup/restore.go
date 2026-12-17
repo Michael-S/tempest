@@ -94,7 +94,7 @@ func Restore(archive string, opts Options) (RestoreSummary, error) {
 	if err != nil {
 		return sum, fmt.Errorf("creating the staging directory: %w", err)
 	}
-	defer os.RemoveAll(staging)
+	defer func() { _ = os.RemoveAll(staging) }()
 
 	manifest, err := extractArchive(archive, staging)
 	if err != nil {
@@ -174,21 +174,21 @@ func Restore(archive string, opts Options) (RestoreSummary, error) {
 	}
 	before, _, err := database.PendingMigrations(sqlDB)
 	if err != nil {
-		sqlDB.Close()
+		_ = sqlDB.Close()
 		return sum, fmt.Errorf("reading the restored database version: %w", err)
 	}
 	if err := database.Migrate(sqlDB, log); err != nil {
-		sqlDB.Close()
+		_ = sqlDB.Close()
 		return sum, fmt.Errorf("migrating the restored database: %w", err)
 	}
 	sum.Migrated = true
 	after, pending, err := database.PendingMigrations(sqlDB)
 	if err != nil {
-		sqlDB.Close()
+		_ = sqlDB.Close()
 		return sum, fmt.Errorf("reading the migrated database version: %w", err)
 	}
 	if len(pending) != 0 {
-		sqlDB.Close()
+		_ = sqlDB.Close()
 		return sum, fmt.Errorf("restored database is at version %d with %d migration(s) still pending",
 			after, len(pending))
 	}
@@ -198,7 +198,7 @@ func Restore(archive string, opts Options) (RestoreSummary, error) {
 
 	tx, err := database.OpenExistingSQL(sqlDB).Begin()
 	if err != nil {
-		sqlDB.Close()
+		_ = sqlDB.Close()
 		return sum, fmt.Errorf("reading the restored database: %w", err)
 	}
 	grainIDs, err := tx.AllGrainIDs()
@@ -263,7 +263,7 @@ func extractArchive(archive, dest string) (Manifest, error) {
 	if err != nil {
 		return manifest, fmt.Errorf("opening %s: %w", archive, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	zr, err := zstd.NewReader(f)
 	if err != nil {
@@ -323,11 +323,11 @@ func extractArchive(archive, dest string) (Manifest, error) {
 				// back so the restored tree records what it came from.
 				data, err := io.ReadAll(io.LimitReader(tr, 1<<20))
 				if err != nil {
-					out.Close()
+					_ = out.Close()
 					return manifest, fmt.Errorf("%w: reading the manifest: %w", ErrCorruptArchive, err)
 				}
 				if err := json.Unmarshal(data, &manifest); err != nil {
-					out.Close()
+					_ = out.Close()
 					return manifest, fmt.Errorf("%w: the manifest is not valid JSON: %w", ErrCorruptArchive, err)
 				}
 				reader = strings.NewReader(string(data))
@@ -374,7 +374,7 @@ func integrityCheck(path string) error {
 	if err != nil {
 		return fmt.Errorf("opening the archived database: %w", err)
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	return database.IntegrityCheck(sqlDB)
 }
 

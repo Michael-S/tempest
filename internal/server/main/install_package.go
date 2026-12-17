@@ -29,7 +29,7 @@ func InstallPackageFile(
 	if err != nil {
 		return "", fmt.Errorf("opening %s: %w", filePath, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	if err := os.MkdirAll(tempDir, 0700); err != nil {
 		return "", fmt.Errorf("creating temp directory %s: %w", tempDir, err)
@@ -41,8 +41,8 @@ func InstallPackageFile(
 	var unpackedDir = meta.Dir
 	defer func() {
 		if unpackedDir != "" {
-			os.RemoveAll(unpackedDir)
-			os.RemoveAll(filepath.Dir(unpackedDir))
+			_ = os.RemoveAll(unpackedDir)
+			_ = os.RemoveAll(filepath.Dir(unpackedDir))
 		}
 	}()
 	if err := checkApiVersion(meta.Manifest); err != nil {
@@ -83,7 +83,7 @@ func InstallPackageFile(
 			return "", fmt.Errorf("installing package files: %w", err)
 		}
 		unpackedDir = ""
-		os.RemoveAll(filepath.Dir(meta.Dir))
+		_ = os.RemoveAll(filepath.Dir(meta.Dir))
 	} else if err != nil {
 		return "", fmt.Errorf("checking package directory: %w", err)
 	}

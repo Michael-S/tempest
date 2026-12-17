@@ -38,7 +38,7 @@ func main() {
 
 	db, err := database.Open()
 	util.Chkfatal(err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	baseURL := settings.NewLayered(db).GetString("BASE_URL")
 	url, err := createInvite(db, inviteOptions{

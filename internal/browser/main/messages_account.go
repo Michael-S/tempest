@@ -295,7 +295,7 @@ func (msg RevokeAccountSession) Update(m *Model) Cmd {
 				Current bool `json:"current"`
 			}
 			// A missing body is not an error: the revoke succeeded.
-			json.Unmarshal(body, &payload)
+			_ = json.Unmarshal(body, &payload)
 			sendMsg(AccountSessionRevoked{ID: msg.ID, Current: payload.Current})
 		})
 	}

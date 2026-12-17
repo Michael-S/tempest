@@ -373,8 +373,8 @@ func TestArchiveRejectsUnexpectedEntry(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			tw.Close()
-			zw.Close()
+			_ = tw.Close()
+			_ = zw.Close()
 			archive := buf.Bytes()
 			sum := sha256.Sum256(archive)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

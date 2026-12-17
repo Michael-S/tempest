@@ -29,16 +29,16 @@ func (tx Tx) CheckImportTargetEmpty() error {
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		names = append(names, name)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
-	rows.Close()
+	_ = rows.Close()
 	for _, name := range names {
 		var exists int
 		// Table names come from sqlite_master rather than user input; quote
@@ -92,7 +92,7 @@ func (tx Tx) ImportCounts() (ImportCounts, error) {
 		var role string
 		var n int
 		if err := rows.Scan(&role, &n); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return c, err
 		}
 		c.Accounts += n
@@ -106,10 +106,10 @@ func (tx Tx) ImportCounts() (ImportCounts, error) {
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return c, err
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	rows, err = tx.sqlTx.Query(`SELECT type, COUNT(*) FROM credentials GROUP BY type`)
 	if err != nil {
@@ -119,17 +119,17 @@ func (tx Tx) ImportCounts() (ImportCounts, error) {
 		var credType string
 		var n int
 		if err := rows.Scan(&credType, &n); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return c, err
 		}
 		c.Credentials += n
 		c.CredentialTypes[types.CredentialType(credType)] += n
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return c, err
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	for _, tc := range []struct {
 		table string

@@ -86,9 +86,9 @@ func TestDebugLogCapturesAppOutput(t *testing.T) {
 	t.Cleanup(srv.Release)
 
 	ring := srv.logRing("grain123")
-	ring.WriteStream("stdout", []byte("app says hello\n"))
-	ring.WriteStream("stderr", []byte("app says boom\n"))
-	ring.WriteStream("stdout", []byte("partial"))
+	_, _ = ring.WriteStream("stdout", []byte("app says hello\n"))
+	_, _ = ring.WriteStream("stderr", []byte("app says boom\n"))
+	_, _ = ring.WriteStream("stdout", []byte("partial"))
 
 	ctrl := debugLogController(t, db, srv, cred)
 	lines, next := fetchDebugLog(t, ctrl, 0)
@@ -102,7 +102,7 @@ func TestDebugLogCapturesAppOutput(t *testing.T) {
 	assert.Equal(t, uint64(2), next, "nextSeq is the seq the next line will get")
 
 	// Polling with nextSeq returns only new output.
-	ring.WriteStream("stdout", []byte(" line\n"))
+	_, _ = ring.WriteStream("stdout", []byte(" line\n"))
 	fresh, next2 := fetchDebugLog(t, ctrl, next)
 	require.Len(t, fresh, 1)
 	assert.Equal(t, "partial line", fresh[0].text)
@@ -126,7 +126,7 @@ func TestDebugLogRequiresOwner(t *testing.T) {
 
 	srv, _ := newTestServer(t, db)
 	t.Cleanup(srv.Release)
-	srv.logRing("grain123").WriteStream("stdout", []byte("secret output\n"))
+	_, _ = srv.logRing("grain123").WriteStream("stdout", []byte("secret output\n"))
 
 	ctrl := debugLogController(t, db, srv, bobCred)
 	_, _, err := fetchDebugLogErr(t, ctrl, 0)
@@ -147,7 +147,7 @@ func TestDebugLogSurvivesRestart(t *testing.T) {
 	// A running container for the grain, so Restart actually stops one.
 	installFakeContainer(srv, &fakeMainView{permissionCount: 1})
 
-	srv.logRing("grain123").WriteStream("stdout", []byte("crashed before restart\n"))
+	_, _ = srv.logRing("grain123").WriteStream("stdout", []byte("crashed before restart\n"))
 
 	ctrl := debugLogController(t, db, srv, cred)
 	require.NoError(t, restartController(t, db, srv, cred).Restart(
@@ -167,7 +167,7 @@ func TestTrashDropsDebugLog(t *testing.T) {
 
 	srv, _ := newTestServer(t, db)
 	t.Cleanup(srv.Release)
-	srv.logRing("grain123").WriteStream("stdout", []byte("old output\n"))
+	_, _ = srv.logRing("grain123").WriteStream("stdout", []byte("old output\n"))
 
 	ctrl := debugLogController(t, db, srv, cred)
 	trashFut, trashRel := ctrl.Trash(context.Background(), nil)

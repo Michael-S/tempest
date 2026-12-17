@@ -28,7 +28,7 @@ func createInviteForTest(t *testing.T, tx Tx, role types.Role, expires time.Time
 // sha256, so a database leak does not yield a usable invite link.
 func TestInviteTokenNotStoredInPlaintext(t *testing.T) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	token := tokenutil.Gen128Base64()
 	hash := tokenutil.HashToken(token)
@@ -53,7 +53,7 @@ func TestInviteTokenNotStoredInPlaintext(t *testing.T) {
 
 func TestInviteRedeemReturnsRole(t *testing.T) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -75,7 +75,7 @@ func TestInviteRedeemReturnsRole(t *testing.T) {
 // a second redemption fails rather than creating a second account.
 func TestInviteSingleUse(t *testing.T) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -93,7 +93,7 @@ func TestInviteSingleUse(t *testing.T) {
 
 func TestExpiredInviteRejected(t *testing.T) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -107,7 +107,7 @@ func TestExpiredInviteRejected(t *testing.T) {
 
 func TestInviteRevokedCannotRedeem(t *testing.T) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -131,7 +131,7 @@ func TestInviteRevokedCannotRedeem(t *testing.T) {
 // not be read as "expired in 1970".
 func TestInviteNeverExpires(t *testing.T) {
 	db := openTestDB(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	tx, err := db.Begin()
 	require.NoError(t, err)

@@ -52,7 +52,7 @@ func (p testPackage) fetchFromAppMarket() ([]byte, error) {
 	return exn.Try(func(throw exn.Thrower) []byte {
 		resp, err := http.Get(pkgUrlBase + p.ID)
 		throw(err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			throw(fmt.Errorf(
 				"Failed to fetch package %v; http status = %v",

@@ -70,7 +70,7 @@ func startFakeStatsSocket(t *testing.T, reply string) string {
 	path := filepath.Join(t.TempDir(), "control.sock")
 	ln, err := net.Listen("unix", path)
 	require.NoError(t, err)
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -78,7 +78,7 @@ func startFakeStatsSocket(t *testing.T, reply string) string {
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				line, _ := bufio.NewReader(c).ReadString('\n')
 				if strings.TrimSpace(line) != "stats" {
 					fmt.Fprintf(c, "error: unexpected request %q\n", strings.TrimSpace(line))

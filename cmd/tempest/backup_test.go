@@ -134,7 +134,7 @@ func TestControlStopper(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "control.sock")
 	ln, err := net.Listen("unix", path)
 	require.NoError(t, err)
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	requests := make(chan string, 4)
 	go func() {
@@ -144,7 +144,7 @@ func TestControlStopper(t *testing.T) {
 				return
 			}
 			go func(conn net.Conn) {
-				defer conn.Close()
+				defer func() { _ = conn.Close() }()
 				line, _ := bufio.NewReader(conn).ReadString('\n')
 				requests <- strings.TrimSpace(line)
 				if strings.HasPrefix(strings.TrimSpace(line), "stop-grain grainB") {
