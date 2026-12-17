@@ -296,4 +296,4 @@ run; one earlier run failed only on the pre-existing `TestConnectProxiesBytes`
 from the still-open network connection's audit write), which reproduces on a
 clean worktree of `HEAD` (before this step) and passes standalone. The manual
 DoD's "clean CI run" was not run here (no CI dispatch); next step in plan
-order is `M10-08`.
+order is `M10-09` (`M10-08` has since been implemented).

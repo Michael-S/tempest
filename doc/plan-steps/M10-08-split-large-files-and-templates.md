@@ -5,7 +5,7 @@ Plan item: M10.8 (review finding 8)
 Depends on: nothing (mechanical refactors; coordinate with steps touching the same files)
 Blocks: nothing
 Size: 2-4 days
-Status: not started
+Status: implemented
 
 ## Context
 
@@ -251,3 +251,60 @@ verbatim. `import.go` and the `M7-05a` parity table are untouched. Run
 - `scripts/check-fixmes.sh` scans `.go/.c/.h/.s`; moving template text out of
   `.go` files does not introduce FIXMEs (the templates do not contain any
   today; check before moving).
+
+## Implementation notes
+
+Implemented on `step/M10-08-split-files-templates`:
+
+- **R1:** `internal/server/database/queries.go` is deleted; its declarations
+  moved verbatim into `queries_packages.go`, `queries_grains.go`,
+  `queries_accounts.go`, `queries_keyring.go`, `queries_grants.go`,
+  `queries_invites.go`, `queries_sessions.go`, `queries_settings.go`,
+  `queries_activity.go` and `queries_notifications.go`. Every moved declaration
+  line is unchanged (verified by comparing the multiset of declaration lines
+  with the original), and `go test ./internal/server/database/...` including
+  the legacy importer passes.
+- **R2:** `message.go` keeps `Cmd`, `Msg`, `NewError`, `ToggleSidebar`,
+  `EscapeKey`, `Navigate`, `FocusGrain`/`FocusGrainPath` and `eatPrefix`; the
+  rest moved into `messages_grains.go`, `messages_packages.go`,
+  `messages_sharing.go`, `messages_account.go` and `messages_powerbox.go` (a
+  `Msg` type and its `Update` method per domain). `view.go` keeps `pageTitle`,
+  `View`, the shared helpers `t`/`dummyNode` and the builder aliases; builders
+  moved into `view_grains.go`, `view_sharing.go`, `view_apps.go`,
+  `view_account.go`, `view_dialogs.go` and `view_helpers.go`. Deviations: no
+  `messages_market.go`/`messages_publish.go` files were created because the
+  market and publish messages already live in `market.go`/`publish.go`; the
+  login-form view lives in `view_account.go`.
+- **R3:** the 16 server templates are in `internal/server/main/templates/*.html`
+  and `templates.go` embeds them (`templateFS`, `templateSource`); every
+  raw-string `parsePage` call became `parsePage("name", templateSource("name"))`.
+  Template bodies are byte-identical to the old raw strings.
+- **R4:** `internal/browser/intl/cmd/intlgen/main.go` has a dedicated
+  `templateDirs` pass scanning `internal/server/main/templates/*.html` with the
+  same `templateTKey` regexp; the `.go` scan is unchanged. Added
+  `TestExtractKeysFromTemplatesDir`; `intlgen -check` passes and `en.json` has
+  no diff.
+- **R5:** `TestTemplatesEmbeddedAndParse` in `internal/server/main` checks the
+  embedded directory has 16 `.html` files, every one parses via `parsePage`,
+  and the 16 template vars are non-nil. Both new tests were proven RED (empty
+  `templateDirs`; removing `admin-home.html`).
+- **Follow-up fix from the split:** the accepted-risk FIXME moved with its
+  handler from `message.go` to `messages_packages.go`, so
+  `scripts/fixme-allowlist.txt` and the matching entry in `doc/hardening.md`
+  were repointed; otherwise `check-fixmes` reported the stale path.
+  `internal/browser/main/README.md` now names the `messages_*.go` files and the
+  `Update()` method.
+- **R6 / remaining architecture work:** splitting the 135-file
+  `internal/server/main` (`servermain`) package into subpackages remains
+  **future work**; it was deliberately not attempted here because handlers close
+  over the concrete `server` type and package-level test seams, which is a
+  large, risky change. This step is mechanical file splitting and template
+  extraction only.
+- **Legacy import parity:** no schema or query semantics changed; `import.go`
+  and the `M7-05a` parity table are untouched.
+- **Verification:** `make build`, `./scripts/run-tests.sh -count=1` (one run
+  hit the pre-existing `TestConnectProxiesBytes` temp-dir cleanup flake, it
+  passed standalone and on the next full run), `doc-check.sh`,
+  `check-fixmes.sh`, `ci-lint.sh` and
+  `GOOS=js GOARCH=wasm go vet ./internal/browser/... ./cmd/webui/` pass;
+  `en.json` diff is empty. Manual DoD not applicable beyond these checks.

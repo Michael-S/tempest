@@ -136,7 +136,7 @@ name; look the table up in the migration that creates it.
 | `M10-05` | implemented |
 | `M10-06` | implemented |
 | `M10-07` | implemented |
-| `M10-08` | planned |
+| `M10-08` | implemented |
 | `M10-09` | planned |
 | `M10-10` | planned |
 | `M10-11` | planned |
@@ -2209,8 +2209,8 @@ Implementation notes for all M10 steps:
   `errcheck` left for `M10-13`), `scripts/ci-lint.sh` runs them plus
   govulncheck over the host/wasm split, and dependency bumps cleared all
   govulncheck findings. See its Implementation notes. Lowest-numbered
-  unblocked step now is `M10-08`
-  (`M10-09`, `M10-10` and `M10-12` are also unblocked).
+  unblocked step now is `M10-09`
+  (`M10-10` and `M10-12` are also unblocked).
 - `M10-07` is implemented: `internal/server/main/headers.go`'s
   `securityHeaders` wraps the
   whole handler (outside `observeInterfaces` and `checkExternalHost`) and sets
@@ -2222,10 +2222,18 @@ Implementation notes for all M10 steps:
   first, because `ServeApp`'s `req.URL.Scheme` is empty on ordinary requests;
   recorded as a deviation in its Implementation notes). `doc/hardening.md`
   documents the headers. No schema change, so no importer mapping.
-- `M10-08` deliberately leaves the `internal/server/main` package split out of
-  scope (mechanical file splits and template extraction only) because moving
-  handlers into subpackages is a large, risky change; record the remaining
-  architecture work in its Implementation notes.
+- `M10-08` is implemented: `internal/server/database/queries.go` is split
+  verbatim into ten `queries_*.go` domain files; `internal/browser/main/message.go`
+  and `view.go` are reduced to core wiring plus `messages_*.go`/`view_*.go`
+  feature files; the 16 server HTML templates moved to
+  `internal/server/main/templates/*.html` embedded via `templates.go`, and
+  `intlgen` gained a dedicated pass scanning that directory (all 16 keys still
+  found, `en.json` unchanged). The accepted-risk FIXME followed its handler to
+  `messages_packages.go` (allowlist and `doc/hardening.md` updated). Splitting
+  the `internal/server/main` package into subpackages remains future work and
+  was deliberately out of scope; see its Implementation notes.
+  **Lowest-numbered unblocked step now is `M10-09`** (`M10-10` and `M10-12`
+  are also unblocked).
 
 ## Step file template
 
