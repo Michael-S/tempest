@@ -140,7 +140,7 @@ name; look the table up in the migration that creates it.
 | `M10-09` | implemented |
 | `M10-10` | implemented |
 | `M10-11` | implemented |
-| `M10-12` | planned |
+| `M10-12` | implemented |
 | `M10-13` | planned |
 
 Update this table in the same commit as the step.
@@ -2243,8 +2243,8 @@ Implementation notes for all M10 steps:
   and uploads the `coverage` artifact; `make check` runs the wasm tests;
   `doc/develop/testing.md`, `CONTRIBUTING.md` and `doc/develop/ci.md` document
   them. No schema change. See its Implementation notes.
-  `M10-11` has since been implemented (below); **lowest-numbered unblocked step
-  now is `M10-12`** (`M10-13` is also unblocked). `M10-10` is implemented: the
+  `M10-11`, `M10-10` and `M10-12` have since been implemented (below);
+  **lowest-numbered unblocked step now is `M10-13`**. `M10-10` is implemented: the
   generated systemd unit no
   longer sets `NoNewPrivileges=yes` (the kernel ignores the sandbox launcher's
   file capabilities on exec under it, breaking namespace/mount/cgroup setup and
@@ -2268,6 +2268,26 @@ Implementation notes for all M10 steps:
   list and `go test "$@"` as the last command. No CI check for `.PHONY` was
   added (R2 optional; verified with `make -n`). No schema change. See its
   Implementation notes.
+- `M10-12` is implemented: the two test files that imported `github.com/tj/assert`
+  (`pkg/exp/websession/handler_test.go`, `pkg/exp/util/bytestream/bytestream_test.go`)
+  now import `github.com/stretchr/testify/assert`; every call used
+  (`Equal`, `Contains`, `Len`, `Nil`, `NoError`, `NotNil`, `True`) is
+  API-compatible, so only the import line changed. `go mod tidy` dropped the
+  direct `github.com/tj/assert` requirement from `go.mod`; `go.sum` still
+  carries its entries because `capnproto.org/go/capnp/v3`'s test package
+  imports it (`go mod why -m`), so nothing was hacked in `go.mod`. Added
+  `SECURITY.md` (GitHub private vulnerability reporting, scope, 90-day target,
+  no bounty, links `doc/hardening.md`'s accepted risks; no invented email
+  address), `.github/CODEOWNERS` (`* @Michael-S` first, then the specific
+  sandbox/auth/session/database/workflow/make paths, because the last matching
+  CODEOWNERS line wins; branch protection is still needed for enforcement),
+  a "Releasing" and "Security" section in `CONTRIBUTING.md` (prerequisites,
+  annotated `vX.Y.Z` tag on `main`, release notes from `git log`, no
+  `CHANGELOG`, first tag is a maintainer action), and a `SECURITY.md` link in
+  `README.md`. No schema change, so no importer mapping. `make build`,
+  `./scripts/run-tests.sh -count=1`, `scripts/doc-check.sh`,
+  `scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass (shellcheck skipped:
+  not installed on this host). See its Implementation notes.
 
 ## Step file template
 

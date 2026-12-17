@@ -5,7 +5,7 @@ Plan item: M10.12 (review finding 12)
 Depends on: nothing
 Blocks: nothing
 Size: 2-3 hours
-Status: not started
+Status: implemented
 
 ## Context
 
@@ -198,3 +198,50 @@ not remove a module the legacy importer uses; run
   doc-check; keep prose outside code spans or use documented commands only.
 - Do not tag a release or create GitHub release notes in this step; that is a
   maintainer action.
+
+## Implementation notes
+
+Implemented on `step/M10-12-repo-hygiene` (commit `M10-12: drop tj/assert, add
+security policy and release notes`).
+
+- **R1:** both test files only needed the import line changed; every assertion
+  used (`assert.Equal`, `Contains`, `Len`, `Nil`, `NoError`, `NotNil`, `True`)
+  exists with the same signature in `github.com/stretchr/testify/assert`. No
+  tj-specific helpers were in use. `go mod tidy` removed the direct
+  `github.com/tj/assert v0.0.3` line from `go.mod`; `go.sum` still lists its two
+  hashes because `go mod why -m github.com/tj/assert` reports
+  `capnproto.org/go/capnp/v3/util/rc.test` as a (test-only) importer, so the
+  module stays in the build list only through that test dependency. `go.mod`
+  was not hand-edited and `update-deps` needed no change. `go mod tidy` is a
+  no-op on a second run.
+- **R2:** `SECURITY.md` added at the repository root with the supported-version
+  statement, GitHub private vulnerability reporting
+  (`https://github.com/Michael-S/tempest/security/advisories/new`, with the
+  maintainer follow-up to enable private reporting in repo settings), what to
+  include/redact, scope in/out, the 3-business-day acknowledgement and 90-day
+  disclosure target, no bounty, and a pointer to `doc/hardening.md`'s accepted
+  risks. No email address was invented.
+- **R3:** `.github/CODEOWNERS` added with `* @Michael-S` **first** and the
+  specific paths (`/c/`, `/internal/server/auth/`, `/internal/server/session/`,
+  `/internal/server/database/`, `/.github/workflows/`, `/internal/make/`)
+  after it, because GitHub uses the last matching line. The step's sketch
+  listed `*` last; that ordering would have overridden every specific rule
+  (same owner here, but the file now follows GitHub's precedence). All listed
+  paths exist. Review is not enforced until branch protection requires code
+  owner review (a repository-settings action, as the step notes).
+- **R4:** `CONTRIBUTING.md` gained a **Releasing** section (prerequisites
+  including `make check`, the privileged/nightly gates and the `M7-05b` v1.0.0
+  parity gate; annotated `vX.Y.Z` tag on `main`; release notes from
+  `git log --oneline <prev>..HEAD` in the GitHub release, no `CHANGELOG` file;
+  keep `main` as development; the first tag is a maintainer action) and a short
+  **Security** section pointing at `SECURITY.md`.
+- **R5:** `README.md`'s Documentation list now links `SECURITY.md` and mentions
+  the release checklist.
+- **No deviations** from the Requirements beyond the CODEOWNERS ordering above.
+- Verification: `go test ./pkg/exp/websession/... ./pkg/exp/util/bytestream/...
+  -count=1`, `make build`, `./scripts/run-tests.sh -count=1`,
+  `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
+  all pass. `ci-lint.sh` skipped `shellcheck` (not installed on this host; CI
+  installs it). `git tag` remains empty; no tag or GitHub release was created.
+  The DoD grep for `github.com/tj/assert` now matches only this step file's
+  prose (and `go.sum`'s transitive test entry); no Go import remains.
