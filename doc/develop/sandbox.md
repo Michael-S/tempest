@@ -155,8 +155,9 @@ the policy from `M4-09a`.
 - **No user namespace.** Isolation relies on the server running as an
   unprivileged uid and on the launcher's file capabilities. Do not run the
   server as root; a grain gets the server's uid/gid. See
-  [Hardening](../hardening.md#operational-hardening-checklist) for the systemd
-  `NoNewPrivileges=yes` conflict with file capabilities.
+  [Hardening](../hardening.md#operational-hardening-checklist) for why the
+  systemd unit does not set `NoNewPrivileges` (it would disable the launcher's
+  file capabilities).
 - **No procfs.** Only the host's `/proc/cpuinfo` is bind-mounted: the app
   cannot see host processes and cannot read `/proc/self/status` (so it cannot
   inspect its own capabilities, seccomp mode or namespace ids). The privileged
@@ -234,12 +235,14 @@ To diagnose a failing grain rather than a test:
   `FATAL`/`ERRNO` lines and the app's own output are there;
 - check the launcher exit status: `1` is setup failure, `2` is the app exiting
   (see [Invocation and data layout](#invocation-and-data-layout));
-- check `getcap` on the launcher and whether the service unit sets
-  `NoNewPrivileges=yes`: the kernel ignores file capabilities on exec under
-  `NoNewPrivileges=yes`, so an installed service with that setting cannot use
-  the launcher's `cap_sys_admin` for namespace/mount/cgroup setup or project
-  quotas. The privileged tests invoke the launcher directly, outside systemd,
-  so they exercise the file-capability path;
+- check `getcap` on the launcher and that the service unit does **not** set
+  `NoNewPrivileges`: the kernel ignores file capabilities on exec when
+  `NoNewPrivileges=yes` is set, so an installed service with that setting
+  cannot use the launcher's `cap_sys_admin` for namespace/mount/cgroup setup or
+  project quotas. The generated unit omits it; an old unit preserved across an
+  upgrade or a local edit may still carry it (reinstall with
+  `sudo make install ARGS=--force`). The privileged tests invoke the launcher
+  directly, outside systemd, so they exercise the file-capability path;
 - check for the cgroup warning
   `tempest-sandbox-launcher: cgroup v2 ... starting grain without resource
   limits` in the log: the grain still runs, but without limits;

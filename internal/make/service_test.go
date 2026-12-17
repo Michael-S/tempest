@@ -78,6 +78,12 @@ func TestUnitFileContainsUserAndExecStart(t *testing.T) {
 			t.Errorf("[Service] %s = %q, want %q", k, service[k], v)
 		}
 	}
+	// NoNewPrivileges must not be set: the kernel ignores the sandbox
+	// launcher's file capabilities on exec under it, which breaks namespace,
+	// mount, cgroup and disk-quota setup.
+	if _, ok := service["NoNewPrivileges"]; ok {
+		t.Errorf("[Service] NoNewPrivileges = %q, want absent (launcher file capabilities)", service["NoNewPrivileges"])
+	}
 	rw := service["ReadWritePaths"]
 	if !strings.Contains(rw, c.Localstatedir+"/sandstorm") {
 		t.Errorf("ReadWritePaths %q does not include the sandstorm data dir", rw)
@@ -87,6 +93,42 @@ func TestUnitFileContainsUserAndExecStart(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "WantedBy=multi-user.target") {
 		t.Errorf("unit missing [Install] WantedBy")
+	}
+}
+
+// TestSystemdUnitDoesNotDisableCapabilities guards the deployment posture: the
+// unit must not disable file capabilities with NoNewPrivileges, while keeping
+// the rest of the hardening directives.
+func TestSystemdUnitDoesNotDisableCapabilities(t *testing.T) {
+	c := testConfig(t)
+	unit := systemdUnit(c)
+
+	for _, line := range strings.Split(unit, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "NoNewPrivileges=") {
+			t.Errorf("unit sets NoNewPrivileges, which disables the launcher's file capabilities: %q", trimmed)
+		}
+	}
+
+	for _, directive := range []string{
+		"ProtectSystem=strict",
+		"ProtectHome=yes",
+		"ProtectKernelTunables=yes",
+		"ProtectKernelModules=yes",
+		"PrivateTmp=no",
+		"ProtectControlGroups=no",
+		"RestrictSUIDSGID=yes",
+	} {
+		found := false
+		for _, line := range strings.Split(unit, "\n") {
+			if strings.TrimSpace(line) == directive {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("unit missing hardening directive %q", directive)
+		}
 	}
 }
 

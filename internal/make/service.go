@@ -22,6 +22,12 @@ func stagedPath(path string) string {
 // sandbox data under <localstatedir>/sandstorm and the package-unpacking temp
 // directory under <localstatedir>/tmp/tempest.
 //
+// NoNewPrivileges is intentionally not set: the sandbox launcher relies on its
+// file capabilities (cap_sys_admin,cap_net_admin,cap_mknod+ep) for namespace,
+// mount and cgroup setup and for the --assign-project disk-quota helper, and
+// the kernel ignores file capabilities on exec when that directive is enabled.
+// The launcher itself sets PR_SET_NO_NEW_PRIVS inside the grain sandbox.
+//
 // ExecStart is <bindir>/tempest, which since M5-05b is the stable symlink
 // ../lib/tempest/current/tempest; the updater swaps the "current" symlink and
 // the unit needs no change.
@@ -43,7 +49,10 @@ LimitNOFILE=65536
 
 # Hardening. ProtectControlGroups and PrivateTmp must stay disabled:
 # the sandbox needs a cgroup namespace and its own pivot_root mounts.
-NoNewPrivileges=yes
+# NoNewPrivileges is intentionally not set: the kernel ignores the sandbox
+# launcher's file capabilities on exec when that directive is enabled, and the
+# launcher needs them for namespaces/mounts/cgroups and disk quotas. It sets
+# PR_SET_NO_NEW_PRIVS itself inside the grain sandbox.
 PrivateTmp=no
 ProtectSystem=strict
 ReadWritePaths=%s/sandstorm %s/tmp/tempest

@@ -176,7 +176,11 @@ sysvsem/fs/file namespaces and needs `CAP_SYS_ADMIN`, `CAP_NET_ADMIN`, and
   nested/restricted environments must permit these calls.
 - The systemd unit must keep `ProtectControlGroups=no` and `PrivateTmp=no` (the
   generated unit does); editing them back to `yes` breaks `CLONE_NEWCGROUP` or
-  the pivot-root mount layout.
+  the pivot-root mount layout. It must also **not** set `NoNewPrivileges=yes`:
+  that makes the kernel ignore the launcher's file capabilities on exec, so
+  namespace/mount/cgroup setup and disk quotas fail. The generated unit omits
+  it; an old unit kept across an upgrade (or re-added by hand) must be
+  reinstalled with `sudo make install ARGS=--force`.
 - The server must run as the unprivileged `sandstorm` user; file capabilities
   apply to that user. Never run the server as root.
 

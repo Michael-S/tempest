@@ -150,7 +150,9 @@ sudo tempest restart
 
 `make install` creates the new `<version>` directory and swaps `current`, leaving
 existing `.old` directories for rollback. It preserves an existing systemd unit
-unless `--force` is passed (`sudo make install ARGS=--force`). The `tempest`
-service must be restarted to load the new binaries. Back up first with
-`tempest backup` if you want a whole-server rollback point; `make install` does
-not take a backup.
+unless `--force` is passed (`sudo make install ARGS=--force`); pass `--force`
+when the generated unit template changed, such as the removal of
+`NoNewPrivileges=yes` so the sandbox launcher's file capabilities apply. The
+`tempest` service must be restarted to load the new binaries. Back up first
+with `tempest backup` if you want a whole-server rollback point; `make install`
+does not take a backup.

@@ -192,18 +192,32 @@ Other accepted risks from the same audit (no marker in code):
   variables) are read by `lego` from the process environment only; they cannot
   be stored through `/admin/settings`. This is documented in
   [TLS](tls.md#automatic-certificates-with-acme-dns-01).
-- The shipped systemd unit sets `NoNewPrivs=yes`. With it, the kernel ignores
-  the launcher's file capabilities on exec, so namespace/mount/cgroup setup and
-  the `--assign-project` disk-quota helper cannot use `cap_sys_admin` unless the
-  service is run with it another way (for example as root, which is **not**
-  recommended). This conflict pre-dates `M6-06` and was left documented rather
-  than changed in that step; see the operational checklist above.
+- The shipped systemd unit intentionally does **not** set `NoNewPrivileges`
+  (`NoNewPrivileges=yes`). The kernel ignores the sandbox launcher's file
+  capabilities on exec when that directive is enabled, so namespace, mount,
+  cgroup and `--assign-project` disk-quota setup would fail. The trade-off is
+  that a sandbox escape from the launcher would run with the launcher's
+  capabilities; the launcher is kept small, drops its capabilities before
+  exec'ing the grain, and applies a seccomp filter and `PR_SET_NO_NEW_PRIVS`
+  inside the grain sandbox. Do not re-add the directive; see the operational
+  checklist below for verification.
 
 ## Operational hardening checklist
 
 - Run the service as the unprivileged `sandstorm` user; never as root.
-- Keep `NoNewPrivs=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, and the
-  `ReadWritePaths` limited to the two data directories from the installed unit.
+- Keep `ProtectSystem=strict`, `ProtectHome=yes`,
+  `ProtectKernelTunables=yes`, `ProtectKernelModules=yes`,
+  `RestrictSUIDSGID=yes`, and the `ReadWritePaths` limited to the two data
+  directories from the installed unit. Keep `PrivateTmp=no` and
+  `ProtectControlGroups=no` because the sandbox needs them.
+  `NoNewPrivileges` is intentionally **not** set: the launcher's file
+  capabilities must take effect on exec (the launcher sets `PR_SET_NO_NEW_PRIVS`
+  inside the grain sandbox). The trade-off is that a sandbox escape from the
+  launcher would have `cap_sys_admin`-like capabilities; that is why the
+  launcher is small, drops its capabilities before exec'ing the grain and is
+  seccomp-filtered. Do not re-add `NoNewPrivileges=yes`; a unit installed before
+  this change keeps the old line until reinstalled with
+  `sudo make install ARGS=--force`.
 - Ensure the unified cgroup v2 hierarchy is mounted read-write at
   `/sys/fs/cgroup` (and that the launcher's user/capabilities can create
   `tempest/<grain-id>` there); otherwise grains start without resource limits
@@ -217,12 +231,15 @@ Other accepted risks from the same audit (no marker in code):
   overshoot by one tick.
 - The launcher's sandbox setup and its project-quota helper
   (`--assign-project`) rely on its file capabilities
-  (`cap_sys_admin,...+ep`). The kernel ignores file capabilities on exec under
-  `NoNewPrivs=yes`, which the shipped systemd unit sets; verify on an
-  installed layout that grains start and that project quotas are assigned
-  (a grain that fails to start, or a cgroup/disk-quota warning in the log,
-  points here). Granting `cap_sys_admin` another way (a privileged helper or a
-  user namespace) is required before relying on it in production.
+  (`cap_sys_admin,...+ep`). The shipped systemd unit does not set
+  `NoNewPrivileges` so those capabilities apply on exec. Verify on an installed
+  layout that `getcap` shows the launcher's capabilities, that grains start,
+  and that project quotas are assigned (a grain that fails to start, or a
+  cgroup/disk-quota warning in the log, points here). If the log or unit shows
+  `NoNewPrivileges=yes` (for example an old unit preserved across an upgrade or
+  an operator re-adding it), reinstall the unit with
+  `sudo make install ARGS=--force` or remove the line; with it the capabilities
+  are ignored and sandbox setup fails.
 - Protect the data directory (`<localstatedir>/sandstorm`): it contains the
   session-signing key, the database, all grain data, TLS keys, and ACME
   credentials. Backups contain the same secrets; keep them mode 0600 and
