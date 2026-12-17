@@ -5,7 +5,7 @@ Plan item: M10.7 (review finding 7)
 Depends on: nothing
 Blocks: nothing
 Size: half a day
-Status: not started
+Status: implemented
 
 ## Context
 
@@ -216,3 +216,58 @@ No database schema or column change; importer untouched.
   if needed rather than a naive `==`.
 - Do not add `preload` to HSTS unless the operator opts in; preload is
   effectively irreversible and requires submission to browsers.
+
+## Implementation notes
+
+Implemented on branch `step/M10-07-security-headers`, commit `418f217`
+("M10-07: central security headers and grain CSP frame-ancestors"). Code
+changes: new `internal/server/main/headers.go`; `Handler()` in
+`server.go:965` now returns
+`s.securityHeaders(s.observeInterfaces(s.checkExternalHost(s.languageOverride(s.dispatchBearerToken(r)))))`
+(the middleware is outermost, outside both the observer and the Host check, so
+403 host rejections and 404s get the headers and the observer never depends on
+them); `uiContentSecurityPolicy` in `app.go` appends `frame-ancestors`;
+`doc/hardening.md` has the new "HTTP response headers" section. No database
+schema or column change, so the legacy importer and the `M7-05a` parity table
+are untouched.
+
+Choices and deviations:
+
+1. **HSTS value**: `max-age=31536000; includeSubDomains` (one year), emitted
+   only when `s.cfg.HTTP.isHTTPS(req)` is true; no `preload`. Every subdomain
+   is served by the same instance over the same HTTPS listeners, and the
+   choice is recorded in a comment in `headers.go` and in `doc/hardening.md`.
+2. **`X-Frame-Options: DENY` guard**: set only when the effective external host
+   (`externalRequest`, which honours `TrustProxy`/`X-Forwarded-Host`)
+   case-insensitively equals the non-empty `RootDomain`. An empty `RootDomain`
+   (minimal `&server{}` test fixtures) sets neither XFO nor HSTS, so a
+   zero-config server cannot panic or match an empty host.
+3. **R2 `frame-ancestors` lists both root schemes** (the `isSecure`-selected
+   scheme first, then the other), rather than only the scheme `isSecure`
+   passed. `ServeApp` (`server.go:572`) passes `req.URL.Scheme == "https"`, and
+   `req.URL.Scheme` is empty on ordinary server requests, so in production
+   `isSecure` is effectively always false; emitting only `http://<root>` would
+   have blocked the HTTPS shell's iframe for every app. Listing both keeps
+   framing working regardless, and the existing policy directives
+   (`default-src`, `script-src`, `connect-src`, ...) are unchanged. The
+   pre-existing `isSecure` detection itself was left as-is (out of scope).
+
+Tests (all in `internal/server/main/headers_test.go`): the five named in the
+step — `TestSecurityHeadersBaseline`, `TestSecurityHeadersHSTSOnHTTPS`,
+`TestSecurityHeadersOnErrorResponses`, `TestGrainHostDoesNotSetXFrameOptions`,
+`TestGrainCSPAllowsRootFrameAncestor`. RED was proven by six mutations:
+removing the nosniff `Set` (baseline), forcing the `isHTTPS` branch true
+(baseline's no-HSTS assertion), weakening the root-host comparison to a
+substring match (grain/public no-XFO), moving `securityHeaders` inside
+`checkExternalHost` (error-response headers), removing the `frame-ancestors`
+directive (CSP test), and removing the `Referrer-Policy` `Set` (error-response
+headers). One initial mutation (deleting the `strings.EqualFold` call without
+replacing it) failed to compile on the then-unused `strings` import; it was
+replaced with the compiling substring variant above.
+
+Verification: `make build`, `./scripts/run-tests.sh -count=1`,
+`scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh` all
+pass. The manual browser check was not run (no installed launcher/browser on
+this host); the grain iframe framing behaviour is asserted through the CSP
+string tests, and `TestCSPHeadersSet` still confirms public sites keep their
+`no-referrer`/CSP headers over the middleware defaults.
