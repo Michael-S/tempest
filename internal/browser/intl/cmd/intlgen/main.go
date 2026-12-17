@@ -37,6 +37,13 @@ var scanDirs = []string{
 	"internal/server/main",
 }
 
+// templateDirs hold extracted server HTML templates. They contain no .go files,
+// so the package walk above skips them; extractKeys reads them in a dedicated
+// pass.
+var templateDirs = []string{
+	"internal/server/main/templates",
+}
+
 var templateTKey = regexp.MustCompile(`\{\{-?\s*T\s+"([^"]+)"`)
 
 func main() {
@@ -139,6 +146,29 @@ func extractKeys(root string) (map[string]bool, error) {
 			}
 			if err := extractFile(filepath.Join(dir, name), used); err != nil {
 				return nil, err
+			}
+		}
+	}
+	for _, rel := range templateDirs {
+		dir := filepath.Join(root, rel)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, err
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() || !strings.HasSuffix(name, ".html") {
+				continue
+			}
+			src, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				return nil, err
+			}
+			for _, match := range templateTKey.FindAllSubmatch(src, -1) {
+				used[string(match[1])] = true
 			}
 		}
 	}

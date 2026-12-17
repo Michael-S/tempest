@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{T "nav.apps"}}</title>
+</head>
+<body>
+<h1>{{T "nav.apps"}}</h1>
+<p><a href="/admin">{{T "nav.administration"}}</a></p>
+<p>{{T "admin.apps.explain"}}</p>
+{{if .Offline}}
+<p>{{T "admin.apps.offline_notice"}}</p>
+{{else}}
+<h2>{{T "admin.apps.install_url_title"}}</h2>
+<form action="/admin/apps/install-url" method="post">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  <label for="install-url">{{T "admin.apps.url_label"}}</label>
+  <input id="install-url" name="url" type="url" required />
+  <button type="submit">{{T "apps.install_global"}}</button>
+</form>
+{{end}}
+<table>
+<thead><tr>
+  <th>{{T "admin.col.app"}}</th><th>{{T "admin.col.version"}}</th><th>{{T "admin.col.package"}}</th><th>{{T "admin.col.owner"}}</th>
+  <th>{{T "admin.col.installed"}}</th><th>{{T "nav.grains"}}</th><th>{{T "admin.col.actions"}}</th>
+</tr></thead>
+<tbody>
+{{range .Apps}}
+<tr>
+  <td>{{.Title}}{{if .AppID}} <span title="{{.AppID}}">({{.AppID}})</span>{{end}}</td>
+  <td>{{.Version}}</td>
+  <td><code>{{.ID}}</code></td>
+  <td>{{.OwnerName}} <code>{{.Owner}}</code></td>
+  <td>{{if .Installed}}{{.Installed}}{{else}}—{{end}}</td>
+  <td>{{.Grains}}</td>
+  <td>
+    {{if .CanUninstall}}
+    <form action="/admin/apps/{{.ID}}/uninstall" method="post">
+      <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
+      <button type="submit">{{T "admin.apps.uninstall"}}</button>
+    </form>
+    {{else}}{{T "admin.apps.in_use"}}{{end}}
+  </td>
+</tr>
+{{else}}
+<tr><td colspan="7">{{T "admin.apps.empty"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</body>
+</html>

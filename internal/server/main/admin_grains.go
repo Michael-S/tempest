@@ -219,48 +219,4 @@ func (s *server) handleAdminGrainLimits(w http.ResponseWriter, req *http.Request
 	http.Redirect(w, req, "/admin/grains", http.StatusSeeOther)
 }
 
-var adminGrainsTmpl = parsePage("admin-grains", `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>{{T "admin.grains.title"}}</title>
-</head>
-<body>
-<h1>{{T "admin.grains.heading"}}</h1>
-<p><a href="/admin">{{T "nav.administration"}}</a></p>
-<p>{{T "admin.grains.explain" .DefaultMem .DefaultCPU .DefaultPids .DefaultDisk}}</p>
-<table>
-<thead><tr>
-  <th>{{T "admin.col.grain"}}</th><th>{{T "admin.col.owner"}}</th><th>{{T "admin.grains.memory_max"}}</th><th>{{T "admin.grains.cpu_max"}}</th><th>{{T "admin.grains.disk_quota"}}</th><th></th>
-</tr></thead>
-<tbody>
-{{range .Grains}}
-<tr>
-  <td>{{.Title}} <code>{{.ID}}</code></td>
-  <td>{{.OwnerName}} <code>{{.Owner}}</code></td>
-  <td colspan="4">
-    <form action="/admin/grains/{{.ID}}/limits" method="post">
-      <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
-      <label>memory.max
-        <input type="text" name="memoryMax" value="{{.MemoryMax}}" placeholder="{{.DefaultMem}}" />
-      </label>
-      <label>cpu.max
-        <input type="text" name="cpuMax" value="{{.CPUMax}}" placeholder="{{.DefaultCPU}}" />
-      </label>
-      <label>diskQuota
-        <input type="text" name="diskQuota" value="{{.DiskQuota}}" placeholder="{{$.DefaultDisk}}" />
-      </label>
-      <button type="submit">{{T "common.save"}}</button>
-    </form>
-    <div>{{T "admin.grains.measured" .DiskUsed}}</div>
-  </td>
-</tr>
-{{else}}
-<tr><td colspan="6">{{T "admin.grains.empty"}}</td></tr>
-{{end}}
-</tbody>
-</table>
-</body>
-</html>
-`)
+var adminGrainsTmpl = parsePage("admin-grains", templateSource("admin-grains"))

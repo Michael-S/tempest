@@ -1,0 +1,18 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{T "admin.smtp_test.title"}}</title>
+</head>
+<body>
+<h1>{{T "admin.smtp_test.title"}}</h1>
+{{if .Failed}}
+<p role="alert"><strong>{{T "admin.smtp_test.rejected"}}</strong></p>
+<pre>{{.Message}}</pre>
+{{else}}
+<p>{{.Message}}</p>
+{{end}}
+<p><a href="/admin/settings">{{T "admin.smtp_test.back"}}</a></p>
+</body>
+</html>

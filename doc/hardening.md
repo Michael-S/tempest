@@ -174,7 +174,7 @@ manifest. The markers that remain are accepted risks, listed in
 `scripts/fixme-allowlist.txt` and checked by `make check`
 (`scripts/check-fixmes.sh`):
 
-- `internal/browser/main/message.go`: the wasm shell blocks on the
+- `internal/browser/main/messages_packages.go`: the wasm shell blocks on the
   `InstallPackage` result. It is a workaround for issue #11 (suspected go-capnp
   bug); only install UI latency is affected, and no authority or data crosses
   a trust boundary.

@@ -1,0 +1,74 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{.Org.Name}}</title>
+</head>
+<body>
+<h1>{{.Org.Name}}</h1>
+<p><a href="/admin/orgs">{{T "nav.organizations"}}</a></p>
+{{if .SplashURL}}<p><img src="{{.SplashURL}}" alt="{{T "admin.org.splash_alt"}}" style="max-width:100%" /></p>{{end}}
+
+<h2>{{T "admin.org.settings"}}</h2>
+<form action="/admin/orgs/{{.Org.ID}}" method="post">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  <p><label for="name">{{T "common.name"}}</label> <input id="name" name="name" value="{{.Org.Name}}" required /></p>
+  <p><label for="domain">{{T "admin.org.field.domain"}}</label> <input id="domain" name="domain" value="{{.Org.Domain}}" required /></p>
+  <p><label for="tosUrl">{{T "admin.org.field.tos"}}</label> <input id="tosUrl" name="tosUrl" value="{{.Org.TOSURL}}" /></p>
+  <p><label for="privacyUrl">{{T "admin.org.field.privacy"}}</label> <input id="privacyUrl" name="privacyUrl" value="{{.Org.PrivacyURL}}" /></p>
+  <p>
+    <label><input type="checkbox" name="disallowOutsideCollaboration" {{if .PolicyOn}}checked{{end}} />
+    {{T "admin.org.field.disallow_outside"}}</label>
+  </p>
+  <p><button type="submit">{{T "admin.org.save"}}</button></p>
+</form>
+<p>{{T "admin.org.domain_note"}}</p>
+
+<h2>{{T "admin.org.branding"}}</h2>
+<p>{{if .LogoURL}}<img src="{{.LogoURL}}" alt="{{T "admin.org.logo_alt"}}" style="height:48px" />{{else}}{{T "admin.org.no_logo"}}{{end}}</p>
+<form action="/admin/orgs/{{.Org.ID}}/logo" method="post" enctype="multipart/form-data">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  <p><label for="logo">{{T "admin.org.logo_label"}}</label> <input id="logo" name="image" type="file" accept="image/png,image/jpeg,image/webp" required /></p>
+  <p><button type="submit">{{T "admin.org.upload_logo"}}</button></p>
+</form>
+<form action="/admin/orgs/{{.Org.ID}}/splash" method="post" enctype="multipart/form-data">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  <p><label for="splash">{{T "admin.org.splash_label"}}</label> <input id="splash" name="image" type="file" accept="image/png,image/jpeg,image/webp" required /></p>
+  <p><button type="submit">{{T "admin.org.upload_splash"}}</button></p>
+</form>
+
+<h2>{{T "admin.org.members" .MemberCount}}</h2>
+<p>{{T "admin.org.members_help"}}</p>
+<table>
+<thead><tr><th>{{T "admin.col.id"}}</th><th>{{T "common.name"}}</th><th>{{T "profile.handle"}}</th><th>{{T "admin.col.email"}}</th><th>{{T "admin.col.joined"}}</th><th>{{T "admin.col.status"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Members}}
+<tr>
+  <td><code>{{.ID}}</code></td>
+  <td>{{.DisplayName}}</td>
+  <td>{{.Handle}}</td>
+  <td>{{.Email}}</td>
+  <td>{{.JoinedAt}}</td>
+  <td>{{if .Removed}}{{T "admin.org.removed"}}{{else}}{{T "admin.org.member"}}{{end}}</td>
+  <td>{{if not .Removed}}
+    <form action="/admin/orgs/{{$.Org.ID}}/members/{{.ID}}/remove" method="post">
+      <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
+      <button type="submit">{{T "common.remove"}}</button>
+    </form>
+  {{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="7">{{T "admin.org.members_empty"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<h2>{{T "admin.org.delete_title"}}</h2>
+<p>{{T "admin.org.delete_help"}}</p>
+<form action="/admin/orgs/{{.Org.ID}}/delete" method="post">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  <p><button type="submit">{{T "admin.org.delete_button"}}</button></p>
+</form>
+</body>
+</html>

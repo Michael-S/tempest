@@ -1,0 +1,83 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{T "invites.title"}}</title>
+</head>
+<body>
+<h1>{{T "invites.title"}}</h1>
+{{if .Created}}
+<div>
+  <h2>{{T "invites.created"}}</h2>
+  <p>{{T "invites.created_help"}}</p>
+  <p><code>{{.Created.URL}}</code></p>
+  <p>{{T "invites.role"}} {{.Created.Role}}{{if .Created.Note}} — {{.Created.Note}}{{end}}</p>
+  <p>{{T "invites.expires"}} {{.Created.Expires}}</p>
+  {{range .Created.Warnings}}<p role="alert"><strong>{{.}}</strong></p>{{end}}
+</div>
+{{end}}
+
+<h2>{{T "invites.create_title"}}</h2>
+<form action="/admin/invites" method="post">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  <p>
+    <label for="role">{{T "share.role"}}</label>
+    <select id="role" name="role">
+      <option value="visitor">{{T "admin.role.visitor"}}</option>
+      <option value="user" selected>{{T "admin.role.user"}}</option>
+      <option value="admin">{{T "admin.role.admin"}}</option>
+    </select>
+  </p>
+  <p>
+    <label for="note">{{T "share.note"}}</label>
+    <input id="note" name="note" />
+  </p>
+  <p>
+    <label for="email">{{T "invites.email_optional"}}</label>
+    <input id="email" name="email" type="email" />
+  </p>
+  <p>
+    <label for="expiryDays">{{T "invites.expiry_label"}}</label>
+    <input id="expiryDays" name="expiryDays" type="number" min="0" max="3650" value="7" />
+  </p>
+  <p>
+    <label><input type="checkbox" name="confirmAdmin" value="yes" />
+    {{T "invites.confirm_admin"}}</label>
+  </p>
+  <p><button type="submit">{{T "invites.create_button"}}</button></p>
+</form>
+
+<h2>{{T "invites.existing"}}</h2>
+<table>
+<thead><tr>
+  <th>{{T "admin.col.id"}}</th><th>{{T "admin.col.role"}}</th><th>{{T "share.note"}}</th><th>{{T "admin.col.email"}}</th><th>{{T "admin.col.created"}}</th>
+  <th>{{T "admin.col.expires"}}</th><th>{{T "invites.col_created_by"}}</th><th>{{T "admin.col.status"}}</th><th>{{T "invites.col_used_by"}}</th><th></th>
+</tr></thead>
+<tbody>
+{{range .Invites}}
+<tr>
+  <td><code>{{.IDPrefix}}</code></td>
+  <td>{{.Role}}</td>
+  <td>{{.Note}}</td>
+  <td>{{.Email}}</td>
+  <td>{{.CreatedAt}}</td>
+  <td>{{.ExpiresAt}}</td>
+  <td>{{.CreatedBy}}</td>
+  <td>{{.Status}}</td>
+  <td>{{.UsedBy}}</td>
+  <td>{{if .CanRevoke}}
+    <form action="/admin/invites/{{.ID}}/revoke" method="post">
+      <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
+      <button type="submit">{{T "common.revoke"}}</button>
+    </form>
+  {{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="10">{{T "invites.empty"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+<p><a href="/">{{T "common.back_to_tempest"}}</a></p>
+</body>
+</html>

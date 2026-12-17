@@ -1,0 +1,66 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{T "admin.users.title"}}</title>
+</head>
+<body>
+<h1>{{T "admin.users.title"}}</h1>
+<p><a href="/admin">{{T "nav.administration"}}</a></p>
+<form action="/admin/users" method="get">
+  <p>
+    <label for="q">{{T "market.search"}}</label>
+    <input id="q" name="q" value="{{.Query}}" />
+    <button type="submit">{{T "market.search"}}</button>
+  </p>
+</form>
+<p>{{T "admin.users.summary" .Total .Page .Pages}}
+{{if .HasPrev}}<a href="/admin/users?q={{.Query}}&amp;page={{.PrevPage}}">{{T "admin.users.prev"}}</a>{{end}}
+{{if .HasNext}}<a href="/admin/users?q={{.Query}}&amp;page={{.NextPage}}">{{T "admin.users.next"}}</a>{{end}}
+</p>
+<table>
+<thead><tr>
+  <th>{{T "admin.col.id"}}</th><th>{{T "common.name"}}</th><th>{{T "profile.handle"}}</th><th>{{T "admin.col.email"}}</th><th>{{T "admin.col.role"}}</th>
+  <th>{{T "admin.col.status"}}</th><th>{{T "admin.col.actions"}}</th>
+</tr></thead>
+<tbody>
+{{range .Users}}
+<tr>
+  <td><code>{{.ID}}</code></td>
+  <td>{{.DisplayName}}</td>
+  <td>{{.Handle}}</td>
+  <td>{{.Email}}</td>
+  <td>{{.Role}}</td>
+  <td>{{if .Disabled}}{{T "admin.users.disabled"}}{{else}}{{T "admin.users.active"}}{{end}}{{if .IsSelf}} {{T "admin.users.you"}}{{end}}</td>
+  <td>
+    <form action="/admin/users/{{.ID}}/role" method="post">
+      <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
+      <select name="role">
+        <option value="visitor" {{if eq .Role "visitor"}}selected{{end}}>{{T "admin.role.visitor"}}</option>
+        <option value="user" {{if eq .Role "user"}}selected{{end}}>{{T "admin.role.user"}}</option>
+        <option value="admin" {{if eq .Role "admin"}}selected{{end}}>{{T "admin.role.admin"}}</option>
+      </select>
+      <button type="submit">{{T "admin.users.set_role"}}</button>
+    </form>
+    {{if .Disabled}}
+    <form action="/admin/users/{{.ID}}/enable" method="post">
+      <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
+      <button type="submit">{{T "admin.users.enable"}}</button>
+    </form>
+    {{else}}
+    <form action="/admin/users/{{.ID}}/disable" method="post">
+      <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
+      <button type="submit">{{T "admin.users.disable"}}</button>
+    </form>
+    {{end}}
+    <a href="/admin/users/{{.ID}}/delete">{{T "admin.users.delete"}}</a>
+  </td>
+</tr>
+{{else}}
+<tr><td colspan="7">{{T "admin.users.empty"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</body>
+</html>

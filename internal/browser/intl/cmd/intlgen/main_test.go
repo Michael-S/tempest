@@ -103,6 +103,24 @@ func TestNormalizeAddsMissingAndSorts(t *testing.T) {
 	}
 }
 
+func TestExtractKeysFromTemplatesDir(t *testing.T) {
+	root := makeTree(t, "package main\n", "package main\n", "{}\n")
+	dir := filepath.Join(root, "internal/server/main/templates")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "x.html"), []byte(`<p>{{ T "test.key" }}</p>`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	used, err := extractKeys(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !used["test.key"] {
+		t.Fatalf("extractKeys did not pick up template key; got %v", used)
+	}
+}
+
 func TestUnnormalizedCatalogFailsCheck(t *testing.T) {
 	root := makeTree(t,
 		"package main\nfunc f(l l10n) { _ = l.T(\"a.key\") }\n",

@@ -1,0 +1,67 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{T "admin.grain_resources.title"}}</title>
+</head>
+<body>
+<h1>{{T "admin.grain_resources.heading"}}</h1>
+<p><a href="/admin">{{T "nav.administration"}}</a></p>
+<h2>{{T "admin.col.grain"}}: {{.Title}} <code>{{.ID}}</code></h2>
+<ul>
+  <li>{{T "admin.col.owner"}}: {{.OwnerName}}</li>
+  {{if .AppID}}<li>{{T "admin.col.app"}}: {{.AppID}}</li>{{end}}
+  {{if .PackageID}}<li>{{T "admin.col.package"}}: {{.PackageID}}</li>{{end}}
+</ul>
+<h2>{{T "admin.grain_resources.latest"}}</h2>
+{{if .HasSample}}
+<ul>
+  <li>{{T "admin.resources.col.current"}}: {{.Current}}</li>
+  <li>{{T "admin.resources.col.peak"}}: {{.Peak}}</li>
+  <li>{{T "admin.resources.col.limit"}}: {{if .LimitUnlimited}}{{T "grain.unlimited"}}{{else}}{{.Limit}}{{end}}</li>
+  <li>{{T "admin.resources.col.anon_file"}}: {{.Anon}} / {{.File}}</li>
+  <li>{{T "admin.resources.col.events"}}: {{.EventsMax}} / {{.EventsOOMKill}}</li>
+  <li>{{T "admin.resources.col.samples"}}: {{.SampleCount}}</li>
+  <li>{{T "admin.resources.col.last"}}: {{.LastSample}}</li>
+</ul>
+{{else}}
+<p>{{T "admin.grain_resources.no_sample"}}</p>
+{{end}}
+<h2>{{T "admin.grain_resources.processes"}}</h2>
+{{if .ProcessAvailable}}
+{{if .Processes}}
+<table>
+<thead><tr>
+  <th>{{T "admin.grain_resources.pid"}}</th>
+  <th>{{T "admin.grain_resources.name"}}</th>
+  <th>{{T "admin.grain_resources.command"}}</th>
+  <th>{{T "admin.grain_resources.pss"}}</th>
+  <th>{{T "admin.grain_resources.rss"}}</th>
+  <th>{{T "admin.grain_resources.private"}}</th>
+</tr></thead>
+<tbody>
+{{range .Processes}}
+<tr>
+  <td>{{.PID}}</td>
+  <td>{{.Name}}</td>
+  <td><code>{{.Command}}</code></td>
+  <td>{{.PSS}}</td>
+  <td>{{.RSS}}</td>
+  <td>{{.Private}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+<p>{{T "admin.grain_resources.total"}}: {{T "admin.grain_resources.pss"}} {{.TotalPSS}} / {{T "admin.grain_resources.rss"}} {{.TotalRSS}}</p>
+{{else}}
+<p>{{T "admin.grain_resources.empty"}}</p>
+{{end}}
+{{else}}
+<p>{{T "admin.grain_resources.unavailable"}}</p>
+{{end}}
+<p>{{T "admin.grain_resources.note"}}</p>
+<p><a href="/admin/resources">{{T "admin.resources.title"}}</a></p>
+<p><a href="/admin/grains">{{T "admin.grains.title"}}</a></p>
+</body>
+</html>

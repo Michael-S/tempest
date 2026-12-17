@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{T "admin.delete.title"}}</title>
+</head>
+<body>
+<h1>{{T "admin.delete.heading" .Target.DisplayName}}</h1>
+<p>{{T "admin.delete.account"}} <code>{{.Target.ID}}</code> {{T "admin.delete.owns" .Grains}}</p>
+<p>{{T "admin.delete.explain"}}</p>
+<form action="/admin/users/{{.Target.ID}}/delete" method="post">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  {{if .Grains}}
+  <p>
+    <button type="submit" name="mode" value="transfer">{{T "admin.delete.transfer"}}</button>
+  </p>
+  <p>
+    <button type="submit" name="mode" value="delete">{{T "admin.delete.delete_grains"}}</button>
+  </p>
+  {{else}}
+  <p>
+    <button type="submit" name="mode" value="delete">{{T "admin.delete.delete_account"}}</button>
+  </p>
+  {{end}}
+</form>
+<p><a href="/admin/users">{{T "common.cancel"}}</a></p>
+</body>
+</html>

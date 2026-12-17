@@ -7,8 +7,8 @@ The architecture is heavily inspired by [Elm][1]. In particular:
   application.
 - There is a `Model.View()` method which returns an HTML rendering
   of the app based on the state, using [go-vdom][2].
-- `message.go` defines message types that represent various events
-  the UI state should respond to. Each message type has an `ApplyTo()`
+- `message.go` and the `messages_*.go` files define message types by
+  feature domain; each message type has an `Update()`
   method that transforms the model. These messages are sent on a
   channel from within event handlers, and there is a loop that
   continuously receives from the channel, applies the message, and

@@ -351,20 +351,7 @@ func authErrorPage(req *http.Request, w http.ResponseWriter, status int, msg str
 	}
 }
 
-var loginErrorTmpl = parsePage("login-error", `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>{{T "login_page.failed_title"}}</title>
-</head>
-<body>
-<h1>{{T "login_page.failed_title"}}</h1>
-<p role="alert">{{.}}</p>
-<p><a href="/">{{T "common.back_to_tempest"}}</a></p>
-</body>
-</html>
-`)
+var loginErrorTmpl = parsePage("login-error", templateSource("login-error"))
 
 // loginWithCredential records a session for cred and sets the cookie. It is
 // the shared tail of the dev and email login handlers, which have no provider

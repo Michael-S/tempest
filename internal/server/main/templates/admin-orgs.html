@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{T "nav.organizations"}}</title>
+</head>
+<body>
+<h1>{{T "nav.organizations"}}</h1>
+<p><a href="/admin">{{T "nav.administration"}}</a></p>
+<p>{{T "admin.orgs.explain"}}</p>
+
+<h2>{{T "admin.orgs.create_title"}}</h2>
+<form action="/admin/orgs" method="post">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  <p><label for="name">{{T "common.name"}}</label> <input id="name" name="name" required /></p>
+  <p><label for="domain">{{T "admin.org.field.domain"}}</label> <input id="domain" name="domain" placeholder="{{T "admin.org.domain_placeholder"}}" required /></p>
+  <p><button type="submit">{{T "admin.orgs.create_button"}}</button></p>
+</form>
+
+<h2>{{T "admin.orgs.existing"}}</h2>
+<table>
+<thead><tr><th></th><th>{{T "common.name"}}</th><th>{{T "admin.org.field.domain"}}</th><th>{{T "admin.org.col.members"}}</th><th>{{T "admin.org.col.outside"}}</th></tr></thead>
+<tbody>
+{{range .Orgs}}
+<tr>
+  <td>{{if .Logo}}<img src="{{.Logo}}" alt="" style="height:32px" />{{end}}</td>
+  <td><a href="/admin/orgs/{{.ID}}">{{.Name}}</a></td>
+  <td><code>{{.Domain}}</code></td>
+  <td>{{.Members}}</td>
+  <td>{{if .Policy}}{{T "admin.orgs.policy_disallowed"}}{{else}}{{T "admin.orgs.policy_allowed"}}{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="5">{{T "admin.orgs.empty"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</body>
+</html>

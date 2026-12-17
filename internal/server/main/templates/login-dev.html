@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{T "login_page.log_in"}}{{if .Branding}} {{T "login_page.to_brand" .Branding.Name}}{{end}}</title>
+</head>
+<body>
+{{if .DemoBanner}}<div role="status" class="demo-banner"><strong>{{.DemoBanner}}</strong></div>{{end}}
+{{if .DemoNotice}}<div role="status" class="demo-banner">{{.DemoNotice}}</div>{{end}}
+{{if .Branding}}
+<div>
+  {{if .Branding.LogoURL}}<p><img src="{{.Branding.LogoURL}}" alt="{{T "login_page.brand_logo_alt" .Branding.Name}}" style="height:64px" /></p>{{end}}
+  <p>{{.Branding.Name}}</p>
+  {{if .Branding.SplashURL}}<p><img src="{{.Branding.SplashURL}}" alt="" style="max-width:100%" /></p>{{end}}
+  <p>
+    {{if .Branding.TOSURL}}<a href="{{.Branding.TOSURL}}">{{T "common.terms"}}</a>{{end}}
+    {{if .Branding.PrivacyURL}}<a href="{{.Branding.PrivacyURL}}">{{T "common.privacy"}}</a>{{end}}
+  </p>
+</div>
+{{end}}
+<h1>{{T "login_page.log_in"}}</h1>
+<form action="/login/dev" method="post">
+  <p><label for="name">{{T "login_page.dev_name"}}</label> <input id="name" name="name" /></p>
+  <p><button type="submit">{{T "common.submit"}}</button></p>
+</form>
+</body>
+</html>

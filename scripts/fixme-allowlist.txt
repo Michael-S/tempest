@@ -4,5 +4,5 @@
 # by a reason. The path must also be documented in doc/hardening.md under
 # "Accepted FIXMEs"; scripts/check-fixmes.sh fails on any marker outside this
 # list and on a stale entry whose file no longer has a marker.
-internal/browser/main/message.go  # wasm shell: blocking on InstallPackage result works around issue #11 (suspected go-capnp bug); latency only
+internal/browser/main/messages_packages.go  # wasm shell: blocking on InstallPackage result works around issue #11 (suspected go-capnp bug); latency only
 internal/browser/main/main.go     # wasm shell: blocking on viewsFut works around a suspected go-capnp bug; load latency only

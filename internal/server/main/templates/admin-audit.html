@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{T "admin.audit.title"}}</title>
+</head>
+<body>
+<h1>{{T "admin.audit.title"}}</h1>
+<p><a href="/admin">{{T "nav.administration"}}</a> — {{T "admin.audit.newest" .Limit}}</p>
+<table>
+<thead><tr><th>{{T "admin.col.time"}}</th><th>{{T "admin.col.actor"}}</th><th>{{T "admin.col.action"}}</th><th>{{T "admin.col.target"}}</th><th>{{T "admin.col.detail"}}</th></tr></thead>
+<tbody>
+{{range .Rows}}
+<tr>
+  <td>{{.At}}</td>
+  <td><code>{{.Actor}}</code></td>
+  <td>{{.Action}}</td>
+  <td><code>{{.Target}}</code></td>
+  <td>{{.Detail}}</td>
+</tr>
+{{else}}
+<tr><td colspan="5">{{T "admin.audit.empty"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</body>
+</html>
