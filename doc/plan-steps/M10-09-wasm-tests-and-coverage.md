@@ -5,7 +5,7 @@ Plan item: M10.9 (review finding 9)
 Depends on: nothing
 Blocks: nothing
 Size: half a day
-Status: not started
+Status: implemented
 
 ## Context
 
@@ -211,3 +211,63 @@ No database schema or column change; importer untouched.
   (they cannot build on the host / need build assets).
 - The `internal/browser/intl` tests are host-buildable and already in
   `run-tests.sh`; do not move them.
+
+## Implementation notes
+
+Implemented on `step/M10-09-wasm-tests-coverage`:
+
+- **R1:** `scripts/run-wasm-tests.sh` resolves
+  `$(go env GOROOT)/lib/wasm/go_js_wasm_exec` then
+  `misc/wasm/go_js_wasm_exec`, checks `node`, and exits 2 locally (1 when `CI`
+  is set) with the missing dependency named. It runs `GOOS=js GOARCH=wasm go
+  test -exec=... "$@" ./internal/browser/main ./cmd/webui`. **Deviation:** the
+  exec wrapper is prefixed with `env -i HOME=... PATH=... TMPDIR=...` because
+  Go's wasm loader has a 12 KiB limit on argv+environment and a normal
+  developer shell exceeds it (the test binary needs no more). **Deviation:**
+  added `cmd/webui/main_test.go` (`TestMainBuildsUnderWasm`) because `go test`
+  on a package with no test files does not build/run a test binary under Node;
+  the smoke test gives `cmd/webui` a real test binary, so the package stays in
+  the script. `make check` now runs the script.
+- **R2:** `internal/browser/main/tabid_test.go` has `TestValidTabID` (12 cases:
+  valid 16/22/64-char base64url and url-alphabet ids; empty, short, >64,
+  `=` padding, invalid char, CR/LF). `internal/browser/main/shell_pure_test.go`
+  adds pure table tests `TestAllPermissions`, `TestRolePermissions`,
+  `TestMarketCategories`, `TestFilterMarketEntries`, `TestTruncateRunes`,
+  `TestEatPrefix`, `TestServerAddr`; both files carry `//go:build js && wasm`
+  and a no-DOM comment. **Deviation/bug fix:** both shell and server
+  `validTabID` now reject CR/LF explicitly (Go's base64 decoder ignores
+  newlines, so a newline-padded id passed the old length+decode check); locked
+  by `TestValidTabID` and the new host test
+  `TestValidTabIDRejectsNewlines` in `internal/server/main/tabid_test.go`.
+  RED proven by temporarily removing the shell length/CRLF guards: the named
+  cases failed; restored. No DOM/localStorage/websocket tests were added.
+- **R3:** `scripts/coverage.sh` duplicates the `run-tests.sh` host package list
+  (R3 allowed; `run-tests.sh` is unchanged, and `M10-11`'s note now says so),
+  runs with `-covermode=atomic -coverprofile=_build/coverage.out`, prints the
+  `go tool cover -func` total, fails below baseline minus `COVERAGE_SLACK`
+  (default 1.0), and supports `--check-file PROFILE` and `--update-baseline`.
+  `scripts/coverage-baseline.txt` was measured once on the current tree:
+  **65.4**. Verified `--check-file` passes at 65.4 on a fresh
+  `-race -coverprofile=_build/ci-coverage.out -covermode=atomic` run, fails at
+  0.0 on a synthetic low profile, and the `COVERAGE_SLACK=100` override passes
+  that low profile. CI `unit` now runs tests with `set -o pipefail` + coverage
+  args, runs `coverage.sh --check-file`, runs `run-wasm-tests.sh`, and uploads
+  `_build/coverage.out` as the `coverage` artifact (always, 14 days).
+- **R4:** `doc/develop/testing.md` documents the wasm tests, Node requirement,
+  coverage workflow/baseline/CI artifact, and that DOM behavior is manual/e2e
+  only; `CONTRIBUTING.md` adds Node to prerequisites and the two scripts to the
+  test/full-gate sections. `doc/develop/ci.md` was also updated because its
+  `unit` job description became stale.
+- **Legacy import parity:** no database schema/column change; importer and
+  `M7-05a` parity table untouched.
+- **Verification:** `make build`, `./scripts/run-tests.sh -count=1`,
+  `./scripts/run-tests.sh -race -coverprofile=_build/ci-coverage.out
+  -covermode=atomic`, `./scripts/coverage.sh --check-file
+  _build/ci-coverage.out`, `./scripts/run-wasm-tests.sh`, `scripts/doc-check.sh`,
+  `scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass (`shellcheck` is not
+  installed on this host; govulncheck run with `GOVULNCHECK_OFFLINE=1`). The
+  pre-existing flaky `TestSaveConcurrent` (`database is locked`) and
+  `TestConnectProxiesBytes` (`TempDir` cleanup) each failed once during full
+  runs, passed standalone, and passed on rerun; no production code was changed
+  for them. Manual browser/DOM checks were not run (no browser harness); the
+  wasm tests avoid the DOM by design.

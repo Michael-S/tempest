@@ -137,7 +137,7 @@ name; look the table up in the migration that creates it.
 | `M10-06` | implemented |
 | `M10-07` | implemented |
 | `M10-08` | implemented |
-| `M10-09` | planned |
+| `M10-09` | implemented |
 | `M10-10` | planned |
 | `M10-11` | planned |
 | `M10-12` | planned |
@@ -2208,9 +2208,9 @@ Implementation notes for all M10 steps:
   unconvert/unused/ineffassign (with documented gosec rule exclusions and
   `errcheck` left for `M10-13`), `scripts/ci-lint.sh` runs them plus
   govulncheck over the host/wasm split, and dependency bumps cleared all
-  govulncheck findings. See its Implementation notes. Lowest-numbered
-  unblocked step now is `M10-09`
-  (`M10-10` and `M10-12` are also unblocked).
+  govulncheck findings. See its Implementation notes. The lowest-numbered
+  unblocked step was `M10-09` (`M10-10` and `M10-12` were also unblocked);
+  `M10-09` has since been implemented (below).
 - `M10-07` is implemented: `internal/server/main/headers.go`'s
   `securityHeaders` wraps the
   whole handler (outside `observeInterfaces` and `checkExternalHost`) and sets
@@ -2232,8 +2232,19 @@ Implementation notes for all M10 steps:
   `messages_packages.go` (allowlist and `doc/hardening.md` updated). Splitting
   the `internal/server/main` package into subpackages remains future work and
   was deliberately out of scope; see its Implementation notes.
-  **Lowest-numbered unblocked step now is `M10-09`** (`M10-10` and `M10-12`
-  are also unblocked).
+- `M10-09` is implemented: `scripts/run-wasm-tests.sh` runs the shell tests
+  (`internal/browser/main`, `cmd/webui`) under Node via the Go wasm exec
+  wrapper with a minimal environment (the wasm loader's 12 KiB argv+env limit);
+  `TestValidTabID`, pure shell helper tests and a `cmd/webui` smoke test run
+  there, and both shell/server `validTabID` now reject CR/LF.
+  `scripts/coverage.sh` gates host statement coverage against the measured 65.4%
+  baseline (`scripts/coverage-baseline.txt`, `COVERAGE_SLACK` override,
+  `--check-file`, `--update-baseline`); CI runs the coverage gate, wasm tests
+  and uploads the `coverage` artifact; `make check` runs the wasm tests;
+  `doc/develop/testing.md`, `CONTRIBUTING.md` and `doc/develop/ci.md` document
+  them. No schema change. See its Implementation notes.
+  **Lowest-numbered unblocked step now is `M10-10`** (`M10-11` and `M10-12` are
+  also unblocked).
 
 ## Step file template
 

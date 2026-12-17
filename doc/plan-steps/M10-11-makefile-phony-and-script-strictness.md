@@ -76,8 +76,8 @@ R2. Add an optional regression check? Preferred: keep it simple and verify
 R3. In `scripts/run-tests.sh`:
    - Add `set -euo pipefail` after the shebang/comment block (before `cd`).
    - Keep `cd "$(dirname "$0")/.." || exit 1` and the exact package list
-     (do not add/remove packages here; `M10-09` may later refactor the list
-     into a variable — coordinate if both run).
+     (do not add/remove packages here; `M10-09` finished without refactoring
+     the list, and `scripts/coverage.sh` duplicates it — keep both in sync).
    - Keep `go test "$@" ...` as the last command so its exit status is the
      script's status; with `set -e` a failing `go test` exits immediately with
      that status. Confirm `./scripts/run-tests.sh -run '^$'` (no tests, exit
