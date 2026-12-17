@@ -8,7 +8,7 @@ import (
 	"testing"
 	"testing/quick"
 
-	"github.com/tj/assert"
+	"github.com/stretchr/testify/assert"
 	"zenhack.net/go/tempest/capnp/util"
 )
 

@@ -12,7 +12,6 @@ require (
 	github.com/klauspost/compress v1.20.2
 	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/stretchr/testify v1.12.1
-	github.com/tj/assert v0.0.3
 	github.com/ulikunitz/xz v0.5.18
 	// Current Sandstorm bundles and requires MongoDB 7 (see
 	// sandstorm-code:run-bundle.c++ startMongo()), so use the current driver.

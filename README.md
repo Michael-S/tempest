@@ -38,8 +38,10 @@ setting.
 - [Developer guide](doc/develop/packaging.md): packaging apps, debugging grains,
   the sandbox model, API compatibility, testing, continuous integration,
   internationalization, accessibility.
-- [Contributing](CONTRIBUTING.md): build, test, the step-file workflow, and the
-  legacy import-parity rule.
+- [Contributing](CONTRIBUTING.md): build, test, the step-file workflow, the
+  legacy import-parity rule, and the release checklist.
+- [Security policy](SECURITY.md): how to report a vulnerability privately and
+  what is in scope.
 - [Roadmap and implementation plan](doc/roadmap.md): `doc/plan-steps/` records
   known gaps and completed work.
 

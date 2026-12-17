@@ -1,0 +1,15 @@
+# CODEOWNERS — default owner for everything; the last matching line wins,
+# so the specific paths below sit after the default.
+*                           @Michael-S
+
+# Sandbox launcher and native sandbox code.
+/c/                         @Michael-S
+
+# Security-sensitive server paths.
+/internal/server/auth/      @Michael-S
+/internal/server/session/   @Michael-S
+/internal/server/database/  @Michael-S
+
+# Build, install, release and CI plumbing.
+/.github/workflows/         @Michael-S
+/internal/make/             @Michael-S

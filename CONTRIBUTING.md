@@ -130,6 +130,51 @@ migration version. The full matrix is proved by `M7-05b`, the v1.0.0 import
 gate. Operator-facing consequences of an accepted import gap belong in
 `doc/migrate-from-sandstorm.md` as well.
 
+## Releasing
+
+Release tags are cut by the maintainer from a commit on `main`; creating a tag
+is a maintainer action, not part of a feature or step commit.
+
+Prerequisites before tagging a release:
+
+- `make check` passes on the release commit (the unit, wasm, e2e and doc gates).
+- The privileged suite and the nightly/real-apps gate are green on the commit:
+  `./scripts/run-privileged-tests.sh` with `TEMPEST_PRIVILEGED_TESTS=1` on an
+  installed layout, and the nightly workflow's real-app run.
+- For v1.0.0 specifically, the Sandstorm import parity gate in
+  `doc/plan-steps/M7-05b-import-gate-and-dry-run.md` is signed off.
+
+Version and tag convention:
+
+- Semantic versioning: `0.y.z` while the project is pre-1.0 (the project
+  targets v1.0.0 at feature parity with Sandstorm); after v1.0.0, `X.Y.Z` with
+  breaking changes only in a major bump.
+- Create an annotated tag named `vX.Y.Z` on a commit on `main` (`git tag -a
+  vX.Y.Z -m "vX.Y.Z"`), push it (`git push origin vX.Y.Z`), and verify that the
+  built binary reports the expected version with `tempest version` and that the
+  GitHub release points at that tag.
+
+Release notes:
+
+- There is no `CHANGELOG` file yet. Write the first release notes in the GitHub
+  release, summarizing the commits since the previous tag (`git log --oneline
+  <prev-tag>..HEAD`) and calling out operator-visible changes: new or changed
+  settings from `doc/configure.md`, upgrade steps from `doc/upgrade.md`, and
+  any documented migration or import consequences from
+  `doc/migrate-from-sandstorm.md`.
+- Do not invent history for releases that predate the first tag.
+
+After the release:
+
+- Keep `main` as the development branch; released work lands there first and
+  tags point into it.
+- Update the relevant rows in `doc/plan-steps/` to record what shipped.
+
+## Security
+
+Report security issues privately as described in [SECURITY.md](SECURITY.md);
+do not open a public issue for a vulnerability.
+
 ## Licensing
 
 Tempest is distributed under the license in `license.txt`. By contributing you
