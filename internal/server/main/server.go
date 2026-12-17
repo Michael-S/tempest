@@ -1365,6 +1365,11 @@ func validTabID(tab string) bool {
 	if len(tab) < 16 || len(tab) > 64 {
 		return false
 	}
+	for i := 0; i < len(tab); i++ {
+		if tab[i] == '\r' || tab[i] == '\n' {
+			return false
+		}
+	}
 	_, err := base64.RawURLEncoding.DecodeString(tab)
 	return err == nil
 }

@@ -70,7 +70,25 @@ jobs:
       - name: Unit tests
         env:
           CI_TEST_LOG: ${{ github.workspace }}/test-output.log
-        run: ./scripts/run-tests.sh -race 2>&1 | tee "$CI_TEST_LOG"
+        run: |
+          set -o pipefail
+          mkdir -p _build
+          ./scripts/run-tests.sh -race -coverprofile=_build/coverage.out -covermode=atomic 2>&1 | tee "$CI_TEST_LOG"
+
+      - name: Coverage gate
+        run: ./scripts/coverage.sh --check-file _build/coverage.out
+
+      - name: Wasm shell tests
+        run: ./scripts/run-wasm-tests.sh
+
+      - name: Upload coverage profile
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage
+          path: _build/coverage.out
+          retention-days: 14
+          if-no-files-found: warn
 
       - name: Collect failure artifacts
         if: failure()

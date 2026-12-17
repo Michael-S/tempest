@@ -8,7 +8,8 @@ migrations from Sandstorm lossless.
 
 Prerequisites are listed in [Install](doc/install.md): Go 1.27.5+,
 `capnp`/`capnpc-go`, tinygo (or `--use-tinygo=false` in `./configure`),
-`bpf_asm`, and `spk` (only for packaging the test app).
+`bpf_asm`, `spk` (only for packaging the test app), and Node.js (to run the
+wasm shell tests under `scripts/run-wasm-tests.sh`).
 
 ```sh
 ./configure
@@ -26,13 +27,23 @@ The tests are layered (see [Testing](doc/develop/testing.md)):
 
 ```sh
 ./scripts/run-tests.sh
+./scripts/run-wasm-tests.sh
+./scripts/coverage.sh
 ./scripts/run-e2e.sh
 ```
 
 `run-tests.sh` runs the unit and package tests over the host-buildable packages;
 tests that need root, namespaces or the installed launcher skip unless
-`TEMPEST_PRIVILEGED_TESTS=1`. `run-e2e.sh` runs the in-process journeys in
-`internal/e2e` against the real server and the built test-app packages.
+`TEMPEST_PRIVILEGED_TESTS=1`. `run-wasm-tests.sh` runs the shell's pure-logic
+tests (`internal/browser/main`, `cmd/webui`) under Node with the Go wasm exec
+wrapper and fails with a clear message when Node is missing (in CI it exits
+non-zero instead of skipping). `coverage.sh` runs the host suite with a coverage
+profile, compares the total with `scripts/coverage-baseline.txt` and fails when
+coverage drops more than 1.0 percentage point below the baseline (override the
+slack with `COVERAGE_SLACK`); raise the committed floor with
+`./scripts/coverage.sh --update-baseline` when coverage increases.
+`run-e2e.sh` runs the in-process journeys in `internal/e2e` against the real
+server and the built test-app packages.
 
 Before opening a pull request, run the full gate:
 
@@ -42,9 +53,11 @@ make check
 
 `make check` builds, builds the test-app packages, runs `scripts/doc-check.sh`
 (required doc pages, settings inventory, documented `tempest`/`spk`/`make`
-commands and repo path references), `scripts/check-fixmes.sh`, the unit suite
-and the e2e suite. CI adds `scripts/ci-lint.sh` (gofmt, go vet on host and wasm
-packages, shellcheck, the translation-catalog gate, the FIXME gate); see
+commands and repo path references), `scripts/check-fixmes.sh`, the unit suite,
+the wasm shell tests and the e2e suite. CI adds `scripts/ci-lint.sh` (gofmt, go
+vet on host and wasm packages, shellcheck, the translation-catalog gate, the
+FIXME gate), runs the coverage gate against the profile from the unit run and
+uploads it as the `coverage` artifact; see
 [Continuous integration](doc/develop/ci.md).
 
 Run `go build -o /dev/null ./cmd/<x>/` (not `go build ./cmd/<x>/`) for a quick

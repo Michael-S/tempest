@@ -50,10 +50,17 @@ func randomTabID() string {
 	return base64.RawURLEncoding.EncodeToString(buf)
 }
 
-// validTabID matches the server's validation: base64url, 16..64 characters.
+// validTabID matches the server's validation: base64url, 16..64 characters,
+// with no CR/LF (Go's base64 decoder silently ignores newlines, so a length
+// check plus decoder acceptance alone would allow them).
 func validTabID(tab string) bool {
 	if len(tab) < 16 || len(tab) > 64 {
 		return false
+	}
+	for i := 0; i < len(tab); i++ {
+		if tab[i] == '\r' || tab[i] == '\n' {
+			return false
+		}
 	}
 	_, err := base64.RawURLEncoding.DecodeString(tab)
 	return err == nil

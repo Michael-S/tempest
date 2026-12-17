@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"capnproto.org/go/capnp/v3"
@@ -122,6 +123,26 @@ func TestInitRejectsInvalidSID(t *testing.T) {
 	}
 	assert.NotContains(t, rec.Body.String(), "<a href=",
 		"the body must be the 401 message, not a redirect page")
+}
+
+// TestValidTabIDRejectsNewlines locks the tab-id rule the wasm shell's
+// validTabID also implements: base64.RawURLEncoding ignores CR/LF, so without
+// an explicit check a newline-padded id would pass the length and decode test.
+func TestValidTabIDRejectsNewlines(t *testing.T) {
+	for _, id := range []string{testTabIDA, "AAAAAAAAAAAAAAAA", strings.Repeat("a", 64)} {
+		assert.True(t, validTabID(id), "validTabID(%q) should accept", id)
+	}
+	for _, id := range []string{
+		"",
+		"abc",
+		strings.Repeat("A", 65),
+		testTabIDA + "\n",
+		"\r" + testTabIDA,
+		testTabIDA + "\r\n",
+		testTabIDA[:21] + "=",
+	} {
+		assert.False(t, validTabID(id), "validTabID(%q) should reject", id)
+	}
 }
 
 // openGrainSession calls getWebSession for grain123 as its owner, with the

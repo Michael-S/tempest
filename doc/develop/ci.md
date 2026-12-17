@@ -33,8 +33,19 @@ bundle, and `bpf_asm` built from the Linux 6.3.1 source tree), then runs:
 ```sh
 make build
 make test-app
-./scripts/run-tests.sh -race
+./scripts/run-tests.sh -race -coverprofile=_build/coverage.out -covermode=atomic
+./scripts/coverage.sh --check-file _build/coverage.out
+./scripts/run-wasm-tests.sh
 ```
+
+The unit step wraps the test command in `set -o pipefail` before `tee` so a
+failing `go test` cannot be masked by the log tee. The coverage gate compares
+the profile total with `scripts/coverage-baseline.txt` and fails when it drops
+more than 1.0 percentage point; the profile is uploaded as the `coverage`
+artifact (on success and failure, 14-day retention). The wasm shell tests use
+the Node preinstalled on `ubuntu-latest`; `run-wasm-tests.sh` exits 1 under CI
+when `node` or the wasm exec wrapper is missing, so the suite cannot silently
+skip.
 
 The toolchain is cached: Go modules and the user-local toolchain
 (`~/.local/go`, `~/.local/bin`, `~/.local/tinygo`,

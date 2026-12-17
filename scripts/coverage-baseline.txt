@@ -1,0 +1,4 @@
+# Host unit-test statement coverage baseline (percent, one decimal).
+# Measured over the scripts/run-tests.sh package list (no e2e, no wasm).
+# Update with: ./scripts/coverage.sh --update-baseline
+65.4

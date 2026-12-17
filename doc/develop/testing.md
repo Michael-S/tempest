@@ -1,6 +1,6 @@
 # Testing
 
-Tempest has three test layers, deliberately kept separate so the fast
+Tempest's tests are layered, deliberately kept separate so the fast
 developer loop stays fast.
 
 ## Unit and package tests
@@ -12,7 +12,9 @@ developer loop stays fast.
 `run-tests.sh` runs `go test` over `internal/server`, `internal/common`,
 `internal/make`, `internal/browser/intl`, `pkg`, `cmd/tempest`, and the CLI
 helpers. It skips the rest of `internal/browser` because those packages only
-build for `GOOS=js`; the wasm shell is type-checked by `make build`.
+build for `GOOS=js`; the shell's pure-logic tests run under Node via
+`scripts/run-wasm-tests.sh` (below), and `make build` type-checks the whole
+wasm shell.
 
 Tests that need root (namespaces, mounts, cgroups) are gated on
 `TEMPEST_PRIVILEGED_TESTS=1` and the installed launcher (`make install`):
@@ -23,6 +25,48 @@ TEMPEST_PRIVILEGED_TESTS=1 ./scripts/run-tests.sh -run Sandbox
 
 Without the variable they skip with the reason, so an unprivileged checkout
 always gets a green unit run.
+
+## Wasm shell tests
+
+```sh
+./scripts/run-wasm-tests.sh     # optionally: ./scripts/run-wasm-tests.sh -v -run TestValidTabID
+```
+
+The shell (`internal/browser/main`) and its entry point (`cmd/webui`) only build
+for `GOOS=js GOARCH=wasm`, so the host `run-tests.sh` suite cannot include them.
+`run-wasm-tests.sh` runs `GOOS=js GOARCH=wasm go test` with Go's wasm exec
+wrapper (`$(go env GOROOT)/lib/wasm/go_js_wasm_exec`, or `misc/wasm` on older
+Go) under Node. Node and the wrapper are required: the script exits 2 with the
+missing dependency named on a local machine and exits 1 when `CI` is set, so a
+CI runner cannot silently skip the suite. `make check` runs it too.
+
+The wasm tests cover pure shell logic only (`validTabID`, permission-set
+helpers, market filtering, path-prefix/URL helpers, and similar table tests),
+with a smoke test in `cmd/webui`. Browser/DOM behavior (rendering, clicks,
+modals, localStorage, websockets) is not covered by unit tests; it stays
+covered by manual checks and the e2e journeys; the persisted-tab state machine
+is host-tested in `internal/common/tabstate`.
+
+## Coverage
+
+```sh
+./scripts/coverage.sh                       # runs the host suite and checks the baseline
+./scripts/coverage.sh --check-file _build/coverage.out
+./scripts/coverage.sh --update-baseline     # raise the committed floor
+```
+
+`coverage.sh` measures statement coverage over the same host package list as
+`run-tests.sh` (no `internal/e2e`, no wasm packages) with
+`-covermode=atomic -coverprofile=_build/coverage.out`, prints the total computed
+by `go tool cover -func`, and compares it with the committed baseline in
+`scripts/coverage-baseline.txt` (one percentage number plus comments). A run
+fails when the total is more than 1.0 percentage point below the baseline; set
+`COVERAGE_SLACK` to override that tolerance locally. An increase is reported
+but does not rewrite the baseline: run `./scripts/coverage.sh --update-baseline`
+and commit the new value when raising the floor. `--check-file PATH` measures
+an existing profile instead of running the tests again, which is how CI reuses
+the profile produced by `run-tests.sh`. CI uploads the profile as the
+`coverage` workflow artifact.
 
 ## End-to-end journeys (`internal/e2e`)
 
@@ -165,14 +209,15 @@ Create a `*_test.go` file in `internal/e2e`, call `New(t, Options{})`, and use
 and the shell helpers. Keep assertions at the user-visible boundary (HTTP
 status/body, capnp results) rather than reaching into server internals.
 
-`make check` runs the documentation check, the FIXME check, the unit suite and
-then `scripts/run-e2e.sh` (after `make test-app`), so both layers are required
-before a merge.
+`make check` runs the documentation check, the FIXME check, the unit suite, the
+wasm shell tests and then `scripts/run-e2e.sh` (after `make test-app`), so all
+layers are required before a merge.
 
 ## Continuous integration
 
-The GitHub Actions workflows run the unit suite and lint on every pull
-request, the privileged sandbox suite on a self-hosted VM runner, and the
-real-app smoke tests nightly; see [Continuous integration](ci.md) for the
-workflow contents, the runner's kernel requirements and setup, the fail-on-skip
-gate, and the failure artifacts.
+The GitHub Actions workflows run the unit suite, coverage gate, wasm shell
+tests and lint on every pull request, the privileged sandbox suite on a
+self-hosted VM runner, and the real-app smoke tests nightly; see
+[Continuous integration](ci.md) for the workflow contents, the runner's kernel
+requirements and setup, the fail-on-skip gate, the coverage artifact, and the
+failure artifacts.

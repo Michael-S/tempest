@@ -42,6 +42,7 @@ check: all test-app
 	./scripts/doc-check.sh
 	./scripts/check-fixmes.sh
 	./scripts/run-tests.sh
+	./scripts/run-wasm-tests.sh
 	./scripts/run-e2e.sh
 nuke: clean
 	rm -f config.json
