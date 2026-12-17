@@ -138,7 +138,7 @@ name; look the table up in the migration that creates it.
 | `M10-07` | implemented |
 | `M10-08` | implemented |
 | `M10-09` | implemented |
-| `M10-10` | planned |
+| `M10-10` | implemented |
 | `M10-11` | planned |
 | `M10-12` | planned |
 | `M10-13` | planned |
@@ -2243,8 +2243,23 @@ Implementation notes for all M10 steps:
   and uploads the `coverage` artifact; `make check` runs the wasm tests;
   `doc/develop/testing.md`, `CONTRIBUTING.md` and `doc/develop/ci.md` document
   them. No schema change. See its Implementation notes.
-  **Lowest-numbered unblocked step now is `M10-10`** (`M10-11` and `M10-12` are
-  also unblocked).
+  **Lowest-numbered unblocked step now is `M10-11`** (`M10-12` and `M10-13` are
+  also unblocked). `M10-10` is implemented: the generated systemd unit no
+  longer sets `NoNewPrivileges=yes` (the kernel ignores the sandbox launcher's
+  file capabilities on exec under it, breaking namespace/mount/cgroup setup and
+  disk-quota project assignment); the unit template comment records why, and
+  `service.go`'s doc comment explains the trade-off (chosen with the user:
+  remove the directive, keep the file-capability design). `service_test.go`'s
+  `TestUnitFileContainsUserAndExecStart` now asserts `NoNewPrivileges` is
+  absent from the parsed `[Service]` map and the new
+  `TestSystemdUnitDoesNotDisableCapabilities` asserts no
+  `NoNewPrivileges=` line and all other hardening directives present; RED
+  proven by re-adding the line. `doc/hardening.md` (accepted-risk note and
+  operational checklist), `doc/develop/sandbox.md`, `doc/troubleshoot.md` and
+  `doc/upgrade.md` (reinstall with `sudo make install ARGS=--force` when the
+  unit template changes) now agree; the launcher's in-sandbox
+  `PR_SET_NO_NEW_PRIVS` is untouched. No schema change. See its Implementation
+  notes.
 
 ## Step file template
 

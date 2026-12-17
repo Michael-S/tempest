@@ -5,7 +5,7 @@ Plan item: M10.10 (review finding 10)
 Depends on: nothing
 Blocks: nothing
 Size: half a day
-Status: not started
+Status: implemented
 
 ## Context
 
@@ -197,3 +197,36 @@ No database schema or column change; importer untouched.
 - `doc/check` (`scripts/doc-check.sh`) validates paths and commands in docs,
   not prose consistency; there is no automatic check for this contradiction,
   so be thorough with the grep.
+
+## Implementation notes
+
+Status: implemented on `main` (code commit `136376f`, docs commit follows).
+
+- **Posture chosen (with the user):** remove `NoNewPrivileges=yes` from the
+  generated unit and keep the file-capability design. The alternative (keeping
+  the directive and replacing file capabilities with user namespaces or a
+  privileged helper) was offered and rejected as a larger design change.
+- `internal/make/service.go`: the `NoNewPrivileges=yes` line is gone from
+  `systemdUnit`; the function doc comment and an inline unit comment explain
+  that the kernel ignores the launcher's file capabilities on exec under that
+  directive and that the launcher sets `PR_SET_NO_NEW_PRIVS` inside the grain
+  sandbox. All other directives are unchanged.
+- `internal/make/service_test.go`: `TestUnitFileContainsUserAndExecStart`
+  asserts `service["NoNewPrivileges"]` is absent from the parsed `[Service]`
+  map; the new `TestSystemdUnitDoesNotDisableCapabilities` checks there is no
+  `NoNewPrivileges=` line and that `ProtectSystem=strict`, `ProtectHome=yes`,
+  `ProtectKernelTunables=yes`, `ProtectKernelModules=yes`, `PrivateTmp=no`,
+  `ProtectControlGroups=no`, `RestrictSUIDSGID=yes` remain. RED proven by
+  temporarily re-adding `NoNewPrivileges=yes` (both tests failed) and restoring
+  the file.
+- Docs updated to match: `doc/hardening.md` (accepted-risk note replaced with
+  the resolved rationale and trade-off; operational checklist lists the real
+  directives and verification steps; reinstall note added),
+  `doc/develop/sandbox.md` (both conflict/verification passages),
+  `doc/troubleshoot.md` (unit guidance), and `doc/upgrade.md` (`--force` when
+  the unit template changes).
+- Tests run: `go test ./internal/make/... -count=1`, `make build`,
+  `./scripts/run-tests.sh -count=1`, `scripts/doc-check.sh`,
+  `scripts/check-fixmes.sh`, `scripts/ci-lint.sh` all pass. The manual
+  installed-layout verification was not run (no installed launcher on this
+  host). No schema change, so no importer mapping.
