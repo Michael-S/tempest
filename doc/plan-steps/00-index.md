@@ -2337,8 +2337,11 @@ default `signed` format and its verification rules are unchanged. Icons carry
 their real media type (PNG/SVG/JPEG/WebP) through `market.Service.Icon` and
 the proxy, and the cache/mirror accepts `icons/<appId>.<ext>`. An admin can
 still install individual packages with the existing Install-by-URL form using
-`https://apps.sandstorm.org/packages/<packageId>`. See the step's
-Implementation notes.
+`https://apps.sandstorm.org/packages/<packageId>`. Browser verification against
+the hosted index found and fixed a pre-existing wasm-shell crash in the
+activity poll (released capnp result views were read after release), after
+which the Market page renders the legacy listing and installs from it. See the
+step's Implementation notes.
 
 ## Step file template
 

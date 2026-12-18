@@ -283,8 +283,18 @@ Implemented in `internal/server/market/market.go`,
   failures are pre-existing references to the removed `.github/workflows/*.yml`
   files in `doc/develop/ci.md`).
 - Manual Step 5 (admin `/admin/settings` against the live hosted market, refresh
-  and install an app) was not run on an installed/privileged instance. As
-  partial offline verification, the real `https://apps.sandstorm.org/apps/index.json`
-  download was fetched and parsed once with `parseSandstormIndex` (101 apps,
-  all derived URLs valid), and the HTTP icon path is covered by the tests
-  above with `httptest` TLS servers.
+  and install an app) was not run on an installed/privileged instance at first.
+  As partial offline verification, the real
+  `https://apps.sandstorm.org/apps/index.json` download was fetched and parsed
+  once with `parseSandstormIndex` (101 apps, all derived URLs valid), and the
+  HTTP icon path is covered by the tests above with `httptest` TLS servers.
+  Follow-up browser verification against a local in-process server configured
+  with `APP_INDEX_FORMAT=sandstorm-market` and the hosted `APP_INDEX_URL`
+  rendered the 101-app listing and installed an app from it. That run also
+  exposed a pre-existing wasm-shell crash unrelated to the index parser: the
+  activity poll (`LoadActivity` in `internal/browser/main/messages_account.go`)
+  called the capnp release functions for `unreadCount` and
+  `ongoingNotifications` before reading their result structs, which trapped the
+  TinyGo wasm runtime and froze the shell. It was fixed separately
+  (release after reading); see `doc/develop/debugging.md` for the wasm-shell
+  debugging workflow.

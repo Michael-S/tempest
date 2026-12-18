@@ -57,6 +57,32 @@ neither is sent to the server or included in a backup:
   an explicit `#/grain/<id>` deep link wins the focus. A malformed or
   unreadable value is ignored. Clearing site data removes it.
 
+## Debugging the wasm shell
+
+`make build` compiles `cmd/webui` with TinyGo using `-panic trap -no-debug`
+(`internal/make/make.go`, `buildWebui`). A Go panic in the shell therefore
+reaches the browser only as `RuntimeError: unreachable executed` with
+`wasm_exec.js` frames; the Go panic message and stack are stripped.
+
+To get the panic text and stack, build a debug wasm into the embedded copy and
+rebuild the server binary (which embeds it via `go:embed`):
+
+```sh
+tinygo build -target wasm -o internal/server/embed/webui.wasm ./cmd/webui
+go build -o _build/tempest-server ./cmd/tempest
+```
+
+The debug build uses TinyGo's default `-panic print` and keeps DWARF info, so
+the browser console shows the Go file and line. Do not run `make build` after
+placing the debug wasm, or it will replace it with the production trap build;
+`make build` at the end restores the stripped artifact.
+
+One failure mode worth knowing: a capnp client call returns a result view into
+the response message plus a `capnp.ReleaseFunc`. Read everything needed from
+the result before calling the release function; calling it first leaves the
+view dangling and surfaces as `panic: runtime error: slice out of range` in
+capnp `Segment` reads (or just `unreachable executed` in the production wasm).
+
 ## `X-Sandstorm-*` headers
 
 Real app bundles run under `sandstorm-http-bridge`, which derives request
