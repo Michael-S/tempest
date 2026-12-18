@@ -217,7 +217,7 @@ Other accepted risks from the same audit (no marker in code):
   launcher is small, drops its capabilities before exec'ing the grain and is
   seccomp-filtered. Do not re-add `NoNewPrivileges=yes`; a unit installed before
   this change keeps the old line until reinstalled with
-  `sudo make install ARGS=--force`.
+  `sudo env PATH="$PATH" HOME="$HOME" make install ARGS=--force`.
 - Ensure the unified cgroup v2 hierarchy is mounted read-write at
   `/sys/fs/cgroup` (and that the launcher's user/capabilities can create
   `tempest/<grain-id>` there); otherwise grains start without resource limits
@@ -238,7 +238,8 @@ Other accepted risks from the same audit (no marker in code):
   cgroup/disk-quota warning in the log, points here). If the log or unit shows
   `NoNewPrivileges=yes` (for example an old unit preserved across an upgrade or
   an operator re-adding it), reinstall the unit with
-  `sudo make install ARGS=--force` or remove the line; with it the capabilities
+  `sudo env PATH="$PATH" HOME="$HOME" make install ARGS=--force` or remove the
+  line; with it the capabilities
   are ignored and sandbox setup fails.
 - Protect the data directory (`<localstatedir>/sandstorm`): it contains the
   session-signing key, the database, all grain data, TLS keys, and ACME

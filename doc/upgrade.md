@@ -144,13 +144,17 @@ Building and installing from source also uses the versioned layout:
 git pull
 ./configure
 make
-sudo make install
+sudo env PATH="$PATH" HOME="$HOME" make install
 sudo tempest restart
 ```
 
+`PATH` and `HOME` are passed through `sudo` because `make install` invokes Go
+and needs your module cache; see [Install](install.md#build-and-install).
+
 `make install` creates the new `<version>` directory and swaps `current`, leaving
 existing `.old` directories for rollback. It preserves an existing systemd unit
-unless `--force` is passed (`sudo make install ARGS=--force`); pass `--force`
+unless `--force` is passed (`sudo env PATH="$PATH" HOME="$HOME" make install
+ARGS=--force`); pass `--force`
 when the generated unit template changed, such as the removal of
 `NoNewPrivileges=yes` so the sandbox launcher's file capabilities apply. After
 a `--force` rewrite of the unit, run `sudo systemctl daemon-reload` before

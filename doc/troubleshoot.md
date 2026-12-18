@@ -170,7 +170,8 @@ sysvsem/fs/file namespaces and needs `CAP_SYS_ADMIN`, `CAP_NET_ADMIN`, and
   ```
 
   It should report `cap_sys_admin,cap_net_admin,cap_mknod=ep`. Re-run
-  `sudo make install` or set the capabilities with `setcap`.
+  `sudo env PATH="$PATH" HOME="$HOME" make install` or set the capabilities
+  with `setcap`.
 - The service is running in a container/VM whose seccomp or LSM policy blocks
   `unshare`/`pivot_root`/`mount`. The sandbox has no user-namespace fallback;
   nested/restricted environments must permit these calls.
@@ -180,7 +181,7 @@ sysvsem/fs/file namespaces and needs `CAP_SYS_ADMIN`, `CAP_NET_ADMIN`, and
   that makes the kernel ignore the launcher's file capabilities on exec, so
   namespace/mount/cgroup setup and disk quotas fail. The generated unit omits
   it; an old unit kept across an upgrade (or re-added by hand) must be
-  reinstalled with `sudo make install ARGS=--force`.
+  reinstalled with `sudo env PATH="$PATH" HOME="$HOME" make install ARGS=--force`.
 - The server must run as the unprivileged `sandstorm` user; file capabilities
   apply to that user. Never run the server as root.
 

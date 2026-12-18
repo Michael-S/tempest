@@ -32,13 +32,18 @@ Also required on `PATH`:
   package it; build it with:
 
 ```sh
-curl -L https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.3.1.tar.xz -o linux.tar.xz
+curl -fL https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.3.1.tar.xz -o linux.tar.xz
+echo '78620fb4a7d5e0db1d4eb8d5b1c6e207ba5d19564efa63967a59b6daf89b3f2a  linux.tar.xz' | sha256sum -c -
 tar -xf linux.tar.xz
 cd linux-*/tools/bpf
 make bpf_asm
 sudo install -Dm755 -o root -g root bpf_asm /usr/local/bin/bpf_asm
 cd -
 ```
+
+The download is about 130 MiB. Any recent kernel source tree works; 6.3.1 is
+the version CI pins. The `sha256sum -c` step checks the tarball before
+unpacking it.
 
 `spk` (from a Sandstorm install or source tree) is only needed for
 `make test-app`, not for building or installing the server.
@@ -59,8 +64,13 @@ If you choose different names, pass `--user NAME --group GROUP` to
 ```sh
 ./configure
 make
-sudo make install
+sudo env PATH="$PATH" HOME="$HOME" make install
 ```
+
+`sudo` resets `PATH` and `HOME`. `make install` runs `go run ./internal/make`
+as root, so pass both through: without `PATH` it cannot find `go`, and without
+`HOME` Go cannot find your module cache and fails with
+`capnp compile: -I /std: no such directory`.
 
 `make install` builds and installs:
 
@@ -178,12 +188,12 @@ A source upgrade is the same build and install, followed by a restart; see
 and binaries while keeping data:
 
 ```sh
-sudo make uninstall
+sudo env PATH="$PATH" HOME="$HOME" make uninstall
 ```
 
 Pass `ARGS=--purge` to also delete `<localstatedir>/sandstorm` and
 `<localstatedir>/tmp/tempest`:
 
 ```sh
-sudo make uninstall ARGS=--purge
+sudo env PATH="$PATH" HOME="$HOME" make uninstall ARGS=--purge
 ```

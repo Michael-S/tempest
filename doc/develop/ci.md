@@ -133,11 +133,11 @@ the self-hosted VM runner, where the toolchain is installed under
    `/usr/local/var/lib/sandstorm` and `/usr/local/var/lib/tmp/tempest`, and
    remove any leftover `/sys/fs/cgroup/tempest/*` directories.
 2. `make build` and `make test-app`.
-3. `sudo env PATH="$PATH" make install` (installs the launcher with its
+3. `sudo env PATH="$PATH" HOME="$HOME" make install` (installs the launcher with its
    `cap_sys_admin,cap_net_admin,cap_mknod` file capabilities and creates
-   `sandstorm/mnt`). `PATH` is passed explicitly because `make install` runs
-   `go run ./internal/make`, and sudo's `secure_path` does not include
-   `/usr/local/go/bin`.
+   `sandstorm/mnt`). `PATH` and `HOME` are passed explicitly because `make install`
+   runs `go run ./internal/make`: sudo's `secure_path` does not include
+   `/usr/local/go/bin`, and Go needs `HOME` to find the module cache.
 4. Prepare state for the `sandstorm` user: create
    `/usr/local/var/lib/sandstorm`, `/usr/local/var/lib/tmp/tempest`,
    `/sys/fs/cgroup/tempest` and the Go cache directories owned by `sandstorm`,

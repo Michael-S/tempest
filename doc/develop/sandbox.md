@@ -195,8 +195,9 @@ The sandbox tests are the privileged suite from `M0-08`
 `TEMPEST_PRIVILEGED_TESTS=1` and the installed layout is present. Preflight,
 in order:
 
-1. `make build` and `make install` (run `make install` as root or a user with
-   sudo). Installation puts `tempest-sandbox-launcher` beside the versioned
+1. `make build` and `sudo env PATH="$PATH" HOME="$HOME" make install` (see
+   [Install](../install.md#build-and-install)). Installation puts
+   `tempest-sandbox-launcher` beside the versioned
    binaries with its file capabilities
    (`getcap /usr/local/lib/tempest/current/tempest-sandbox-launcher` should show
    the three `cap_sys_admin,cap_net_admin,cap_mknod` file capabilities with
@@ -241,7 +242,8 @@ To diagnose a failing grain rather than a test:
   cannot use the launcher's `cap_sys_admin` for namespace/mount/cgroup setup or
   project quotas. The generated unit omits it; an old unit preserved across an
   upgrade or a local edit may still carry it (reinstall with
-  `sudo make install ARGS=--force`). The privileged tests invoke the launcher
+  `sudo env PATH="$PATH" HOME="$HOME" make install ARGS=--force`). The
+  privileged tests invoke the launcher
   directly, outside systemd, so they exercise the file-capability path;
 - check for the cgroup warning
   `tempest-sandbox-launcher: cgroup v2 ... starting grain without resource
