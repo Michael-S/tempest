@@ -143,6 +143,9 @@ name; look the table up in the migration that creates it.
 | `M10-12` | implemented |
 | `M10-13` | implemented |
 | `M11-01` | implemented |
+| `M11-02a` | planned |
+| `M11-02b` | planned |
+| `M11-02c` | planned |
 
 Update this table in the same commit as the step.
 
@@ -250,7 +253,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | M8 post-baseline parity | 3 | P2 | Added 2026-12-16 after re-running the comparison against Sandstorm `dev`; see Corrections at the end. |
 | M9 resource monitoring | 6 | P2 | Added 2026-12-16 from `doc/resource-monitoring-options.md` (selected options S2, A1-A4, C6). See "M9 resource monitoring" below. |
 | M10 best-practices review | 13 | P2/P3 | Added 2026-12-16 from the Tempest best-practices review (`~/Documents/projects/tempest-best-practices-review.md`, commit `a39ffae`). One-step-per-finding hardening and maintainability work; `M10-01` is the only code defect. See "M10 best-practices review" below. |
-| M11 Sandstorm app market | 1 | P2 | Added 2026-12-18: consume the hosted `apps.sandstorm.org` index via an explicit legacy format setting. See "M11 Sandstorm app market compatibility" below. |
+| M11 Sandstorm app market | 4 | P2 | Added 2026-12-18: consume the hosted `apps.sandstorm.org` index via an explicit legacy format setting, then follow up with same-version install detection and an explicit reinstall override. See "M11 Sandstorm app market compatibility" below. |
 
 ## Critical path
 
@@ -2330,6 +2333,22 @@ market: running or hosting an app-market service remains out of scope.
 | Step | File | Status | Depends on |
 |---|---|---|---|
 | `M11-01` | `M11-01-sandstorm-app-market-compatibility.md` | implemented | M6-01a, M6-01b |
+| `M11-02a` | `M11-02a-market-version-metadata-and-up-to-date-ui.md` | planned | M11-01, M6-01a, M6-01b |
+| `M11-02b` | `M11-02b-market-install-duplicate-guard-and-reinstall.md` | planned | M11-02a, M6-01b |
+| `M11-02c` | `M11-02c-signed-index-optional-package-metadata.md` | planned | M11-02a, M11-02b |
+
+Selected follow-up design: use the legacy index's `packageId` and
+`versionNumber` (equal to `manifest.appVersion`) to mark installed entries
+up to date in the Market listing and hide/disable Update; enforce same-version
+detection server-side with a pre-download check against the verified/cached
+index plus an authoritative post-unpack exact-package-ID guard; keep an
+explicit Reinstall override (`force:true` and the admin install-by-URL form);
+and allow optional `packageId`/`appVersion` in signed indexes so they get the
+same pre-download detection while indexes without them fall back to the
+post-unpack guard. Excluded: comparing the human `version` string with
+`manifest.appMarketingVersion` (fragile, unordered, empty on some entries) and
+adding a separate market-specific install endpoint (reuse the existing
+install-by-URL route with optional `appId`/`force` fields).
 
 `M11-01` is implemented: `APP_INDEX_FORMAT=sandstorm-market` with
 `APP_INDEX_URL=https://apps.sandstorm.org/apps/index.json` consumes the hosted
