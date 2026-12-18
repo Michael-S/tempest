@@ -384,10 +384,10 @@ func (msg LoadActivity) Update(m *Model) Cmd {
 		unread := -1
 		countFut, countRel := user.UnreadCount(ctx, nil)
 		countRes, err := countFut.Struct()
-		countRel()
 		if err == nil {
 			unread = int(countRes.Count())
 		}
+		countRel()
 
 		// The ongoing-notification strip (M4-06b) rides the same poll: one
 		// tick refreshes both, and a failed call leaves the previous strip
@@ -396,7 +396,6 @@ func (msg LoadActivity) Update(m *Model) Cmd {
 		fetched := false
 		notifFut, notifRel := user.OngoingNotifications(ctx, nil)
 		notifRes, err := notifFut.Struct()
-		notifRel()
 		if err == nil {
 			list, err := notifRes.Notifications()
 			if err == nil {
@@ -405,6 +404,7 @@ func (msg LoadActivity) Update(m *Model) Cmd {
 				for i := 0; i < list.Len(); i++ {
 					item, err := ongoingNotificationFrom(list.At(i))
 					if err != nil {
+						notifRel()
 						sendMsg(NewError{Err: err})
 						return
 					}
@@ -412,6 +412,7 @@ func (msg LoadActivity) Update(m *Model) Cmd {
 				}
 			}
 		}
+		notifRel()
 
 		sendMsg(ActivityResult{
 			Since:                since,
