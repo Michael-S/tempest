@@ -212,6 +212,7 @@
   "apitokens.visitor_notice": "Your account is a visitor; ask an admin to grant the user role before creating API tokens.",
   "apps.create_grain": "Create new grain",
   "apps.install_global": "Install for everyone",
+  "apps.installed_version": "Installed version: {0}",
   "apps.installed_versions": "Installed versions: {0}",
   "apps.new_action": "New {0}",
   "apps.new_grain": "New grain",
