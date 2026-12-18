@@ -67,7 +67,7 @@ func (s *server) handleAppIndexRefresh(w http.ResponseWriter, req *http.Request)
 
 // serveAppIndex builds the normalized listing for accountID.
 func (s *server) serveAppIndex(w http.ResponseWriter, accountID types.AccountID, apps []market.IndexApp) {
-	installed, err := s.installedAppVersions(accountID)
+	installed, err := s.installedApps(accountID)
 	if err != nil {
 		s.log.Error("app index: reading installed packages", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not read installed apps")
@@ -76,17 +76,44 @@ func (s *server) serveAppIndex(w http.ResponseWriter, accountID types.AccountID,
 	entries := make([]market.Listing, 0, len(apps))
 	for _, app := range apps {
 		listing := market.BuildListing(app)
-		if version, ok := installed[app.AppID]; ok {
-			listing.InstalledVersion = strconv.FormatUint(uint64(version), 10)
+		if info, ok := installed[app.AppID]; ok {
+			listing.InstalledVersion = strconv.FormatUint(uint64(info.MaxVersion), 10)
+			listing.UpToDate = marketEntryUpToDate(app, info)
 		}
 		entries = append(entries, listing)
 	}
 	s.writeJSON(w, http.StatusOK, appIndexResponse{Apps: entries})
 }
 
-// installedAppVersions returns the highest installed appVersion per appId
-// among the packages visible to accountID (its own plus global packages).
-func (s *server) installedAppVersions(accountID types.AccountID) (map[string]uint32, error) {
+// installedAppInfo summarises the installed packages for one appId as seen
+// by the caller: the highest appVersion and every visible package ID. An app
+// is present in the summary map only when it is installed at least once.
+type installedAppInfo struct {
+	Installed  bool
+	MaxVersion uint32
+	PackageIDs map[string]bool
+}
+
+// marketEntryUpToDate is the single up-to-date rule shared by the listing
+// (M11-02a) and the server-side install guard (M11-02b). An installed entry
+// is up to date when the index names the exact visible package ID, or when
+// the index's numeric version is not newer than the highest installed
+// version. Missing metadata (nil AppVersion, empty PackageID) never marks an
+// entry up to date.
+func marketEntryUpToDate(entry market.IndexApp, installed installedAppInfo) bool {
+	if entry.PackageID != "" && installed.PackageIDs[entry.PackageID] {
+		return true
+	}
+	if entry.AppVersion != nil && installed.Installed && installed.MaxVersion >= *entry.AppVersion {
+		return true
+	}
+	return false
+}
+
+// installedApps returns, per appId, the highest installed appVersion and the
+// visible installed package IDs among the packages visible to accountID (its
+// own plus global packages).
+func (s *server) installedApps(accountID types.AccountID) (map[string]installedAppInfo, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -96,14 +123,20 @@ func (s *server) installedAppVersions(accountID types.AccountID) (map[string]uin
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]uint32, len(pkgs))
+	out := make(map[string]installedAppInfo, len(pkgs))
 	for _, pkg := range pkgs {
 		if pkg.AppID == "" {
 			continue
 		}
-		if current, ok := out[pkg.AppID]; !ok || pkg.AppVersion > current {
-			out[pkg.AppID] = pkg.AppVersion
+		info, ok := out[pkg.AppID]
+		if !ok {
+			info = installedAppInfo{Installed: true, PackageIDs: make(map[string]bool)}
 		}
+		if pkg.AppVersion > info.MaxVersion {
+			info.MaxVersion = pkg.AppVersion
+		}
+		info.PackageIDs[string(pkg.ID)] = true
+		out[pkg.AppID] = info
 	}
 	return out, nil
 }

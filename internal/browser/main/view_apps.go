@@ -78,12 +78,13 @@ func (m Model) viewApps(ms tea.MessageSender[Model]) vdom.VNode {
 		for i, installed := range app.Packages {
 			versions[i] = strconv.FormatUint(uint64(installed.Version), 10)
 		}
-		versionKey := "apps.installed_versions"
+		var versionLabel vdom.VNode
 		if len(app.Packages) == 1 {
-			versionKey = "apps.installed_version"
+			versionLabel = t(m.L10N, "apps.installed_version", strings.Join(versions, ", "))
+		} else {
+			versionLabel = t(m.L10N, "apps.installed_versions", strings.Join(versions, ", "))
 		}
-		card = append(card, h("div", a{"class": "app-card__versions"}, nil,
-			t(m.L10N, versionKey, strings.Join(versions, ", "))))
+		card = append(card, h("div", a{"class": "app-card__versions"}, nil, versionLabel))
 
 		// One control creates a grain from the newest installed version,
 		// using the manifest action selected in the dropdown.

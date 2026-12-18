@@ -453,6 +453,120 @@ func TestSandstormMarketIndexNormalized(t *testing.T) {
 	if app.IconURL != srv.URL+"/images/img1.svg" {
 		t.Fatalf("IconURL = %q, want %q", app.IconURL, srv.URL+"/images/img1.svg")
 	}
+	if app.PackageID != "pkg1" {
+		t.Fatalf("PackageID = %q, want pkg1", app.PackageID)
+	}
+	if app.AppVersion == nil || *app.AppVersion != 1359 {
+		t.Fatalf("AppVersion = %v, want 1359", app.AppVersion)
+	}
+}
+
+func TestSandstormMarketOptionalVersionNumber(t *testing.T) {
+	const origin = "https://market.example.test"
+
+	t.Run("missing stays nil", func(t *testing.T) {
+		app := legacyMarketApp("app1", "pkg1", "img1.svg")
+		delete(app, "versionNumber")
+		apps, err := parseSandstormIndex(legacyMarketBody(t, app), origin)
+		if err != nil {
+			t.Fatalf("parseSandstormIndex: %v", err)
+		}
+		if len(apps) != 1 || apps[0].AppVersion != nil {
+			t.Fatalf("apps = %+v, want one entry with nil AppVersion", apps)
+		}
+		if apps[0].PackageID != "pkg1" {
+			t.Fatalf("PackageID = %q, want pkg1", apps[0].PackageID)
+		}
+	})
+
+	t.Run("zero is preserved", func(t *testing.T) {
+		app := legacyMarketApp("app1", "pkg1", "img1.svg")
+		app["versionNumber"] = 0
+		apps, err := parseSandstormIndex(legacyMarketBody(t, app), origin)
+		if err != nil {
+			t.Fatalf("parseSandstormIndex: %v", err)
+		}
+		if len(apps) != 1 || apps[0].AppVersion == nil || *apps[0].AppVersion != 0 {
+			t.Fatalf("apps = %+v, want one entry with AppVersion 0", apps)
+		}
+	})
+}
+
+func TestSandstormMarketRejectsBadVersionNumber(t *testing.T) {
+	const origin = "https://market.example.test"
+	cases := []struct {
+		name  string
+		value any
+	}{
+		{"negative", -1},
+		{"string", "1359"},
+		{"fractional", json.RawMessage("1359.5")},
+		{"integral float", json.RawMessage("1359.0")},
+		{"uint32 overflow", int64(1) << 32},
+		{"int64 overflow", json.RawMessage("99999999999999999999999")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			app := legacyMarketApp("app1", "pkg1", "img1.svg")
+			app["versionNumber"] = tc.value
+			_, err := parseSandstormIndex(legacyMarketBody(t, app), origin)
+			if err == nil {
+				t.Fatalf("invalid versionNumber %v was accepted", tc.value)
+			}
+			if !strings.Contains(err.Error(), "parsing app index") {
+				t.Fatalf("err = %v, want a parsing app index error", err)
+			}
+		})
+	}
+
+	// One bad entry rejects the whole document, even after a valid one.
+	valid := legacyMarketApp("good", "pkg1", "img1.svg")
+	bad := legacyMarketApp("bad", "pkg2", "img1.svg")
+	bad["versionNumber"] = -3
+	if _, err := parseSandstormIndex(legacyMarketBody(t, valid, bad), origin); err == nil {
+		t.Fatal("a document with one bad versionNumber was accepted")
+	}
+}
+
+func TestBuildListingCarriesMarketMetadata(t *testing.T) {
+	version := uint32(1359)
+	listing := BuildListing(IndexApp{
+		AppID:      "app1",
+		Name:       "App One",
+		Version:    "13.59~2026-12-15",
+		PackageURL: "https://market.example.test/packages/pkg1",
+		PackageID:  "pkg1",
+		AppVersion: &version,
+	})
+	if listing.PackageID != "pkg1" {
+		t.Fatalf("PackageID = %q, want pkg1", listing.PackageID)
+	}
+	if listing.LatestAppVersion == nil || *listing.LatestAppVersion != 1359 {
+		t.Fatalf("LatestAppVersion = %v, want 1359", listing.LatestAppVersion)
+	}
+	if listing.UpToDate {
+		t.Fatal("BuildListing must not invent UpToDate; the server sets it")
+	}
+
+	// A non-nil pointer to zero must still be emitted (omitempty only drops
+	// nil pointers), while absent metadata must be omitted entirely.
+	zero := uint32(0)
+	raw, err := json.Marshal(BuildListing(IndexApp{AppID: "app1", PackageID: "pkg1", AppVersion: &zero}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"latestAppVersion":0`) || !strings.Contains(string(raw), `"packageId":"pkg1"`) {
+		t.Fatalf("listing JSON = %s, want packageId and latestAppVersion:0", raw)
+	}
+	raw, err = json.Marshal(BuildListing(IndexApp{AppID: "app1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"packageId", "latestAppVersion", "upToDate"} {
+		if strings.Contains(string(raw), `"`+field+`"`) {
+			t.Fatalf("listing JSON = %s, want no %s when metadata is absent", raw, field)
+		}
+	}
 }
 
 func TestSandstormMarketRequiresHTTPS(t *testing.T) {

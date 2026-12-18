@@ -83,7 +83,14 @@ it is not a claim that the third-party package was run end to end here.
   `APP_INDEX_FORMAT=sandstorm-market` legacy Sandstorm App Market index
   (derived package/icon URLs, SVG/PNG icons), the shell's Market tab with
   search/category filter, install/update, and HTTPS install-by-URL on the
-  user and admin routes (`M6-01a`/`M6-01b`/`M11-01`).
+  user and admin routes (`M6-01a`/`M6-01b`/`M11-01`). `GET
+  /account/apps/index` entries carry optional `packageId` and numeric
+  `latestAppVersion` metadata from the legacy index (`versionNumber`, may be
+  0) and `upToDate`, which the server sets when the caller's visible
+  installed package matches the package ID or has an equal-or-higher
+  `appVersion`; the shell shows a disabled "Up to date" status instead of
+  Update for those entries (signed indexes without the metadata leave
+  `upToDate` false).
 - **Organizations/admin:** `/admin` users, invites, apps, settings, SMTP test,
   organizations/branding, audit log; `AdminSession` capability with role
   re-checked per call.

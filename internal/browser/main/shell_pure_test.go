@@ -5,6 +5,7 @@
 package browsermain
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 )
@@ -69,6 +70,43 @@ func TestFilterMarketEntries(t *testing.T) {
 	got = filterMarketEntries(apps, "files", "productivity")
 	if len(got) != 0 {
 		t.Errorf("query+category filter = %v, want none", got)
+	}
+}
+
+func TestMarketUpToDateAction(t *testing.T) {
+	cases := []struct {
+		name       string
+		entry      MarketEntry
+		installing bool
+		want       marketAction
+	}{
+		{"installing wins", MarketEntry{UpToDate: true}, true, marketActionInstalling},
+		{"up to date", MarketEntry{InstalledVersion: "7", UpToDate: true}, false, marketActionUpToDate},
+		{"installed not current", MarketEntry{InstalledVersion: "7"}, false, marketActionUpdate},
+		{"not installed", MarketEntry{}, false, marketActionInstall},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := marketInstallAction(tc.entry, tc.installing); got != tc.want {
+				t.Fatalf("marketInstallAction = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	// The new listing fields must survive the shell's plain-Go JSON copy.
+	var entry MarketEntry
+	if err := json.Unmarshal([]byte(`{"appId":"app1","installedVersion":"7","packageId":"pkg1","latestAppVersion":0,"upToDate":true}`), &entry); err != nil {
+		t.Fatalf("unmarshal MarketEntry: %v", err)
+	}
+	if entry.PackageID != "pkg1" || entry.LatestAppVersion == nil || *entry.LatestAppVersion != 0 || !entry.UpToDate {
+		t.Fatalf("entry = %+v, want packageId, latestAppVersion 0 and upToDate", entry)
+	}
+	var missing MarketEntry
+	if err := json.Unmarshal([]byte(`{"appId":"app1"}`), &missing); err != nil {
+		t.Fatalf("unmarshal MarketEntry: %v", err)
+	}
+	if missing.LatestAppVersion != nil || missing.UpToDate || missing.PackageID != "" {
+		t.Fatalf("entry = %+v, want absent metadata to stay nil/false/empty", missing)
 	}
 }
 

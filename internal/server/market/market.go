@@ -85,7 +85,10 @@ func iconExtensionForContentType(contentType string) string {
 }
 
 // IndexApp is one entry of the signed index document (the step's Design
-// shape, M6-01a). Version is the index's human version string.
+// shape, M6-01a). Version is the index's human version string. PackageID and
+// AppVersion are the legacy market's packageId and numeric versionNumber
+// (M11-02a); signed entries may carry them after M11-02c. A nil AppVersion
+// means the metadata is unavailable (version 0 is a valid version).
 type IndexApp struct {
 	AppID       string   `json:"appId"`
 	Name        string   `json:"name"`
@@ -95,6 +98,8 @@ type IndexApp struct {
 	Version     string   `json:"version"`
 	PackageURL  string   `json:"packageUrl"`
 	IconURL     string   `json:"iconUrl"`
+	PackageID   string   `json:"packageId,omitempty"`
+	AppVersion  *uint32  `json:"appVersion,omitempty"`
 }
 
 type indexDoc struct {
@@ -102,6 +107,9 @@ type indexDoc struct {
 }
 
 // Listing is the normalised entry served by GET /account/apps/index (R4).
+// PackageID and LatestAppVersion are optional index metadata (M11-02a);
+// UpToDate is filled by the server from the caller's visible installed
+// packages.
 type Listing struct {
 	AppID            string   `json:"appId"`
 	Name             string   `json:"name"`
@@ -112,6 +120,9 @@ type Listing struct {
 	LatestVersion    string   `json:"latestVersion"`
 	InstalledVersion string   `json:"installedVersion,omitempty"`
 	PackageURL       string   `json:"packageUrl"`
+	PackageID        string   `json:"packageId,omitempty"`
+	LatestAppVersion *uint32  `json:"latestAppVersion,omitempty"`
+	UpToDate         bool     `json:"upToDate,omitempty"`
 }
 
 // IconPath is the proxied icon URL returned in Listing.IconURL. The browser
@@ -624,6 +635,10 @@ type sandstormIndexDoc struct {
 		Version          string   `json:"version"`
 		PackageID        string   `json:"packageId"`
 		ImageID          string   `json:"imageId"`
+		// VersionNumber is the numeric manifest.appVersion. It is a pointer so
+		// an absent value stays distinguishable from a legitimate 0, and int64
+		// so negative/overflow values can be reported clearly.
+		VersionNumber *int64 `json:"versionNumber"`
 	} `json:"apps"`
 }
 
@@ -664,6 +679,15 @@ func parseSandstormIndex(body []byte, origin string) ([]IndexApp, error) {
 		if err != nil {
 			return nil, fmt.Errorf("app index: app %s has an invalid imageId: %w", appID, err)
 		}
+		var appVersion *uint32
+		if entry.VersionNumber != nil {
+			n := *entry.VersionNumber
+			if n < 0 || n > int64(1<<32-1) {
+				return nil, fmt.Errorf("parsing app index: app %s has an invalid versionNumber %d", appID, n)
+			}
+			v := uint32(n)
+			appVersion = &v
+		}
 		categories := entry.Categories
 		if categories == nil {
 			categories = []string{}
@@ -677,6 +701,8 @@ func parseSandstormIndex(body []byte, origin string) ([]IndexApp, error) {
 			Version:     entry.Version,
 			PackageURL:  origin + "/packages/" + packageID,
 			IconURL:     origin + "/images/" + imageID,
+			PackageID:   packageID,
+			AppVersion:  appVersion,
 		})
 	}
 	return apps, nil
@@ -788,13 +814,15 @@ func BuildListing(app IndexApp) Listing {
 	}
 	iconURL := IconPath(app.AppID)
 	return Listing{
-		AppID:         app.AppID,
-		Name:          app.Name,
-		Tagline:       app.Tagline,
-		Description:   app.Description,
-		Categories:    categories,
-		IconURL:       iconURL,
-		LatestVersion: app.Version,
-		PackageURL:    app.PackageURL,
+		AppID:            app.AppID,
+		Name:             app.Name,
+		Tagline:          app.Tagline,
+		Description:      app.Description,
+		Categories:       categories,
+		IconURL:          iconURL,
+		LatestVersion:    app.Version,
+		PackageURL:       app.PackageURL,
+		PackageID:        app.PackageID,
+		LatestAppVersion: app.AppVersion,
 	}
 }

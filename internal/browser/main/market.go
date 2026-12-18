@@ -41,6 +41,9 @@ type MarketEntry struct {
 	LatestVersion    string   `json:"latestVersion"`
 	InstalledVersion string   `json:"installedVersion"`
 	PackageURL       string   `json:"packageUrl"`
+	PackageID        string   `json:"packageId"`
+	LatestAppVersion *uint32  `json:"latestAppVersion"`
+	UpToDate         bool     `json:"upToDate"`
 }
 
 // LoadMarket fetches GET /account/apps/index (R4) when the Market page opens.
@@ -411,13 +414,48 @@ func (m Model) viewMarketEntry(ms tea.MessageSender[Model], entry MarketEntry) v
 	return h("li", a{"class": "app-card market-card"}, nil, card...)
 }
 
+// marketInstallAction decides what the Market card's action renders for an
+// entry: the Installing... state wins while a request is in flight, then an
+// up-to-date entry shows a disabled status instead of an Update button, and
+// otherwise installed entries offer Update and missing ones Install.
+type marketAction int
+
+const (
+	marketActionInstalling marketAction = iota
+	marketActionUpToDate
+	marketActionUpdate
+	marketActionInstall
+)
+
+func marketInstallAction(entry MarketEntry, installing bool) marketAction {
+	if installing {
+		return marketActionInstalling
+	}
+	if entry.UpToDate {
+		return marketActionUpToDate
+	}
+	if entry.InstalledVersion != "" {
+		return marketActionUpdate
+	}
+	return marketActionInstall
+}
+
 func (m Model) viewMarketInstallButton(ms tea.MessageSender[Model], entry MarketEntry) vdom.VNode {
-	if m.Market.Installing[entry.AppID] {
+	switch marketInstallAction(entry, m.Market.Installing[entry.AppID]) {
+	case marketActionInstalling:
 		return h("button", a{
 			"type":     "button",
 			"class":    "market-install",
 			"disabled": "disabled",
 		}, nil, t(m.L10N, "market.installing"))
+	case marketActionUpToDate:
+		// The server marked this entry current from the index metadata. The
+		// label is a disabled status, never a clickable Update button.
+		return h("button", a{
+			"type":     "button",
+			"class":    "market-install",
+			"disabled": "disabled",
+		}, nil, t(m.L10N, "market.up_to_date"))
 	}
 	appID := entry.AppID
 	pkgURL := entry.PackageURL
@@ -427,12 +465,7 @@ func (m Model) viewMarketInstallButton(ms tea.MessageSender[Model], entry Market
 		return nil
 	}
 	label := t(m.L10N, "market.install")
-	if entry.InstalledVersion != "" {
-		// The index carries a human version string and the listing an
-		// installed package version; the two are not comparable, so an
-		// installed app always offers Update. The server install is
-		// idempotent when the package is unchanged, and M1-08's grain
-		// controls move grains onto the newly installed version.
+	if marketInstallAction(entry, false) == marketActionUpdate {
 		label = t(m.L10N, "market.update")
 	}
 	return h("button", a{"type": "button", "class": "market-install"},

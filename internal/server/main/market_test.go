@@ -448,6 +448,10 @@ func TestMarketMarksInstalledVersion(t *testing.T) {
 	assert.Equal(t, strconv.FormatUint(uint64(pkg.AppVersion), 10),
 		got.Apps[0].InstalledVersion)
 	assert.Equal(t, "/account/apps/index/icon/"+pkg.AppID, got.Apps[0].IconURL)
+	assert.False(t, got.Apps[0].UpToDate,
+		"a signed index without packageId/appVersion metadata cannot mark an entry up to date")
+	assert.Empty(t, got.Apps[0].PackageID)
+	assert.Nil(t, got.Apps[0].LatestAppVersion)
 }
 
 // TestMarketRefreshKeepsCacheOnFailure covers R5: a failed manual refresh
@@ -621,6 +625,146 @@ func TestAppIndexSandstormMarketListing(t *testing.T) {
 	assert.Equal(t, []string{"Productivity", "Office"}, entry.Categories)
 	assert.Equal(t, "https://market.example.test/packages/pkg1", entry.PackageURL)
 	assert.Equal(t, "/account/apps/index/icon/app1", entry.IconURL)
+	assert.Equal(t, "pkg1", entry.PackageID)
+	require.NotNil(t, entry.LatestAppVersion)
+	assert.Equal(t, uint32(1359), *entry.LatestAppVersion)
+	assert.False(t, entry.UpToDate,
+		"installed version 7 is older than the index's versionNumber 1359")
+}
+
+// TestAppIndexMarksUpToDateEntry covers M11-02a R3: UpToDate is true when
+// the index names a visible installed package ID, or when its numeric
+// version is not newer than the highest visible installed appVersion.
+func TestAppIndexMarksUpToDateEntry(t *testing.T) {
+	oldIndexDir := indexDir
+	t.Cleanup(func() { indexDir = oldIndexDir })
+	t.Setenv("OFFLINE_MODE", "")
+	t.Setenv("APP_INDEX_MIRROR_DIR", "")
+	t.Setenv("APP_INDEX_PUBLIC_KEY", "")
+	t.Setenv("APP_INDEX_URL", "https://market.example.test/apps/index.json")
+	t.Setenv("APP_INDEX_FORMAT", "sandstorm-market")
+
+	type seed struct {
+		id      string
+		appID   string
+		owner   string
+		version uint32
+	}
+	cases := []struct {
+		name          string
+		packageID     string
+		versionNumber uint32
+		installs      []seed
+		wantUpToDate  bool
+		wantInstalled string
+	}{
+		{
+			name:          "same package ID even with newer index version",
+			packageID:     "pkg_same",
+			versionNumber: 2000,
+			installs:      []seed{{"pkg_same", "app1", "", 7}},
+			wantUpToDate:  true,
+			wantInstalled: "7",
+		},
+		{
+			name:          "equal numeric version with different package ID",
+			packageID:     "otherpkg",
+			versionNumber: 7,
+			installs:      []seed{{"pkg_other", "app1", "", 7}},
+			wantUpToDate:  true,
+			wantInstalled: "7",
+		},
+		{
+			name:          "older index version than installed",
+			packageID:     "otherpkg",
+			versionNumber: 5,
+			installs:      []seed{{"pkg_other", "app1", "", 7}},
+			wantUpToDate:  true,
+			wantInstalled: "7",
+		},
+		{
+			name:          "zero version matches zero",
+			packageID:     "otherpkg",
+			versionNumber: 0,
+			installs:      []seed{{"pkg_other", "app1", "", 0}},
+			wantUpToDate:  true,
+			wantInstalled: "0",
+		},
+		{
+			name:          "installed older than index",
+			packageID:     "otherpkg",
+			versionNumber: 1359,
+			installs:      []seed{{"pkg_other", "app1", "", 7}},
+			wantUpToDate:  false,
+			wantInstalled: "7",
+		},
+		{
+			name:          "not installed",
+			packageID:     "pkg_same",
+			versionNumber: 1359,
+			wantUpToDate:  false,
+			wantInstalled: "",
+		},
+		{
+			name:          "private package visible to its owner",
+			packageID:     "pkg_private",
+			versionNumber: 2000,
+			installs:      []seed{{"pkg_private", "app1", "id_alice", 7}},
+			wantUpToDate:  true,
+			wantInstalled: "7",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			indexDir = t.TempDir()
+			entry := map[string]any{
+				"appId":            "app1",
+				"name":             "App One",
+				"version":          "13.59~2026-12-15",
+				"packageId":        tc.packageID,
+				"imageId":          "img1.svg",
+				"shortDescription": "A short tagline",
+				"categories":       []string{"Tools"},
+				"versionNumber":    tc.versionNumber,
+			}
+			body, err := json.Marshal(map[string]any{"apps": []map[string]any{entry}})
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(indexDir, market.IndexFileName), body, 0600))
+
+			db := openTestDB(t)
+			tx, err := db.Begin()
+			require.NoError(t, err)
+			for _, pkg := range tc.installs {
+				manifest := testManifest(t, 0)
+				manifest.SetAppVersion(pkg.version)
+				require.NoError(t, tx.AddPackage(database.Package{
+					ID:          types.ID[database.Package](pkg.id),
+					AppID:       pkg.appID,
+					Owner:       types.AccountID(pkg.owner),
+					InstallTime: time.Now(),
+					Manifest:    manifest,
+				}))
+				require.NoError(t, tx.ReadyPackage(types.ID[database.Package](pkg.id)))
+			}
+			require.NoError(t, tx.Commit())
+
+			srv, _ := newTestServer(t, db)
+			cookie := marketUser(t, db, srv, "alice")
+
+			rec := withCookie(t, srv, "GET", "/account/apps/index", cookie)
+			require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+			var got appIndexResponse
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got), "body: %s", rec.Body.String())
+			require.Len(t, got.Apps, 1)
+			entry2 := got.Apps[0]
+			assert.Equal(t, tc.wantInstalled, entry2.InstalledVersion)
+			assert.Equal(t, tc.wantUpToDate, entry2.UpToDate)
+			assert.Equal(t, tc.packageID, entry2.PackageID)
+			require.NotNil(t, entry2.LatestAppVersion)
+			assert.Equal(t, tc.versionNumber, *entry2.LatestAppVersion)
+		})
+	}
 }
 
 // TestAppIndexIconSVGContentType covers M11-01 R5: an SVG icon read from the
