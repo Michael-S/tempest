@@ -10,8 +10,11 @@ Build tools and libraries:
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y build-essential git ca-certificates curl bison flex
+sudo apt-get install -y build-essential git ca-certificates curl bison flex xz-utils capnproto libcap2-bin
 ```
+
+`libcap2-bin` provides `setcap`, which `make install` uses for the file
+capabilities below.
 
 Also required on `PATH`:
 
@@ -19,9 +22,12 @@ Also required on `PATH`:
 - tinygo 0.45.0 or newer (requires Go 1.26+), or pass `--use-tinygo=false` to
   `./configure` to build the web UI with the standard Go toolchain. If tinygo
   reports a missing `wasm-opt`, install the `binaryen` package.
-- `capnp` (Cap'n Proto) version 1.0.1 or newer.
-- `capnpc-go`, matching `capnproto.org/go/capnp/v3` in `go.mod`, for example
-  `go install capnproto.org/go/capnp/v3/capnpc-go@latest`.
+- `capnp` (Cap'n Proto) version 1.0.1 or newer (the `capnproto` package on
+  current Debian and Ubuntu).
+- `capnpc-go`, matching the exact version of `capnproto.org/go/capnp/v3` in
+  `go.mod`, for example
+  `go install capnproto.org/go/capnp/v3/capnpc-go@v3.1.0-alpha.2`. Do not use
+  `@latest`: it can install a different version than `go.mod` pins.
 - `bpf_asm`, from the Linux kernel source tree. Many distributions do not
   package it; build it with:
 
@@ -62,7 +68,8 @@ sudo make install
   `tempest-grain-agent`) into `<prefix>/lib/tempest/<version>/`, with a
   `current` symlink and a stable `<prefix>/bin/tempest` symlink;
 - the systemd unit `<prefix>/lib/systemd/system/tempest.service`;
-- an example environment file `/etc/tempest/env.example`.
+- an example environment file `/etc/tempest/env.example`;
+- an empty `<localstatedir>/sandstorm/mnt` mount point.
 
 It does **not** create the `sandstorm` user, create `/etc/tempest/env`, or chown
 your data directories. Do the latter two now (substitute your `--prefix` and

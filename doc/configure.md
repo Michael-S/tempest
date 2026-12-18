@@ -96,26 +96,29 @@ project quota and falls back to a periodic size check:
   over quota.
 
 A hard quota needs a filesystem that supports project quotas. For a fresh
-filesystem dedicated to grain data:
+filesystem dedicated to grain data (the example uses the default
+`--localstatedir`, `/usr/local/var/lib`; substitute your own path if you
+changed it):
 
 ```sh
 # ext4: create with the project feature and mount with prjquota
 mkfs.ext4 -O project /dev/yourvg/grains
 # /etc/fstab:
-# /dev/yourvg/grains  /var/lib/sandstorm/grains  ext4  defaults,prjquota  0 2
-mount -o prjquota /var/lib/sandstorm/grains
+# /dev/yourvg/grains  /usr/local/var/lib/sandstorm/grains  ext4  defaults,prjquota  0 2
+mount -o prjquota /usr/local/var/lib/sandstorm/grains
 
 # XFS: create and mount with pquota
 mkfs.xfs -f /dev/yourvg/grains
 # /etc/fstab:
-# /dev/yourvg/grains  /var/lib/sandstorm/grains  xfs  defaults,pquota  0 2
-mount -o pquota /var/lib/sandstorm/grains
+# /dev/yourvg/grains  /usr/local/var/lib/sandstorm/grains  xfs  defaults,pquota  0 2
+mount -o pquota /usr/local/var/lib/sandstorm/grains
 ```
 
 Then restart Tempest. Project quota accounting is not retroactive for data
 written before the option was enabled, so enable it before creating grains (or
 expect the size-check fallback until the grains are re-tagged). Check the
-mount options with `findmnt -no OPTIONS /var/lib/sandstorm/grains`; Tempest
+mount options with
+`findmnt -no OPTIONS /usr/local/var/lib/sandstorm/grains`; Tempest
 reads `/proc/self/mountinfo` and looks for `prjquota` (ext4) or `pquota`
 (XFS).
 

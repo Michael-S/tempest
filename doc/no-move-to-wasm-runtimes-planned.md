@@ -37,9 +37,9 @@ without redesign.
   `os/exec` to run the launcher and `systemctl`/`setcap`, and on-disk state
   (SQLite, certs, backups, pid/log files). Its browser UI is already a
   `GOOS=js GOARCH=wasm` module, but that is browser JS-hosted wasm, not WASI.
-- The README itself lists a "WASM build that might be able to run on
-  WASIX/wasmer.io or WASI/wasmtime hosting" as a future goal, so this is not
-  something implemented.
+- The README previously listed a "WASM build that might be able to run on
+  WASIX/wasmer.io or WASI/wasmtime hosting" future goal; that goal has been
+  dropped, and this is not something implemented.
 
 ## Would Go apps run on Wasmer/Wasmtime?
 

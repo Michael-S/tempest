@@ -10,11 +10,8 @@ parity with the original Sandstorm. Additional goals, in any order:
 
 - ARM64 support
 - A lighter weight front end, if possible
-- Builtin profiling of hosted applications for performance tuning
 - Support for additional init systems and operating systems besides
   systemd and Linux
-- WASM build that might be able to run on WASIX/wasmer.io or
-  WASI/wasmtime hosting.
 
 ## Quick start
 
@@ -22,13 +19,14 @@ parity with the original Sandstorm. Additional goals, in any order:
 ./configure
 make
 sudo make install
-sudo systemctl enable --now tempest
+sudo systemctl daemon-reload
 sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempest cert self-signed
+sudo systemctl enable --now tempest
 ```
 
-See [Install](doc/install.md) for prerequisites, the `sandstorm` user, DNS, and
-creating the first administrator, and [Configure](doc/configure.md) for every
-setting.
+See [Install](doc/install.md) for prerequisites, the `sandstorm` user and data
+directories, DNS, and creating the first administrator, and
+[Configure](doc/configure.md) for every setting.
 
 ## Documentation
 
