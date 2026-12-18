@@ -142,6 +142,7 @@ name; look the table up in the migration that creates it.
 | `M10-11` | implemented |
 | `M10-12` | implemented |
 | `M10-13` | implemented |
+| `M11-01` | planned |
 
 Update this table in the same commit as the step.
 
@@ -249,6 +250,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | M8 post-baseline parity | 3 | P2 | Added 2026-12-16 after re-running the comparison against Sandstorm `dev`; see Corrections at the end. |
 | M9 resource monitoring | 6 | P2 | Added 2026-12-16 from `doc/resource-monitoring-options.md` (selected options S2, A1-A4, C6). See "M9 resource monitoring" below. |
 | M10 best-practices review | 13 | P2/P3 | Added 2026-12-16 from the Tempest best-practices review (`~/Documents/projects/tempest-best-practices-review.md`, commit `a39ffae`). One-step-per-finding hardening and maintainability work; `M10-01` is the only code defect. See "M10 best-practices review" below. |
+| M11 Sandstorm app market | 1 | P2 | Added 2026-12-18: consume the hosted `apps.sandstorm.org` index via an explicit legacy format setting. See "M11 Sandstorm app market compatibility" below. |
 
 ## Critical path
 
@@ -2310,6 +2312,28 @@ Implementation notes for all M10 steps:
   `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
   (`GOVULNCHECK_OFFLINE=1`, shellcheck not installed) pass. See its
   Implementation notes.
+
+## M11 Sandstorm app market compatibility
+
+Added 2026-12-18 after checking the public Sandstorm App Market
+(`https://apps.sandstorm.org`) against Tempest's Market. Its index
+(`/apps/index.json`) is unsigned and uses legacy fields (`shortDescription`,
+`packageId`, `imageId`), with packages at `/packages/<packageId>` and icons at
+`/images/<imageId>` (PNG or SVG); Tempest's M6-01a format requires an Ed25519
+inline signature, `packageUrl`/`iconUrl`, and serves icons as `image/png`.
+Consuming this hosted catalogue as an explicit opt-in format replaces the
+working assumption in "Decisions locked in" #8 only for *consuming* the hosted
+market: running or hosting an app-market service remains out of scope.
+
+| Step | File | Status | Depends on |
+|---|---|---|---|
+| `M11-01` | `M11-01-sandstorm-app-market-compatibility.md` | planned | M6-01a, M6-01b |
+
+Until `M11-01` lands, an admin can install individual packages from the public
+market with the existing Install-by-URL form on `/admin/apps` (or
+`POST /account/apps/install-url`), using
+`https://apps.sandstorm.org/packages/<packageId>`; the Market page itself
+rejects the legacy index.
 
 ## Step file template
 
