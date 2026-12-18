@@ -5,7 +5,7 @@ Plan item: M11.1 (added 2026-12-18 for the public apps.sandstorm.org market)
 Depends on: M6-01a, M6-01b
 Blocks: nothing
 Size: 1-2 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -215,3 +215,76 @@ or `M7-05a` parity row change is needed.
 - Keep tests offline: use `httptest` TLS servers with the injected
   `market.New(..., client)` client, never hit apps.sandstorm.org from unit
   tests.
+
+## Implementation notes
+
+Implemented in `internal/server/market/market.go`,
+`internal/server/settings/store.go`, `capnp/settings.capnp` and
+`internal/server/main/market.go`.
+
+- Settings: `APP_INDEX_FORMAT` (text, default `"signed"`) is validated in
+  `settings.Validate` via the shared `settings.AppIndexFormatSigned` /
+  `settings.AppIndexFormatSandstormMarket` constants, so an unknown stored
+  value is rejected at `/admin/settings` and in `Layered.SetAs` as well as at
+  market read time. `market.Service.indexFormat` maps an empty value to
+  `signed` (the schema default; a `settings.Source` fake without a defaults
+  layer still behaves like production), and returns `ErrBadIndexFormat` for any
+  other value. `ErrBadIndexFormat` maps to HTTP 503 on the index routes and is
+  treated as a quiet configuration state by the 6-hour loop.
+- Legacy parser: `parseSandstormIndex(body, origin)` maps `appId`, `name`,
+  `shortDescription` (Tagline), `categories`, `version`; `Description` is
+  empty and `versionNumber`/`webUrl`/`codeLink` are ignored. `packageId` and
+  `imageId` are validated by `legacyID` (single path component of
+  `[A-Za-z0-9_-]+`; `imageId` may also carry one of the supported icon
+  extensions); one bad entry rejects the whole document. `PackageURL` and
+  `IconURL` are always `<origin>/packages/<packageId>` and
+  `<origin>/images/<imageId>`; no entry URL is trusted.
+- Legacy origin: `sandstormMarketOrigin()` requires a non-empty `https`
+  `APP_INDEX_URL` without embedded credentials. It runs before the
+  mirror/cache/network dispatch in `cached`/`refreshLocked`, because the
+  origin is also required to parse a cached or mirrored legacy document (a
+  deliberate consequence of R4's mirror requirement: mirror mode still needs
+  `APP_INDEX_URL` so the derived package/icon URLs are absolute https URLs).
+  Signed mode keeps its existing validation order and key requirement.
+- Dispatch: `parseIndexForFormat` keeps `verifyIndex`/`parseIndex` untouched
+  for signed mode (including the existing "verifying ..." error prefixes) and
+  routes `sandstorm-market` to `parseSandstormIndex`. An unknown format returns
+  `ErrBadIndexFormat`; it is never a fallback for signed mode.
+- Icon cache choice (Design's open choice): no sidecar metadata file. The
+  cache and mirror store icons as `icons/<appId><ext>` with one of `.png`,
+  `.svg`, `.jpg`, `.jpeg`, `.webp`, and the media type is derived from the
+  extension (`iconFormats`). Lookup tries those extensions in that order, so
+  existing `.png` cache entries keep working. `Icon` returns
+  `(data, contentType, err)`; on fetch the media type is the upstream
+  `Content-Type` restricted to the four supported types, falling back to
+  `http.DetectContentType` (and, for SVG served as XML/octet-stream, the
+  `.svg` URL extension or an `<svg` body check). An unsupported type is an
+  error rather than being cached as PNG. `handleAppIndexIcon` writes that
+  `Content-Type` instead of the hardcoded `image/png`.
+- No database schema change, so no legacy importer mapping or `M7-05a` parity
+  row changed. No capnp ordinal was consumed (settings entries are named).
+- Tests: the seven named in `internal/server/market` (`TestSandstormMarketIndexNormalized`,
+  `TestSandstormMarketRequiresHTTPS`, `TestSandstormMarketRejectsUnsafeIDs`,
+  `TestSandstormMarketIgnoresSignature`, `TestUnsupportedIndexFormatRefused`,
+  `TestSandstormMarketCacheAndRefresh`, `TestIconContentTypeFromUpstream`),
+  the two named in `internal/server/main` (`TestAppIndexSandstormMarketListing`,
+  `TestAppIndexIconSVGContentType`), plus `TestValidateAppIndexFormat` in
+  `internal/server/settings`. RED proven by compiling mutations: accepting
+  `http` in `sandstormMarketOrigin`, deriving the wrong package path, returning
+  `image/png` instead of `image/svg+xml` in `iconContentType` and in
+  `handleAppIndexIcon`, and letting an unknown `APP_INDEX_FORMAT` fall back to
+  signed.
+- Verification: `make build`, `go vet` on the touched packages, the targeted
+  packages via `./scripts/run-tests.sh -count=1` (the only failures were the
+  pre-existing `TestConnectProxiesBytes` temp-dir cleanup flake and
+  `cmd/tempest` backup tests failing because this host has the `tempest`
+  systemd unit active; both pass/fail independently of this change), and
+  `./scripts/doc-check.sh` (the new `APP_INDEX_FORMAT` row is found; the only
+  failures are pre-existing references to the removed `.github/workflows/*.yml`
+  files in `doc/develop/ci.md`).
+- Manual Step 5 (admin `/admin/settings` against the live hosted market, refresh
+  and install an app) was not run on an installed/privileged instance. As
+  partial offline verification, the real `https://apps.sandstorm.org/apps/index.json`
+  download was fetched and parsed once with `parseSandstormIndex` (101 apps,
+  all derived URLs valid), and the HTTP icon path is covered by the tests
+  above with `httptest` TLS servers.

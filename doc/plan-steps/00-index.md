@@ -142,7 +142,7 @@ name; look the table up in the migration that creates it.
 | `M10-11` | implemented |
 | `M10-12` | implemented |
 | `M10-13` | implemented |
-| `M11-01` | planned |
+| `M11-01` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -232,7 +232,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | 5 | LDAP/SAML are **not** in the first release (`M3-06` is deferred). Email + Google + GitHub OAuth ship in M3. |
 | 6 | Grain view subdomains must be stable per grain and route-compatible with base64url grain IDs (`M0-09`). |
 | 7 | `installPackage: call on null client` is a visitor-role authorization bug, not a capnp regression (`M0-05`). |
-| 8 | Sandcats, the hosted app market service, payments, and Oasis/Blackrock orchestration stay out of scope; stated once here, not repeated per file. |
+| 8 | Sandcats, hosting an app market service, payments, and Oasis/Blackrock orchestration stay out of scope; stated once here, not repeated per file. Consuming the hosted Sandstorm App Market index is in scope as an explicit opt-in (`APP_INDEX_FORMAT=sandstorm-market`, `M11-01`). |
 | 9 | Every step ends with build/test commands and new named tests; privileged tests are env-gated. |
 
 ## Milestones
@@ -2327,13 +2327,18 @@ market: running or hosting an app-market service remains out of scope.
 
 | Step | File | Status | Depends on |
 |---|---|---|---|
-| `M11-01` | `M11-01-sandstorm-app-market-compatibility.md` | planned | M6-01a, M6-01b |
+| `M11-01` | `M11-01-sandstorm-app-market-compatibility.md` | implemented | M6-01a, M6-01b |
 
-Until `M11-01` lands, an admin can install individual packages from the public
-market with the existing Install-by-URL form on `/admin/apps` (or
-`POST /account/apps/install-url`), using
-`https://apps.sandstorm.org/packages/<packageId>`; the Market page itself
-rejects the legacy index.
+`M11-01` is implemented: `APP_INDEX_FORMAT=sandstorm-market` with
+`APP_INDEX_URL=https://apps.sandstorm.org/apps/index.json` consumes the hosted
+market's legacy unsigned index (blank `APP_INDEX_PUBLIC_KEY`), deriving
+`/packages/<packageId>` and `/images/<imageId>` from the index origin. The
+default `signed` format and its verification rules are unchanged. Icons carry
+their real media type (PNG/SVG/JPEG/WebP) through `market.Service.Icon` and
+the proxy, and the cache/mirror accepts `icons/<appId>.<ext>`. An admin can
+still install individual packages with the existing Install-by-URL form using
+`https://apps.sandstorm.org/packages/<packageId>`. See the step's
+Implementation notes.
 
 ## Step file template
 
