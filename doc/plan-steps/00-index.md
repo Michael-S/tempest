@@ -1234,7 +1234,9 @@ Notes on ordering that differ from the plan's numbering:
   M1-08 grain Update migrates grains); the shell uses `fetch()` on the HTTP
   JSON routes with `Sessions.offlineMode @7` as the only capnp addition (not new
   capnp market/install methods); and `/admin/apps` also renders a URL-install
-  form. Refactors: `fetchProfileEndpoint` -> `fetchJSONEndpoint`, and
+  form. The Market tab tracks in-flight installs per appId, so installs for
+  several apps can run simultaneously (only each in-flight card is disabled;
+  `TestMarketAllowsConcurrentInstalls` covers this). Refactors: `fetchProfileEndpoint` -> `fetchJSONEndpoint`, and
   `listPackagesCommand` extracted for `ReloadPackages`. No database schema
   change, so the legacy importer and the M7-05a parity table are unchanged.
   Tests: the eight named in the step plus `TestInstallByURLRoleChecks`,

@@ -176,6 +176,8 @@ hides its URL form. A market card's `Update` re-fetches the index's
 `packageUrl` through the same idempotent install path; M1-08's existing
 grain-level Update controls then move grains to the newly installed package.
 
+The Market tab allows multiple installs to run simultaneously: `MarketState.Installing` is a set of in-flight appIds, so starting an install for one app does not block or hide the Install/Update buttons on the others. Only the card for an app whose install is still running is disabled ("Installing..."); duplicate clicks on the same app are ignored until its request completes. Covered by the wasm test `TestMarketAllowsConcurrentInstalls`.
+
 Refactors made to support the shell work: `fetchProfileEndpoint` was renamed
 to the generic `fetchJSONEndpoint` (shared by profile and market), and
 `LoginSessionResult`'s ListPackages setup was extracted into
