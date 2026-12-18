@@ -143,7 +143,7 @@ name; look the table up in the migration that creates it.
 | `M10-12` | implemented |
 | `M10-13` | implemented |
 | `M11-01` | implemented |
-| `M11-02a` | planned |
+| `M11-02a` | implemented |
 | `M11-02b` | planned |
 | `M11-02c` | planned |
 
@@ -2333,7 +2333,7 @@ market: running or hosting an app-market service remains out of scope.
 | Step | File | Status | Depends on |
 |---|---|---|---|
 | `M11-01` | `M11-01-sandstorm-app-market-compatibility.md` | implemented | M6-01a, M6-01b |
-| `M11-02a` | `M11-02a-market-version-metadata-and-up-to-date-ui.md` | planned | M11-01, M6-01a, M6-01b |
+| `M11-02a` | `M11-02a-market-version-metadata-and-up-to-date-ui.md` | implemented | M11-01, M6-01a, M6-01b |
 | `M11-02b` | `M11-02b-market-install-duplicate-guard-and-reinstall.md` | planned | M11-02a, M6-01b |
 | `M11-02c` | `M11-02c-signed-index-optional-package-metadata.md` | planned | M11-02a, M11-02b |
 
@@ -2362,6 +2362,21 @@ still install individual packages with the existing Install-by-URL form using
 the hosted index found and fixed a pre-existing wasm-shell crash in the
 activity poll (released capnp result views were read after release), after
 which the Market page renders the legacy listing and installs from it. See the
+step's Implementation notes.
+
+`M11-02a` is implemented: `parseSandstormIndex` keeps the validated `packageId`
+on `IndexApp.PackageID` and decodes `versionNumber` into `AppVersion *uint32`
+(nil when absent, 0 preserved; negative/non-integer/overflow rejects the
+document). `market.Listing` gained `PackageID`, `LatestAppVersion *uint32` and
+`UpToDate`; `serveAppIndex` computes `UpToDate` with `marketEntryUpToDate`
+against the caller's visible `installedApps` summary (package ID in the
+visible set OR installed max `appVersion >= *AppVersion`) and the shell shows a
+disabled "Up to date" status (`market.up_to_date`) instead of **Update** for
+current entries. Signed indexes without the metadata keep the old listing and
+`UpToDate: false`; `M11-02b` (the next step in plan order) adds the
+server-side install guards and the explicit Reinstall override. The same
+commit fixed a pre-existing `intlgen -check` failure caused by `view_apps.go`
+passing a `versionKey` variable to `t()` (now literal catalog keys). See the
 step's Implementation notes.
 
 ## Step file template

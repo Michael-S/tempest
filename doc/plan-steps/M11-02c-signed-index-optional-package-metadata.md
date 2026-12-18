@@ -46,12 +46,14 @@ and falls back to the post-unpack exact-package-ID guard when metadata is
 absent.
 
 Today the signed format has no documented/validated way to carry that
-metadata. Because `parseIndex` unmarshals into `IndexApp`, extra JSON fields
-would be ignored by the old schema or incidentally populate the new fields
-without validation; this step makes optional `packageId`/`appVersion` a
-supported, validated part of the signed document so signed indexes also get
-the pre-download skip. Existing signed indexes without these fields must stay
-valid and keep the current behaviour (download, then post-unpack guard).
+metadata. Because `parseIndex` unmarshals into `IndexApp`, a signed document
+that includes those fields already populates the shared fields after
+`M11-02a` (with only Go's generic JSON decoding, no explicit range/ID
+validation or documentation); this step makes optional
+`packageId`/`appVersion` a supported, validated part of the signed document
+so signed indexes also get the pre-download skip. Existing signed indexes
+without these fields must stay valid and keep the current behaviour
+(download, then post-unpack guard).
 
 Relevant helpers/tests:
 - `internal/server/market/market_test.go`: `testIndexDoc`, `signedIndex`,

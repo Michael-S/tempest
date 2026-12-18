@@ -233,7 +233,9 @@ Implemented in `internal/server/market/market.go`,
   treated as a quiet configuration state by the 6-hour loop.
 - Legacy parser: `parseSandstormIndex(body, origin)` maps `appId`, `name`,
   `shortDescription` (Tagline), `categories`, `version`; `Description` is
-  empty and `versionNumber`/`webUrl`/`codeLink` are ignored. `packageId` and
+  empty and `webUrl`/`codeLink` are ignored. (`versionNumber` was ignored here
+  until `M11-02a` began parsing it into `IndexApp.AppVersion` and keeping
+  `packageId` as `PackageID`.) `packageId` and
   `imageId` are validated by `legacyID` (single path component of
   `[A-Za-z0-9_-]+`; `imageId` may also carry one of the supported icon
   extensions); one bad entry rejects the whole document. `PackageURL` and

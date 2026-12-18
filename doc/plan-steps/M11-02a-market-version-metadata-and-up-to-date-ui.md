@@ -5,7 +5,7 @@ Plan item: M11.2a (follow-up to M11-01; added 2026-12-18)
 Depends on: M11-01, M6-01a, M6-01b
 Blocks: M11-02b, M11-02c
 Size: 1-2 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -294,3 +294,73 @@ unchanged.
   allowlist user-visible text in `string-allowlist.txt`).
 - `M11-02b` will rely on the OR rule and metadata fields added here; do not
   change their names/shape without updating that step.
+
+## Implementation notes
+
+Implemented in `internal/server/market/market.go`,
+`internal/server/main/market.go` and `internal/browser/main/market.go`.
+
+- Legacy parsing: `parseSandstormIndex` validates `packageId` with the existing
+  `legacyID` helper, keeps it on `IndexApp.PackageID`, and decodes
+  `versionNumber` as `*int64` (so an absent value stays nil and 0 is
+  preserved). Negative, non-integer (string or fractional, including `1359.0`),
+  int64-overflow and `uint32`-overflow values reject the whole document with a
+  `parsing app index` error. `IndexApp` gains `PackageID`/`AppVersion *uint32`
+  and `Listing` gains `PackageID`/`LatestAppVersion`/`UpToDate`;
+  `BuildListing` copies the metadata without touching `UpToDate`.
+- Server rule: `serveAppIndex` uses the new `installedApps` summary per appId
+  (highest visible `appVersion` plus the visible package ID set, still from
+  `tx.AccountPackages`). `marketEntryUpToDate(entry market.IndexApp, installed
+  installedAppInfo) bool` is the single OR rule (package ID in the visible set
+  OR installed max version >= `*entry.AppVersion`). Deviation: the
+  `installedAppInfo` struct also carries an `Installed` bool (not in the
+  brief's sketch) so a zero-valued/not-installed summary cannot satisfy the
+  numeric branch when the index version is 0; tests cover the zero-version
+  and not-installed cases.
+- Signed index: `parseIndex` still verifies the signature and requires no new
+  fields; a signed document with `packageId`/`appVersion` now populates the
+  shared `IndexApp` fields through `json.Unmarshal` (unvalidated until
+  `M11-02c`), while documents without them list with nil/omitted metadata and
+  `UpToDate` false (`TestMarketMarksInstalledVersion` asserts this).
+- Shell: `MarketEntry` mirrors the three new JSON fields. `marketInstallAction`
+  returns a typed `marketAction` enum (installing / up-to-date / update /
+  install) so no new non-UI string literals trip
+  `TestNoHardcodedStringsInShell`; the up-to-date case renders a disabled
+  `market-install` button with the new catalog key `market.up_to_date`
+  ("Up to date") and never sends `MarketInstall`. `en.json` gained the key and
+  was normalized with `go generate ./internal/browser/intl/...`. The
+  Installing... precedence and concurrent-install tracking are unchanged.
+- Refactor (pre-existing gate failure): `internal/browser/main/view_apps.go`
+  selected `apps.installed_version(s)` through a `versionKey` variable, which
+  `intlgen -check` reported as unused on HEAD because its AST extractor only
+  matches literal arguments to `t(...)`. The two branches now call `t()` with
+  the literal keys; the rendered output is unchanged. `go generate`,
+  `intlgen -root . -check` and the toml gate pass.
+- Documentation: `doc/develop/api-compat.md`'s Market bullet documents the new
+  optional listing fields and `upToDate`. No operator setting or database
+  schema change, so the legacy importer and `M7-05a` parity table are
+  unchanged. No capnp ordinal was consumed.
+- Tests: `internal/server/market`: extended
+  `TestSandstormMarketIndexNormalized`, added
+  `TestSandstormMarketOptionalVersionNumber`,
+  `TestSandstormMarketRejectsBadVersionNumber`,
+  `TestBuildListingCarriesMarketMetadata`; `internal/server/main`: extended
+  `TestAppIndexSandstormMarketListing` and `TestMarketMarksInstalledVersion`,
+  added `TestAppIndexMarksUpToDateEntry` (package-ID branch, equal/higher/lower
+  numeric versions, zero version, not installed, private owner visibility);
+  `internal/browser/main`: `TestMarketUpToDateAction` (action table plus JSON
+  round-trip of the new fields). RED proven by eight compiling mutations
+  (version-number range guard, PackageID and AppVersion assignment,
+  BuildListing PackageID copy, both up-to-date OR branches, the
+  `serveAppIndex` UpToDate assignment, and the shell up-to-date action).
+- Verification: `make build`, `./scripts/run-wasm-tests.sh -count=1`,
+  `intlgen -check`, `./scripts/doc-check.sh` and `git diff --check` pass.
+  `./scripts/run-tests.sh -count=1` passes except the pre-existing
+  `cmd/tempest` `TestBackupAndRestoreCommands`/`TestBackupRestoreUsage`
+  failures (this host has the `tempest` systemd unit active, same as the
+  M11-01 baseline) and the documented intermittent
+  `TestConnectProxiesBytes` TempDir-cleanup flake, which passed standalone and
+  on the final full run. The manual browser check was not run (no browser or
+  installed launcher); the Market rendering path was verified by reading the
+  wasm shell code and the pure action helper is tested. `M11-02b` is the next
+  step in plan order.
