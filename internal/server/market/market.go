@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -53,9 +54,35 @@ var (
 	ErrNotConfigured = errors.New("app index is not configured (set APP_INDEX_URL)")
 	// ErrKeyNotConfigured is returned when APP_INDEX_PUBLIC_KEY is empty.
 	ErrKeyNotConfigured = errors.New("app index signing key is not configured (set APP_INDEX_PUBLIC_KEY)")
+	// ErrBadIndexFormat is returned when APP_INDEX_FORMAT is not a known format.
+	ErrBadIndexFormat = errors.New("unknown APP_INDEX_FORMAT")
 	// ErrNoIcon means the app has no icon in the index or mirror.
 	ErrNoIcon = errors.New("no icon for this app")
 )
+
+// iconFormats maps the supported icon file extensions to their media type.
+// The order is the lookup priority when several files exist for one app.
+var iconFormats = []struct {
+	ext         string
+	contentType string
+}{
+	{".png", "image/png"},
+	{".svg", "image/svg+xml"},
+	{".jpg", "image/jpeg"},
+	{".jpeg", "image/jpeg"},
+	{".webp", "image/webp"},
+}
+
+// iconExtensionForContentType returns the preferred file extension for an
+// icon media type, or "" when the type is not supported.
+func iconExtensionForContentType(contentType string) string {
+	for _, f := range iconFormats {
+		if f.contentType == contentType {
+			return f.ext
+		}
+	}
+	return ""
+}
 
 // IndexApp is one entry of the signed index document (the step's Design
 // shape, M6-01a). Version is the index's human version string.
@@ -131,6 +158,38 @@ func (s *Service) indexURL() string {
 	return strings.TrimSpace(s.settings.GetString("APP_INDEX_URL"))
 }
 
+// indexFormat returns the configured APP_INDEX_FORMAT. An unset/empty value
+// uses the schema default ("signed"); anything other than the two known
+// formats is a configuration error and never silently treated as signed.
+func (s *Service) indexFormat() (string, error) {
+	raw := strings.TrimSpace(s.settings.GetString("APP_INDEX_FORMAT"))
+	switch raw {
+	case "", settings.AppIndexFormatSigned:
+		return settings.AppIndexFormatSigned, nil
+	case settings.AppIndexFormatSandstormMarket:
+		return settings.AppIndexFormatSandstormMarket, nil
+	default:
+		return "", fmt.Errorf("%w: got %q (want %q or %q)", ErrBadIndexFormat, raw,
+			settings.AppIndexFormatSigned, settings.AppIndexFormatSandstormMarket)
+	}
+}
+
+// sandstormMarketOrigin derives the scheme+host[:port] origin used to build
+// the legacy market's package and icon URLs. The legacy format only accepts
+// an https APP_INDEX_URL.
+func (s *Service) sandstormMarketOrigin() (string, error) {
+	raw := s.indexURL()
+	if raw == "" {
+		return "", ErrNotConfigured
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || !strings.EqualFold(u.Scheme, "https") || u.User != nil {
+		return "", fmt.Errorf("APP_INDEX_URL must be an https URL in %s format, got %q",
+			settings.AppIndexFormatSandstormMarket, raw)
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
 func (s *Service) mirrorDir() string {
 	return strings.TrimSpace(s.settings.GetString("APP_INDEX_MIRROR_DIR"))
 }
@@ -170,8 +229,20 @@ func (s *Service) metaPath() string {
 	return filepath.Join(s.dir, MetaFileName)
 }
 
-func (s *Service) iconPath(appID string) string {
-	return filepath.Join(s.dir, IconsDirName, appID+".png")
+// readIconFromDir looks for an icon for appID under dir, trying each
+// supported extension in priority order. The media type is implied by the
+// extension, so no sidecar metadata file is needed.
+func readIconFromDir(dir, appID string) ([]byte, string, error) {
+	for _, f := range iconFormats {
+		data, err := readLimitedFile(filepath.Join(dir, appID+f.ext), MaxIconBytes)
+		if err == nil {
+			return data, f.contentType, nil
+		}
+		if !os.IsNotExist(err) {
+			return nil, "", err
+		}
+	}
+	return nil, "", os.ErrNotExist
 }
 
 // Index returns the current verified index. A cached copy is served without
@@ -190,18 +261,43 @@ func (s *Service) Index(ctx context.Context) ([]IndexApp, error) {
 }
 
 func (s *Service) cached() ([]IndexApp, error) {
-	key, err := s.publicKey()
+	format, err := s.indexFormat()
 	if err != nil {
+		return nil, err
+	}
+	var key ed25519.PublicKey
+	var origin string
+	if format == settings.AppIndexFormatSigned {
+		if key, err = s.publicKey(); err != nil {
+			return nil, err
+		}
+	} else if origin, err = s.sandstormMarketOrigin(); err != nil {
 		return nil, err
 	}
 	body, err := readLimitedFile(s.cachePath(), MaxIndexBytes)
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyIndex(body, key); err != nil {
-		return nil, fmt.Errorf("verifying cached app index: %w", err)
+	return parseIndexForFormat(format, body, origin, key, "verifying cached app index")
+}
+
+// parseIndexForFormat dispatches document parsing by APP_INDEX_FORMAT. In
+// signed mode it verifies the inline Ed25519 signature first; in
+// sandstorm-market mode it parses the legacy unsigned document and derives
+// package and icon URLs from origin. verifyPrefix labels verification errors
+// for the signed path.
+func parseIndexForFormat(format string, body []byte, origin string, key ed25519.PublicKey, verifyPrefix string) ([]IndexApp, error) {
+	switch format {
+	case settings.AppIndexFormatSigned:
+		if err := verifyIndex(body, key); err != nil {
+			return nil, fmt.Errorf("%s: %w", verifyPrefix, err)
+		}
+		return parseIndex(body)
+	case settings.AppIndexFormatSandstormMarket:
+		return parseSandstormIndex(body, origin)
+	default:
+		return nil, fmt.Errorf("%w: got %q", ErrBadIndexFormat, format)
 	}
-	return parseIndex(body)
 }
 
 // Refresh fetches (or, in mirror mode, reads) and verifies the index and
@@ -214,8 +310,17 @@ func (s *Service) Refresh(ctx context.Context) ([]IndexApp, error) {
 }
 
 func (s *Service) refreshLocked(ctx context.Context) ([]IndexApp, error) {
-	key, err := s.publicKey()
+	format, err := s.indexFormat()
 	if err != nil {
+		return nil, err
+	}
+	var key ed25519.PublicKey
+	var origin string
+	if format == settings.AppIndexFormatSigned {
+		if key, err = s.publicKey(); err != nil {
+			return nil, err
+		}
+	} else if origin, err = s.sandstormMarketOrigin(); err != nil {
 		return nil, err
 	}
 	if mirror := s.mirrorDir(); mirror != "" {
@@ -223,10 +328,7 @@ func (s *Service) refreshLocked(ctx context.Context) ([]IndexApp, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reading mirrored app index: %w", err)
 		}
-		if err := verifyIndex(body, key); err != nil {
-			return nil, fmt.Errorf("verifying app index: %w", err)
-		}
-		apps, err := parseIndex(body)
+		apps, err := parseIndexForFormat(format, body, origin, key, "verifying app index")
 		if err != nil {
 			return nil, err
 		}
@@ -278,10 +380,7 @@ func (s *Service) refreshLocked(ctx context.Context) ([]IndexApp, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reading cached app index: %w", err)
 		}
-		if err := verifyIndex(body, key); err != nil {
-			return nil, fmt.Errorf("verifying cached app index: %w", err)
-		}
-		apps, err := parseIndex(body)
+		apps, err := parseIndexForFormat(format, body, origin, key, "verifying cached app index")
 		if err != nil {
 			return nil, err
 		}
@@ -303,10 +402,7 @@ func (s *Service) refreshLocked(ctx context.Context) ([]IndexApp, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reading app index: %w", err)
 		}
-		if err := verifyIndex(body, key); err != nil {
-			return nil, fmt.Errorf("verifying app index: %w", err)
-		}
-		apps, err := parseIndex(body)
+		apps, err := parseIndexForFormat(format, body, origin, key, "verifying app index")
 		if err != nil {
 			return nil, err
 		}
@@ -325,39 +421,39 @@ func (s *Service) refreshLocked(ctx context.Context) ([]IndexApp, error) {
 	}
 }
 
-// Icon returns an app's icon bytes, reading the local mirror when configured
-// or the proxy cache first, and fetching from the index's iconUrl only on a
-// cache miss (R4/R5).
-func (s *Service) Icon(ctx context.Context, appID string) ([]byte, error) {
+// Icon returns an app's icon bytes and media type, reading the local mirror
+// when configured or the proxy cache first, and fetching from the index's
+// iconUrl only on a cache miss (R4/R5).
+func (s *Service) Icon(ctx context.Context, appID string) ([]byte, string, error) {
 	if !validAppID(appID) {
-		return nil, ErrNoIcon
+		return nil, "", ErrNoIcon
 	}
 	s.iconMu.Lock()
 	defer s.iconMu.Unlock()
 
 	if mirror := s.mirrorDir(); mirror != "" {
-		data, err := readLimitedFile(filepath.Join(mirror, IconsDirName, appID+".png"), MaxIconBytes)
+		data, contentType, err := readIconFromDir(filepath.Join(mirror, IconsDirName), appID)
 		if err != nil {
 			if os.IsNotExist(err) {
-				return nil, ErrNoIcon
+				return nil, "", ErrNoIcon
 			}
-			return nil, fmt.Errorf("reading mirrored icon: %w", err)
+			return nil, "", fmt.Errorf("reading mirrored icon: %w", err)
 		}
-		return data, nil
+		return data, contentType, nil
 	}
 
-	cachePath := s.iconPath(appID)
-	if data, err := readLimitedFile(cachePath, MaxIconBytes); err == nil {
-		return data, nil
+	iconsDir := filepath.Join(s.dir, IconsDirName)
+	if data, contentType, err := readIconFromDir(iconsDir, appID); err == nil {
+		return data, contentType, nil
 	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("reading cached icon: %w", err)
+		return nil, "", fmt.Errorf("reading cached icon: %w", err)
 	}
 	if s.offline() {
-		return nil, ErrOffline
+		return nil, "", ErrOffline
 	}
 	apps, err := s.Index(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	iconURL := ""
 	for _, app := range apps {
@@ -367,32 +463,73 @@ func (s *Service) Icon(ctx context.Context, appID string) ([]byte, error) {
 		}
 	}
 	if iconURL == "" {
-		return nil, ErrNoIcon
+		return nil, "", ErrNoIcon
 	}
 	parsed, err := url.Parse(iconURL)
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return nil, fmt.Errorf("app %s has an invalid iconUrl", appID)
+		return nil, "", fmt.Errorf("app %s has an invalid iconUrl", appID)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, iconURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("building icon request: %w", err)
+		return nil, "", fmt.Errorf("building icon request: %w", err)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetching app icon: %w", err)
+		return nil, "", fmt.Errorf("fetching app icon: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetching app icon: unexpected HTTP status %s", resp.Status)
+		return nil, "", fmt.Errorf("fetching app icon: unexpected HTTP status %s", resp.Status)
 	}
 	data, err := readLimited(resp.Body, MaxIconBytes)
 	if err != nil {
-		return nil, fmt.Errorf("reading app icon: %w", err)
+		return nil, "", fmt.Errorf("reading app icon: %w", err)
 	}
+	contentType, ok := iconContentType(resp.Header.Get("Content-Type"), iconURL, data)
+	if !ok {
+		return nil, "", fmt.Errorf("app %s has an unsupported icon content type %q",
+			appID, resp.Header.Get("Content-Type"))
+	}
+	ext := iconExtensionForContentType(contentType)
+	cachePath := filepath.Join(iconsDir, appID+ext)
 	if err := writeFileAtomic(cachePath, data, 0600); err != nil {
-		return nil, fmt.Errorf("caching app icon: %w", err)
+		return nil, "", fmt.Errorf("caching app icon: %w", err)
 	}
-	return data, nil
+	return data, contentType, nil
+}
+
+// iconContentType normalizes the upstream Content-Type to one of the
+// supported icon media types, falling back to sniffing the bytes (and, for
+// SVG served as XML or octet-stream, the file extension of iconURL).
+func iconContentType(header, iconURL string, data []byte) (string, bool) {
+	allowed := func(ct string) (string, bool) {
+		ct = strings.ToLower(strings.TrimSpace(ct))
+		if parsed, _, err := mime.ParseMediaType(ct); err == nil {
+			ct = parsed
+		}
+		switch ct {
+		case "image/png", "image/svg+xml", "image/jpeg", "image/webp":
+			return ct, true
+		}
+		return "", false
+	}
+	if ct, ok := allowed(header); ok {
+		return ct, true
+	}
+	if ct, ok := allowed(http.DetectContentType(data)); ok {
+		return ct, true
+	}
+	if strings.HasSuffix(strings.ToLower(iconURL), ".svg") ||
+		looksLikeSVG(data) {
+		return "image/svg+xml", true
+	}
+	return "", false
+}
+
+func looksLikeSVG(data []byte) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(string(data)))
+	return strings.HasPrefix(trimmed, "<svg") ||
+		(strings.HasPrefix(trimmed, "<?xml") && strings.Contains(trimmed, "<svg"))
 }
 
 func (s *Service) readMeta() (cacheMeta, bool) {
@@ -473,6 +610,105 @@ func parseIndex(body []byte) ([]IndexApp, error) {
 		}
 	}
 	return doc.Apps, nil
+}
+
+// sandstormIndexDoc is the legacy Sandstorm App Market index document served
+// at https://apps.sandstorm.org/apps/index.json (M11-01). It is unsigned and
+// has no packageUrl/iconUrl fields.
+type sandstormIndexDoc struct {
+	Apps []struct {
+		AppID            string   `json:"appId"`
+		Name             string   `json:"name"`
+		ShortDescription string   `json:"shortDescription"`
+		Categories       []string `json:"categories"`
+		Version          string   `json:"version"`
+		PackageID        string   `json:"packageId"`
+		ImageID          string   `json:"imageId"`
+	} `json:"apps"`
+}
+
+// parseSandstormIndex normalizes the legacy unsigned market document. All
+// package and icon URLs are derived from origin; URL fields in the document
+// are never trusted. Any entry with an invalid appId, packageId or imageId
+// rejects the whole document.
+func parseSandstormIndex(body []byte, origin string) ([]IndexApp, error) {
+	var doc sandstormIndexDoc
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("parsing app index: %w", err)
+	}
+	if doc.Apps == nil {
+		return nil, errors.New("parsing app index: missing \"apps\" list")
+	}
+	origin = strings.TrimRight(origin, "/")
+	seen := make(map[string]bool, len(doc.Apps))
+	apps := make([]IndexApp, 0, len(doc.Apps))
+	for i := range doc.Apps {
+		entry := &doc.Apps[i]
+		appID := strings.TrimSpace(entry.AppID)
+		if appID == "" {
+			return nil, fmt.Errorf("app index: app %d has no appId", i)
+		}
+		if !validAppID(appID) {
+			return nil, fmt.Errorf("app index: invalid appId %q", appID)
+		}
+		if seen[appID] {
+			return nil, fmt.Errorf("app index: duplicate appId %q", appID)
+		}
+		seen[appID] = true
+
+		packageID, err := legacyID(entry.PackageID, false)
+		if err != nil {
+			return nil, fmt.Errorf("app index: app %s has an invalid packageId: %w", appID, err)
+		}
+		imageID, err := legacyID(entry.ImageID, true)
+		if err != nil {
+			return nil, fmt.Errorf("app index: app %s has an invalid imageId: %w", appID, err)
+		}
+		categories := entry.Categories
+		if categories == nil {
+			categories = []string{}
+		}
+		apps = append(apps, IndexApp{
+			AppID:       appID,
+			Name:        entry.Name,
+			Tagline:     entry.ShortDescription,
+			Description: "",
+			Categories:  categories,
+			Version:     entry.Version,
+			PackageURL:  origin + "/packages/" + packageID,
+			IconURL:     origin + "/images/" + imageID,
+		})
+	}
+	return apps, nil
+}
+
+// legacyID validates a legacy index path component. Only [A-Za-z0-9_-]+ is
+// allowed; when allowExt is true a single allowed icon extension (png, svg,
+// jpg, jpeg, webp) may follow one dot. No separators, dot segments, query or
+// escape characters are accepted.
+func legacyID(raw string, allowExt bool) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", errors.New("empty identifier")
+	}
+	if len(s) > 128 {
+		return "", errors.New("identifier is too long")
+	}
+	base := s
+	if allowExt {
+		if i := strings.LastIndexByte(s, '.'); i >= 0 {
+			base = s[:i]
+			switch strings.ToLower(s[i+1:]) {
+			case "png", "svg", "jpg", "jpeg", "webp":
+			default:
+				return "", fmt.Errorf("unsupported file extension %q", s[i+1:])
+			}
+		}
+	}
+	if !validAppID(base) {
+		return "", fmt.Errorf("unsafe identifier %q", raw)
+	}
+	return s, nil
 }
 
 // validAppID accepts Sandstorm app ids and other safe filename characters: no

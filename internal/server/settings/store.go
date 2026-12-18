@@ -189,6 +189,16 @@ func IsSecret(name string) bool {
 	return logging.IsSecret(name)
 }
 
+// App-index document formats accepted by APP_INDEX_FORMAT.
+const (
+	// AppIndexFormatSigned is the default: the index carries an inline
+	// Ed25519 signature verified with APP_INDEX_PUBLIC_KEY.
+	AppIndexFormatSigned = "signed"
+	// AppIndexFormatSandstormMarket is the legacy unsigned Sandstorm App
+	// Market index format (M11-01).
+	AppIndexFormatSandstormMarket = "sandstorm-market"
+)
+
 // restartRequiredSettings are read once at startup (listeners, TLS, the
 // canonical URL). A stored change is allowed, but it takes effect only on the
 // next start.
@@ -319,6 +329,14 @@ func validateValue(name, value string) error {
 	switch typ.Which() {
 	case schema.Type_Which_text:
 		switch name {
+		case "APP_INDEX_FORMAT":
+			switch value {
+			case AppIndexFormatSigned, AppIndexFormatSandstormMarket:
+				return nil
+			default:
+				return fmt.Errorf("settings: APP_INDEX_FORMAT must be %q or %q, got %q",
+					AppIndexFormatSigned, AppIndexFormatSandstormMarket, value)
+			}
 		case "MEMORY_MAX":
 			return cgroup.ValidateMemoryMax(value)
 		case "CPU_MAX":

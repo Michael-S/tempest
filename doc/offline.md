@@ -32,9 +32,14 @@ process environment, then `/etc/tempest/env`, then the database setting.
   private address. An existing stored certificate is still loaded and served.
   An environment variable / database setting that leaves the public Let's
   Encrypt URL in place therefore disables ACME with a logged warning.
-- **App index and URL installs:** `APP_INDEX_URL` points at a signed app-index
-  JSON document; with `OFFLINE_MODE=true` and no `APP_INDEX_MIRROR_DIR`, the
-  server refuses to fetch it (the cached copy and the mirror are still served).
+- **App index and URL installs:** `APP_INDEX_URL` points at the app-index JSON
+  document (`APP_INDEX_FORMAT=signed`, the default, requires an inline Ed25519
+  signature verified with `APP_INDEX_PUBLIC_KEY`; `APP_INDEX_FORMAT=sandstorm-market`
+  consumes the legacy unsigned Sandstorm App Market index such as
+  `https://apps.sandstorm.org/apps/index.json`, with package and icon URLs
+  derived from the index origin and each `.spk` still verified on install).
+  With `OFFLINE_MODE=true` and no `APP_INDEX_MIRROR_DIR`, the server refuses to
+  fetch it (the cached copy and the mirror are still served).
   The Market tab and install-by-URL flows are implemented; in offline mode
   `POST /account/apps/install-url` and `POST /admin/apps/install-url` refuse
   with 403, the admin URL form and the shell's Market install/update controls
@@ -76,15 +81,20 @@ so the UI sees the package.
 
 `APP_INDEX_MIRROR_DIR` points at a local directory containing:
 
-- `index.json` — the same signed index document served by `APP_INDEX_URL`;
-- `icons/<appId>.png` — one icon per app in the index.
+- `index.json` — the index document served by `APP_INDEX_URL`, in the format
+  selected by `APP_INDEX_FORMAT`;
+- `icons/<appId>.png`, `icons/<appId>.svg`, `icons/<appId>.jpg` (or `.jpeg`,
+  `.webp`) — one icon per app in the index, with one of the supported
+  extensions.
 
 When it is set, the index and icons are read from the mirror instead of the
-network, including in offline mode, and are still verified with
-`APP_INDEX_PUBLIC_KEY`. Populate it with `rsync` from the index host (the
-signed `index.json`, the icons directory, and any `.spk` packages you want to
-serve). Offline mode refuses install-by-URL, so install packages locally with
-`tempest install-package`, or upload the `.spk` file on the shell's Apps page.
+network, including in offline mode. In `signed` format the mirror index is
+still verified with `APP_INDEX_PUBLIC_KEY`; in `sandstorm-market` format it is
+parsed as the legacy unsigned index. Populate it with `rsync` from the index
+host (the `index.json`, the icons directory, and any `.spk` packages you want
+to serve). Offline mode refuses install-by-URL, so install packages locally
+with `tempest install-package`, or upload the `.spk` file on the shell's Apps
+page.
 
 ## Local DNS and TLS
 

@@ -56,7 +56,9 @@ Do not expect these in this release; they are tracked in
   per-grain overrides at `/admin/grains` (`M6-05a`), per-grain disk quotas with
   a project-quota helper and a size-check fallback (`M6-05b`), and Cap'n Proto
   message limits (`M6-06`). See [Hardening](hardening.md).
-- Payments, hosted app market services, Oasis/Blackrock orchestration, and
-  account conversion for guest identities. See
+- Payments, hosting an app market service, Oasis/Blackrock orchestration, and
+  account conversion for guest identities. Consuming the hosted Sandstorm App
+  Market index is supported as an explicit opt-in (`APP_INDEX_FORMAT=sandstorm-market`).
+  See
   [API compatibility](develop/api-compat.md#known-gaps-and-unimplemented-surface)
   for app-facing gaps.

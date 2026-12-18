@@ -317,12 +317,15 @@ func TestOfflineModeUsesMirror(t *testing.T) {
 	if len(apps) != 1 || apps[0].AppID != "app1" {
 		t.Fatalf("apps = %+v", apps)
 	}
-	got, err := svc.Icon(context.Background(), "app1")
+	got, contentType, err := svc.Icon(context.Background(), "app1")
 	if err != nil {
 		t.Fatalf("Icon from mirror: %v", err)
 	}
 	if !bytes.Equal(got, icon) {
 		t.Fatalf("icon = %q, want %q", got, icon)
+	}
+	if contentType != "image/png" {
+		t.Fatalf("contentType = %q, want image/png", contentType)
 	}
 }
 
@@ -339,7 +342,7 @@ func TestOfflineModeWithoutMirrorFails(t *testing.T) {
 	if _, err := svc.Index(context.Background()); !errors.Is(err, ErrOffline) {
 		t.Fatalf("Index err = %v, want ErrOffline", err)
 	}
-	if _, err := svc.Icon(context.Background(), "app1"); !errors.Is(err, ErrOffline) {
+	if _, _, err := svc.Icon(context.Background(), "app1"); !errors.Is(err, ErrOffline) {
 		t.Fatalf("Icon err = %v, want ErrOffline", err)
 	}
 }
@@ -367,13 +370,16 @@ func TestIconProxyCaches(t *testing.T) {
 	if _, err := svc.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
-	first, err := svc.Icon(context.Background(), "app1")
+	first, firstType, err := svc.Icon(context.Background(), "app1")
 	if err != nil {
 		t.Fatalf("first Icon: %v", err)
 	}
-	second, err := svc.Icon(context.Background(), "app1")
+	second, secondType, err := svc.Icon(context.Background(), "app1")
 	if err != nil {
 		t.Fatalf("second Icon: %v", err)
+	}
+	if firstType != "image/png" || secondType != "image/png" {
+		t.Fatalf("contentTypes = %q / %q, want image/png", firstType, secondType)
 	}
 	if !bytes.Equal(first, icon) || !bytes.Equal(second, icon) {
 		t.Fatalf("icon bytes differ: %q / %q", first, second)
@@ -384,4 +390,392 @@ func TestIconProxyCaches(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, IconsDirName, "app1.png")); err != nil {
 		t.Fatalf("icon not cached at the expected path: %v", err)
 	}
+}
+
+// legacyMarketApp builds one entry of the legacy Sandstorm App Market index.
+func legacyMarketApp(appID, packageID, imageID string) map[string]any {
+	return map[string]any{
+		"appId":            appID,
+		"name":             "App One",
+		"version":          "13.59~2026-12-15",
+		"packageId":        packageID,
+		"imageId":          imageID,
+		"shortDescription": "A short tagline",
+		"categories":       []string{"Productivity", "Office"},
+		"webUrl":           "https://example.test/web",
+		"codeLink":         "https://example.test/code",
+		"isOpenSource":     true,
+		"versionNumber":    1359,
+	}
+}
+
+func legacyMarketBody(t *testing.T, apps ...map[string]any) []byte {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"apps": apps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func TestSandstormMarketIndexNormalized(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apps/index.json" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(legacyMarketBody(t, legacyMarketApp("app1", "pkg1", "img1.svg")))
+	}))
+	t.Cleanup(srv.Close)
+
+	svc := New(testSettings{
+		"APP_INDEX_URL":    srv.URL + "/apps/index.json",
+		"APP_INDEX_FORMAT": "sandstorm-market",
+	}, t.TempDir(), srv.Client())
+	apps, err := svc.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if len(apps) != 1 {
+		t.Fatalf("apps = %+v, want 1 entry", apps)
+	}
+	app := apps[0]
+	if app.AppID != "app1" || app.Name != "App One" || app.Tagline != "A short tagline" ||
+		app.Description != "" || app.Version != "13.59~2026-12-15" {
+		t.Fatalf("unexpected app: %+v", app)
+	}
+	if len(app.Categories) != 2 || app.Categories[0] != "Productivity" {
+		t.Fatalf("categories = %+v", app.Categories)
+	}
+	if app.PackageURL != srv.URL+"/packages/pkg1" {
+		t.Fatalf("PackageURL = %q, want %q", app.PackageURL, srv.URL+"/packages/pkg1")
+	}
+	if app.IconURL != srv.URL+"/images/img1.svg" {
+		t.Fatalf("IconURL = %q, want %q", app.IconURL, srv.URL+"/images/img1.svg")
+	}
+}
+
+func TestSandstormMarketRequiresHTTPS(t *testing.T) {
+	var requests int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requests, 1)
+		_, _ = w.Write(legacyMarketBody(t, legacyMarketApp("app1", "pkg1", "img1.svg")))
+	}))
+	t.Cleanup(srv.Close)
+
+	svc := New(testSettings{
+		"APP_INDEX_URL":    srv.URL + "/apps/index.json",
+		"APP_INDEX_FORMAT": "sandstorm-market",
+	}, t.TempDir(), srv.Client())
+	if _, err := svc.Refresh(context.Background()); err == nil {
+		t.Fatal("an http APP_INDEX_URL was accepted in sandstorm-market format")
+	} else if !strings.Contains(err.Error(), "https") {
+		t.Fatalf("err = %v, want an https requirement message", err)
+	}
+	if atomic.LoadInt32(&requests) != 0 {
+		t.Fatal("sandstorm-market mode fetched over http before validating the URL")
+	}
+}
+
+func TestSandstormMarketRejectsUnsafeIDs(t *testing.T) {
+	const origin = "https://market.example.test"
+	cases := []struct {
+		name      string
+		app       map[string]any
+		wantError string
+	}{
+		{"missing packageId", legacyMarketApp("app1", "", "img.svg"), "packageId"},
+		{"dot-dot packageId", legacyMarketApp("app1", "../evil", "img.svg"), "packageId"},
+		{"slash packageId", legacyMarketApp("app1", "a/b", "img.svg"), "packageId"},
+		{"query packageId", legacyMarketApp("app1", "pkg?x=1", "img.svg"), "packageId"},
+		{"dot packageId", legacyMarketApp("app1", "pkg.png", "img.svg"), "packageId"},
+		{"missing imageId", legacyMarketApp("app1", "pkg1", ""), "imageId"},
+		{"dot-dot imageId", legacyMarketApp("app1", "pkg1", "../icon.svg"), "imageId"},
+		{"slash imageId", legacyMarketApp("app1", "pkg1", "dir/icon.svg"), "imageId"},
+		{"escape imageId", legacyMarketApp("app1", "pkg1", "icon%2fsvg"), "imageId"},
+		{"unsupported extension", legacyMarketApp("app1", "pkg1", "icon.gif"), "imageId"},
+		{"bad appId", legacyMarketApp("../app", "pkg1", "icon.svg"), "appId"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parseSandstormIndex(legacyMarketBody(t, tc.app), origin)
+			if err == nil {
+				t.Fatalf("unsafe entry was accepted: %+v", tc.app)
+			}
+			if !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("err = %v, want a message mentioning %q", err, tc.wantError)
+			}
+		})
+	}
+
+	// One bad entry rejects the whole document, even after a valid one.
+	body := legacyMarketBody(t,
+		legacyMarketApp("good", "pkg1", "icon.svg"),
+		legacyMarketApp("bad", "", "icon.svg"))
+	if _, err := parseSandstormIndex(body, origin); err == nil {
+		t.Fatal("a document with one bad entry was accepted")
+	}
+}
+
+func TestSandstormMarketIgnoresSignature(t *testing.T) {
+	// A document carrying a bogus "signature" member must parse in
+	// sandstorm-market mode (no signature check exists there) ...
+	signedLooking := map[string]any{
+		"apps":      []map[string]any{legacyMarketApp("app1", "pkg1", "img1.svg")},
+		"signature": "bogus-looking-signature",
+	}
+	raw, err := json.Marshal(signedLooking)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseSandstormIndex(raw, "https://market.example.test"); err != nil {
+		t.Fatalf("sandstorm-market mode rejected a signed-looking document: %v", err)
+	}
+
+	// ... and the same document must still be refused in the default signed
+	// format, proving sandstorm-market is never a fallback for a bad signature.
+	srv := serveBytes(t, raw)
+	svc := New(testSettings{
+		"APP_INDEX_URL": srv.URL + "/index.json",
+	}, t.TempDir(), nil)
+	if _, err := svc.Refresh(context.Background()); err == nil {
+		t.Fatal("signed mode accepted an unsigned legacy document")
+	}
+}
+
+func TestUnsupportedIndexFormatRefused(t *testing.T) {
+	var requests int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requests, 1)
+		_, _ = w.Write(legacyMarketBody(t, legacyMarketApp("app1", "pkg1", "img1.svg")))
+	}))
+	t.Cleanup(srv.Close)
+
+	svc := New(testSettings{
+		"APP_INDEX_URL":    srv.URL + "/apps/index.json",
+		"APP_INDEX_FORMAT": "legacy",
+	}, t.TempDir(), srv.Client())
+	for name, fn := range map[string]func(context.Context) ([]IndexApp, error){
+		"Refresh": svc.Refresh,
+		"Index":   svc.Index,
+	} {
+		_, err := fn(context.Background())
+		if !errors.Is(err, ErrBadIndexFormat) {
+			t.Fatalf("%s err = %v, want ErrBadIndexFormat", name, err)
+		}
+	}
+	if atomic.LoadInt32(&requests) != 0 {
+		t.Fatal("an unknown APP_INDEX_FORMAT still made an HTTP request")
+	}
+}
+
+func TestSandstormMarketCacheAndRefresh(t *testing.T) {
+	var body atomic.Value
+	body.Store(legacyMarketBody(t, legacyMarketApp("app1", "pkg1", "img1.svg")))
+	var requests int32
+	var sawConditional int32
+	var fail atomic.Bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requests, 1)
+		if fail.Load() {
+			http.Error(w, "upstream down", http.StatusInternalServerError)
+			return
+		}
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			atomic.StoreInt32(&sawConditional, 1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		_, _ = w.Write(body.Load().([]byte))
+	}))
+	t.Cleanup(srv.Close)
+
+	svc := New(testSettings{
+		"APP_INDEX_URL":    srv.URL + "/apps/index.json",
+		"APP_INDEX_FORMAT": "sandstorm-market",
+	}, t.TempDir(), srv.Client())
+	first, err := svc.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("first Refresh: %v", err)
+	}
+	second, err := svc.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("second Refresh: %v", err)
+	}
+	if len(first) != 1 || len(second) != 1 || second[0].AppID != "app1" ||
+		second[0].PackageURL != srv.URL+"/packages/pkg1" {
+		t.Fatalf("index changed across 304: first=%+v second=%+v", first, second)
+	}
+	if got := atomic.LoadInt32(&requests); got != 2 {
+		t.Fatalf("requests = %d, want 2 (initial + revalidation)", got)
+	}
+	if atomic.LoadInt32(&sawConditional) != 1 {
+		t.Fatal("second request did not send If-None-Match")
+	}
+
+	fail.Store(true)
+	if _, err := svc.Refresh(context.Background()); err == nil {
+		t.Fatal("failed refresh was reported as success")
+	}
+	apps, err := svc.Index(context.Background())
+	if err != nil {
+		t.Fatalf("Index after failed refresh: %v", err)
+	}
+	if len(apps) != 1 || apps[0].AppID != "app1" {
+		t.Fatalf("cached list changed after failed refresh: %+v", apps)
+	}
+}
+
+func TestIconContentTypeFromUpstream(t *testing.T) {
+	pngData := []byte("\x89PNG\r\n\x1a\nfetched-png")
+	svgData := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>`)
+
+	t.Run("png from header", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/apps/index.json":
+				_, _ = w.Write(legacyMarketBody(t, legacyMarketApp("app1", "pkg1", "icon.png")))
+			case "/images/icon.png":
+				w.Header().Set("Content-Type", "image/png")
+				_, _ = w.Write(pngData)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		dir := t.TempDir()
+		svc := New(testSettings{
+			"APP_INDEX_URL":    srv.URL + "/apps/index.json",
+			"APP_INDEX_FORMAT": "sandstorm-market",
+		}, dir, srv.Client())
+		if _, err := svc.Refresh(context.Background()); err != nil {
+			t.Fatalf("Refresh: %v", err)
+		}
+		data, contentType, err := svc.Icon(context.Background(), "app1")
+		if err != nil {
+			t.Fatalf("Icon: %v", err)
+		}
+		if contentType != "image/png" || !bytes.Equal(data, pngData) {
+			t.Fatalf("Icon = %q, %q; want image/png", data, contentType)
+		}
+		if _, err := os.Stat(filepath.Join(dir, IconsDirName, "app1.png")); err != nil {
+			t.Fatalf("png icon not cached with .png extension: %v", err)
+		}
+	})
+
+	t.Run("svg from header", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/apps/index.json":
+				_, _ = w.Write(legacyMarketBody(t, legacyMarketApp("app1", "pkg1", "icon.svg")))
+			case "/images/icon.svg":
+				w.Header().Set("Content-Type", "image/svg+xml")
+				_, _ = w.Write(svgData)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		dir := t.TempDir()
+		svc := New(testSettings{
+			"APP_INDEX_URL":    srv.URL + "/apps/index.json",
+			"APP_INDEX_FORMAT": "sandstorm-market",
+		}, dir, srv.Client())
+		if _, err := svc.Refresh(context.Background()); err != nil {
+			t.Fatalf("Refresh: %v", err)
+		}
+		data, contentType, err := svc.Icon(context.Background(), "app1")
+		if err != nil {
+			t.Fatalf("Icon: %v", err)
+		}
+		if contentType != "image/svg+xml" || !bytes.Equal(data, svgData) {
+			t.Fatalf("Icon = %q, %q; want image/svg+xml", data, contentType)
+		}
+		if _, err := os.Stat(filepath.Join(dir, IconsDirName, "app1.svg")); err != nil {
+			t.Fatalf("svg icon not cached with .svg extension: %v", err)
+		}
+	})
+
+	t.Run("svg sniffed when header is octet-stream", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/apps/index.json":
+				_, _ = w.Write(legacyMarketBody(t, legacyMarketApp("app1", "pkg1", "icon.svg")))
+			case "/images/icon.svg":
+				w.Header().Set("Content-Type", "application/octet-stream")
+				_, _ = w.Write(svgData)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		svc := New(testSettings{
+			"APP_INDEX_URL":    srv.URL + "/apps/index.json",
+			"APP_INDEX_FORMAT": "sandstorm-market",
+		}, t.TempDir(), srv.Client())
+		if _, err := svc.Refresh(context.Background()); err != nil {
+			t.Fatalf("Refresh: %v", err)
+		}
+		_, contentType, err := svc.Icon(context.Background(), "app1")
+		if err != nil {
+			t.Fatalf("Icon: %v", err)
+		}
+		if contentType != "image/svg+xml" {
+			t.Fatalf("contentType = %q, want image/svg+xml", contentType)
+		}
+	})
+
+	t.Run("unsupported type refused", func(t *testing.T) {
+		// Use a safe imageId (no extension) so this exercises the upstream
+		// content-type limit rather than legacyID's extension allowlist.
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/apps/index.json":
+				_, _ = w.Write(legacyMarketBody(t, legacyMarketApp("app1", "pkg1", "icongif")))
+			case "/images/icongif":
+				w.Header().Set("Content-Type", "image/gif")
+				_, _ = w.Write([]byte("GIF89a"))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		svc := New(testSettings{
+			"APP_INDEX_URL":    srv.URL + "/apps/index.json",
+			"APP_INDEX_FORMAT": "sandstorm-market",
+		}, t.TempDir(), srv.Client())
+		if _, err := svc.Refresh(context.Background()); err != nil {
+			t.Fatalf("Refresh: %v", err)
+		}
+		if _, _, err := svc.Icon(context.Background(), "app1"); err == nil {
+			t.Fatal("image/gif icon was accepted")
+		}
+	})
+
+	t.Run("mirror svg", func(t *testing.T) {
+		mirror := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(mirror, IconsDirName), 0700); err != nil {
+			t.Fatal(err)
+		}
+		index := legacyMarketBody(t, legacyMarketApp("app1", "pkg1", "icon.svg"))
+		if err := os.WriteFile(filepath.Join(mirror, IndexFileName), index, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(mirror, IconsDirName, "app1.svg"), svgData, 0600); err != nil {
+			t.Fatal(err)
+		}
+		svc := New(testSettings{
+			"APP_INDEX_URL":        "https://market.example.test/apps/index.json",
+			"APP_INDEX_FORMAT":     "sandstorm-market",
+			"APP_INDEX_MIRROR_DIR": mirror,
+		}, t.TempDir(), nil)
+		data, contentType, err := svc.Icon(context.Background(), "app1")
+		if err != nil {
+			t.Fatalf("Icon from mirror: %v", err)
+		}
+		if contentType != "image/svg+xml" || !bytes.Equal(data, svgData) {
+			t.Fatalf("Icon = %q, %q; want mirrored svg", data, contentType)
+		}
+	})
 }

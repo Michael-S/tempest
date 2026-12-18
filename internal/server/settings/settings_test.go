@@ -1,6 +1,27 @@
 package settings
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestValidateAppIndexFormat(t *testing.T) {
+	for _, ok := range []string{AppIndexFormatSigned, AppIndexFormatSandstormMarket} {
+		if err := Validate("APP_INDEX_FORMAT", ok); err != nil {
+			t.Errorf("Validate(APP_INDEX_FORMAT, %q) = %v, want nil", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "legacy", "SIGNED", "sandstorm_market"} {
+		err := Validate("APP_INDEX_FORMAT", bad)
+		if err == nil {
+			t.Errorf("Validate(APP_INDEX_FORMAT, %q) = nil, want error", bad)
+			continue
+		}
+		if !strings.Contains(err.Error(), "APP_INDEX_FORMAT") {
+			t.Errorf("Validate(APP_INDEX_FORMAT, %q) error %q does not name the setting", bad, err)
+		}
+	}
+}
 
 func TestGetBool(t *testing.T) {
 	// TRUST_PROXY declares default = false, so an unset variable must not

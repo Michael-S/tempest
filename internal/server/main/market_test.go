@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -555,4 +556,107 @@ func TestAdminInstallByURLForm(t *testing.T) {
 	assert.Equal(t, auditActionAppInstall, rows[0].Action)
 	assert.Equal(t, string(pkgs[0].ID), rows[0].Target)
 	assert.Contains(t, rows[0].Detail, "source=url")
+}
+
+// TestAppIndexSandstormMarketListing covers M11-01: with APP_INDEX_FORMAT
+// set to sandstorm-market, GET /account/apps/index normalizes a legacy
+// Sandstorm App Market document, derives package and icon URLs from the index
+// origin, and still fills the caller's installedVersion.
+func TestAppIndexSandstormMarketListing(t *testing.T) {
+	oldIndexDir := indexDir
+	indexDir = t.TempDir()
+	t.Cleanup(func() { indexDir = oldIndexDir })
+
+	t.Setenv("OFFLINE_MODE", "")
+	t.Setenv("APP_INDEX_MIRROR_DIR", "")
+	t.Setenv("APP_INDEX_PUBLIC_KEY", "")
+	t.Setenv("APP_INDEX_URL", "https://market.example.test/apps/index.json")
+	t.Setenv("APP_INDEX_FORMAT", "sandstorm-market")
+
+	legacy := map[string]any{
+		"apps": []map[string]any{{
+			"appId":            "app1",
+			"name":             "App One",
+			"version":          "13.59~2026-12-15",
+			"packageId":        "pkg1",
+			"imageId":          "img1.svg",
+			"shortDescription": "A short tagline",
+			"categories":       []string{"Productivity", "Office"},
+			"versionNumber":    1359,
+		}},
+	}
+	body, err := json.Marshal(legacy)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(indexDir, market.IndexFileName), body, 0600))
+
+	db := openTestDB(t)
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	manifest := testManifest(t, 0)
+	manifest.SetAppVersion(7)
+	require.NoError(t, tx.AddPackage(database.Package{
+		ID:          "pkg_app1",
+		AppID:       "app1",
+		InstallTime: time.Now(),
+		Manifest:    manifest,
+	}))
+	require.NoError(t, tx.ReadyPackage("pkg_app1"))
+	require.NoError(t, tx.Commit())
+
+	srv, _ := newTestServer(t, db)
+	cookie, _ := loginDev(t, srv, "alice", "")
+
+	rec := withCookie(t, srv, "GET", "/account/apps/index", cookie)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var got appIndexResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got), "body: %s", rec.Body.String())
+	require.Len(t, got.Apps, 1)
+	entry := got.Apps[0]
+	assert.Equal(t, "app1", entry.AppID)
+	assert.Equal(t, "App One", entry.Name)
+	assert.Equal(t, "A short tagline", entry.Tagline)
+	assert.Equal(t, "", entry.Description)
+	assert.Equal(t, "13.59~2026-12-15", entry.LatestVersion)
+	assert.Equal(t, "7", entry.InstalledVersion)
+	assert.Equal(t, []string{"Productivity", "Office"}, entry.Categories)
+	assert.Equal(t, "https://market.example.test/packages/pkg1", entry.PackageURL)
+	assert.Equal(t, "/account/apps/index/icon/app1", entry.IconURL)
+}
+
+// TestAppIndexIconSVGContentType covers M11-01 R5: an SVG icon read from the
+// mirror is served with Content-Type image/svg+xml, not image/png.
+func TestAppIndexIconSVGContentType(t *testing.T) {
+	mirror := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(mirror, market.IconsDirName), 0700))
+	legacy := map[string]any{
+		"apps": []map[string]any{{
+			"appId":            "app1",
+			"name":             "App One",
+			"version":          "1.0",
+			"packageId":        "pkg1",
+			"imageId":          "img1.svg",
+			"shortDescription": "A short tagline",
+			"categories":       []string{"Tools"},
+		}},
+	}
+	body, err := json.Marshal(legacy)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(mirror, market.IndexFileName), body, 0600))
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>`)
+	require.NoError(t, os.WriteFile(filepath.Join(mirror, market.IconsDirName, "app1.svg"), svg, 0600))
+
+	t.Setenv("OFFLINE_MODE", "true")
+	t.Setenv("APP_INDEX_URL", "https://market.example.test/apps/index.json")
+	t.Setenv("APP_INDEX_FORMAT", "sandstorm-market")
+	t.Setenv("APP_INDEX_MIRROR_DIR", mirror)
+	t.Setenv("APP_INDEX_PUBLIC_KEY", "")
+
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	cookie, _ := loginDev(t, srv, "alice", "")
+
+	rec := withCookie(t, srv, "GET", "/account/apps/index/icon/app1", cookie)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	assert.Equal(t, "image/svg+xml", rec.Header().Get("Content-Type"))
+	assert.Equal(t, svg, rec.Body.Bytes())
 }

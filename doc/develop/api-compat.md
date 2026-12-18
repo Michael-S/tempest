@@ -78,9 +78,11 @@ it is not a claim that the third-party package was run end to end here.
   shell's API tokens page (`#/api-tokens`) and served on a token host or by
   bearer header (`M6-03a`/`M6-03b`), with a grain or account-wide scope,
   permission set, optional expiry and one delivery form.
-- **Market:** signed app-index backend, the shell's Market tab with
+- **Market:** signed app-index backend plus the opt-in
+  `APP_INDEX_FORMAT=sandstorm-market` legacy Sandstorm App Market index
+  (derived package/icon URLs, SVG/PNG icons), the shell's Market tab with
   search/category filter, install/update, and HTTPS install-by-URL on the
-  user and admin routes (`M6-01a`/`M6-01b`).
+  user and admin routes (`M6-01a`/`M6-01b`/`M11-01`).
 - **Organizations/admin:** `/admin` users, invites, apps, settings, SMTP test,
   organizations/branding, audit log; `AdminSession` capability with role
   re-checked per call.
@@ -108,7 +110,7 @@ it is not a claim that the third-party package was run end to end here.
 | `ApiSession` capability | stub | Unimplemented; `HackSessionContext.obsolete*` methods (and the schema's token-creating stubs) report removal. API tokens are managed over the shell's HTTP JSON routes instead. |
 | `getUdpPort` on `IpNetwork` | not implemented | Reports `Unimplemented`; TCP only. |
 | Guest identity conversion | not implemented | `M2-05` R5 (`convertAnonymous`/`mergeAccounts`) was skipped; an anonymous visitor can redeem a link but cannot become a named account. |
-| Payments / hosted market / Oasis (`M6-07`) | out of scope | Apps are installed from `.spk` files or the signed index; no purchase step. |
+| Payments / hosted market / Oasis (`M6-07`) | out of scope | Apps are installed from `.spk` files or an app index (signed, or the opt-in legacy Sandstorm market index); no purchase step, and Tempest does not host a market service. |
 
 The compatibility matrix for release readiness is the five apps in the table
 above; when you add or change an app-facing capability, update this page and the

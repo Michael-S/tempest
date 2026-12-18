@@ -192,23 +192,38 @@ const adminSettings: List(Setting) = [
     default = (bool = false),
   ),
 
-  ( # URL of the signed app-index JSON document (M6-01a). Empty means the
+  ( # URL of the app-index JSON document (M6-01a). Empty means the
     # app index is disabled: the market has no remote catalogue to read.
-    # Only http(s) URLs are accepted.
+    # Only http(s) URLs are accepted in the default "signed" format; the
+    # "sandstorm-market" format requires https (M11-01).
     name = "APP_INDEX_URL",
     type = (text = void),
     default = (text = ""),
   ),
+  ( # Format of the app-index JSON document at APP_INDEX_URL (M11-01).
+    # "signed" (default) requires the inline Ed25519 signature verified
+    # with APP_INDEX_PUBLIC_KEY. "sandstorm-market" consumes the legacy
+    # unsigned Sandstorm App Market index (for example
+    # https://apps.sandstorm.org/apps/index.json): package and icon URLs
+    # are derived from the index origin, and each package's own signature
+    # is still verified at install. Any other value is a configuration
+    # error.
+    name = "APP_INDEX_FORMAT",
+    type = (text = void),
+    default = (text = "signed"),
+  ),
   ( # Ed25519 public key that verifies APP_INDEX_URL's inline signature,
     # hex or base64. This is a trust root: an admin who can change it can
     # make any index look valid, so changes are written to the audit log.
-    # The public key is not a credential and is displayed normally.
+    # Not used by the "sandstorm-market" format. The public key is not a
+    # credential and is displayed normally.
     name = "APP_INDEX_PUBLIC_KEY",
     type = (text = void),
   ),
   ( # Optional local app-index mirror directory (M6-01a). When set, the
-    # index is read from <dir>/index.json and icons from <dir>/icons/<appId>.png
-    # instead of being fetched over the network. Works in OFFLINE_MODE.
+    # index is read from <dir>/index.json and icons from
+    # <dir>/icons/<appId>.{png,svg,jpg,jpeg,webp} instead of being fetched
+    # over the network. Works in OFFLINE_MODE.
     name = "APP_INDEX_MIRROR_DIR",
     type = (text = void),
   ),

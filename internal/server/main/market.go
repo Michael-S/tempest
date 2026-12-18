@@ -117,7 +117,7 @@ func (s *server) handleAppIndexIcon(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	appID := mux.Vars(req)["appId"]
-	data, err := s.market.Icon(req.Context(), appID)
+	data, contentType, err := s.market.Icon(req.Context(), appID)
 	switch {
 	case errors.Is(err, market.ErrNoIcon):
 		http.Error(w, "no icon for this app", http.StatusNotFound)
@@ -130,7 +130,7 @@ func (s *server) handleAppIndexIcon(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "could not load the app icon", http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(http.StatusOK)
@@ -143,7 +143,8 @@ func (s *server) writeAppIndexError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, market.ErrOffline):
 		s.writeJSONError(w, http.StatusServiceUnavailable, err.Error())
-	case errors.Is(err, market.ErrNotConfigured), errors.Is(err, market.ErrKeyNotConfigured):
+	case errors.Is(err, market.ErrNotConfigured), errors.Is(err, market.ErrKeyNotConfigured),
+		errors.Is(err, market.ErrBadIndexFormat):
 		s.writeJSONError(w, http.StatusServiceUnavailable, err.Error())
 	default:
 		s.log.Warn("app index unavailable", "error", err)
@@ -169,7 +170,8 @@ func (s *server) marketLoop(ctx context.Context) {
 				}
 				if errors.Is(err, market.ErrOffline) ||
 					errors.Is(err, market.ErrNotConfigured) ||
-					errors.Is(err, market.ErrKeyNotConfigured) {
+					errors.Is(err, market.ErrKeyNotConfigured) ||
+					errors.Is(err, market.ErrBadIndexFormat) {
 					continue
 				}
 				s.log.Warn("refreshing app index", "error", err)
