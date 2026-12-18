@@ -18,12 +18,14 @@ import (
 // normalised index is the only source of app entries; the browser never
 // fetches the index host or package URLs directly.
 type MarketState struct {
-	Apps       []MarketEntry
-	Loaded     bool
-	Error      string
-	Query      string
-	Category   string
-	Installing string // appId currently being installed/updated
+	Apps     []MarketEntry
+	Loaded   bool
+	Error    string
+	Query    string
+	Category string
+	// Installing tracks every appId with an install/update in flight. Several
+	// installs may run at once, so this is a set, not a single slot.
+	Installing map[string]bool
 }
 
 // MarketEntry mirrors one entry of GET /account/apps/index (M6-01a's
@@ -141,10 +143,13 @@ func (msg MarketInstall) Update(m *Model) Cmd {
 		m.Market.Error = m.L10N.T("errors.market_no_url")
 		return nil
 	}
-	if m.Market.Installing != "" {
+	if m.Market.Installing == nil {
+		m.Market.Installing = make(map[string]bool)
+	}
+	if m.Market.Installing[msg.AppID] {
 		return nil
 	}
-	m.Market.Installing = msg.AppID
+	m.Market.Installing[msg.AppID] = true
 	m.Market.Error = ""
 	global := msg.Global && m.IsAdmin()
 	body, err := json.Marshal(map[string]any{
@@ -152,7 +157,7 @@ func (msg MarketInstall) Update(m *Model) Cmd {
 		"global": global,
 	})
 	if err != nil {
-		m.Market.Installing = ""
+		delete(m.Market.Installing, msg.AppID)
 		m.Market.Error = m.L10N.T("errors.market_install")
 		return nil
 	}
@@ -170,7 +175,7 @@ func (msg MarketInstall) Update(m *Model) Cmd {
 }
 
 func (msg MarketInstallDone) Update(m *Model) Cmd {
-	m.Market.Installing = ""
+	delete(m.Market.Installing, msg.AppID)
 	if msg.Err != "" {
 		m.Market.Error = msg.Err
 		return nil
@@ -407,7 +412,7 @@ func (m Model) viewMarketEntry(ms tea.MessageSender[Model], entry MarketEntry) v
 }
 
 func (m Model) viewMarketInstallButton(ms tea.MessageSender[Model], entry MarketEntry) vdom.VNode {
-	if m.Market.Installing == entry.AppID {
+	if m.Market.Installing[entry.AppID] {
 		return h("button", a{
 			"type":     "button",
 			"class":    "market-install",

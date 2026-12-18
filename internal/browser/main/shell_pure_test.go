@@ -72,6 +72,43 @@ func TestFilterMarketEntries(t *testing.T) {
 	}
 }
 
+func TestMarketAllowsConcurrentInstalls(t *testing.T) {
+	var m Model
+
+	cmd := (MarketInstall{AppID: "app1", URL: "https://example.test/app1.spk"}).Update(&m)
+	if cmd == nil {
+		t.Fatal("first MarketInstall returned no command")
+	}
+	if !m.Market.Installing["app1"] {
+		t.Fatalf("Installing = %v, want app1 marked in flight", m.Market.Installing)
+	}
+
+	cmd = (MarketInstall{AppID: "app2", URL: "https://example.test/app2.spk"}).Update(&m)
+	if cmd == nil {
+		t.Fatal("second MarketInstall while app1 is installing returned no command")
+	}
+	if !m.Market.Installing["app1"] || !m.Market.Installing["app2"] {
+		t.Fatalf("Installing = %v, want both app1 and app2 in flight", m.Market.Installing)
+	}
+
+	if dup := (MarketInstall{AppID: "app1", URL: "https://example.test/app1.spk"}).Update(&m); dup != nil {
+		t.Fatal("duplicate install of an in-flight app should be ignored")
+	}
+
+	(MarketInstallDone{AppID: "app1"}).Update(&m)
+	if m.Market.Installing["app1"] {
+		t.Fatal("app1 should be cleared when its install finishes")
+	}
+	if !m.Market.Installing["app2"] {
+		t.Fatal("app2 must stay in flight when app1 finishes")
+	}
+
+	(MarketInstallDone{AppID: "app2"}).Update(&m)
+	if len(m.Market.Installing) != 0 {
+		t.Fatalf("Installing = %v, want empty after all installs finish", m.Market.Installing)
+	}
+}
+
 func TestTruncateRunes(t *testing.T) {
 	if got := truncateRunes("héllo", 2); got != "hé" {
 		t.Errorf("truncateRunes(\"héllo\", 2) = %q, want %q", got, "hé")
