@@ -226,6 +226,12 @@ source install.
 - **Read-only file problems after `make install`:** the `sandstorm` user must
   own `<localstatedir>/sandstorm` and write to `<localstatedir>/tmp/tempest`
   (and the service's `ProtectSystem=strict` `ReadWritePaths` must include both).
+  The parent `<localstatedir>/tmp` must also be traversable (mode 0755); with
+  mode 0700 the service panics at startup with a permission denied error while
+  creating `<localstatedir>/tmp/tempest`. Fix both with
+  `sudo install -d -m 0755 <localstatedir>/tmp` and
+  `sudo install -d -m 0700 -o sandstorm -g sandstorm <localstatedir>/tmp/tempest`,
+  or re-run `make install`.
 - **Demo mode data disappearing:** that is the configured reset; check
   `DEMO_MODE`, `DEMO_RESET_INTERVAL`, and `DEMO_KEEP_ACCOUNTS`. A running
   `tempest backup` suppresses a reset while it holds `backup.lock`.

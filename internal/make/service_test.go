@@ -361,6 +361,52 @@ func TestTempestBinLinkTarget(t *testing.T) {
 	}
 }
 
+// TestInstallStateDirsRepairsTmpParentPermissions covers the startup failure
+// where <localstatedir>/tmp was left 0700 (for example because an earlier
+// six-digit-mode MkdirAll of TempDir created it): installStateDirs must make
+// the parent traversable, give the service user its temp directory, and set
+// the expected modes.
+func TestInstallStateDirsRepairsTmpParentPermissions(t *testing.T) {
+	c := testConfig(t)
+	tmpParent := filepath.Join(c.Localstatedir, "tmp")
+	if err := os.MkdirAll(tmpParent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(tmpParent, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := installStateDirs(c, os.Getuid(), os.Getgid()); err != nil {
+		t.Fatal(err)
+	}
+
+	fi, err := os.Stat(tmpParent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0755 {
+		t.Errorf("%s mode = %o, want 0755", tmpParent, fi.Mode().Perm())
+	}
+
+	tempDir := filepath.Join(tmpParent, "tempest")
+	fi, err = os.Stat(tempDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0700 {
+		t.Errorf("%s mode = %o, want 0700", tempDir, fi.Mode().Perm())
+	}
+
+	mntDir := filepath.Join(c.Localstatedir, "sandstorm", "mnt")
+	fi, err = os.Stat(mntDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0755 {
+		t.Errorf("%s mode = %o, want 0755", mntDir, fi.Mode().Perm())
+	}
+}
+
 // TestInstallSymlinkReplacesExisting: installSymlink replaces a regular file
 // left by an older non-versioned install and is idempotent.
 func TestInstallSymlinkReplacesExisting(t *testing.T) {

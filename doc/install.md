@@ -79,18 +79,27 @@ as root, so pass both through: without `PATH` it cannot find `go`, and without
   `current` symlink and a stable `<prefix>/bin/tempest` symlink;
 - the systemd unit `<prefix>/lib/systemd/system/tempest.service`;
 - an example environment file `/etc/tempest/env.example`;
-- an empty `<localstatedir>/sandstorm/mnt` mount point.
+- an empty `<localstatedir>/sandstorm/mnt` mount point;
+- `<localstatedir>/tmp` (mode 0755, so the service user can traverse it) and
+  `<localstatedir>/tmp/tempest` (mode 0700, owned by the service user).
 
 It does **not** create the `sandstorm` user, create `/etc/tempest/env`, or chown
-your data directories. Do the latter two now (substitute your `--prefix` and
-`--localstatedir` if you changed them; defaults are `/usr/local` and
-`/usr/local/var/lib`):
+your sandstorm data directory. Do the latter two now (substitute your
+`--prefix` and `--localstatedir` if you changed them; defaults are `/usr/local`
+and `/usr/local/var/lib`):
 
 ```sh
-sudo install -d -o sandstorm -g sandstorm /usr/local/var/lib/sandstorm /usr/local/var/lib/tmp/tempest
+sudo install -d -m 0755 /usr/local/var/lib/tmp
+sudo install -d -m 0755 -o sandstorm -g sandstorm /usr/local/var/lib/sandstorm
+sudo install -d -m 0700 -o sandstorm -g sandstorm /usr/local/var/lib/tmp/tempest
 sudo chown -R sandstorm:sandstorm /usr/local/var/lib/sandstorm
 sudo install -m 0640 -o root -g sandstorm /etc/tempest/env.example /etc/tempest/env
 ```
+
+Creating `<localstatedir>/tmp` explicitly with mode 0755 matters if it already
+exists with restrictive permissions: the server cannot start if any parent of
+its temp directory denies the service user traversal. Re-running
+`sudo env PATH="$PATH" HOME="$HOME" make install` repairs both directories too.
 
 The launcher carries the file capabilities
 `cap_sys_admin,cap_net_admin,cap_mknod+ep`; the `tempest` binary carries

@@ -53,6 +53,14 @@ func getGid(name string) int {
 	return id
 }
 
+func getUid(name string) int {
+	u, err := user.Lookup(name)
+	chkfatal(err)
+	id, err := strconv.Atoi(u.Uid)
+	chkfatal(err)
+	return id
+}
+
 func (c *Config) ParseFlags(args []string, name string, errorHandling flag.ErrorHandling) {
 	c.Args = args[1:]
 
@@ -180,6 +188,41 @@ func runInDir(dir, bin string, args ...string) error {
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
 	return withMyOuts(cmd).Run()
+}
+
+// ensureInstallDir creates path if needed and then enforces its mode and
+// ownership. os.MkdirAll alone does not repair a directory left with the wrong
+// permissions by an earlier install, and it applies its mode to missing
+// parents as well.
+func ensureInstallDir(path string, mode os.FileMode, uid, gid int) error {
+	if err := os.MkdirAll(path, mode); err != nil {
+		return err
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		return err
+	}
+	if uid >= 0 || gid >= 0 {
+		if err := os.Chown(path, uid, gid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// installStateDirs creates/repairs the localstatedir directories the service
+// user needs. <localstatedir>/tmp must be traversable by the unprivileged
+// service user, while <localstatedir>/tmp/tempest belongs to that user.
+func installStateDirs(c Config, uid, gid int) error {
+	tmpParent := stagedPath(c.Localstatedir + "/tmp")
+	tempDir := stagedPath(c.Localstatedir + "/tmp/tempest")
+	mntDir := stagedPath(c.Localstatedir + "/sandstorm/mnt")
+	if err := ensureInstallDir(tmpParent, 0755, -1, -1); err != nil {
+		return err
+	}
+	if err := ensureInstallDir(tempDir, 0700, uid, gid); err != nil {
+		return err
+	}
+	return ensureInstallDir(mntDir, 0755, -1, -1)
 }
 
 func installExe(cfg Config, exe, dir, caps string) {
@@ -672,7 +715,7 @@ func run(args ...string) {
 		binTarget, err := tempestBinLinkTarget(c)
 		chkfatal(err)
 		chkfatal(installSymlink(stagedPath(c.Bindir+"/tempest"), binTarget))
-		chkfatal(os.MkdirAll(stagedPath(c.Localstatedir+"/sandstorm/mnt"), 0755))
+		chkfatal(installStateDirs(c, getUid(c.User), getGid(c.Group)))
 
 		if warn := protectHomeWarning(c); warn != "" {
 			log.Println(warn)
