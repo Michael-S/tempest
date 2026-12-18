@@ -66,7 +66,8 @@ but does not rewrite the baseline: run `./scripts/coverage.sh --update-baseline`
 and commit the new value when raising the floor. `--check-file PATH` measures
 an existing profile instead of running the tests again, which is how CI reuses
 the profile produced by `run-tests.sh`. CI uploads the profile as the
-`coverage` workflow artifact.
+`coverage` workflow artifact (hosted CI is postponed; run `make check`
+locally).
 
 ## End-to-end journeys (`internal/e2e`)
 
@@ -215,9 +216,11 @@ layers are required before a merge.
 
 ## Continuous integration
 
-The GitHub Actions workflows run the unit suite, coverage gate, wasm shell
-tests and lint on every pull request, the privileged sandbox suite on a
-self-hosted VM runner, and the real-app smoke tests nightly; see
-[Continuous integration](ci.md) for the workflow contents, the runner's kernel
-requirements and setup, the fail-on-skip gate, the coverage artifact, and the
-failure artifacts.
+Hosted CI is currently **postponed**: the GitHub Actions workflows were removed
+from the repository. When restored, they are planned to run the unit suite,
+coverage gate, wasm shell tests and lint on every pull request, the privileged
+sandbox suite on a self-hosted VM runner, and the real-app smoke tests nightly;
+see [Continuous integration](ci.md) for the planned workflow contents, the
+runner's kernel requirements and setup, the fail-on-skip gate, the coverage
+artifact, and the failure artifacts. Until then, run the same checks locally
+(`make check`, `./scripts/ci-lint.sh`, and the privileged/e2e scripts).

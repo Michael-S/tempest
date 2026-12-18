@@ -10,8 +10,9 @@ line whenever you re-measure the matrix. The four real-app smoke tests
 (`internal/e2e/apps_test.go`, `scripts/run-e2e.sh -apps`) need their `.spk`
 files, `TEMPEST_PRIVILEGED_TESTS=1` and an installed sandbox launcher; they were
 **not run** on the authoring host (`M7-01b` added them, `M7-02` added the
-privileged CI runner). "Platform pieces implemented" below means the seam the
-app uses exists and is covered by unit/integration or in-process journey tests;
+planned privileged CI runner, since postponed). "Platform pieces implemented"
+below means the seam the app uses exists and is covered by unit/integration or
+in-process journey tests;
 it is not a claim that the third-party package was run end to end here.
 
 ## Compatibility matrix

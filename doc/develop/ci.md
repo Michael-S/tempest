@@ -1,12 +1,19 @@
 # Continuous integration
 
-Two GitHub Actions workflows run the checks:
+> **Postponed.** The GitHub Actions workflows described on this page were
+> removed from the repository and hosted CI is postponed for now. The checks
+> themselves remain available locally: run `make check` for the required gate,
+> `./scripts/ci-lint.sh` for the lint suite, and the privileged/e2e scripts
+> directly on a suitable host. This page records the planned workflow design
+> for when CI is restored.
 
-| Workflow | Jobs | Runs on |
+The planned setup uses two GitHub Actions workflows (currently removed):
+
+| Workflow | Jobs | Planned trigger |
 |---|---|---|
-| `.github/workflows/ci.yml` | `unit`, `lint` | every push to `main`, every pull request, manual dispatch |
-| `.github/workflows/ci.yml` | `privileged` | push to `main` and manual dispatch only — **not** on pull requests |
-| `.github/workflows/nightly.yml` | `real-apps` | nightly schedule (03:17 UTC) and manual dispatch |
+| `ci.yml` | `unit`, `lint` | every push to `main`, every pull request, manual dispatch |
+| `ci.yml` | `privileged` | push to `main` and manual dispatch only — **not** on pull requests |
+| `nightly.yml` | `real-apps` | nightly schedule (03:17 UTC) and manual dispatch |
 
 Results appear on pull requests as ordinary check runs. `unit` and `lint` run
 on GitHub-hosted `ubuntu-latest` runners; `privileged` and `real-apps` run on

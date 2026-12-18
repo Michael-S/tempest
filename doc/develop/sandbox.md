@@ -208,7 +208,7 @@ in order:
    unified cgroup v2 hierarchy is delegated: `/sys/fs/cgroup/tempest` exists and
    is writable by that user, with `+cpu +memory +pids` in
    `cgroup.subtree_control` (see `doc/develop/ci.md` for the exact commands the
-   CI runner uses).
+   planned CI runner uses).
 3. Run the tests as the server user from the checkout with the env var set:
 
 ```sh

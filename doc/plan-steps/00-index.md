@@ -2426,6 +2426,12 @@ step is reopened.
 - **M1-08 (app updates).** Exact-`appId` matching is insufficient for apps
   whose signing key changed; Sandstorm's app-ID replacement list (MediaWiki,
   Dillinger and MediaGoblin entries added on `dev`) is now **M8-01**.
+- **M7-02 / M10-05 / M10-06 / M10-09 (CI workflows postponed).** The GitHub
+  Actions workflows were removed from the repository and hosted CI is postponed
+  for now; `doc/develop/ci.md` and `doc/develop/testing.md` describe the
+  planned setup and note the postponement. The local checks (`make check`,
+  `scripts/ci-lint.sh`, privileged/e2e scripts) remain. If CI is restored,
+  re-add `.github/workflows/*.yml` and re-run the workflow supply-chain check.
 - **M7-02 (CI Sandstorm bundle URL).** The pinned bundle download URL still
   says `dl.sandstorm.io/sandstorm-308.tar.xz`; Sandstorm `dev` uses
   `dl.sandstorm.org`. Verify the pinned build is still served or mirror it;
