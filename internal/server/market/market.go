@@ -8,6 +8,7 @@
 package market
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -16,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -86,9 +88,11 @@ func iconExtensionForContentType(contentType string) string {
 
 // IndexApp is one entry of the signed index document (the step's Design
 // shape, M6-01a). Version is the index's human version string. PackageID and
-// AppVersion are the legacy market's packageId and numeric versionNumber
-// (M11-02a); signed entries may carry them after M11-02c. A nil AppVersion
-// means the metadata is unavailable (version 0 is a valid version).
+// AppVersion are the optional package metadata (M11-02a/02c); the legacy
+// sandstorm-market parser fills them from the index's packageId and
+// versionNumber, and signed entries may carry them as packageId and appVersion.
+// A nil AppVersion means the metadata is unavailable (version 0 is a valid
+// version).
 type IndexApp struct {
 	AppID       string   `json:"appId"`
 	Name        string   `json:"name"`
@@ -100,10 +104,6 @@ type IndexApp struct {
 	IconURL     string   `json:"iconUrl"`
 	PackageID   string   `json:"packageId,omitempty"`
 	AppVersion  *uint32  `json:"appVersion,omitempty"`
-}
-
-type indexDoc struct {
-	Apps []IndexApp `json:"apps"`
 }
 
 // Listing is the normalised entry served by GET /account/apps/index (R4).
@@ -587,8 +587,21 @@ func verifyIndex(body []byte, key ed25519.PublicKey) error {
 	return nil
 }
 
+// signedIndexEntry is one app entry of the signed index document. It embeds
+// IndexApp so every existing field decodes exactly as before, but keeps
+// appVersion raw (M11-02c) so a malformed value can be rejected with an error
+// naming the app and field, which json.Unmarshal into *uint32 cannot do.
+type signedIndexEntry struct {
+	IndexApp
+	AppVersion json.RawMessage `json:"appVersion,omitempty"`
+}
+
+type signedIndexDoc struct {
+	Apps []signedIndexEntry `json:"apps"`
+}
+
 func parseIndex(body []byte) ([]IndexApp, error) {
-	var doc indexDoc
+	var doc signedIndexDoc
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return nil, fmt.Errorf("parsing app index: %w", err)
 	}
@@ -596,8 +609,11 @@ func parseIndex(body []byte) ([]IndexApp, error) {
 		return nil, errors.New("parsing app index: missing \"apps\" list")
 	}
 	seen := make(map[string]bool, len(doc.Apps))
+	apps := make([]IndexApp, 0, len(doc.Apps))
 	for i := range doc.Apps {
-		app := &doc.Apps[i]
+		raw := &doc.Apps[i]
+		app := raw.IndexApp
+		app.AppVersion = nil
 		app.AppID = strings.TrimSpace(app.AppID)
 		if app.AppID == "" {
 			return nil, fmt.Errorf("app index: app %d has no appId", i)
@@ -619,8 +635,41 @@ func parseIndex(body []byte) ([]IndexApp, error) {
 		if err != nil || u.Scheme != "https" || u.Host == "" {
 			return nil, fmt.Errorf("app index: app %s packageUrl must be an https URL", app.AppID)
 		}
+		if app.PackageID != "" {
+			packageID, err := indexID(app.PackageID, false)
+			if err != nil {
+				return nil, fmt.Errorf("app index: app %s has an invalid packageId: %w", app.AppID, err)
+			}
+			app.PackageID = packageID
+		}
+		appVersion, err := parseOptionalAppVersion(raw.AppVersion, app.AppID)
+		if err != nil {
+			return nil, err
+		}
+		app.AppVersion = appVersion
+		apps = append(apps, app)
 	}
-	return doc.Apps, nil
+	return apps, nil
+}
+
+// parseOptionalAppVersion decodes the optional numeric appVersion of a signed
+// index entry (M11-02c). Absent or null means unknown (nil); 0 is a valid
+// version. Negative, fractional, non-integer, string and overflowing values
+// are rejected with an error naming the app and field.
+func parseOptionalAppVersion(raw json.RawMessage, appID string) (*uint32, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil, nil
+	}
+	var n int64
+	if err := json.Unmarshal(trimmed, &n); err != nil {
+		return nil, fmt.Errorf("parsing app index: app %s has an invalid appVersion: %w", appID, err)
+	}
+	if n < 0 || n > math.MaxUint32 {
+		return nil, fmt.Errorf("parsing app index: app %s has an invalid appVersion %d", appID, n)
+	}
+	v := uint32(n)
+	return &v, nil
 }
 
 // sandstormIndexDoc is the legacy Sandstorm App Market index document served
@@ -671,11 +720,11 @@ func parseSandstormIndex(body []byte, origin string) ([]IndexApp, error) {
 		}
 		seen[appID] = true
 
-		packageID, err := legacyID(entry.PackageID, false)
+		packageID, err := indexID(entry.PackageID, false)
 		if err != nil {
 			return nil, fmt.Errorf("app index: app %s has an invalid packageId: %w", appID, err)
 		}
-		imageID, err := legacyID(entry.ImageID, true)
+		imageID, err := indexID(entry.ImageID, true)
 		if err != nil {
 			return nil, fmt.Errorf("app index: app %s has an invalid imageId: %w", appID, err)
 		}
@@ -708,11 +757,12 @@ func parseSandstormIndex(body []byte, origin string) ([]IndexApp, error) {
 	return apps, nil
 }
 
-// legacyID validates a legacy index path component. Only [A-Za-z0-9_-]+ is
-// allowed; when allowExt is true a single allowed icon extension (png, svg,
-// jpg, jpeg, webp) may follow one dot. No separators, dot segments, query or
-// escape characters are accepted.
-func legacyID(raw string, allowExt bool) (string, error) {
+// indexID validates a market index path component, shared by the signed
+// packageId field (M11-02c) and the legacy format's packageId/imageId. Only
+// [A-Za-z0-9_-]+ is allowed; when allowExt is true a single allowed icon
+// extension (png, svg, jpg, jpeg, webp) may follow one dot. No separators, dot
+// segments, query or escape characters are accepted.
+func indexID(raw string, allowExt bool) (string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return "", errors.New("empty identifier")

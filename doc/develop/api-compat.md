@@ -96,8 +96,11 @@ it is not a claim that the third-party package was run end to end here.
   whose `packageUrl` equals `url` (no package download), and otherwise after
   download/unpack when the exact package ID is already ready in the requested
   scope; `force: true` (the Reinstall control and the admin form) bypasses
-  both guards. Signed indexes without the metadata leave `upToDate` false and
-  rely on the post-unpack guard.
+  both guards. Signed index entries may optionally include `packageId` and
+  numeric `appVersion` (the same metadata the legacy index supplies through
+  `packageId`/`versionNumber`), covered by the inline signature; signed
+  indexes without them leave `upToDate` false and rely on the post-unpack
+  guard.
 - **Organizations/admin:** `/admin` users, invites, apps, settings, SMTP test,
   organizations/branding, audit log; `AdminSession` capability with role
   re-checked per call.

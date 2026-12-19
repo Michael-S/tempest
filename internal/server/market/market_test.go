@@ -52,6 +52,20 @@ func testIndexDoc(iconURL string) map[string]any {
 	}
 }
 
+// testIndexDocWithMeta returns the standard signed fixture with the optional
+// M11-02c package metadata fields added when supplied.
+func testIndexDocWithMeta(iconURL, packageID string, appVersion any) map[string]any {
+	doc := testIndexDoc(iconURL)
+	entry := doc["apps"].([]map[string]any)[0]
+	if packageID != "" {
+		entry["packageId"] = packageID
+	}
+	if appVersion != nil {
+		entry["appVersion"] = appVersion
+	}
+	return doc
+}
+
 func signedIndex(t *testing.T, priv ed25519.PrivateKey, doc any) []byte {
 	t.Helper()
 	canonical, err := json.Marshal(doc)
@@ -842,7 +856,7 @@ func TestIconContentTypeFromUpstream(t *testing.T) {
 
 	t.Run("unsupported type refused", func(t *testing.T) {
 		// Use a safe imageId (no extension) so this exercises the upstream
-		// content-type limit rather than legacyID's extension allowlist.
+		// content-type limit rather than indexID's extension allowlist.
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/apps/index.json":
@@ -892,4 +906,214 @@ func TestIconContentTypeFromUpstream(t *testing.T) {
 			t.Fatalf("Icon = %q, %q; want mirrored svg", data, contentType)
 		}
 	})
+}
+
+// TestSignedIndexOptionalMetadataParsed covers M11-02c R1/R2: a signed index
+// may carry packageId and numeric appVersion, and both populate IndexApp.
+func TestSignedIndexOptionalMetadataParsed(t *testing.T) {
+	pub, priv, err := update.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	u32 := func(v uint32) *uint32 { return &v }
+	cases := []struct {
+		name       string
+		packageID  string
+		appVersion any
+		wantID     string
+		wantVer    *uint32
+	}{
+		{"packageId and appVersion", "pkg1", 1359, "pkg1", u32(1359)},
+		{"appVersion zero is preserved", "", 0, "", u32(0)},
+		{"appVersion only", "", 42, "", u32(42)},
+		{"packageId only", "pkg2", nil, "pkg2", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := signedIndex(t, priv, testIndexDocWithMeta("https://example.test/icon.png", tc.packageID, tc.appVersion))
+			srv := serveBytes(t, body)
+			svc := New(testSettings{
+				"APP_INDEX_URL":        srv.URL + "/index.json",
+				"APP_INDEX_PUBLIC_KEY": keyText(pub),
+			}, t.TempDir(), nil)
+			apps, err := svc.Refresh(context.Background())
+			if err != nil {
+				t.Fatalf("Refresh: %v", err)
+			}
+			if len(apps) != 1 {
+				t.Fatalf("apps = %d, want 1", len(apps))
+			}
+			if apps[0].PackageID != tc.wantID {
+				t.Fatalf("PackageID = %q, want %q", apps[0].PackageID, tc.wantID)
+			}
+			if tc.wantVer == nil {
+				if apps[0].AppVersion != nil {
+					t.Fatalf("AppVersion = %v, want nil", *apps[0].AppVersion)
+				}
+				return
+			}
+			if apps[0].AppVersion == nil || *apps[0].AppVersion != *tc.wantVer {
+				t.Fatalf("AppVersion = %v, want %d", apps[0].AppVersion, *tc.wantVer)
+			}
+		})
+	}
+}
+
+// TestSignedIndexOptionalMetadataAbsent covers M11-02c R4: existing signed
+// indexes without packageId/appVersion stay valid and leave both unknown.
+func TestSignedIndexOptionalMetadataAbsent(t *testing.T) {
+	pub, priv, err := update.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := signedIndex(t, priv, testIndexDoc("https://example.test/icon.png"))
+	srv := serveBytes(t, body)
+	svc := New(testSettings{
+		"APP_INDEX_URL":        srv.URL + "/index.json",
+		"APP_INDEX_PUBLIC_KEY": keyText(pub),
+	}, t.TempDir(), nil)
+	apps, err := svc.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if len(apps) != 1 {
+		t.Fatalf("apps = %d, want 1", len(apps))
+	}
+	if apps[0].PackageID != "" || apps[0].AppVersion != nil {
+		t.Fatalf("metadata = (%q, %v), want absent", apps[0].PackageID, apps[0].AppVersion)
+	}
+}
+
+// TestSignedIndexRejectsBadOptionalMetadata covers M11-02c R2: malformed
+// packageId/appVersion rejects the whole document with a clear field-naming
+// error and leaves a previously cached good index in place.
+func TestSignedIndexRejectsBadOptionalMetadata(t *testing.T) {
+	pub, priv, err := update.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := signedIndex(t, priv, testIndexDoc("https://example.test/icon.png"))
+	var body atomic.Value
+	body.Store(good)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body.Load().([]byte))
+	}))
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	svc := New(testSettings{
+		"APP_INDEX_URL":        srv.URL + "/index.json",
+		"APP_INDEX_PUBLIC_KEY": keyText(pub),
+	}, dir, nil)
+	if _, err := svc.Refresh(context.Background()); err != nil {
+		t.Fatalf("initial Refresh: %v", err)
+	}
+	cachedBefore, err := os.ReadFile(svc.cachePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name       string
+		packageID  string
+		appVersion any
+		wantField  string
+	}{
+		{"dotdot packageId", "../x", nil, "packageId"},
+		{"slash packageId", "a/b", nil, "packageId"},
+		{"query packageId", "pkg?x=1", nil, "packageId"},
+		{"whitespace packageId", " ", nil, "packageId"},
+		{"negative appVersion", "", -1, "appVersion"},
+		{"fractional appVersion", "", json.RawMessage("1359.5"), "appVersion"},
+		{"string appVersion", "", "1359", "appVersion"},
+		{"uint32 overflow appVersion", "", int64(1) << 32, "appVersion"},
+		{"int64 overflow appVersion", "", json.RawMessage("99999999999999999999999"), "appVersion"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body.Store(signedIndex(t, priv, testIndexDocWithMeta(
+				"https://example.test/icon.png", tc.packageID, tc.appVersion)))
+			_, err := svc.Refresh(context.Background())
+			if err == nil {
+				t.Fatalf("malformed metadata was accepted: %s", tc.name)
+			}
+			if !strings.Contains(err.Error(), tc.wantField) {
+				t.Fatalf("err = %v, want a message naming %q", err, tc.wantField)
+			}
+			cachedAfter, err := os.ReadFile(svc.cachePath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(cachedBefore, cachedAfter) {
+				t.Fatal("a rejected refresh replaced the cached index")
+			}
+		})
+	}
+
+	apps, err := svc.Index(context.Background())
+	if err != nil {
+		t.Fatalf("Index after rejected refreshes: %v", err)
+	}
+	if len(apps) != 1 || apps[0].AppID != "app1" {
+		t.Fatalf("cached list changed: %+v", apps)
+	}
+}
+
+// TestSignedIndexSignatureCoversOptionalMetadata covers M11-02c R1: the
+// inline signature protects the optional fields like every other entry field;
+// tampering with either byte range fails verification and keeps the cache.
+func TestSignedIndexSignatureCoversOptionalMetadata(t *testing.T) {
+	pub, priv, err := update.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := signedIndex(t, priv, testIndexDocWithMeta("https://example.test/icon.png", "pkg1", 1359))
+	var body atomic.Value
+	body.Store(good)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body.Load().([]byte))
+	}))
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	svc := New(testSettings{
+		"APP_INDEX_URL":        srv.URL + "/index.json",
+		"APP_INDEX_PUBLIC_KEY": keyText(pub),
+	}, dir, nil)
+	if _, err := svc.Refresh(context.Background()); err != nil {
+		t.Fatalf("initial Refresh: %v", err)
+	}
+	cachedBefore, err := os.ReadFile(svc.cachePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name    string
+		oldText string
+		newText string
+	}{
+		{"packageId tampered", `"packageId":"pkg1"`, `"packageId":"pkg2"`},
+		{"appVersion tampered", `"appVersion":1359`, `"appVersion":1360`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tampered := bytes.Replace(good, []byte(tc.oldText), []byte(tc.newText), 1)
+			if bytes.Equal(tampered, good) {
+				t.Fatalf("fixture did not contain %s", tc.oldText)
+			}
+			body.Store(tampered)
+			_, err := svc.Refresh(context.Background())
+			if !errors.Is(err, update.ErrBadSignature) {
+				t.Fatalf("err = %v, want ErrBadSignature", err)
+			}
+			cachedAfter, err := os.ReadFile(svc.cachePath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(cachedBefore, cachedAfter) {
+				t.Fatal("a failed signature check replaced the cached index")
+			}
+		})
+	}
 }

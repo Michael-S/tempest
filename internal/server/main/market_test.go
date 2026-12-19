@@ -1082,3 +1082,188 @@ func TestAppIndexIconSVGContentType(t *testing.T) {
 	assert.Equal(t, "image/svg+xml", rec.Header().Get("Content-Type"))
 	assert.Equal(t, svg, rec.Body.Bytes())
 }
+
+// TestAppIndexSignedMetadataMarksUpToDate covers M11-02c R3/R4: a signed
+// index entry's optional packageId/appVersion drives the shared up-to-date
+// rule, and an entry without them stays not-up-to-date.
+func TestAppIndexSignedMetadataMarksUpToDate(t *testing.T) {
+	pub, priv, err := update.GenerateKey()
+	require.NoError(t, err)
+	pubKey := base64.StdEncoding.EncodeToString(pub)
+
+	oldIndexDir := indexDir
+	t.Cleanup(func() { indexDir = oldIndexDir })
+
+	u32 := func(v uint32) *uint32 { return &v }
+	cases := []struct {
+		name           string
+		packageID      string
+		appVersion     *uint32
+		installID      string
+		installVersion uint32
+		wantUpToDate   bool
+	}{
+		{"packageId matches installed", "pkg_same", u32(2000), "pkg_same", 7, true},
+		{"installed newer than index appVersion", "otherpkg", u32(5), "pkg_other", 7, true},
+		{"equal appVersion", "otherpkg", u32(7), "pkg_other", 7, true},
+		{"zero appVersion matches zero", "otherpkg", u32(0), "pkg_other", 0, true},
+		{"installed older than index appVersion", "otherpkg", u32(1359), "pkg_other", 7, false},
+		{"no metadata", "", nil, "pkg_other", 7, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			indexDir = t.TempDir()
+			mirror := t.TempDir()
+			body := signedAppIndexEntryWithMeta(t, priv, "app1",
+				"https://example.test/icon.png",
+				"https://market.example.test/apps/app1.spk", "13.59~2026-12-15",
+				tc.packageID, tc.appVersion)
+			require.NoError(t, os.WriteFile(filepath.Join(mirror, market.IndexFileName), body, 0600))
+			t.Setenv("OFFLINE_MODE", "")
+			t.Setenv("APP_INDEX_MIRROR_DIR", mirror)
+			t.Setenv("APP_INDEX_URL", "https://market.example.test/apps/index.json")
+			t.Setenv("APP_INDEX_FORMAT", "")
+			t.Setenv("APP_INDEX_PUBLIC_KEY", pubKey)
+
+			db := openTestDB(t)
+			tx, err := db.Begin()
+			require.NoError(t, err)
+			manifest := testManifest(t, 0)
+			manifest.SetAppVersion(tc.installVersion)
+			require.NoError(t, tx.AddPackage(database.Package{
+				ID:          types.ID[database.Package](tc.installID),
+				AppID:       "app1",
+				InstallTime: time.Now(),
+				Manifest:    manifest,
+			}))
+			require.NoError(t, tx.ReadyPackage(types.ID[database.Package](tc.installID)))
+			require.NoError(t, tx.Commit())
+
+			srv, _ := newTestServer(t, db)
+			cookie := marketUser(t, db, srv, "alice")
+
+			rec := withCookie(t, srv, "GET", "/account/apps/index", cookie)
+			require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+			var got appIndexResponse
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got), "body: %s", rec.Body.String())
+			require.Len(t, got.Apps, 1)
+			entry := got.Apps[0]
+			assert.Equal(t, tc.wantUpToDate, entry.UpToDate)
+			assert.Equal(t, tc.packageID, entry.PackageID)
+			if tc.appVersion == nil {
+				assert.Nil(t, entry.LatestAppVersion)
+			} else {
+				require.NotNil(t, entry.LatestAppVersion)
+				assert.Equal(t, *tc.appVersion, *entry.LatestAppVersion)
+			}
+		})
+	}
+}
+
+// TestInstallByURLSkipsUpToDateSignedPackage covers M11-02c R3/R4: a signed
+// index with optional metadata enables the pre-download skip; force and
+// metadata-absent indexes fall through to the normal download and the
+// post-unpack guard.
+func TestInstallByURLSkipsUpToDateSignedPackage(t *testing.T) {
+	overrideDataDirs(t)
+	oldIndexDir := indexDir
+	indexDir = t.TempDir()
+	t.Cleanup(func() { indexDir = oldIndexDir })
+	t.Setenv("OFFLINE_MODE", "")
+	t.Setenv("APP_INDEX_URL", "")
+	t.Setenv("APP_INDEX_MIRROR_DIR", "")
+	t.Setenv("APP_INDEX_FORMAT", "")
+	t.Setenv("APP_INDEX_PUBLIC_KEY", "")
+
+	spkPath := testAppSPK(t)
+	spkBytes, err := os.ReadFile(spkPath)
+	require.NoError(t, err)
+	pkgSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(spkBytes)
+	}))
+	t.Cleanup(pkgSrv.Close)
+	transport := &countingInstallTransport{next: pkgSrv.Client().Transport}
+	oldTransport := installURLTransport
+	installURLTransport = transport
+	t.Cleanup(func() { installURLTransport = oldTransport })
+
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	cookie := marketUser(t, db, srv, "alice")
+	pkgURL := pkgSrv.URL + "/app.spk"
+
+	// Initial install without an index: no metadata for a pre-download skip.
+	rec := serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgURL}, cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var first installURLResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &first))
+	require.False(t, first.Unchanged)
+	require.NotEmpty(t, first.PackageID)
+	require.Equal(t, int64(1), transport.count.Load())
+
+	pub, priv, err := update.GenerateKey()
+	require.NoError(t, err)
+	mirror := t.TempDir()
+	writeIndex := func(packageID string, appVersion *uint32) {
+		t.Helper()
+		body := signedAppIndexEntryWithMeta(t, priv, first.AppID,
+			"https://example.test/icon.png", pkgURL, "13.59~2026-12-15",
+			packageID, appVersion)
+		require.NoError(t, os.WriteFile(filepath.Join(mirror, market.IndexFileName), body, 0600))
+	}
+	v := first.AppVersion
+	writeIndex(first.PackageID, &v)
+	t.Setenv("APP_INDEX_MIRROR_DIR", mirror)
+	t.Setenv("APP_INDEX_URL", "https://market.example.test/apps/index.json")
+	t.Setenv("APP_INDEX_PUBLIC_KEY", base64.StdEncoding.EncodeToString(pub))
+
+	// Exact URL + appId + current metadata: unchanged with zero fetches.
+	transport.count.Store(0)
+	rec = serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgURL, AppID: first.AppID}, cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var resp installURLResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.True(t, resp.Unchanged)
+	assert.Equal(t, first.PackageID, resp.PackageID)
+	assert.Equal(t, first.AppID, resp.AppID)
+	assert.Equal(t, first.AppVersion, resp.AppVersion)
+	assert.Equal(t, int64(0), transport.count.Load(),
+		"the pre-download guard must not fetch the package")
+
+	// A different URL for the same appId must not take the metadata shortcut.
+	transport.count.Store(0)
+	otherURL := pkgSrv.URL + "/other.spk"
+	rec = serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: otherURL, AppID: first.AppID}, cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var mismatch installURLResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &mismatch))
+	assert.True(t, mismatch.Unchanged, "same package bytes hit the post-unpack guard")
+	assert.Equal(t, int64(1), transport.count.Load(),
+		"an unmatched URL must fall through to the normal download path")
+
+	// force=true bypasses both guards and fetches the package.
+	transport.count.Store(0)
+	rec = serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgURL, AppID: first.AppID, Force: true}, cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var forced installURLResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &forced))
+	assert.False(t, forced.Unchanged, "force must reinstall even with current metadata")
+	assert.Equal(t, int64(1), transport.count.Load())
+
+	// A signed index without optional metadata downloads and relies on the
+	// post-unpack exact-package-ID guard.
+	writeIndex("", nil)
+	transport.count.Store(0)
+	rec = serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgURL, AppID: first.AppID}, cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var noMeta installURLResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &noMeta))
+	assert.True(t, noMeta.Unchanged)
+	assert.Equal(t, int64(1), transport.count.Load(),
+		"without index metadata the package must be downloaded for the post-unpack guard")
+}
