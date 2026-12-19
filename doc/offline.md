@@ -77,6 +77,13 @@ declared app API range against the server's supported version (see
 can run it when the service is stopped; start or restart the service afterwards
 so the UI sees the package.
 
+`--temp-dir` and `--packages-dir` may be on different filesystems. When the
+final move would cross devices (for example, a tmpfs temp directory and a disk
+apps directory), `install-package` copies the unpacked tree into the apps
+directory and removes the scratch copy instead of failing with an
+`invalid cross-device link` error. The server's web install path behaves the
+same way.
+
 ## Mirroring an app index
 
 `APP_INDEX_MIRROR_DIR` points at a local directory containing:

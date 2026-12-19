@@ -101,6 +101,14 @@ exists with restrictive permissions: the server cannot start if any parent of
 its temp directory denies the service user traversal. Re-running
 `sudo env PATH="$PATH" HOME="$HOME" make install` repairs both directories too.
 
+App installs unpack the package under `<localstatedir>/tmp/tempest` and then
+move the extracted tree into `<localstatedir>/sandstorm/apps/<pkgID>`. If those
+two paths are on different filesystems (for example, `/usr/local/var/lib/tmp`
+on a tmpfs mount), the cross-device rename fails and Tempest falls back to
+copying the tree into the apps directory and deleting the unpacked copy. No
+extra configuration is needed; keep enough free space under the apps directory
+for the copy.
+
 The launcher carries the file capabilities
 `cap_sys_admin,cap_net_admin,cap_mknod+ep`; the `tempest` binary carries
 `cap_net_bind_service+ep` so it can bind ports 80 and 443 without root. Run the
