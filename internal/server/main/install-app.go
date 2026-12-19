@@ -204,7 +204,7 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 				if err := os.MkdirAll(dirs.packagesDir(), 0700); err != nil {
 					throw(err)
 				}
-				throw(os.Rename(meta.Dir, dest))
+				throw(moveDir(meta.Dir, dest))
 			} else if err != nil {
 				throw(err)
 			}

@@ -79,7 +79,7 @@ func InstallPackageFile(
 		if err := os.MkdirAll(packagesDir, 0700); err != nil {
 			return "", fmt.Errorf("creating packages directory: %w", err)
 		}
-		if err := os.Rename(meta.Dir, dest); err != nil {
+		if err := moveDir(meta.Dir, dest); err != nil {
 			return "", fmt.Errorf("installing package files: %w", err)
 		}
 		unpackedDir = ""
