@@ -5,7 +5,7 @@ Plan item: M11.2b (follow-up to M11-02a; added 2026-12-18)
 Depends on: M11-02a, M6-01b
 Blocks: M11-02c
 Size: 2-3 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -350,3 +350,73 @@ unchanged.
   `./scripts/run-wasm-tests.sh` after changing `MarketEntry`/`MarketInstall`
   and JSON request construction; run `make build` for the full wasm
   type-check.
+
+## Implementation notes
+
+Implemented on branch `step/M11-02b-market-install-duplicate-guard-and-reinstall`.
+
+- Database: `Tx.GlobalPackages()` (`internal/server/database/queries_packages.go:327-359`)
+  is the explicit `ownerAccountId IS NULL` scope; `TestGlobalPackages` in
+  `package_test.go` covers it.
+- Server listing/guard: `internal/server/main/market.go` now has one shared
+  `installedAppsScoped(accountID, global)` helper
+  (`:120-156`) that returns `installedAppInfo{Installed, MaxVersion,
+  HighestPackageID, PackageIDs}`; `serveAppIndex` (`:70-105`) and the new
+  pre-download guard `upToDateInstallResponse` (`:437-481`) both use it, and
+  `marketEntryUpToDate` (`:106-119`) stays the single up-to-date rule.
+  `installURLRequest` gained `appId`/`force`, `installURLResponse` gained
+  `unchanged`; `installFromURL` (`:344-436`) takes `appID, force` after
+  `global` and checks the verified index only when `!force && appID != ""`,
+  requiring both `entry.AppID == appID` and `entry.PackageURL == rawURL`.
+  Index lookup/configure/offline errors fall through to the normal download
+  path. `handleAccountInstallURL` passes the request's fields;
+  `handleAdminInstallURL` passes `appID=""`, `force=true`.
+- Post-unpack guard: `internal/server/main/install-app.go` added
+  `installStream.force`/`unchanged`, `force` to `startInstallStream`
+  (`:103-121`; `newInstallStream` passes `false`), and in `install`
+  (`:123-238`) checks `PackageByID` for the unpacked ID before any
+  `AddPackage`/`ReadyPackage`/rename. Only a `ready=true` row satisfying the
+  requested scope counts (`packageVisibleInScope`, `:239-248`: global row for
+  both scopes, own private row only for private scope); an unchanged result
+  rolls the transaction back, sets `unchanged=true`, and builds the
+  `external.Package` from the stored row via `packageCapnp` (`:249-265`),
+  which the normal success path shares. Exact package ID only - no version
+  comparison in this guard. `install_e2e_test.go`'s two direct
+  `startInstallStream` calls pass `false`.
+- Shell: `internal/browser/main/market.go` adds `MarketInstall.Force`, builds
+  the request through the pure `marketInstallPayload` helper
+  (`:183-190`) with `url`/`global`/`appId`/`force`, and renders the
+  up-to-date card as a status plus a "Reinstall" button
+  (`market.reinstall`, class `market-reinstall`) sending `Force: true`
+  (`:455-496`). `en.json` gained `market.reinstall` (regenerated catalog).
+  The new `appId`/`force` JSON keys and CSS classes are in
+  `internal/browser/intl/string-allowlist.txt`.
+- Tests added: `TestInstallByURLSkipsUpToDateMarketPackage`,
+  `TestInstallByURLForceReinstalls`, `TestInstallByURLPostUnpackGuard`,
+  `TestInstallByURLGuardScope`, `TestGlobalPackages`, and in the wasm shell
+  `TestMarketInstallRequestIncludesAppIDAndForce` plus
+  `TestMarketUpToDateAction`/`TestMarketAllowsConcurrentInstalls` payload
+  assertions. RED proven with two compiling mutations: disabling the
+  pre-download guard (`if false && !force && appID != ""`) failed
+  `TestInstallByURLSkipsUpToDateMarketPackage`; disabling the post-unpack
+  guard (`if false && !s.force`) failed `TestInstallByURLPostUnpackGuard`.
+- Deviations: none functional. `upToDateInstallResponse` reports the
+  highest-version installed package's ID/appVersion for the `unchanged`
+  response (when the entry matched by package ID but a newer visible package
+  exists, the response names the newest installed row rather than the index
+  package ID). The admin form keeps its existing audit row/redirect. The
+  pre-existing `cmd/tempest` backup test failures and intermittent
+  `TestConnectProxiesBytes` TempDir flake remain on this host at baseline; the
+  wasm suite passes, but `./scripts/run-wasm-tests.sh` itself needs newer Go
+  `-exec` quoting than this host's Go accepts (the same test command with
+  unquoted `env -i ...` arguments passed both packages).
+- Documentation: `doc/develop/api-compat.md` Market bullet documents the new
+  install-by-URL request/response fields, both guards, and the Reinstall
+  control. No schema change, so the legacy importer and `M7-05a` parity table
+  are unchanged.
+- Next free migration version remains 20; no capnp ordinals consumed.
+- Verification: `make build`, `intlgen -check`, `./scripts/doc-check.sh`,
+  `git diff --check` pass; `./scripts/run-tests.sh -count=1` passes except the
+  three pre-existing failures above; wasm tests pass via the equivalent
+  unquoted `go test -exec` invocation. `M11-02c` is the next step in plan
+  order.

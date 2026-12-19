@@ -144,7 +144,7 @@ name; look the table up in the migration that creates it.
 | `M10-13` | implemented |
 | `M11-01` | implemented |
 | `M11-02a` | implemented |
-| `M11-02b` | planned |
+| `M11-02b` | implemented |
 | `M11-02c` | planned |
 
 Update this table in the same commit as the step.
@@ -2334,7 +2334,7 @@ market: running or hosting an app-market service remains out of scope.
 |---|---|---|---|
 | `M11-01` | `M11-01-sandstorm-app-market-compatibility.md` | implemented | M6-01a, M6-01b |
 | `M11-02a` | `M11-02a-market-version-metadata-and-up-to-date-ui.md` | implemented | M11-01, M6-01a, M6-01b |
-| `M11-02b` | `M11-02b-market-install-duplicate-guard-and-reinstall.md` | planned | M11-02a, M6-01b |
+| `M11-02b` | `M11-02b-market-install-duplicate-guard-and-reinstall.md` | implemented | M11-02a, M6-01b |
 | `M11-02c` | `M11-02c-signed-index-optional-package-metadata.md` | planned | M11-02a, M11-02b |
 
 Selected follow-up design: use the legacy index's `packageId` and
@@ -2373,11 +2373,29 @@ against the caller's visible `installedApps` summary (package ID in the
 visible set OR installed max `appVersion >= *AppVersion`) and the shell shows a
 disabled "Up to date" status (`market.up_to_date`) instead of **Update** for
 current entries. Signed indexes without the metadata keep the old listing and
-`UpToDate: false`; `M11-02b` (the next step in plan order) adds the
+`UpToDate: false`; `M11-02b` (implemented next in plan order) added the
 server-side install guards and the explicit Reinstall override. The same
 commit fixed a pre-existing `intlgen -check` failure caused by `view_apps.go`
 passing a `versionKey` variable to `t()` (now literal catalog keys). See the
 step's Implementation notes.
+
+`M11-02b` is implemented: `Tx.GlobalPackages` (`ownerAccountId IS NULL`) is
+the explicit global-install scope, and `installedAppsScoped(accountID, global)`
+in `internal/server/main/market.go` is the shared installed summary (highest
+appVersion, highest package ID, visible package-ID set) used by both the
+listing and the install guard. `POST /account/apps/install-url` accepts
+optional `appId`/`force` and returns `unchanged`; the pre-download guard skips
+fetching only when the verified index names `appId` with the exact same
+`packageUrl` and the shared `marketEntryUpToDate` rule marks the requested
+scope current. The authoritative post-unpack guard in `install-app.go` checks
+the unpacked package ID against ready rows in scope before any DB/filesystem
+mutation, builds the capability from the stored row, and leaves the cleanup
+defer to remove the fresh unpack directory. `force: true` (from the shell's
+Reinstall button or the admin form) bypasses both guards;
+`InstallPackageFile` (CLI) is unchanged. No schema change, so the importer and
+`M7-05a` parity table are unchanged. `doc/develop/api-compat.md` documents the
+wire fields. `M11-02c` is the next step in plan order. See the step's
+Implementation notes.
 
 ## Step file template
 

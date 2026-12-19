@@ -362,5 +362,5 @@ Implemented in `internal/server/market/market.go`,
   `TestConnectProxiesBytes` TempDir-cleanup flake, which passed standalone and
   on the final full run. The manual browser check was not run (no browser or
   installed launcher); the Market rendering path was verified by reading the
-  wasm shell code and the pure action helper is tested. `M11-02b` is the next
-  step in plan order.
+  wasm shell code and the pure action helper is tested. `M11-02b` has since
+  been implemented; `M11-02c` is the next step in plan order.
