@@ -418,5 +418,4 @@ Implemented on branch `step/M11-02b-market-install-duplicate-guard-and-reinstall
 - Verification: `make build`, `intlgen -check`, `./scripts/doc-check.sh`,
   `git diff --check` pass; `./scripts/run-tests.sh -count=1` passes except the
   three pre-existing failures above; wasm tests pass via the equivalent
-  unquoted `go test -exec` invocation. `M11-02c` is the next step in plan
-  order.
+  unquoted `go test -exec` invocation. `M11-02c` has since been implemented.

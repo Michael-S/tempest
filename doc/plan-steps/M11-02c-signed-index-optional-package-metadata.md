@@ -5,7 +5,7 @@ Plan item: M11.2c (follow-up to M11-02a/02b; added 2026-12-18)
 Depends on: M11-02a, M11-02b
 Blocks: nothing
 Size: 1 day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -259,3 +259,54 @@ parity table are unchanged.
 - `doc-check.sh` validates the documented `APP_INDEX_URL` settings row and
   the API compatibility references; update prose in place rather than
   appending contradictory notes.
+
+## Implementation notes
+
+Implemented on branch `step/M11-02c-signed-index-optional-package-metadata`.
+
+- `internal/server/market/market.go`: `IndexApp` already had `PackageID` and
+  `AppVersion *uint32` from `M11-02a`. `parseIndex` (`:603-658`) now decodes
+  into `signedIndexEntry`, which embeds `IndexApp` with a raw `appVersion`
+  member, so malformed values can be rejected with an error naming the app
+  and field. Non-empty `packageId` is validated with the shared `indexID`
+  helper (`:765-791`, renamed from `legacyID`; the legacy parser now calls it
+  too), and `parseOptionalAppVersion` (`:659-697`) accepts absent/`null`,
+  rejects negative, fractional, non-integer, string and overflowing
+  (uint32/int64) values, and preserves `0` as a real version. `indexDoc` was
+  replaced by `signedIndexDoc`/`signedIndexEntry`. `verifyIndex` and
+  `SplitInlineSignature` are untouched, so both fields remain
+  signature-protected. No listing, guard, database, capnp or setting change.
+- Tests added: `TestSignedIndexOptionalMetadataParsed`,
+  `TestSignedIndexOptionalMetadataAbsent`,
+  `TestSignedIndexRejectsBadOptionalMetadata`,
+  `TestSignedIndexSignatureCoversOptionalMetadata` in
+  `internal/server/market/market_test.go` (with a `testIndexDocWithMeta`
+  helper), and `TestAppIndexSignedMetadataMarksUpToDate`,
+  `TestInstallByURLSkipsUpToDateSignedPackage` in
+  `internal/server/main/market_test.go` (signed metadata through
+  `signedAppIndexEntryWithMeta` and mirror mode with a counting install
+  transport; covers the pre-download skip, URL-mismatch fallback, `force`
+  and the metadata-absent post-unpack guard). RED proven by five compiling
+  mutations on `market.go`: skipping the `packageId` validation, skipping the
+  `appVersion` range check, coercing `appVersion` type errors to 0, bypassing
+  `ed25519.Verify`, and not assigning the parsed `appVersion` each failed the
+  corresponding test; the cache-preservation assertions also failed under the
+  validation mutations.
+- Deviations: `appVersion: null` is treated as absent, matching the optional
+  field intent; `legacyID` was renamed `indexID` (allowed by R1) so the signed
+  and legacy paths share one validator; an empty `packageId` is absent, while
+  a whitespace-only value is rejected as invalid.
+- Documentation: `doc/configure.md`'s `APP_INDEX_URL` row and
+  `doc/develop/api-compat.md`'s Market bullet describe the optional signed
+  fields. No schema change, so the legacy importer and `M7-05a` parity table
+  are unchanged.
+- Verification: `make build`, `./scripts/run-wasm-tests.sh -count=1`,
+  `./scripts/doc-check.sh` and `git diff --check` pass. On this host
+  `./scripts/run-tests.sh -count=1` passes except the pre-existing
+  `cmd/tempest` `TestBackupAndRestoreCommands`/`TestBackupRestoreUsage`
+  failures (the `tempest` systemd unit is active) and the pre-existing
+  intermittent `TestConnectProxiesBytes` TempDir-cleanup flake (passed
+  standalone); the wasm suite needed a newer `node` ahead of the sandstorm
+  checkout's Node 14 on PATH. The manual browser check was not run; the
+  listing and install paths are covered by the tests above. This was the
+  last planned step in the M11 series.

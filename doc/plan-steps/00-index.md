@@ -145,7 +145,7 @@ name; look the table up in the migration that creates it.
 | `M11-01` | implemented |
 | `M11-02a` | implemented |
 | `M11-02b` | implemented |
-| `M11-02c` | planned |
+| `M11-02c` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -2335,7 +2335,7 @@ market: running or hosting an app-market service remains out of scope.
 | `M11-01` | `M11-01-sandstorm-app-market-compatibility.md` | implemented | M6-01a, M6-01b |
 | `M11-02a` | `M11-02a-market-version-metadata-and-up-to-date-ui.md` | implemented | M11-01, M6-01a, M6-01b |
 | `M11-02b` | `M11-02b-market-install-duplicate-guard-and-reinstall.md` | implemented | M11-02a, M6-01b |
-| `M11-02c` | `M11-02c-signed-index-optional-package-metadata.md` | planned | M11-02a, M11-02b |
+| `M11-02c` | `M11-02c-signed-index-optional-package-metadata.md` | implemented | M11-02a, M11-02b |
 
 Selected follow-up design: use the legacy index's `packageId` and
 `versionNumber` (equal to `manifest.appVersion`) to mark installed entries
@@ -2394,7 +2394,18 @@ defer to remove the fresh unpack directory. `force: true` (from the shell's
 Reinstall button or the admin form) bypasses both guards;
 `InstallPackageFile` (CLI) is unchanged. No schema change, so the importer and
 `M7-05a` parity table are unchanged. `doc/develop/api-compat.md` documents the
-wire fields. `M11-02c` is the next step in plan order. See the step's
+wire fields. See the step's Implementation notes.
+
+`M11-02c` is implemented: signed index entries may optionally carry
+`packageId` and numeric `appVersion`; `parseIndex` decodes `appVersion` raw
+and validates both (the shared `indexID` validator, renamed from `legacyID`,
+and `parseOptionalAppVersion`, which rejects negative/fractional/non-integer/
+string/overflowing values and preserves 0), covered by the existing inline
+Ed25519 signature. Signed entries without the fields keep the old listing
+(`UpToDate: false`) and post-unpack-only duplicate detection, and the
+`M11-02b` listing/guard paths consume the metadata with no further code
+change. No schema change, so the importer and `M7-05a` parity table are
+unchanged. This was the last planned step in the M11 series. See the step's
 Implementation notes.
 
 ## Step file template

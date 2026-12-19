@@ -319,8 +319,8 @@ Implemented in `internal/server/market/market.go`,
   and not-installed cases.
 - Signed index: `parseIndex` still verifies the signature and requires no new
   fields; a signed document with `packageId`/`appVersion` now populates the
-  shared `IndexApp` fields through `json.Unmarshal` (unvalidated until
-  `M11-02c`), while documents without them list with nil/omitted metadata and
+  shared `IndexApp` fields through `json.Unmarshal` (validated by `M11-02c`'s
+  `parseIndex`), while documents without them list with nil/omitted metadata and
   `UpToDate` false (`TestMarketMarksInstalledVersion` asserts this).
 - Shell: `MarketEntry` mirrors the three new JSON fields. `marketInstallAction`
   returns a typed `marketAction` enum (installing / up-to-date / update /
@@ -362,5 +362,5 @@ Implemented in `internal/server/market/market.go`,
   `TestConnectProxiesBytes` TempDir-cleanup flake, which passed standalone and
   on the final full run. The manual browser check was not run (no browser or
   installed launcher); the Market rendering path was verified by reading the
-  wasm shell code and the pure action helper is tested. `M11-02b` has since
-  been implemented; `M11-02c` is the next step in plan order.
+  wasm shell code and the pure action helper is tested. `M11-02b` and `M11-02c`
+  have since been implemented.
