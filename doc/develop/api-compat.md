@@ -88,9 +88,16 @@ it is not a claim that the third-party package was run end to end here.
   `latestAppVersion` metadata from the legacy index (`versionNumber`, may be
   0) and `upToDate`, which the server sets when the caller's visible
   installed package matches the package ID or has an equal-or-higher
-  `appVersion`; the shell shows a disabled "Up to date" status instead of
-  Update for those entries (signed indexes without the metadata leave
-  `upToDate` false).
+  `appVersion`; the shell shows an "Up to date" status with an explicit
+  Reinstall button for those entries. `POST /account/apps/install-url` takes
+  `url`, `global`, optional `appId` and `force`; the response includes
+  `unchanged` when the server skipped a duplicate install. An already-current
+  install is detected from the verified index when `appId` matches an entry
+  whose `packageUrl` equals `url` (no package download), and otherwise after
+  download/unpack when the exact package ID is already ready in the requested
+  scope; `force: true` (the Reinstall control and the admin form) bypasses
+  both guards. Signed indexes without the metadata leave `upToDate` false and
+  rely on the post-unpack guard.
 - **Organizations/admin:** `/admin` users, invites, apps, settings, SMTP test,
   organizations/branding, audit log; `AdminSession` capability with role
   re-checked per call.

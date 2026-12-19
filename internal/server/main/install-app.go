@@ -2,6 +2,8 @@ package servermain
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -66,6 +68,10 @@ type installStream struct {
 	// asynchronously.
 	global bool
 
+	// force bypasses the post-unpack duplicate guard (the explicit Reinstall
+	// path).
+	force bool
+
 	ready chan struct{}
 
 	// installErr is written before ready is closed when installation fails,
@@ -73,6 +79,9 @@ type installStream struct {
 	installErr error
 	pkgID      types.ID[external.Package]
 	pkg        external.Package
+	// unchanged is set when the exact package ID was already installed in
+	// scope and the guard skipped DB/filesystem mutation (M11-02b).
+	unchanged bool
 }
 
 func (s *installStream) Shutdown() {
@@ -84,17 +93,19 @@ func (s *installStream) Shutdown() {
 
 func newInstallStream(userSession userSessionImpl, global bool) *installStream {
 	r, w := bytestream.PipeServer()
-	return startInstallStream(userSession, w, r, global)
+	return startInstallStream(userSession, w, r, global, false)
 }
 
 // startInstallStream installs the .spk read from r. bs is the ByteStream the
 // caller writes the archive to; tests that supply r directly pass nil.
-// global requests a global install and requires the admin role.
+// global requests a global install and requires the admin role. force skips
+// the post-unpack duplicate guard (M11-02b).
 func startInstallStream(
 	userSession userSessionImpl,
 	bs util.ByteStream_Server,
 	r io.Reader,
 	global bool,
+	force bool,
 ) *installStream {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &installStream{
@@ -102,6 +113,7 @@ func startInstallStream(
 		cancel:            cancel,
 		userSession:       userSession,
 		global:            global,
+		force:             force,
 		ready:             make(chan struct{}),
 	}
 	go s.install(ctx, r)
@@ -152,44 +164,62 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 			// every account.
 			owner = ""
 		}
-		throw(tx.AddPackage(database.Package{
-			ID:          types.ID[database.Package](id),
-			AppID:       meta.AppID.String(),
-			Owner:       owner,
-			InstallTime: time.Now(),
-			Manifest:    meta.Manifest,
-		}))
-		throw(tx.Commit())
-
-		// Move the extracted package into place. If it is already there,
-		// keep the existing copy and drop the fresh one.
-		dest := filepath.Join(dirs.packagesDir(), string(id))
-		if _, err := os.Stat(dest); os.IsNotExist(err) {
-			if err := os.MkdirAll(dirs.packagesDir(), 0700); err != nil {
+		// Post-unpack duplicate guard (M11-02b R4): only a ready row in the
+		// requested scope counts as installed. A private package owned by
+		// someone else does not satisfy a private or global install, and a
+		// global row satisfies both. An unready row is repairable by the
+		// normal path below.
+		var dbPkg database.Package
+		unchanged := false
+		if !s.force {
+			existing, ready, err := tx.PackageByID(types.ID[database.Package](id))
+			switch {
+			case err == nil && ready && packageVisibleInScope(existing, accountID, s.global):
+				unchanged = true
+				s.unchanged = true
+				dbPkg = existing
+			case err != nil && !errors.Is(err, sql.ErrNoRows):
 				throw(err)
 			}
-			throw(os.Rename(meta.Dir, dest))
-		} else if err != nil {
-			throw(err)
 		}
-		// Otherwise it is already installed; nothing to move.
+		if unchanged {
+			_ = tx.Rollback()
+		} else {
+			// AddPackage is idempotent: reinstalling an already-present package
+			// updates its metadata (notably appId and the version columns) and
+			// keeps the original install time.
+			throw(tx.AddPackage(database.Package{
+				ID:          types.ID[database.Package](id),
+				AppID:       meta.AppID.String(),
+				Owner:       owner,
+				InstallTime: time.Now(),
+				Manifest:    meta.Manifest,
+			}))
+			throw(tx.Commit())
 
-		tx, err = db.BeginTx(ctx)
-		throw(err)
-		throw(tx.ReadyPackage(types.ID[database.Package](id)))
-		dbPkg, _, err := tx.PackageByID(types.ID[database.Package](id))
-		throw(err)
-		throw(tx.Commit())
+			// Move the extracted package into place. If it is already there,
+			// keep the existing copy and drop the fresh one.
+			dest := filepath.Join(dirs.packagesDir(), string(id))
+			if _, err := os.Stat(dest); os.IsNotExist(err) {
+				if err := os.MkdirAll(dirs.packagesDir(), 0700); err != nil {
+					throw(err)
+				}
+				throw(os.Rename(meta.Dir, dest))
+			} else if err != nil {
+				throw(err)
+			}
+			// Otherwise it is already installed; nothing to move.
 
-		pkg, err := external.NewPackage(dbPkg.Manifest.Segment())
-		throw(err)
-		throw(pkg.SetManifest(dbPkg.Manifest))
-		throw(pkg.SetAppId(dbPkg.AppID))
+			tx, err = db.BeginTx(ctx)
+			throw(err)
+			throw(tx.ReadyPackage(types.ID[database.Package](id)))
+			dbPkg, _, err = tx.PackageByID(types.ID[database.Package](id))
+			throw(err)
+			throw(tx.Commit())
+		}
 
-		_ = pkg.SetController(external.Package_Controller_ServerToClient(pkgController{
-			visitorSessionImpl: s.userSession.visitor,
-			pkg:                dbPkg,
-		}))
+		pkg, err := packageCapnp(dbPkg, s.userSession.visitor)
+		throw(err)
 		s.pkg = pkg
 		s.pkgID = id
 	})
@@ -200,6 +230,38 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 			_ = closer.CloseWithError(err)
 		}
 	}
+}
+
+// packageVisibleInScope reports whether an installed package row satisfies an
+// install in the given scope (M11-02b R4): a global install (global=true)
+// requires a global row (empty owner); a private install accepts a global row
+// or the caller's own private row.
+func packageVisibleInScope(pkg database.Package, accountID types.AccountID, global bool) bool {
+	if pkg.Owner == "" {
+		return true
+	}
+	return !global && pkg.Owner == accountID
+}
+
+// packageCapnp builds the external.Package capability value for a stored
+// package row, attaching the controller used for grain creation. Both the
+// normal install path and the unchanged post-unpack guard share it.
+func packageCapnp(dbPkg database.Package, visitor visitorSessionImpl) (external.Package, error) {
+	pkg, err := external.NewPackage(dbPkg.Manifest.Segment())
+	if err != nil {
+		return external.Package{}, err
+	}
+	if err := pkg.SetManifest(dbPkg.Manifest); err != nil {
+		return external.Package{}, err
+	}
+	if err := pkg.SetAppId(dbPkg.AppID); err != nil {
+		return external.Package{}, err
+	}
+	_ = pkg.SetController(external.Package_Controller_ServerToClient(pkgController{
+		visitorSessionImpl: visitor,
+		pkg:                dbPkg,
+	}))
+	return pkg, nil
 }
 
 func (s *installStream) GetPackage(ctx context.Context, p external.Package_InstallStream_getPackage) error {

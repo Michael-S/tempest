@@ -321,6 +321,30 @@ func (tx Tx) AccountPackages(accountID types.AccountID) ([]Package, error) {
 	return ret, exc.WrapError("AccountPackages", rows.Err())
 }
 
+// GlobalPackages returns only the globally installed packages
+// (ownerAccountId IS NULL). It is the explicit global-install visibility
+// scope (M11-02b); unlike AccountPackages it never includes per-user rows.
+func (tx Tx) GlobalPackages() ([]Package, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT ` + packageColumns + ` FROM packages
+		WHERE ownerAccountId IS NULL
+		ORDER BY appId, appVersion DESC`,
+	)
+	if err != nil {
+		return nil, exc.WrapError("GlobalPackages", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ret []Package
+	for rows.Next() {
+		pkg, err := scanPackage(rows)
+		if err != nil {
+			return nil, exc.WrapError("GlobalPackages", err)
+		}
+		ret = append(ret, pkg)
+	}
+	return ret, exc.WrapError("GlobalPackages", rows.Err())
+}
+
 // PackageWithUsage is one installed package plus how many grains reference it.
 // It is what the admin apps page lists (M3-07c).
 type PackageWithUsage struct {

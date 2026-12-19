@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,22 +29,32 @@ import (
 	"zenhack.net/go/tempest/internal/server/update"
 )
 
-// signedAppIndexEntry builds a signed index with one app. appID, version,
-// packageURL and iconURL are all fields of the signed document.
-func signedAppIndexEntry(t *testing.T, priv ed25519.PrivateKey, appID, iconURL, packageURL, version string) []byte {
+// signedAppIndexEntryWithMeta builds a signed index with one app and the
+// optional M11-02b metadata fields (packageId, appVersion) when supplied.
+func signedAppIndexEntryWithMeta(
+	t *testing.T,
+	priv ed25519.PrivateKey,
+	appID, iconURL, packageURL, version, packageID string,
+	appVersion *uint32,
+) []byte {
 	t.Helper()
-	canonical, err := json.Marshal(map[string]any{
-		"apps": []map[string]any{{
-			"appId":       appID,
-			"name":        "App One",
-			"tagline":     "A tagline",
-			"description": "A longer description",
-			"categories":  []string{"Tools"},
-			"version":     version,
-			"packageUrl":  packageURL,
-			"iconUrl":     iconURL,
-		}},
-	})
+	entry := map[string]any{
+		"appId":       appID,
+		"name":        "App One",
+		"tagline":     "A tagline",
+		"description": "A longer description",
+		"categories":  []string{"Tools"},
+		"version":     version,
+		"packageUrl":  packageURL,
+		"iconUrl":     iconURL,
+	}
+	if packageID != "" {
+		entry["packageId"] = packageID
+	}
+	if appVersion != nil {
+		entry["appVersion"] = *appVersion
+	}
+	canonical, err := json.Marshal(map[string]any{"apps": []map[string]any{entry}})
 	require.NoError(t, err)
 	sig := update.SignManifest(priv, canonical)
 	out := make([]byte, 0, len(canonical)+len(sig)*2+32)
@@ -52,6 +63,28 @@ func signedAppIndexEntry(t *testing.T, priv ed25519.PrivateKey, appID, iconURL, 
 	out = append(out, base64.StdEncoding.EncodeToString(sig)...)
 	out = append(out, '"', '}')
 	return out
+}
+
+// installURLTransportFunc adapts a function to http.RoundTripper and counts
+// calls, so tests can assert the pre-download guard skipped the package fetch.
+type countingInstallTransport struct {
+	next  http.RoundTripper
+	count atomic.Int64
+}
+
+func (c *countingInstallTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	c.count.Add(1)
+	if c.next == nil {
+		return nil, errors.New("unexpected package fetch")
+	}
+	return c.next.RoundTrip(req)
+}
+
+// signedAppIndexEntry builds a signed index with one app. appID, version,
+// packageURL and iconURL are all fields of the signed document.
+func signedAppIndexEntry(t *testing.T, priv ed25519.PrivateKey, appID, iconURL, packageURL, version string) []byte {
+	t.Helper()
+	return signedAppIndexEntryWithMeta(t, priv, appID, iconURL, packageURL, version, "", nil)
 }
 
 // signedAppIndex builds a signed index with one app (app1) whose iconUrl is
@@ -765,6 +798,251 @@ func TestAppIndexMarksUpToDateEntry(t *testing.T) {
 			assert.Equal(t, tc.versionNumber, *entry2.LatestAppVersion)
 		})
 	}
+}
+
+// TestInstallByURLSkipsUpToDateMarketPackage covers M11-02b R3: a verified
+// index entry whose URL and appId match the request and whose installed
+// package is current returns unchanged without fetching the package.
+func TestInstallByURLSkipsUpToDateMarketPackage(t *testing.T) {
+	oldIndexDir := indexDir
+	indexDir = t.TempDir()
+	t.Cleanup(func() { indexDir = oldIndexDir })
+	mirror := t.TempDir()
+	legacy := map[string]any{
+		"apps": []map[string]any{{
+			"appId":            "app1",
+			"name":             "App One",
+			"version":          "13.59~2026-12-15",
+			"packageId":        "pkg_app1",
+			"imageId":          "img1.svg",
+			"shortDescription": "A tagline",
+			"categories":       []string{"Tools"},
+			"versionNumber":    7,
+		}},
+	}
+	body, err := json.Marshal(legacy)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(mirror, market.IndexFileName), body, 0600))
+
+	t.Setenv("OFFLINE_MODE", "")
+	t.Setenv("APP_INDEX_MIRROR_DIR", mirror)
+	t.Setenv("APP_INDEX_PUBLIC_KEY", "")
+	t.Setenv("APP_INDEX_URL", "https://market.example.test/apps/index.json")
+	t.Setenv("APP_INDEX_FORMAT", "sandstorm-market")
+
+	db := openTestDB(t)
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	manifest := testManifest(t, 0)
+	manifest.SetAppVersion(7)
+	require.NoError(t, tx.AddPackage(database.Package{
+		ID:          "pkg_app1",
+		AppID:       "app1",
+		InstallTime: time.Now(),
+		Manifest:    manifest,
+	}))
+	require.NoError(t, tx.ReadyPackage("pkg_app1"))
+	seeded, _, err := tx.PackageByID("pkg_app1")
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+
+	transport := &countingInstallTransport{}
+	oldTransport := installURLTransport
+	installURLTransport = transport
+	t.Cleanup(func() { installURLTransport = oldTransport })
+
+	srv, _ := newTestServer(t, db)
+	cookie := marketUser(t, db, srv, "alice")
+
+	rawURL := "https://market.example.test/packages/pkg_app1"
+	rec := serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: rawURL, AppID: "app1"}, cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var resp installURLResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.True(t, resp.Unchanged)
+	assert.Equal(t, "pkg_app1", resp.PackageID)
+	assert.Equal(t, "app1", resp.AppID)
+	assert.Equal(t, uint32(7), resp.AppVersion)
+	assert.Equal(t, int64(0), transport.count.Load(),
+		"the pre-download guard must not fetch the package")
+
+	pkgs := marketPackages(t, db)
+	require.Len(t, pkgs, 1)
+	assert.True(t, pkgs[0].InstallTime.Equal(seeded.InstallTime),
+		"the installed row must be untouched")
+
+	// A different URL for the same appId must not take the index shortcut.
+	rec = serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: "https://example.test/other.spk", AppID: "app1"}, cookie))
+	assert.Equal(t, http.StatusBadGateway, rec.Code, "body: %s", rec.Body.String())
+	assert.Equal(t, int64(1), transport.count.Load(),
+		"an unmatched URL must fall through to the normal download path")
+}
+
+// TestInstallByURLForceReinstalls covers R3/R4: force=true skips the guards
+// and fetches/installs the package again.
+func TestInstallByURLForceReinstalls(t *testing.T) {
+	overrideDataDirs(t)
+	t.Setenv("OFFLINE_MODE", "")
+	t.Setenv("APP_INDEX_URL", "")
+	t.Setenv("APP_INDEX_MIRROR_DIR", "")
+	t.Setenv("APP_INDEX_PUBLIC_KEY", "")
+
+	spkPath := testAppSPK(t)
+	spkBytes, err := os.ReadFile(spkPath)
+	require.NoError(t, err)
+	pkgSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(spkBytes)
+	}))
+	t.Cleanup(pkgSrv.Close)
+	transport := &countingInstallTransport{next: pkgSrv.Client().Transport}
+	oldTransport := installURLTransport
+	installURLTransport = transport
+	t.Cleanup(func() { installURLTransport = oldTransport })
+
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	cookie := marketUser(t, db, srv, "alice")
+	pkgURL := pkgSrv.URL + "/app.spk"
+
+	rec := serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgURL}, cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var resp installURLResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.False(t, resp.Unchanged, "the first install is not unchanged")
+	assert.Equal(t, int64(1), transport.count.Load())
+
+	transport.count.Store(0)
+	rec = serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgURL, AppID: resp.AppID, Force: true}, cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	resp = installURLResponse{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.False(t, resp.Unchanged, "force must reinstall even when current")
+	assert.Equal(t, int64(1), transport.count.Load(),
+		"force must fetch the package despite matching index metadata")
+}
+
+// TestInstallByURLPostUnpackGuard covers R4: without index metadata the
+// exact unpacked package ID is the authoritative duplicate test; force
+// bypasses it.
+func TestInstallByURLPostUnpackGuard(t *testing.T) {
+	overrideDataDirs(t)
+	t.Setenv("OFFLINE_MODE", "")
+	t.Setenv("APP_INDEX_URL", "")
+	t.Setenv("APP_INDEX_MIRROR_DIR", "")
+	t.Setenv("APP_INDEX_PUBLIC_KEY", "")
+
+	spkPath := testAppSPK(t)
+	spkBytes, err := os.ReadFile(spkPath)
+	require.NoError(t, err)
+	pkgSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(spkBytes)
+	}))
+	t.Cleanup(pkgSrv.Close)
+	transport := &countingInstallTransport{next: pkgSrv.Client().Transport}
+	oldTransport := installURLTransport
+	installURLTransport = transport
+	t.Cleanup(func() { installURLTransport = oldTransport })
+
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	cookie := marketUser(t, db, srv, "alice")
+	pkgURL := pkgSrv.URL + "/app.spk"
+
+	rec := serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgURL}, cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var first installURLResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &first))
+	assert.False(t, first.Unchanged)
+	require.NotEmpty(t, first.PackageID)
+
+	pkgs := marketPackages(t, db)
+	require.Len(t, pkgs, 1)
+	require.True(t, packageReady(t, db, first.PackageID))
+	installTime := pkgs[0].InstallTime
+
+	// Same URL again, non-forced: downloaded and verified, but the exact
+	// package ID is already ready in scope, so no row/install-time change.
+	rec = serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgURL}, cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var second installURLResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &second))
+	assert.True(t, second.Unchanged)
+	assert.Equal(t, first.PackageID, second.PackageID)
+	pkgs = marketPackages(t, db)
+	require.Len(t, pkgs, 1)
+	assert.True(t, pkgs[0].InstallTime.Equal(installTime),
+		"the duplicate guard must preserve the original install time")
+	assert.Equal(t, int64(2), transport.count.Load())
+
+	// Force bypasses the post-unpack guard.
+	rec = serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: pkgURL, Force: true}, cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var third installURLResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &third))
+	assert.False(t, third.Unchanged)
+	pkgs = marketPackages(t, db)
+	require.Len(t, pkgs, 1)
+	require.True(t, packageReady(t, db, first.PackageID))
+}
+
+// packageReady reports whether the stored package row is ready.
+func packageReady(t *testing.T, db database.DB, id string) bool {
+	t.Helper()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	_, ready, err := tx.PackageByID(types.ID[database.Package](id))
+	require.NoError(t, err)
+	return ready
+}
+
+// TestInstallByURLGuardScope covers R1's visibility scopes: a private lookup
+// sees global plus the caller's own packages; a global lookup sees only
+// ownerAccountId IS NULL rows.
+func TestInstallByURLGuardScope(t *testing.T) {
+	db := openTestDB(t)
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	seed := func(id, appID, owner string, version uint32) {
+		manifest := testManifest(t, 0)
+		manifest.SetAppVersion(version)
+		require.NoError(t, tx.AddPackage(database.Package{
+			ID:          types.ID[database.Package](id),
+			AppID:       appID,
+			Owner:       types.AccountID(owner),
+			InstallTime: time.Now(),
+			Manifest:    manifest,
+		}))
+		require.NoError(t, tx.ReadyPackage(types.ID[database.Package](id)))
+	}
+	seed("pkg_alice", "app1", "id_alice", 9)
+	seed("pkg_global", "app2", "", 3)
+	seed("pkg_bob", "app3", "id_bob", 5)
+	require.NoError(t, tx.Commit())
+
+	srv, _ := newTestServer(t, db)
+	private, err := srv.installedAppsScoped("id_alice", false)
+	require.NoError(t, err)
+	assert.Contains(t, private, "app1", "own private package is visible")
+	assert.Contains(t, private, "app2", "global package is visible")
+	assert.NotContains(t, private, "app3", "another user's private package is not visible")
+	assert.Equal(t, types.ID[database.Package]("pkg_alice"), private["app1"].HighestPackageID)
+	assert.Equal(t, uint32(9), private["app1"].MaxVersion)
+
+	global, err := srv.installedAppsScoped("id_alice", true)
+	require.NoError(t, err)
+	assert.Len(t, global, 1)
+	assert.Contains(t, global, "app2")
+	assert.NotContains(t, global, "app1",
+		"a private package must not satisfy a global install scope")
+	assert.Equal(t, types.ID[database.Package]("pkg_global"), global["app2"].HighestPackageID)
 }
 
 // TestAppIndexIconSVGContentType covers M11-01 R5: an SVG icon read from the

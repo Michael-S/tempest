@@ -108,6 +108,39 @@ func TestMarketUpToDateAction(t *testing.T) {
 	if missing.LatestAppVersion != nil || missing.UpToDate || missing.PackageID != "" {
 		t.Fatalf("entry = %+v, want absent metadata to stay nil/false/empty", missing)
 	}
+
+	// M11-02b: an up-to-date entry still offers an explicit Reinstall
+	// (Force: true), while normal installs/updates send Force: false.
+	payload := marketInstallPayload("app1", "https://example.test/app1.spk", false, true)
+	if payload["appId"] != "app1" || payload["url"] != "https://example.test/app1.spk" ||
+		payload["global"] != false || payload["force"] != true {
+		t.Fatalf("reinstall payload = %+v, want appId/url/global=false/force=true", payload)
+	}
+}
+
+func TestMarketInstallRequestIncludesAppIDAndForce(t *testing.T) {
+	var m Model
+	if cmd := (MarketInstall{AppID: "app1", URL: "https://example.test/app1.spk"}).Update(&m); cmd == nil {
+		t.Fatal("normal install returned no command")
+	}
+	normal := marketInstallPayload("app1", "https://example.test/app1.spk", false, false)
+	if normal["appId"] != "app1" || normal["force"] != false {
+		t.Fatalf("normal payload = %+v, want appId=app1 force=false", normal)
+	}
+
+	// The Reinstall message carries Force: true and is tracked in-flight like
+	// any other install for the same app (duplicate clicks ignored).
+	cmd := (MarketInstall{AppID: "app2", URL: "https://example.test/app2.spk", Force: true}).Update(&m)
+	if cmd == nil {
+		t.Fatal("reinstall returned no command")
+	}
+	reinstall := marketInstallPayload("app2", "https://example.test/app2.spk", false, true)
+	if reinstall["appId"] != "app2" || reinstall["force"] != true {
+		t.Fatalf("reinstall payload = %+v, want appId=app2 force=true", reinstall)
+	}
+	if dup := (MarketInstall{AppID: "app2", URL: "https://example.test/app2.spk", Force: true}).Update(&m); dup != nil {
+		t.Fatal("duplicate reinstall of an in-flight app should be ignored")
+	}
 }
 
 func TestMarketAllowsConcurrentInstalls(t *testing.T) {
@@ -119,6 +152,9 @@ func TestMarketAllowsConcurrentInstalls(t *testing.T) {
 	}
 	if !m.Market.Installing["app1"] {
 		t.Fatalf("Installing = %v, want app1 marked in flight", m.Market.Installing)
+	}
+	if payload := marketInstallPayload("app1", "https://example.test/app1.spk", false, false); payload["appId"] != "app1" || payload["force"] != false {
+		t.Fatalf("install payload = %+v, want appId and force=false", payload)
 	}
 
 	cmd = (MarketInstall{AppID: "app2", URL: "https://example.test/app2.spk"}).Update(&m)

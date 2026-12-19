@@ -377,6 +377,7 @@
   "market.no_match": "No apps match.",
   "market.offline_notice": "Offline mode is enabled; installing from the market is disabled. Upload an .spk file on the Apps page instead.",
   "market.refresh": "Refresh",
+  "market.reinstall": "Reinstall",
   "market.search": "Search",
   "market.search_placeholder": "Search apps",
   "market.up_to_date": "Up to date",

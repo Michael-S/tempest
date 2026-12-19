@@ -17,6 +17,7 @@ import (
 
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/config"
+	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/market"
 	"zenhack.net/go/tempest/internal/server/session"
 )
@@ -67,7 +68,7 @@ func (s *server) handleAppIndexRefresh(w http.ResponseWriter, req *http.Request)
 
 // serveAppIndex builds the normalized listing for accountID.
 func (s *server) serveAppIndex(w http.ResponseWriter, accountID types.AccountID, apps []market.IndexApp) {
-	installed, err := s.installedApps(accountID)
+	installed, err := s.installedAppsScoped(accountID, false)
 	if err != nil {
 		s.log.Error("app index: reading installed packages", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not read installed apps")
@@ -86,12 +87,14 @@ func (s *server) serveAppIndex(w http.ResponseWriter, accountID types.AccountID,
 }
 
 // installedAppInfo summarises the installed packages for one appId as seen
-// by the caller: the highest appVersion and every visible package ID. An app
-// is present in the summary map only when it is installed at least once.
+// by the caller: the highest appVersion, the package ID that supplied it and
+// every visible package ID. An app is present in the summary map only when it
+// is installed at least once.
 type installedAppInfo struct {
-	Installed  bool
-	MaxVersion uint32
-	PackageIDs map[string]bool
+	Installed        bool
+	MaxVersion       uint32
+	HighestPackageID types.ID[database.Package]
+	PackageIDs       map[string]bool
 }
 
 // marketEntryUpToDate is the single up-to-date rule shared by the listing
@@ -110,16 +113,22 @@ func marketEntryUpToDate(entry market.IndexApp, installed installedAppInfo) bool
 	return false
 }
 
-// installedApps returns, per appId, the highest installed appVersion and the
-// visible installed package IDs among the packages visible to accountID (its
-// own plus global packages).
-func (s *server) installedApps(accountID types.AccountID) (map[string]installedAppInfo, error) {
+// installedAppsScoped returns, per appId, the highest installed appVersion,
+// the package ID that supplied it and the visible installed package IDs.
+// global selects the global-install scope (only ownerAccountId IS NULL rows);
+// otherwise the scope is global rows plus the caller's own private rows.
+func (s *server) installedAppsScoped(accountID types.AccountID, global bool) (map[string]installedAppInfo, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	pkgs, err := tx.AccountPackages(accountID)
+	var pkgs []database.Package
+	if global {
+		pkgs, err = tx.GlobalPackages()
+	} else {
+		pkgs, err = tx.AccountPackages(accountID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -132,8 +141,9 @@ func (s *server) installedApps(accountID types.AccountID) (map[string]installedA
 		if !ok {
 			info = installedAppInfo{Installed: true, PackageIDs: make(map[string]bool)}
 		}
-		if pkg.AppVersion > info.MaxVersion {
+		if pkg.AppVersion > info.MaxVersion || !ok {
 			info.MaxVersion = pkg.AppVersion
+			info.HighestPackageID = pkg.ID
 		}
 		info.PackageIDs[string(pkg.ID)] = true
 		out[pkg.AppID] = info
@@ -244,6 +254,8 @@ func installURLErr(status int, format string, args ...any) error {
 type installURLRequest struct {
 	URL    string `json:"url"`
 	Global bool   `json:"global"`
+	AppID  string `json:"appId,omitempty"`
+	Force  bool   `json:"force,omitempty"`
 }
 
 type installURLResponse struct {
@@ -251,6 +263,7 @@ type installURLResponse struct {
 	AppID      string `json:"appId"`
 	AppVersion uint32 `json:"appVersion"`
 	Global     bool   `json:"global"`
+	Unchanged  bool   `json:"unchanged,omitempty"`
 }
 
 // handleAccountInstallURL implements POST /account/apps/install-url: the
@@ -271,7 +284,7 @@ func (s *server) handleAccountInstallURL(w http.ResponseWriter, req *http.Reques
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	resp, err := s.installFromURL(req.Context(), sess, accountID, body.URL, body.Global)
+	resp, err := s.installFromURL(req.Context(), sess, accountID, body.URL, body.Global, body.AppID, body.Force)
 	if err != nil {
 		s.writeInstallURLError(w, err)
 		return
@@ -298,7 +311,7 @@ func (s *server) handleAdminInstallURL(w http.ResponseWriter, req *http.Request)
 		http.Error(w, "could not read the form", http.StatusBadRequest)
 		return
 	}
-	resp, err := s.installFromURL(req.Context(), sess, actor, req.PostFormValue("url"), true)
+	resp, err := s.installFromURL(req.Context(), sess, actor, req.PostFormValue("url"), true, "", true)
 	if err != nil {
 		status, msg := s.installURLErrorStatus(err)
 		http.Error(w, msg, status)
@@ -323,12 +336,19 @@ func (s *server) handleAdminInstallURL(w http.ResponseWriter, req *http.Request)
 // package bytes are streamed to a temp file and then handed to the existing
 // installStream, so signature verification, API-version checks, the global
 // role check and cleanup are the same as an uploaded package.
+//
+// appID is the optional market entry the client names; when it and the
+// verified index entry's packageUrl match rawURL exactly, an already-current
+// install returns Unchanged without downloading. force skips both duplicate
+// guards and always fetches/installs (the explicit Reinstall path).
 func (s *server) installFromURL(
 	ctx context.Context,
 	sess session.UserSession,
 	accountID types.AccountID,
 	rawURL string,
 	global bool,
+	appID string,
+	force bool,
 ) (installURLResponse, error) {
 	var resp installURLResponse
 	if s.offlineModeEnabled() {
@@ -354,6 +374,12 @@ func (s *server) installFromURL(
 			"installing an app for everyone requires the admin role")
 	}
 
+	if !force && appID != "" {
+		if upToDate, ok := s.upToDateInstallResponse(ctx, accountID, rawURL, appID, global); ok {
+			return upToDate, nil
+		}
+	}
+
 	path, cleanup, err := s.fetchInstallPackage(ctx, rawURL)
 	if err != nil {
 		return resp, err
@@ -371,7 +397,7 @@ func (s *server) installFromURL(
 		userSession:  sess,
 		sessionStore: s.sessionStore,
 	}}}
-	stream := startInstallStream(us, nil, f, global)
+	stream := startInstallStream(us, nil, f, global, force)
 	<-stream.ready
 	if stream.installErr != nil {
 		if errors.Is(stream.installErr, ErrInsufficientRole) {
@@ -385,12 +411,13 @@ func (s *server) installFromURL(
 	if manifest, err := stream.pkg.Manifest(); err == nil {
 		appVersion = manifest.AppVersion()
 	}
-	appID, _ := stream.pkg.AppId()
+	respAppID, _ := stream.pkg.AppId()
 	resp = installURLResponse{
 		PackageID:  string(stream.pkgID),
-		AppID:      appID,
+		AppID:      respAppID,
 		AppVersion: appVersion,
 		Global:     global,
+		Unchanged:  stream.unchanged,
 	}
 	// The handler does not return the capability, so release the controller
 	// client installStream attached to keep it from leaking.
@@ -398,6 +425,55 @@ func (s *server) installFromURL(
 		ctrl.Release()
 	}
 	return resp, nil
+}
+
+// upToDateInstallResponse is the pre-download duplicate guard (M11-02b R3):
+// when the verified index has an entry whose appId matches appID and whose
+// packageUrl equals rawURL exactly, and the caller's installed packages in
+// the requested scope satisfy the shared up-to-date rule, it returns the
+// installed package's summary with Unchanged set and ok=true. Any index
+// lookup problem returns ok=false so the normal download path runs; the
+// post-unpack guard remains authoritative.
+func (s *server) upToDateInstallResponse(
+	ctx context.Context,
+	accountID types.AccountID,
+	rawURL string,
+	appID string,
+	global bool,
+) (installURLResponse, bool) {
+	var resp installURLResponse
+	if s.market == nil {
+		return resp, false
+	}
+	apps, err := s.market.Index(ctx)
+	if err != nil {
+		return resp, false
+	}
+	var entry *market.IndexApp
+	for i := range apps {
+		if apps[i].AppID == appID && apps[i].PackageURL == rawURL {
+			entry = &apps[i]
+			break
+		}
+	}
+	if entry == nil {
+		return resp, false
+	}
+	installed, err := s.installedAppsScoped(accountID, global)
+	if err != nil {
+		return resp, false
+	}
+	info, ok := installed[appID]
+	if !ok || !marketEntryUpToDate(*entry, info) {
+		return resp, false
+	}
+	return installURLResponse{
+		PackageID:  string(info.HighestPackageID),
+		AppID:      appID,
+		AppVersion: info.MaxVersion,
+		Global:     global,
+		Unchanged:  true,
+	}, true
 }
 
 // fetchInstallPackage validates rawURL, downloads it to a temp file under

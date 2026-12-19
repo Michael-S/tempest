@@ -74,10 +74,13 @@ type EditMarketCategory struct {
 
 // MarketInstall asks /account/apps/install-url to fetch and install the entry's
 // package (R1/R2). Global is the admin checkbox's state; the server re-checks.
+// Force bypasses the server's same-package guard (the explicit Reinstall
+// action in M11-02b).
 type MarketInstall struct {
 	AppID  string
 	URL    string
 	Global bool
+	Force  bool
 }
 
 // MarketInstallDone clears the in-flight marker and either reloads the list
@@ -155,10 +158,7 @@ func (msg MarketInstall) Update(m *Model) Cmd {
 	m.Market.Installing[msg.AppID] = true
 	m.Market.Error = ""
 	global := msg.Global && m.IsAdmin()
-	body, err := json.Marshal(map[string]any{
-		"url":    msg.URL,
-		"global": global,
-	})
+	body, err := json.Marshal(marketInstallPayload(msg.AppID, msg.URL, global, msg.Force))
 	if err != nil {
 		delete(m.Market.Installing, msg.AppID)
 		m.Market.Error = m.L10N.T("errors.market_install")
@@ -174,6 +174,18 @@ func (msg MarketInstall) Update(m *Model) Cmd {
 			func(reason string) {
 				sendMsg(MarketInstallDone{AppID: msg.AppID, Err: reason})
 			})
+	}
+}
+
+// marketInstallPayload builds the JSON body for POST /account/apps/install-url.
+// It is a pure helper so the pure-Go shell tests can assert the wire fields
+// without a browser.
+func marketInstallPayload(appID, pkgURL string, global, force bool) map[string]any {
+	return map[string]any{
+		"url":    pkgURL,
+		"global": global,
+		"appId":  appID,
+		"force":  force,
 	}
 }
 
@@ -449,13 +461,22 @@ func (m Model) viewMarketInstallButton(ms tea.MessageSender[Model], entry Market
 			"disabled": "disabled",
 		}, nil, t(m.L10N, "market.installing"))
 	case marketActionUpToDate:
-		// The server marked this entry current from the index metadata. The
-		// label is a disabled status, never a clickable Update button.
-		return h("button", a{
-			"type":     "button",
-			"class":    "market-install",
-			"disabled": "disabled",
-		}, nil, t(m.L10N, "market.up_to_date"))
+		// The server marked this entry current from the index metadata or
+		// the installed package ID. Offer an explicit Reinstall (force)
+		// beside the status; a normal Update stays hidden.
+		appID := entry.AppID
+		pkgURL := entry.PackageURL
+		global := m.InstallGlobal && m.IsAdmin()
+		onReinstall := func(vdom.Event) any {
+			ms.Send(MarketInstall{AppID: appID, URL: pkgURL, Global: global, Force: true})
+			return nil
+		}
+		return h("span", a{"class": "market-up-to-date-actions"}, nil,
+			h("span", a{"class": "market-up-to-date"}, nil, t(m.L10N, "market.up_to_date")),
+			h("button", a{"type": "button", "class": "market-install market-reinstall"},
+				e{"click": &onReinstall},
+				t(m.L10N, "market.reinstall")),
+		)
 	}
 	appID := entry.AppID
 	pkgURL := entry.PackageURL

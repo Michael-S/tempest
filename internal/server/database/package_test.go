@@ -86,6 +86,34 @@ func TestAddPackageReinstallFillsAppId(t *testing.T) {
 	})
 }
 
+// TestGlobalPackages covers M11-02b R1: the global-install scope sees only
+// globally installed rows (NULL owner), never per-user packages.
+func TestGlobalPackages(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		require.NoError(t, tx.AddPackage(Package{
+			ID: "pkg-global", AppID: "app1", Manifest: testManifest(t, 5, 0),
+		}))
+		require.NoError(t, tx.AddPackage(Package{
+			ID: "pkg-alice", AppID: "app1", Owner: "id_alice",
+			Manifest: testManifest(t, 7, 0),
+		}))
+		require.NoError(t, tx.AddPackage(Package{
+			ID: "pkg-bob", AppID: "app2", Owner: "id_bob",
+			Manifest: testManifest(t, 2, 0),
+		}))
+
+		global, err := tx.GlobalPackages()
+		require.NoError(t, err)
+		require.Len(t, global, 1)
+		assert.Equal(t, types.ID[Package]("pkg-global"), global[0].ID)
+		assert.Equal(t, types.AccountID(""), global[0].Owner)
+
+		visible, err := tx.AccountPackages("id_alice")
+		require.NoError(t, err)
+		require.Len(t, visible, 2)
+	})
+}
+
 func TestPackagesByAppIdAndNewest(t *testing.T) {
 	testWithTx(t, func(tx Tx) {
 		require.NoError(t, tx.AddPackage(Package{

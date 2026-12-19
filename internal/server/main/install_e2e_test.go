@@ -139,7 +139,7 @@ func installTestApp(t *testing.T, us userSessionImpl, spkPath string) string {
 	defer func() { _ = f.Close() }()
 
 	stream := external.Package_InstallStream_ServerToClient(
-		startInstallStream(us, nil, f, false),
+		startInstallStream(us, nil, f, false, false),
 	)
 	defer stream.Release()
 
@@ -187,7 +187,7 @@ func TestInstallStreamCleansUpOnError(t *testing.T) {
 	us := testUserSession(srv, store, types.Credential{Type: "dev", ScopedID: "alice"})
 
 	stream := external.Package_InstallStream_ServerToClient(
-		startInstallStream(us, nil, bytes.NewReader([]byte("this is not an spk")), false),
+		startInstallStream(us, nil, bytes.NewReader([]byte("this is not an spk")), false, false),
 	)
 	defer stream.Release()
 

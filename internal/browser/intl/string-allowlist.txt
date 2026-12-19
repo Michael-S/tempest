@@ -520,3 +520,8 @@
 "share:"
 "shiftKey"
 "tabindex"
+"appId"
+"force"
+"market-up-to-date-actions"
+"market-up-to-date"
+"market-install market-reinstall"
