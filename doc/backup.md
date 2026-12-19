@@ -43,7 +43,8 @@ env                         copy of the env file if it was readable (e.g. /etc/t
 apps/<pkgID>/...            installed package images
 grains/<grainID>/sandbox/... grain data (the sandbox /var tree)
 acme/...                    ACME account key/registration/attempts, when present
-certs/...                   stored TLS certificates, when present
+certs/...                   stored TLS certificates, when present (including the
+                            local CA pair for self-signed certificates)
 ```
 
 Not included:

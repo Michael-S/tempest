@@ -151,7 +151,9 @@ needed.
 
 ## TLS
 
-For a quick test with a self-signed certificate (browsers will warn):
+For a quick test, generate a local CA and self-signed server certificate (add
+the generated `ca.pem` to client trust stores to avoid browser warnings; see
+[TLS](tls.md)):
 
 ```sh
 sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempest cert self-signed

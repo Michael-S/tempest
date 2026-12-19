@@ -119,18 +119,35 @@ func certSelfSignedCommand(stdout, stderr io.Writer, args []string) int {
 		}
 	}
 
-	certPEM, keyPEM, err := certtls.GenerateSelfSigned(hosts, time.Now())
-	if err != nil {
-		fmt.Fprintf(stderr, "tempest: cert self-signed: %v\n", err)
-		return 1
-	}
+	now := time.Now()
 	dir := certStoreDir(*sandstormDir, root)
-	meta, err := certtls.WriteCert(dir, certPEM, keyPEM)
+	var bundle *certtls.SelfSignedBundle
+	reusedCA := false
+	if caCertPEM, caKeyPEM, ok := certtls.LoadSelfSignedCA(dir, now); ok {
+		bundle, err = certtls.GenerateSelfSignedBundleWithCA(hosts, now, caCertPEM, caKeyPEM)
+		if err != nil {
+			fmt.Fprintf(stderr, "tempest: cert self-signed: %v\n", err)
+			return 1
+		}
+		reusedCA = true
+	} else {
+		bundle, err = certtls.GenerateSelfSignedBundle(hosts, now)
+		if err != nil {
+			fmt.Fprintf(stderr, "tempest: cert self-signed: %v\n", err)
+			return 1
+		}
+	}
+	meta, err := certtls.WriteSelfSigned(dir, bundle)
 	if err != nil {
 		fmt.Fprintf(stderr, "tempest: cert self-signed: %v\n", err)
 		return 1
 	}
-	cert, err := certtls.ParsePEMCertificate(certPEM)
+	cert, err := certtls.ParsePEMCertificate(bundle.CertPEM)
+	if err != nil {
+		fmt.Fprintf(stderr, "tempest: cert self-signed: %v\n", err)
+		return 1
+	}
+	caCert, err := certtls.ParsePEMCertificate(bundle.CAPEM)
 	if err != nil {
 		fmt.Fprintf(stderr, "tempest: cert self-signed: %v\n", err)
 		return 1
@@ -140,7 +157,12 @@ func certSelfSignedCommand(stdout, stderr io.Writer, args []string) int {
 	fmt.Fprintf(stdout, "  store:       %s\n", dir)
 	fmt.Fprintf(stdout, "  expires:     %s\n", meta.NotAfter.Format(time.RFC3339))
 	fmt.Fprintf(stdout, "  fingerprint: SHA256 %s\n", certtls.Fingerprint(cert))
-	fmt.Fprintln(stdout, "Warning: this certificate is self-signed, so browsers will not trust it.")
+	fmt.Fprintf(stdout, "  CA:          %s\n", filepath.Join(dir, certtls.CAFileName))
+	fmt.Fprintf(stdout, "  CA SHA256:   %s\n", certtls.Fingerprint(caCert))
+	fmt.Fprintln(stdout, "Warning: clients will not trust this certificate until ca.pem is added to their trust store.")
+	if reusedCA {
+		fmt.Fprintln(stdout, "Reused the stored local CA (ca.pem); clients that already trust it need no change.")
+	}
 	return 0
 }
 

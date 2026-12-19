@@ -117,4 +117,5 @@ Offline deployments still need local DNS names:
   [TLS](tls.md).
 
 If clients must trust a self-signed certificate, install the generated
-`cert.pem` into their trust store or use a certificate from your local CA.
+`ca.pem` (the local CA, not the leaf `cert.pem`) into their trust store or use
+a certificate from your local CA.

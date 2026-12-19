@@ -176,9 +176,13 @@ Deviations and decisions:
    issuance.
 4. The Design sketch's `certManager` became `tls.Manager`, and the renewal
    loop is `Run` (started as a goroutine) rather than part of `Ensure`.
-5. Self-signed certificates set `IsCA: true` with `KeyUsageCertSign` so
-   they also work when added to a trust store; the key is still an ECDSA
-   P-256 key.
+5. Self-signed certificates are a local CA (`CA:TRUE`, `KeyUsageCertSign`, 10
+   years, stored as `ca.pem`/`ca-key.pem`) plus a separate ECDSA P-256 leaf
+   (`CA:FALSE`, EKU serverAuth, 90 days) signed by it; the key is still ECDSA
+   P-256. The original single `CA:TRUE` cert failed in Firefox
+   (`MOZILLA_PKIX_ERROR_CA_CERT_USED_AS_END_ENTITY`), which rejects a CA
+   certificate used as an end-entity. Re-running `tempest cert self-signed`
+   reuses a valid stored CA so clients keep trusting it.
 6. No database table or column changed (the `settings.capnp` edit is a
    setting default only), so there is no legacy importer mapping.
 

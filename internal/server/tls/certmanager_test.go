@@ -1,6 +1,7 @@
 package tls
 
 import (
+	"bytes"
 	"context"
 	"crypto/elliptic"
 	"crypto/x509"
@@ -82,6 +83,25 @@ func TestCertStoreRoundTrip(t *testing.T) {
 	assert.True(t, loaded.Leaf.NotAfter.Equal(meta.NotAfter))
 }
 
+func parsePEMCerts(t *testing.T, data []byte) []*x509.Certificate {
+	t.Helper()
+	var certs []*x509.Certificate
+	for {
+		var block *pem.Block
+		block, data = pem.Decode(data)
+		if block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		require.NoError(t, err)
+		certs = append(certs, cert)
+	}
+	return certs
+}
+
 func TestSelfSignedGenerated(t *testing.T) {
 	t.Parallel()
 
@@ -90,14 +110,31 @@ func TestSelfSignedGenerated(t *testing.T) {
 		[]string{"example.com", "*.example.com", "127.0.0.1"}, now)
 	require.NoError(t, err)
 
-	cert, err := ParsePEMCertificate(certPEM)
-	require.NoError(t, err)
+	certs := parsePEMCerts(t, certPEM)
+	require.Len(t, certs, 2, "the chain must hold the leaf and the local CA")
+	cert, ca := certs[0], certs[1]
+
 	assert.ElementsMatch(t, []string{"example.com", "*.example.com"}, cert.DNSNames)
 	require.Len(t, cert.IPAddresses, 1)
 	assert.Equal(t, "127.0.0.1", cert.IPAddresses[0].String())
 	assert.Equal(t, "example.com", cert.Subject.CommonName)
 
-	// R6: a 90-day certificate.
+	// The server certificate must be an end-entity certificate: Firefox
+	// rejects a CA:TRUE leaf with MOZILLA_PKIX_ERROR_CA_CERT_USED_AS_END_ENTITY.
+	assert.False(t, cert.IsCA)
+	assert.True(t, cert.BasicConstraintsValid)
+	assert.Contains(t, cert.ExtKeyUsage, x509.ExtKeyUsageServerAuth)
+	assert.Zero(t, cert.KeyUsage&x509.KeyUsageCertSign)
+	require.NoError(t, cert.CheckSignatureFrom(ca))
+
+	// The local CA is the trust anchor: CA:TRUE and able to sign certificates.
+	assert.True(t, ca.IsCA)
+	assert.NotZero(t, ca.KeyUsage&x509.KeyUsageCertSign)
+	assert.Equal(t, ca.Subject.CommonName, cert.Issuer.CommonName)
+	assert.Equal(t, "Tempest Local CA (example.com)", ca.Subject.CommonName)
+	assert.True(t, ca.NotAfter.Equal(now.Add(selfSignedCALifetime)))
+
+	// R6: a 90-day leaf certificate.
 	remaining := cert.NotAfter.Sub(now)
 	assert.Equal(t, SelfSignedLifetime, remaining)
 
@@ -114,6 +151,129 @@ func TestSelfSignedGenerated(t *testing.T) {
 	info, err := os.Stat(filepath.Join(dir, KeyFileName))
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
+}
+
+func TestSelfSignedBundleWritesCAAndReusesIt(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	hosts := []string{"example.com", "*.example.com"}
+	dir := filepath.Join(t.TempDir(), "certs", "example.com")
+
+	bundle, err := GenerateSelfSignedBundle(hosts, now)
+	require.NoError(t, err)
+	_, err = WriteSelfSigned(dir, bundle)
+	require.NoError(t, err)
+
+	// The CA pair is stored with the leaf: ca-cert public, ca-key 0600.
+	for _, tc := range []struct {
+		name string
+		mode os.FileMode
+	}{
+		{CAFileName, 0644},
+		{CAKeyFileName, 0600},
+		{KeyFileName, 0600},
+	} {
+		info, err := os.Stat(filepath.Join(dir, tc.name))
+		require.NoError(t, err, tc.name)
+		assert.Equal(t, tc.mode, info.Mode().Perm(), tc.name)
+	}
+	certPEM, err := os.ReadFile(filepath.Join(dir, CertFileName))
+	require.NoError(t, err)
+	certs := parsePEMCerts(t, certPEM)
+	require.Len(t, certs, 2)
+	caCert, leaf := certs[1], certs[0]
+	require.NoError(t, leaf.CheckSignatureFrom(caCert))
+
+	loaded, meta, err := Load(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "Tempest Local CA (example.com)", meta.Issuer)
+	assert.False(t, loaded.Leaf.IsCA)
+
+	// A re-run finds the stored CA and issues a new leaf under it.
+	caPEM, caKeyPEM, ok := LoadSelfSignedCA(dir, now)
+	require.True(t, ok)
+	assert.True(t, bytes.Equal(bundle.CAPEM, caPEM))
+	assert.True(t, bytes.Equal(bundle.CAKeyPEM, caKeyPEM))
+
+	later := now.Add(40 * 24 * time.Hour)
+	renewed, err := GenerateSelfSignedBundleWithCA(hosts, later, caPEM, caKeyPEM)
+	require.NoError(t, err)
+	assert.Equal(t, bundle.CAPEM, renewed.CAPEM, "the CA certificate must not change")
+	renewedCerts := parsePEMCerts(t, renewed.CertPEM)
+	require.Len(t, renewedCerts, 2)
+	newLeaf := renewedCerts[0]
+	require.NoError(t, newLeaf.CheckSignatureFrom(caCert))
+	assert.True(t, newLeaf.NotAfter.Equal(later.Add(SelfSignedLifetime)))
+	assert.NotEqual(t, leaf.SerialNumber, newLeaf.SerialNumber)
+	assert.NotEqual(t, loaded.Leaf.Raw, newLeaf.Raw)
+
+	_, err = WriteSelfSigned(dir, renewed)
+	require.NoError(t, err)
+	_, renewedMeta, err := Load(dir)
+	require.NoError(t, err)
+	assert.True(t, renewedMeta.NotAfter.Equal(later.Add(SelfSignedLifetime)))
+}
+
+func TestLoadSelfSignedCARejectsUnusableCAs(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	hosts := []string{"example.com", "*.example.com"}
+
+	// No files at all.
+	_, _, ok := LoadSelfSignedCA(t.TempDir(), now)
+	assert.False(t, ok)
+
+	bundle, err := GenerateSelfSignedBundle(hosts, now)
+	require.NoError(t, err)
+	leafCerts := parsePEMCerts(t, bundle.CertPEM)
+	require.Len(t, leafCerts, 2)
+
+	writePair := func(t *testing.T, certPEM, keyPEM []byte) string {
+		t.Helper()
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, CAFileName), certPEM, 0644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, CAKeyFileName), keyPEM, 0600))
+		return dir
+	}
+
+	// A matching, live CA is accepted.
+	dir := writePair(t, bundle.CAPEM, bundle.CAKeyPEM)
+	caPEM, caKeyPEM, ok := LoadSelfSignedCA(dir, now)
+	require.True(t, ok)
+	assert.True(t, bytes.Equal(bundle.CAPEM, caPEM))
+	assert.True(t, bytes.Equal(bundle.CAKeyPEM, caKeyPEM))
+
+	// Mismatched key: the leaf key does not belong to the CA certificate.
+	_, _, ok = LoadSelfSignedCA(writePair(t, bundle.CAPEM, bundle.KeyPEM), now)
+	assert.False(t, ok)
+
+	// Expired CA and a CA that expires within the 90-day leaf lifetime.
+	_, _, ok = LoadSelfSignedCA(dir, now.Add(selfSignedCALifetime+time.Hour))
+	assert.False(t, ok)
+	_, _, ok = LoadSelfSignedCA(dir, now.Add(selfSignedCALifetime-SelfSignedLifetime+time.Hour))
+	assert.False(t, ok)
+
+	// A leaf certificate/key pair passed off as the CA is rejected: the leaf
+	// certificate is not a CA.
+	leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafCerts[0].Raw})
+	_, _, ok = LoadSelfSignedCA(writePair(t, leafPEM, bundle.KeyPEM), now)
+	assert.False(t, ok)
+}
+
+func TestGenerateSelfSignedBundleWithCARejectsExpiredCA(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	hosts := []string{"example.com", "*.example.com"}
+	bundle, err := GenerateSelfSignedBundle(hosts, now)
+	require.NoError(t, err)
+
+	_, err = GenerateSelfSignedBundleWithCA(hosts, now.Add(selfSignedCALifetime+time.Hour), bundle.CAPEM, bundle.CAKeyPEM)
+	require.Error(t, err)
+	_, err = GenerateSelfSignedBundleWithCA(hosts, now, bundle.CAPEM, bundle.KeyPEM)
+	require.Error(t, err)
 }
 
 func TestRenewalSkippedWhenValid(t *testing.T) {

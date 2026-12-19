@@ -83,9 +83,14 @@ Automatic and self-signed certificates live under
 `<localstatedir>/sandstorm/certs/<root>/`, where `<root>` is the `BASE_URL`
 host with any port removed:
 
-- `cert.pem` — certificate chain
+- `cert.pem` — certificate chain (for `tempest cert self-signed`, the leaf
+  followed by the local CA)
 - `key.pem` — private key, mode 0600
 - `meta.json` — domains, expiry, issuer (no secrets)
+- `ca.pem` — local CA certificate, written by `tempest cert self-signed`; this
+  is the file clients import into their trust store
+- `ca-key.pem` — local CA private key, mode 0600, kept so a re-run of
+  `tempest cert self-signed` issues a new leaf under the same trusted CA
 
 The ACME account is persisted outside the store under
 `<localstatedir>/sandstorm/acme/`:
@@ -98,12 +103,21 @@ Whole-server backups include both `certs/` and `acme/` (see [Backup](backup.md))
 
 ## Self-signed certificates
 
-For testing, generate a 90-day ECDSA P-256 self-signed certificate for the root
-host and its wildcard:
+For testing, generate a local CA and a 90-day ECDSA P-256 server certificate
+for the root host and its wildcard:
 
 ```sh
 sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempest cert self-signed
 ```
+
+The command creates a local root CA (`ca.pem` / `ca-key.pem`, 10 years) and a
+separate end-entity leaf certificate (`cert.pem` holds leaf + CA, `key.pem` is
+the leaf key) signed by it. The split is required, not just tidier: browsers
+treat a certificate with basic constraints `CA:TRUE` as a CA and refuse to use
+it as a TLS server certificate. Firefox rejects it outright with
+`MOZILLA_PKIX_ERROR_CA_CERT_USED_AS_END_ENTITY`, and it cannot be clicked
+through; a `CA:FALSE` self-signed cert cannot be imported as a trust anchor
+either. Trust the CA, serve the leaf.
 
 Pass `--hosts host1,host2` to override the SAN list, and `--sandstorm-dir DIR`
 to target a non-default data directory:
@@ -117,14 +131,38 @@ sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempes
 The store directory is derived from the `BASE_URL` host, so set it even when
 passing `--hosts`.
 
+Re-running the command reuses `ca.pem`/`ca-key.pem` while the CA has more than
+90 days left, issuing a new leaf under the same CA. Clients that already trust
+`ca.pem` need no further import; a fresh CA is only created when the CA is
+missing, malformed, or close to expiry.
+
+Trust the CA (not `cert.pem`) on the clients that will connect to Tempest:
+
+- **Firefox:** Settings → Privacy & Security → Certificates → View
+  Certificates… → Authorities → Import…, select
+  `<localstatedir>/sandstorm/certs/<root>/ca.pem`, tick "Trust this CA to
+  identify websites", then restart Firefox. Importing the leaf or an
+  "Add Exception" on the warning page only covers one exact host; grains and
+  published sites are served on subdomains (`ui-<grainID>.<root>`,
+  `<publicId>.<root>`), so trust the wildcard-bearing CA instead.
+- **Chrome/Chromium on Linux:** `certutil -A -n "Tempest Local CA" -t "C,," -i
+  ca.pem -d sql:$HOME/.pki/nssdb` (the browser's NSS database), or install
+  `ca.pem` in the system trust store if the browser reads it.
+- **curl and other OpenSSL tools:** pass `--cacert
+  <localstatedir>/sandstorm/certs/<root>/ca.pem`, or install it as
+  `/usr/local/share/ca-certificates/tempest-local-ca.crt` and run
+  `sudo update-ca-certificates`.
+
 Inspect the stored certificate:
 
 ```sh
 sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempest cert show
 ```
 
-It prints subject, SANs, expiry, and issuer. Browsers do not trust a self-signed
-certificate; accept the warning or add `cert.pem` to the client trust store.
+It prints subject, SANs, expiry, issuer, and fingerprint of the served leaf;
+the issuer is the local CA (`Tempest Local CA (<root>)`). The directory is mode
+0700 owned by the service user, so copy `ca.pem` out as that user (or read it
+with `sudo -u sandstorm`) before importing it into a desktop browser.
 
 ## Reverse proxy
 

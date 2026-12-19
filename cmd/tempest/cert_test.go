@@ -26,16 +26,34 @@ func TestCertSelfSignedAndShow(t *testing.T) {
 	assert.Contains(t, out, "Wrote a self-signed certificate")
 	assert.Contains(t, out, "local.sandstorm.io, *.local.sandstorm.io")
 	assert.Contains(t, out, "SHA256 ")
-	assert.Contains(t, out, "browsers will not trust it")
+	assert.Contains(t, out, "ca.pem is added to their trust store")
+	assert.Contains(t, out, "CA:")
 
 	storeDir := filepath.Join(dir, "certs", "local.sandstorm.io")
-	info, err := os.Stat(filepath.Join(storeDir, "key.pem"))
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
-	for _, name := range []string{"cert.pem", "meta.json"} {
-		_, err := os.Stat(filepath.Join(storeDir, name))
+	for name, mode := range map[string]os.FileMode{
+		"key.pem":    0600,
+		"ca-key.pem": 0600,
+		"cert.pem":   0644,
+		"ca.pem":     0644,
+		"meta.json":  0644,
+	} {
+		info, err := os.Stat(filepath.Join(storeDir, name))
 		require.NoError(t, err, name)
+		assert.Equal(t, mode, info.Mode().Perm(), name)
 	}
+	caBefore, err := os.ReadFile(filepath.Join(storeDir, "ca.pem"))
+	require.NoError(t, err)
+
+	// Re-running reuses the stored CA, so clients do not have to re-import.
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI([]string{"cert", "self-signed", "--sandstorm-dir", dir},
+		&stdout, &stderr, defaultDeps())
+	require.Equal(t, 0, code, stderr.String())
+	assert.Contains(t, stdout.String(), "Reused the stored local CA")
+	caAfter, err := os.ReadFile(filepath.Join(storeDir, "ca.pem"))
+	require.NoError(t, err)
+	assert.Equal(t, caBefore, caAfter)
 
 	stdout.Reset()
 	stderr.Reset()
@@ -43,7 +61,7 @@ func TestCertSelfSignedAndShow(t *testing.T) {
 		&stdout, &stderr, defaultDeps())
 	require.Equal(t, 0, code, stderr.String())
 	out = stdout.String()
-	for _, want := range []string{"Subject:", "SANs:", "Expires:", "Issuer:", "local.sandstorm.io, *.local.sandstorm.io"} {
+	for _, want := range []string{"Subject:", "SANs:", "Expires:", "Issuer:", "Tempest Local CA (local.sandstorm.io)", "local.sandstorm.io, *.local.sandstorm.io"} {
 		assert.Contains(t, out, want)
 	}
 }
@@ -64,6 +82,7 @@ func TestCertSelfSignedHostsFlag(t *testing.T) {
 	require.Equal(t, 0, code, stderr.String())
 	assert.Contains(t, stdout.String(), "example.test, *.example.test")
 	assert.True(t, strings.Contains(stdout.String(), "Subject:"))
+	assert.Contains(t, stdout.String(), "Tempest Local CA (example.test)")
 }
 
 func TestCertShowMissingStore(t *testing.T) {

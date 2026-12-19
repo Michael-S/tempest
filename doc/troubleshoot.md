@@ -141,6 +141,12 @@ HTTP-01 cannot issue one. Check:
 If the service was started before the certificate existed, ensure the
 certificate is loaded at startup or let ACME complete its async first order.
 
+For a self-signed certificate, clients must trust the local CA `ca.pem`, not
+the served leaf `cert.pem`. If Firefox reports
+`MOZILLA_PKIX_ERROR_CA_CERT_USED_AS_END_ENTITY` the server is presenting a
+certificate with `CA:TRUE` as its leaf — re-run `tempest cert self-signed` and
+restart the service so the leaf and CA are separate, then import `ca.pem`.
+
 ### A visitor cannot install an app or create a grain
 
 Visitors can only interact with grains shared with them. In a default dev
