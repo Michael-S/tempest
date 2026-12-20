@@ -5,7 +5,7 @@ Plan item: M12.7
 Depends on: M12-02
 Blocks: M12-08, M12-18
 Size: one to two days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -174,3 +174,56 @@ Named in R3: `TestShellAppsList`, `TestShellInstallPackageUpload`,
   message for the client (log the detailed error server-side).
 - `appinfo.Group` returns warnings as strings; do not lose them. The JS view
   must show them as `.error-notice.app-warning` list items like the old shell.
+
+## Implementation notes
+
+Implemented on branch `step/M12-07-bridge-apps` as commit
+`M12-07: add shell bridge apps list, upload install and uninstall`.
+No schema change, so no legacy-import parity mapping.
+
+- R1 list: `GET /shell/api/apps` (in
+  `internal/server/main/shell_bridge_apps.go`) requires the user role (visitors
+  403), reads `CredentialPackages` the same way `ListPackages` does, and groups
+  with `appinfo.Group`. The DTO matches the step's shape field-for-field;
+  `Version` is `Manifest.AppVersion()` when the stored manifest is a valid
+  struct and 0 for an invalid one (which `Group` reports as a warning and
+  skips, so one corrupt row cannot break the list). `warnings` is a plain
+  `[]string` (the simple option the step allowed): the `Group` warning strings
+  are returned verbatim, and the JS view formats them.
+- R1 install: `POST /shell/api/packages/install` takes `global`/`force` as
+  query booleans and the raw `.spk` as the body (200 MiB `MaxBytesReader`
+  cap, 413 on oversize). `install-app.go` now has
+  `installPackageFromReader(ctx, sess, r, global, force)` shared with
+  `startInstallStream`; it returns a small `installPackageResult`
+  (`pkgID`, `dbPkg`, `unchanged`) rather than the step's 3-tuple so the capnp
+  stream can build `external.Package` without a second query. Failure
+  sentinels: `errInvalidPackage` (wraps the detailed `spk.Unpack` error; the
+  handler logs it and returns only `invalid or unreadable package`) and
+  `errUnsupportedAPIVersion` (from `checkApiVersion`, whose message now starts
+  with `unsupported app API version: `). Both are 400; role is 403; internal
+  errors are 500. Response is `{packageId, appId, appVersion, unchanged}`.
+- R1 uninstall: `POST /shell/api/packages/{id}/uninstall` resolves the account
+  and role in one transaction, runs `uninstallPackage`, commits and then
+  calls `removePackageDir`. Intentional refusals (visitor, inaccessible,
+  global-not-admin, grains in use, unknown id) are 200 `{ok:false,reason}`;
+  only database/transaction errors are 500. No capnp method was changed.
+- R2: no change to `/app-icon/...`, `/account/apps/index*` or
+  `/account/apps/install-url`.
+- R4: `doc/develop/shell-bridge.md` gains the "Apps and packages" section with
+  the three endpoints and DTO shapes.
+- Tests: `internal/server/main/shell_bridge_apps_test.go` has
+  `TestShellAppsList`, `TestShellInstallPackageUpload` (valid fixture built
+  in-process with `spk.GenerateKey`/`spk.PackInto`, so it needs no `spk`
+  binary or `_build/test-app.spk`) and `TestShellUninstallPackage`. RED was
+  proven by compiling mutations: disabling the list user-role check,
+  disabling the global admin check at both enforcement sites (handler and
+  shared helper), disabling the grain-count refusal, skipping
+  `removePackageDir`, and mapping invalid-package errors to 500; each failed
+  the expected test and was restored. `make build` and
+  `./scripts/doc-check.sh` pass. `./scripts/run-tests.sh -count=1` passes all
+  packages except the pre-existing `TestConnectProxiesBytes` `TempDir
+  RemoveAll cleanup: directory not empty` flake in `internal/server/main`
+  (it passes standalone, reproduced three times, unrelated to this change).
+  The manual browser check was not run; the bridge endpoints are covered by
+  the tests. Next in plan order is M12-08 (`M12-03` and `M12-07` are
+  implemented).
