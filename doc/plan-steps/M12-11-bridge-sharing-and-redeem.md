@@ -192,9 +192,10 @@ Named in R3: `TestShellSharingTokens`, `TestShellSharedLinks`,
   DTO from a rolled-back transaction.
 - Token ids/hash bytes are binary; use unpadded base64url and strict decoding.
   A wrong-length/invalid id is a 400, not a 500.
-- The old shell computed the share URL from the server's configured root
-  (`ServerAddr.Root() + "/#/shared/" + token`), not the request host; keep the
-  JS URL construction identical so links behind a proxy stay correct.
+- The old shell computed the share URL from `ServerAddr.Root()`, which
+  `initModel` built from `window.location` protocol and host (not from server
+  configuration); keep the JS URL construction on the same page origin
+  (`location.origin` or scheme + host) so links behind a proxy stay correct.
 
 ## Implementation notes
 
@@ -243,9 +244,9 @@ Named in R3: `TestShellSharingTokens`, `TestShellSharedLinks`,
   3. `requireGrainOwner`'s missing-grain mapping changes the capnp unknown-grain
      error text from a wrapped `sql.ErrNoRows` to `no such grain`; no test
      depended on the old text.
-  4. The Pitfall about the share URL cannot be satisfied by the bridge alone:
-     it returns only the token, `bootstrap` does not expose the configured
-     root, and `M12-12` R1 names `location.origin`. `M12-12` must choose
-     between exposing the root in bootstrap and using the request origin; this
-     is recorded in `doc/develop/shell-bridge.md`.
+  4. The Pitfall about the share URL: the bridge returns only the token, and
+     `M12-12` builds the URL from `location.origin` (scheme + host fallback).
+     `ServerAddr.Root()` was built from `window.location` in `initModel`, not
+     from a configured root, so this is the same root the wasm shell used;
+     `doc/develop/shell-bridge.md` carries the corrected note.
   5. No manual browser check was run (bridge-only step).

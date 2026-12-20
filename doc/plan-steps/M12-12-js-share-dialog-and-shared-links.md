@@ -5,7 +5,7 @@ Plan item: M12.12
 Depends on: M12-03, M12-05, M12-11
 Blocks: M12-20
 Size: two days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -192,3 +192,81 @@ JS: `sharing.test.js`.
 - The shared-links page hides non-owned grains server-side; keep the page
   driven by the server list rather than local `Grains` (titles may be missing
   for a grain not in the snapshot).
+
+## Implementation notes
+
+- Status: implemented. New
+  `internal/server/embed/shell/views/sharing_format.js` (pure helpers
+  `allPermissions`, `rolePermissions`, `anyChecked`, `truncateRunes`,
+  `permissionLabel`, `roleLabel`, `describeGrant`, `sharePermissionSummary`,
+  `grantLabel`, `matchLabel`) and
+  `internal/server/embed/shell/views/sharing.js` (`createShareDialogView`,
+  `createShareForm`, `createPeopleSection`, `createSharedLinksView`, the
+  `share-grain` and `sharing` routes); `main.js` side-effect imports the
+  module. `state.js` gained the `share` dialog state, `sharingLinks` /
+  `sharingLinksLoaded`, `openGrains[id].sharingTokens`, the actions/helpers
+  and message handlers (`openShareDialog`, `loadGrants`, `editGrantQuery`,
+  `addGrant`, `removeGrant`, `loadSharingTokens`, `confirmShare`,
+  `loadSharingLinks`, `revokeSharingToken`, `closeShareDialog`; `Navigate`
+  resets the dialog when leaving `share-grain`, loads grants on enter and
+  starts the shared-links load for a user session; `EscapeKey` closes the
+  share dialog; `GrainsLoaded` initialises a deep-linked dialog). `a11y.js`
+  `modalKey` maps `share-grain` to `share:<focusedGrain>`.
+- The share dialog keeps the modal, form, note input, add-person input and
+  permission/role/people rows stable per document and updates them in place
+  (`syncChildren`) so typing keeps focus and caret, and the route view returns
+  the same `.modal-dialog` node every render. The shared-links page renders
+  the server snapshot (membership comes from the server list, not local
+  `grains`) and removes revoked rows and emptied groups locally, matching the
+  wasm shell.
+- Deviations/corrections:
+  1. The old shell's `ServerAddr.Root()` was built from `window.location`
+     (`protocol`/`host`) in `initModel` (M12-03), not from a configured root,
+     so `location.origin` (with a `protocol`+`host` fallback) is the same root
+     and keeps proxy links correct. `doc/develop/shell-bridge.md` and
+     M12-11's Pitfall/note 4 were corrected.
+  2. R1's in-flight guard: the wasm `ConfirmShare` only checked `Link` and the
+     dialog's grain id, so `state.share` adds `creating` (a second click while
+     the POST is in flight or after `Link` is set is ignored; a failure resets
+     it so the user can retry). `grantsLoading` was added so the deep-link
+     `GrainsLoaded` initialisation does not start a duplicate grants GET while
+     the route-entry request is in flight.
+  3. R3's dialog link list: `view_dialogs.go` renders no token list in the
+     form or link view, so only the state refresh is kept
+     (`openGrains[id].sharingTokens` refreshed after a created link and
+     updated by `SharingTokenRevoked`; the dialog itself shows no list).
+  4. R1's note clamp uses `truncateRunes` (code points) at create and add-grant
+     time, matching the client-side 255-rune cap the bridge documents.
+  5. `share.revoke_confirm` in `en.json` contains backslash-escaped quotes
+     (pre-existing catalog text); the JS shell renders the catalog string
+     unchanged like the wasm shell and tests compare via `t()`.
+  6. Manual browser check not run (no dev server/browser); the dialog, form,
+     people, link view, shared-links page and controls are covered by the JS
+     tests.
+- Tests: `internal/server/embed/jstest/sharing.test.js` (14 tests): pure
+  helpers (allPermissions/rolePermissions/truncateRunes/labels, describeGrant
+  full/no/partial/obsolete-only, sharePermissionSummary known/unknown/
+  unknown-index, label fallbacks); dialog init on route enter and modal node
+  identity; deep-link init on snapshot arrival and ignored pre-init role edit;
+  permission/role/note/expiry state transitions (custom role, obsolete bit
+  preservation, role pad/truncate); create payload (255-code-point clamp),
+  in-flight and after-link guards, URL from origin/scheme+host, error retry,
+  stale `ShareLinkCreated`; grants load/add/remove with payloads and reload
+  counts, trimmed autocomplete query and email privacy, stale-reply discard,
+  error paths without optimistic mutation; dialog markup (not-run, form
+  roles/permissions/people, loading/empty/rows, match fallbacks, note, expiry,
+  create disabled with the obsolete bit, no-permissions app, link view,
+  close/Escape/navigate-away reset); shared-links visitor notice without a
+  request, loading/empty states with help, grouped rows/permission summaries/
+  dates/title fallback, confirm text and local revoke removal dropping empty
+  groups. RED proven by 15 compiling mutations (role custom bit, obsolete bit
+  preservation, note clamp, creating guard, share origin, stale query guard,
+  empty-group drop, modal key, obsolete permission skip, checkbox state, note
+  fallback, create disabled, note input dispatch, describeGrant
+  zero-permission, permission_count fallback); each failed the expected test
+  and was restored.
+- DoD: `./scripts/run-js-tests.sh` passes (79 tests), `./scripts/run-tests.sh
+  -count=1 -timeout 30m` passes (all packages), `make build` passes,
+  `./scripts/doc-check.sh` passes (67 commands, 299 references). No database
+  schema change, no legacy-import parity mapping. `M12-13` is next in plan
+  order.

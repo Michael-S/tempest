@@ -221,6 +221,6 @@ legacy-import parity mapping. All catalog keys already existed in
   10 minutes), so the suite was run with the forwarded `-timeout 30m` flag and
   every package passed. The manual browser smoke test was not run (no dev
   server/browser); the page is covered by the JS tests. `M12-09` and `M12-10`
-  have since been implemented, as has `M12-11`; next in plan order is
-  `M12-12`. `M12-18` is planned to share
+  have since been implemented, as have `M12-11` and `M12-12`; next in plan
+  order is `M12-13`. `M12-18` is planned to share
   `installGlobal` and call `loadApps` after a successful market install.

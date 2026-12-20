@@ -226,4 +226,4 @@ No schema change, so no legacy-import parity mapping.
   (it passes standalone, reproduced three times, unrelated to this change).
   The manual browser check was not run; the bridge endpoints are covered by
   the tests. `M12-08`, `M12-09`, `M12-10` and `M12-11` have since been
-  implemented; next in plan order is `M12-12`.
+  implemented, and `M12-12` followed them; next in plan order is `M12-13`.
