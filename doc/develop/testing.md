@@ -61,6 +61,11 @@ locally and 1 under `CI` when it is missing, and `make check` runs it next to
 `run-wasm-tests.sh`. The wasm shell suite still exists until the migration
 removes it.
 
+The server-side shell bridge (`/shell/api/`, `internal/server/main/shell_bridge*.go`)
+is covered by ordinary host Go tests in `internal/server/main`: they exercise
+bootstrap, session and CSRF handling through the real `server.Handler()`. The
+browser-side JSON usage is covered by the JS tests introduced in later steps.
+
 ## Coverage
 
 ```sh

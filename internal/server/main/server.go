@@ -713,33 +713,16 @@ func (s *server) Handler() http.Handler {
 				http.Error(w, "unexpected Origin", http.StatusForbidden)
 				return
 			}
-			var sess session.UserSession
-			if userSess, _, err := s.readUserSession(req); err != nil {
-				// A cookie whose session was revoked or deleted must stop
-				// being presented, so the shell sees a guest identity (and
-				// its banner) after a reload rather than replaying a dead
-				// cookie forever.
-				if errors.Is(err, errSessionRejected) {
-					session.ClearCookie(w, sess.CookieName(), s.cfg.HTTP.isHTTPS(req))
-				}
-				// No live login: mint a guest identity so a share link
-				// opened in a private window works without a login prompt
-				// (M2-05). This is the only place guest accounts are
-				// created; asset requests never mint.
-				anonSess, mintErr := s.mintAnonymousSession(w, req)
-				if errors.Is(mintErr, errAnonymousRateLimited) {
-					http.Error(w, mintErr.Error(), http.StatusTooManyRequests)
-					return
-				}
-				if mintErr != nil {
-					s.log.Error("failed to create guest session", "error", mintErr)
-					http.Error(w, "could not start a guest session",
-						http.StatusInternalServerError)
-					return
-				}
-				sess = anonSess
-			} else {
-				sess = userSess
+			sess, sessionErr := s.shellSessionForRequest(w, req, true)
+			if errors.Is(sessionErr, errAnonymousRateLimited) {
+				http.Error(w, sessionErr.Error(), http.StatusTooManyRequests)
+				return
+			}
+			if sessionErr != nil {
+				s.log.Error("failed to create guest session", "error", sessionErr)
+				http.Error(w, "could not start a guest session",
+					http.StatusInternalServerError)
+				return
 			}
 			// M6-06 R2: capnp-rpc messages from the browser are capped at
 			// 16 MiB and read with a 64 MiB traversal limit. The codec
@@ -964,6 +947,10 @@ func (s *server) Handler() http.Handler {
 		HandlerFunc(s.handleOrgLogo)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/org/splash").Methods("GET").
 		HandlerFunc(s.handleOrgSplash)
+
+	// JavaScript shell bridge (M12-02). Root-host JSON under /shell/api/,
+	// registered before the static catch-all alongside the other JSON routes.
+	s.registerShellBridge(r)
 
 	// Root HTML document selector (M12-01). Register these before the static
 	// catch-all: http.FileServer would redirect /index.html to /, and the
