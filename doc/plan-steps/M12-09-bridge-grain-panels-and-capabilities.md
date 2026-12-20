@@ -213,4 +213,5 @@ Named in R3: `TestShellDebugLog`, `TestShellUsage`, `TestShellCapabilities`,
   `make build` passes, `./scripts/doc-check.sh` passes (67 commands, 298
   references). No JS/browser surface is added by this bridge-only step, so the
   manual browser check does not apply. `M12-10`, `M12-11` and `M12-12` have
-  since been implemented; next in plan order is `M12-13`.
+  since been implemented, and `M12-13` has since been implemented; next in
+  plan order is `M12-14`.

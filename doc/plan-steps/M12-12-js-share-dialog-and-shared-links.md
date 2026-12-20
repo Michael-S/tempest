@@ -268,5 +268,5 @@ JS: `sharing.test.js`.
 - DoD: `./scripts/run-js-tests.sh` passes (79 tests), `./scripts/run-tests.sh
   -count=1 -timeout 30m` passes (all packages), `make build` passes,
   `./scripts/doc-check.sh` passes (67 commands, 299 references). No database
-  schema change, no legacy-import parity mapping. `M12-13` is next in plan
-  order.
+  schema change, no legacy-import parity mapping. `M12-13` has since been
+  implemented; `M12-14` is next in plan order.
