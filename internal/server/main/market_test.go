@@ -665,6 +665,140 @@ func TestAppIndexSandstormMarketListing(t *testing.T) {
 		"installed version 7 is older than the index's versionNumber 1359")
 }
 
+// TestAppIndexMatchesReplacementAppID covers the app-ID replacement table in
+// the Market listing: the index advertises an app under its original ID while
+// the installed package was signed with the replacement key, so the listing
+// must still report the installed version and Up to date.
+func TestAppIndexMatchesReplacementAppID(t *testing.T) {
+	oldIndexDir := indexDir
+	indexDir = t.TempDir()
+	t.Cleanup(func() { indexDir = oldIndexDir })
+
+	t.Setenv("OFFLINE_MODE", "")
+	t.Setenv("APP_INDEX_MIRROR_DIR", "")
+	t.Setenv("APP_INDEX_PUBLIC_KEY", "")
+	t.Setenv("APP_INDEX_URL", "https://market.example.test/apps/index.json")
+	t.Setenv("APP_INDEX_FORMAT", "sandstorm-market")
+
+	const (
+		originalAppID    = "nfqhx83vvzm80edpgkpax8mhqp176qj2vwg67rgq5e3kjc5r4cyh"
+		replacementAppID = "a3w50h1435gsxczugm16q0amwkqm9f4crykzea53sv61pt7phk8h"
+	)
+	legacy := map[string]any{
+		"apps": []map[string]any{{
+			"appId":            originalAppID,
+			"name":             "diagrams.net",
+			"version":          "20.5.2",
+			"packageId":        "pkg_drawio",
+			"imageId":          "img1.svg",
+			"shortDescription": "Web Diagramming",
+			"categories":       []string{"Office"},
+			"versionNumber":    6,
+		}},
+	}
+	body, err := json.Marshal(legacy)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(indexDir, market.IndexFileName), body, 0600))
+
+	db := openTestDB(t)
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	manifest := testManifest(t, 0)
+	manifest.SetAppVersion(6)
+	require.NoError(t, tx.AddPackage(database.Package{
+		ID:          "pkg_drawio",
+		AppID:       replacementAppID,
+		InstallTime: time.Now(),
+		Manifest:    manifest,
+	}))
+	require.NoError(t, tx.ReadyPackage("pkg_drawio"))
+	require.NoError(t, tx.Commit())
+
+	srv, _ := newTestServer(t, db)
+	cookie, _ := loginDev(t, srv, "alice", "")
+
+	rec := withCookie(t, srv, "GET", "/account/apps/index", cookie)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var got appIndexResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got), "body: %s", rec.Body.String())
+	require.Len(t, got.Apps, 1)
+	entry := got.Apps[0]
+	assert.Equal(t, originalAppID, entry.AppID)
+	assert.Equal(t, "6", entry.InstalledVersion,
+		"installed package signed with the replacement app ID must count for the original ID")
+	assert.True(t, entry.UpToDate)
+}
+
+// TestInstallByURLSkipsUpToDateReplacementApp covers the same alias rule in
+// the pre-download duplicate guard: an up-to-date package stored under the
+// replacement app ID must satisfy an install for the original index ID.
+func TestInstallByURLSkipsUpToDateReplacementApp(t *testing.T) {
+	oldIndexDir := indexDir
+	indexDir = t.TempDir()
+	t.Cleanup(func() { indexDir = oldIndexDir })
+	mirror := t.TempDir()
+
+	const (
+		originalAppID    = "nfqhx83vvzm80edpgkpax8mhqp176qj2vwg67rgq5e3kjc5r4cyh"
+		replacementAppID = "a3w50h1435gsxczugm16q0amwkqm9f4crykzea53sv61pt7phk8h"
+	)
+	legacy := map[string]any{
+		"apps": []map[string]any{{
+			"appId":            originalAppID,
+			"name":             "diagrams.net",
+			"version":          "20.5.2",
+			"packageId":        "pkg_drawio",
+			"imageId":          "img1.svg",
+			"shortDescription": "Web Diagramming",
+			"categories":       []string{"Office"},
+			"versionNumber":    6,
+		}},
+	}
+	body, err := json.Marshal(legacy)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(mirror, market.IndexFileName), body, 0600))
+
+	t.Setenv("OFFLINE_MODE", "")
+	t.Setenv("APP_INDEX_MIRROR_DIR", mirror)
+	t.Setenv("APP_INDEX_PUBLIC_KEY", "")
+	t.Setenv("APP_INDEX_URL", "https://market.example.test/apps/index.json")
+	t.Setenv("APP_INDEX_FORMAT", "sandstorm-market")
+
+	db := openTestDB(t)
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	manifest := testManifest(t, 0)
+	manifest.SetAppVersion(6)
+	require.NoError(t, tx.AddPackage(database.Package{
+		ID:          "pkg_drawio",
+		AppID:       replacementAppID,
+		InstallTime: time.Now(),
+		Manifest:    manifest,
+	}))
+	require.NoError(t, tx.ReadyPackage("pkg_drawio"))
+	require.NoError(t, tx.Commit())
+
+	transport := &countingInstallTransport{}
+	oldTransport := installURLTransport
+	installURLTransport = transport
+	t.Cleanup(func() { installURLTransport = oldTransport })
+
+	srv, _ := newTestServer(t, db)
+	cookie := marketUser(t, db, srv, "alice")
+
+	rawURL := "https://market.example.test/packages/pkg_drawio"
+	rec := serveHTTP(t, srv, jsonPostRequest(t, "/account/apps/install-url",
+		installURLRequest{URL: rawURL, AppID: originalAppID}, cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var resp installURLResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.True(t, resp.Unchanged)
+	assert.Equal(t, "pkg_drawio", resp.PackageID)
+	assert.Equal(t, originalAppID, resp.AppID)
+	assert.Equal(t, int64(0), transport.count.Load(),
+		"the pre-download guard must match replacement app IDs without fetching")
+}
+
 // TestAppIndexMarksUpToDateEntry covers M11-02a R3: UpToDate is true when
 // the index names a visible installed package ID, or when its numeric
 // version is not newer than the highest visible installed appVersion.

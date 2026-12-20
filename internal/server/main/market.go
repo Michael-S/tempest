@@ -15,6 +15,7 @@ import (
 
 	"github.com/gorilla/mux"
 
+	"zenhack.net/go/tempest/internal/common/appids"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/config"
 	"zenhack.net/go/tempest/internal/server/database"
@@ -77,7 +78,7 @@ func (s *server) serveAppIndex(w http.ResponseWriter, accountID types.AccountID,
 	entries := make([]market.Listing, 0, len(apps))
 	for _, app := range apps {
 		listing := market.BuildListing(app)
-		if info, ok := installed[app.AppID]; ok {
+		if info, ok := installed[appids.Resolve(app.AppID)]; ok {
 			listing.InstalledVersion = strconv.FormatUint(uint64(info.MaxVersion), 10)
 			listing.UpToDate = marketEntryUpToDate(app, info)
 		}
@@ -113,8 +114,11 @@ func marketEntryUpToDate(entry market.IndexApp, installed installedAppInfo) bool
 	return false
 }
 
-// installedAppsScoped returns, per appId, the highest installed appVersion,
-// the package ID that supplied it and the visible installed package IDs.
+// installedAppsScoped returns, per canonical appId, the highest installed
+// appVersion, the package ID that supplied it and the visible installed
+// package IDs. App IDs are folded through the replacement table so a package
+// signed with a replacement key matches the app index entry that still
+// advertises the original ID (and vice versa).
 // global selects the global-install scope (only ownerAccountId IS NULL rows);
 // otherwise the scope is global rows plus the caller's own private rows.
 func (s *server) installedAppsScoped(accountID types.AccountID, global bool) (map[string]installedAppInfo, error) {
@@ -137,7 +141,8 @@ func (s *server) installedAppsScoped(accountID types.AccountID, global bool) (ma
 		if pkg.AppID == "" {
 			continue
 		}
-		info, ok := out[pkg.AppID]
+		key := appids.Resolve(pkg.AppID)
+		info, ok := out[key]
 		if !ok {
 			info = installedAppInfo{Installed: true, PackageIDs: make(map[string]bool)}
 		}
@@ -146,7 +151,7 @@ func (s *server) installedAppsScoped(accountID types.AccountID, global bool) (ma
 			info.HighestPackageID = pkg.ID
 		}
 		info.PackageIDs[string(pkg.ID)] = true
-		out[pkg.AppID] = info
+		out[key] = info
 	}
 	return out, nil
 }
@@ -449,9 +454,10 @@ func (s *server) upToDateInstallResponse(
 	if err != nil {
 		return resp, false
 	}
+	canonicalAppID := appids.Resolve(appID)
 	var entry *market.IndexApp
 	for i := range apps {
-		if apps[i].AppID == appID && apps[i].PackageURL == rawURL {
+		if appids.Resolve(apps[i].AppID) == canonicalAppID && apps[i].PackageURL == rawURL {
 			entry = &apps[i]
 			break
 		}
@@ -463,7 +469,7 @@ func (s *server) upToDateInstallResponse(
 	if err != nil {
 		return resp, false
 	}
-	info, ok := installed[appID]
+	info, ok := installed[canonicalAppID]
 	if !ok || !marketEntryUpToDate(*entry, info) {
 		return resp, false
 	}
