@@ -5,7 +5,7 @@ Plan item: M12.4
 Depends on: M12-02
 Blocks: M12-05, M12-09, M12-11, M12-16
 Size: one to two days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -204,3 +204,59 @@ Named in R3: `TestShellGrainsSnapshot`, `TestShellCreateGrainFromPackage`,
   transaction.
 - The session token is a bearer credential for the grain iframe; never log it
   and never return it from endpoints other than the grain snapshot/create DTO.
+
+## Implementation notes
+
+- Endpoints live in `internal/server/main/shell_bridge_grains.go` and are
+  registered in `registerShellBridge` (`shell_bridge.go`) as separate
+  `r.Host(...).Path(...)` chains: `GET/POST /shell/api/grains`,
+  `POST /shell/api/grains/{id}/rename`, `POST /shell/api/grains/{id}/trash`,
+  `.../restore`, `.../delete`, `.../restart`, `.../update-app`.
+- Snapshot: `handleShellGrains` opens one read transaction, uses
+  `tx.AccountKeyring(accountID).AllUiViews()`/`AllTrashedViews()`, one
+  `tx.UpdatableGrains(accountID)` mapped by grain id, and
+  `session.GrainSession{...}.Seal(s.sessionStore)` per grain. `shellViewInfoDTO`
+  copies permissions/roles with default localized text via
+  `localizedDefaultText`; `matchRequests` are omitted. `viewInfoKnown=false`
+  with empty (non-nil) lists when the cache is absent; an unreadable cache is
+  logged and the grain still listed (`shellGrainDTOs`). Both lists are sorted
+  by title then id. The response shape and every status mapping are documented
+  in `doc/develop/shell-bridge.md` (linked from `doc/develop/testing.md`).
+- Create: `server.createGrainFromPackage(ctx, sess, pkg, actionIndex, title,
+  into external.UiView)` in `shell_bridge_grains.go` is the extracted body of
+  `pkgController.Create`; the capnp method is now a thin wrapper that allocates
+  its result view and passes it as `into`. `cacheGrainViewInfo` now returns
+  `(shellViewInfoDTO, bool, error)` (it must convert the ViewInfo while the
+  future's message is alive) and still copies into a valid `UiView`. The bridge
+  resolves the package, checks role and `packageAccessibleTo`, validates the
+  action index, computes `requestL10N(req).T("grains.untitled", appTitle,
+  nounPhrase)` and returns the created `shellGrainDTO` at top level.
+- Rename reuses `renameGrain` in a transaction; the response is
+  `{"id","title":<trimmed>}` and no token or container is touched.
+- Trash/restore/delete/restart construct
+  `uiViewControllerImpl{GrainID, Session, DB, Server}` and call the existing
+  capnp-named methods with empty params (`Trash`, `Restore`,
+  `DeletePermanently`, `Restart`), preserving their post-commit side effects.
+- Update-app needed a real extraction: `uiViewControllerImpl.updateApp(ctx)
+  (ok bool, message string, err error)` holds the body and
+  `UpdateApp` only allocates the capnp results and copies them. The bridge
+  returns 200 `{"ok","message"}` for success and intentional refusals.
+- `shellErrorStatus(err)` maps `ErrInvalidTitle` 400, `ErrInsufficientRole` /
+  `ErrNoAccess` 403, `ErrNoSuchGrain` / `ErrNoSuchPackage` 404,
+  `ErrGrainTrashed` 409, everything else 500 (logged, never echoed).
+- Deviations/decisions: (1) an unready package in create is refused with 409
+  (the step named only 404/403/400; the bridge contract reserves 409 for a
+  state conflict); (2) restarting a trashed grain returns 409 for the same
+  reason; (3) create answers the created `grainDTO` at top level (it already
+  carries `id`); (4) successful trash/restore/delete/restart answer
+  `{"ok":true}` (the step did not fix a body).
+- Tests: `internal/server/main/shell_bridge_grains_test.go` with the five named
+  tests (`TestShellGrainsSnapshot`, `TestShellCreateGrainFromPackage`,
+  `TestShellRenameGrain`, `TestShellTrashRestoreDelete`,
+  `TestShellUpdateGrainApp`, the last with three subtests). RED proven by six
+  compiling mutations (sort by id, empty session token, title without noun
+  phrase, controller without server, update ok forced true, rename response
+  untrimmed), all restored afterwards.
+- DoD: the named tests, `./scripts/run-tests.sh -count=1`, `make build` and
+  `./scripts/doc-check.sh` pass. No schema/capnp change, so no legacy-import
+  parity mapping.
