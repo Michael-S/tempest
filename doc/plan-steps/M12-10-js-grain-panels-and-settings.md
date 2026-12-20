@@ -276,4 +276,4 @@ JS: `grain_panels.test.js`.
   server/browser); the panels, settings page and modal are covered by the JS
   tests. No database schema change, no legacy-import parity mapping.
   `M12-11` and `M12-12` have since been implemented, and `M12-13` has since
-  been implemented; next in plan order is `M12-14`.
+  been implemented, and `M12-14` followed; next in plan order is `M12-15`.

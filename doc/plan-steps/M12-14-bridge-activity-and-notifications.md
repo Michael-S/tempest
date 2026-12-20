@@ -5,7 +5,7 @@ Plan item: M12.14
 Depends on: M12-02
 Blocks: M12-15
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -136,3 +136,55 @@ Named in R3: `TestShellActivity`, `TestShellMarkActivityRead`,
   later), and `typeId` is uint16 - JSON numbers are safe for these.
 - Do not query settings inside a transaction opened for activity; no settings
   are needed here.
+
+## Implementation notes
+
+- Status: implemented. New `internal/server/main/shell_bridge_activity.go`
+  defines the four handlers and DTOs; routes are registered in
+  `shell_bridge.go` (`GET /shell/api/activity`,
+  `POST /shell/api/activity/read`, `GET /shell/api/notifications`,
+  `POST /shell/api/notifications/{id}/dismiss`).
+- Shared helpers extracted so the capnp and bridge surfaces cannot drift:
+  `listActivityPage` in `external-api.go` (used by `UserSession.activity` and
+  the bridge; returns the page plus the cursor starting at `since` and
+  advancing only to the highest returned id) and
+  `dismissOngoingNotification` (used by `ExternalApi.dismissNotification` and
+  the bridge; deletes with the account in the predicate, commits, then calls
+  `stayAwakes.cancel(id)` only when a row was actually owned and deleted).
+  `requireShellUserRole` in the new file gates all four handlers on
+  `CredentialRole` encompassing `RoleUser` (403 JSON for visitors/guests).
+- `unread` failures fail the whole activity request (the chosen R1 option)
+  rather than returning a zero or stale badge. The unread count and lists are
+  read in the same transaction as the role check and query, with no settings
+  read inside it.
+- Deviation 1 (minor validation): `since` is parsed with `strconv.ParseUint`
+  and values above `MaxInt64` are rejected with 400, because activity row ids
+  and `ActivityForAccount`'s `since` argument are `int64`; a larger uint64
+  cursor cannot be represented and would otherwise wrap negative. Negative,
+  non-integer and out-of-range values are all 400.
+- Deviation 2 (minor structure): dismissal checks the user role in a short
+  read transaction, rolls it back, then calls the shared helper which opens
+  its own transaction; the capnp method keeps its single transaction shape
+  through the same helper.
+- Tests: `internal/server/main/shell_bridge_activity_test.go` with
+  `TestShellActivity` (ordering, all DTO fields, next/unread, since cursor
+  in the middle and at the end, malformed/negative/out-of-range since,
+  account scoping, visitor 403, no-session 401),
+  `TestShellMarkActivityRead` (only caller ids marked, recomputed unread,
+  idempotence, empty/missing ids no-op, another account's id untouched, CSRF
+  and role gates, bad body) and `TestShellNotifications` (fields/order,
+  account scoping, visitor 403, owned dismiss releases the stay-awake handle
+  and cancels the app, repeat/unknown ids are 200 no-ops, foreign dismiss
+  leaves the row and keepalive alone, CSRF required).
+- RED proven by 7 compiling mutations: role gate removed, cursor not
+  advanced, mark-read account replaced, cancel on non-owned dismissal, delete
+  without account predicate, mark-read CSRF check skipped, and notification
+  listing using an empty account. Each failed the named tests and was
+  restored.
+- DoD: `go test ./internal/server/main -run
+  'TestShell(Activity|MarkActivityRead|Notifications)' -count=1` passes;
+  `./scripts/run-tests.sh -count=1` passes; `make build` passes;
+  `./scripts/doc-check.sh` passes (67 commands, 300 references). Endpoints and
+  DTOs are documented in `doc/develop/shell-bridge.md`. No manual browser
+  check applies to this bridge-only step. No schema change, no legacy-import
+  parity mapping. `M12-15` is next in plan order.

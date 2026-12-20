@@ -159,7 +159,7 @@ name; look the table up in the migration that creates it.
 | `M12-11` | implemented |
 | `M12-12` | implemented |
 | `M12-13` | implemented |
-| `M12-14` | planned |
+| `M12-14` | implemented |
 | `M12-15` | planned |
 | `M12-16` | planned |
 | `M12-17` | planned |
@@ -2572,7 +2572,7 @@ Decisions locked in with the user (2026-12-19):
 | `M12-11` | `M12-11-bridge-sharing-and-redeem.md` | implemented | M12-04 |
 | `M12-12` | `M12-12-js-share-dialog-and-shared-links.md` | implemented | M12-03, M12-05, M12-11 |
 | `M12-13` | `M12-13-js-share-link-redemption.md` | implemented | M12-05, M12-11 |
-| `M12-14` | `M12-14-bridge-activity-and-notifications.md` | planned | M12-02 |
+| `M12-14` | `M12-14-bridge-activity-and-notifications.md` | implemented | M12-02 |
 | `M12-15` | `M12-15-js-activity-and-notifications.md` | planned | M12-03, M12-05, M12-14 |
 | `M12-16` | `M12-16-bridge-powerbox-events-and-requests.md` | planned | M12-02, M12-04 |
 | `M12-17` | `M12-17-js-powerbox-dialogs-and-postmessage.md` | planned | M12-03, M12-06, M12-16 |
