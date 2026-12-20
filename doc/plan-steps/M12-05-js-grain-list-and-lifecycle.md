@@ -10,7 +10,10 @@ Status: planned
 ## Context
 
 M12-03 provides the JS shell core (state, router, views, API client, i18n,
-a11y); M12-04 provides `GET /shell/api/grains` (live + trashed snapshot) and the
+a11y): add handlers with `registerMessage` and pages with `registerRoute` from
+`state.js`; `api.js` exports `apiFetch`; the core view already renders the
+sidebar, banners and placeholder pages. M12-04 provides `GET /shell/api/grains`
+(live + trashed snapshot) and the
 lifecycle endpoints (`POST /shell/api/grains`, `/{id}/rename`, `trash`,
 `restore`, `delete`, `restart`, `update-app`).
 

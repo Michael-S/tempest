@@ -106,9 +106,10 @@ R1. Offers:
      confirm, then share — mirror `message.go`'s order). No autofocus.
 
 R2. Request listener and validation:
-   - Add a `window` `message` listener in `main.js` (installed once) that
-     forwards events to `handlePowerboxMessage(event)`; ignore non-object data
-     or missing `powerboxRequest`.
+   - Register a `window` `message` listener with `addWindowListener("message",
+     ...)` from `state.js` (installed once by `main.js`) that forwards events
+     to `handlePowerboxMessage(event)`; ignore non-object data or missing
+     `powerboxRequest`.
    - Implement pure origin parsing in `powerbox.js` matching
      `internal/common/powerbox/origin.go`: `grainOrigin(root, tls, subdomain)`
      and `originSubdomain(origin, root, tls)` (accept only

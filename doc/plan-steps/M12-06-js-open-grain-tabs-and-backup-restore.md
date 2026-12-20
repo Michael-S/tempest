@@ -82,7 +82,8 @@ R2. Extend state for open grains:
      hash route. Persist the filtered list back (`persistOpenTabs`; write only
      when the tab list changed or on `pagehide`, matching
      `persistOpenTabs`/`ShouldSave`).
-   - Install a `pagehide` listener in `main.js` that flushes the current tab
+   - Register a `pagehide` listener with `addWindowListener("pagehide", ...)`
+     from `state.js` (installed once by `main.js`) that flushes the current tab
      state (guard: only if `tabStateReady`).
 
 R3. Render open-grain UI:

@@ -5,7 +5,7 @@ Plan item: M12.3
 Depends on: M12-01, M12-02
 Blocks: M12-05, M12-08, M12-12, M12-15, M12-17, M12-18, M12-19a, M12-19b
 Size: one to two days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -242,3 +242,67 @@ Named: `TestShellLocaleEndpoint`, `TestShellLoginEmailSendsToken`,
   directly without a real `document`.
 - `api.js` must not store the CSRF token in localStorage; keep it in memory
   from bootstrap so a stale token from another session is impossible.
+
+## Implementation notes
+
+- Server locale endpoint: `internal/browser/intl.CatalogJSON(locale)`
+  returns `(matched, data, ok)` in the catalog file's JSON shape (strings or
+  `{"one","other"}` plural objects); `ok` is false when an unknown tag fell back
+  to `en`. `GET /shell/api/locale/{locale}` (`shell_bridge_locale.go`) is
+  `requireShellSession`-gated (guest sessions accepted, no CSRF) and returns
+  `{"locale","messages"}`.
+- Email login: `shell_bridge_auth.go` holds `server.sendEmailAuthToken(ctx,
+  address)` (the old `authenticatorImpl.SendEmailAuthToken` body) and
+  `POST /shell/api/login/email` (`requireShellSession` + `requireShellCSRF`),
+  mapping invalid address to 400, demo mode to 403, SMTP relay failure to 502
+  and internal failures to 500. The capnp method delegates to the same helper
+  and now honours the existing `srv.smtpSend` seam (default remains
+  `SMTPConfig.SendMail`).
+- `registerShellBridge` registers bootstrap, locale and login/email as separate
+  `r.Host(...).Path(...)` chains; reusing one host route in gorilla/mux
+  accumulates path matchers and made every later route 404.
+- JS modules: `api.js` (fetch wrapper, in-memory CSRF token, `configureAPI`
+  injection, `ShellAPI`), `state.js` (`state`, `dispatch`, `flushRender`,
+  `enqueue`, `registerMessage`, `registerRoute`/`getRouteView`,
+  `addWindowListener`/`installWindowListeners`, `sendLoginEmail`,
+  `navigateToLoginToken`, `resetState`), `router.js` (`parseHash`/`navigate`),
+  `i18n.js` (`loadCatalog`, `makeL10N`, `t`), `a11y.js` (`FocusTrap`,
+  `nextIndex`, `handleKeydown`, `installKeydownListener`), extended `dom.js`
+  (`h`, `setAttr`, `setClass`, `setHidden`, `replaceChildren`),
+  `views/shell.js` (`createShellView`) and rewritten `main.js` (`boot`, `start`).
+  Route names are the canonical fragment names (`"account/profile"`, `"grain"`,
+  `"share-grain"`, `"grain-settings"`, `"shared"`, ...); registered views are
+  called as `view(state, params, ctx)` with `ctx = {dispatch, actions, t}`.
+- Boot: `boot(doc)` keeps the synchronous `.main-ui` loading placeholder for
+  the M12-01 test and auto-starts only when `fetch` and `location` exist.
+  `start()` bootstraps, loads the locale catalog (English fallback), dispatches
+  `Navigate` for the initial hash and installs the keydown and `hashchange`
+  listeners. Later steps register `message`/`pagehide` listeners with
+  `addWindowListener` and pages with `registerRoute` instead of editing the boot
+  path.
+- DOM stub: added `activeElement`/`focus`/`value`/`ownerDocument`,
+  comma-separated selectors and `defaultPrevented`. The shell view builds its
+  nodes (including login inputs) once and updates them in place; unregistered
+  routes render `.shell-placeholder[data-route="<name>"]` with
+  `common.loading`.
+- Deviations/decisions: (1) no separate "Retry" button on bootstrap failure:
+  the login form stays rendered and usable and a reload retries (adding a new
+  UI string would also fail `intlgen -check` as an unused key until the Go shell
+  is removed); (2) user-only sidebar links are gated on `session.hasUser`, so a
+  logged-in visitor also loses them, matching R5 (the Go shell gated only on
+  `IsAnonymous`); (3) the logout form is hidden only when there is no session
+  and stays visible for guests, matching R4.
+- Tests: Go `TestCatalogJSON`, `TestShellLocaleEndpoint`,
+  `TestShellLoginEmailSendsToken`, `TestShellLoginEmailDemoRefused`; JS
+  `router.test.js`, `i18n.test.js`, `a11y.test.js`, `shell_view.test.js`
+  (21 JS tests). RED proven by mutations to `CatalogJSON`, the demo/CSRF guards
+  in Go, and the parser, plural selection, focus trap and login-section state in
+  JS; all restored green afterwards.
+- DoD: the named Go tests, `go test ./internal/browser/intl`,
+  `./scripts/run-js-tests.sh`, `make build` and `./scripts/doc-check.sh` pass.
+  `./scripts/run-tests.sh -count=1` fails only on the pre-existing
+  `TestConnectProxiesBytes` `TempDir` cleanup flake (also recorded in M12-02);
+  that test passes standalone and every other package passes. The manual
+  browser check was not run (no running dev server/installed launcher); it is
+  covered by the JS tests and the existing `WEBUI_SHELL=js` index test. No
+  schema/capnp change, so no legacy-import parity mapping.
