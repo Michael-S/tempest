@@ -16,6 +16,7 @@ import {
   setHidden,
   setText,
 } from "../dom.js";
+import { modalKey, syncModalFocus } from "../a11y.js";
 import { getRouteView } from "../state.js";
 import {
   createGrainFrames,
@@ -425,6 +426,7 @@ export function createShellView(root, options = {}) {
 
     const doc = globalThis.document;
     if (doc) {
+      syncModalFocus(doc, modalKey(st));
       const title = pageTitle(st, t);
       if (doc.title !== title) {
         doc.title = title;

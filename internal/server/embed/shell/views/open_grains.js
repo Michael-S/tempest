@@ -17,6 +17,7 @@ import {
   trashGrain,
 } from "../state.js";
 import { tabID } from "../tabs.js";
+import { createDebugLogPanel, createUsagePanel } from "./grain_panels.js";
 
 function versionText(value) {
   if (value === null || value === undefined || value === "") {
@@ -84,6 +85,9 @@ function makeOpenGrainRow(id, options) {
   });
   li.appendChild(titleRow);
 
+  const usagePanel = createUsagePanel();
+  const debugLogPanel = createDebugLogPanel();
+
   const row = {
     id,
     li,
@@ -101,6 +105,8 @@ function makeOpenGrainRow(id, options) {
     renameForm,
     renameInput,
     renameButton,
+    usagePanel,
+    debugLogPanel,
     current: null,
     ctx: null,
   };
@@ -163,13 +169,28 @@ function makeOpenGrainRow(id, options) {
 }
 
 function ensureChildren(node, nodes) {
+  const current = node.children.slice();
   if (
-    node.children.length === nodes.length &&
-    nodes.every((child, i) => node.children[i] === child)
+    current.length === nodes.length &&
+    nodes.every((child, i) => current[i] === child)
   ) {
     return;
   }
-  replaceChildren(node, nodes);
+  // Reconcile in place: existing nodes (the rename input, an open panel) keep
+  // their DOM identity and focus while a sibling panel is added or removed.
+  for (const child of current) {
+    if (!nodes.includes(child)) {
+      node.removeChild(child);
+    }
+  }
+  for (let i = 0; i < nodes.length; i++) {
+    const child = nodes[i];
+    const at = node.children[i] || null;
+    if (at === child) {
+      continue;
+    }
+    node.insertBefore(child, at);
+  }
 }
 
 function updateOpenGrainRow(row, grain, st, ctx, options) {
@@ -267,7 +288,17 @@ function updateOpenGrainRow(row, grain, st, ctx, options) {
   setText(row.renameButton, t("grain.rename"));
   setAttr(row.renameButton, "disabled", draft.trim() === "");
 
-  ensureChildren(row.li, [row.titleRow, row.menuNav, row.renameForm]);
+  const children = [row.titleRow, row.menuNav, row.renameForm];
+  const og = st.openGrains && st.openGrains[id];
+  if (og && og.usageLoaded) {
+    row.usagePanel.update(og, ctx);
+    children.push(row.usagePanel.node);
+  }
+  if (og && og.debugLogOpen) {
+    row.debugLogPanel.update(og, ctx);
+    children.push(row.debugLogPanel.node);
+  }
+  ensureChildren(row.li, children);
 }
 
 // createOpenGrainSidebar renders the open-grain tabs into the sidebar's

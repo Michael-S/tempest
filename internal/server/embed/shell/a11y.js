@@ -171,6 +171,90 @@ export function handleKeydown(event, options = {}) {
   return false;
 }
 
+// modalKey identifies the topmost dialog currently on screen, mirroring
+// internal/browser/main/a11y.go's modalKey. Empty means no modal. Including
+// the grain/revoke prefix means switching dialogs counts as close+open.
+export function modalKey(st) {
+  if (
+    st &&
+    st.focus &&
+    st.focus.name === "grain-settings" &&
+    st.grainSettings &&
+    st.grainSettings.confirm
+  ) {
+    const grainId =
+      st.grainSettings.grainId || st.focusedGrain || "";
+    const prefix =
+      st.grainSettings.confirm.prefix === null ||
+      st.grainSettings.confirm.prefix === undefined
+        ? ""
+        : String(st.grainSettings.confirm.prefix);
+    return "revoke:" + String(grainId) + ":" + prefix;
+  }
+  return "";
+}
+
+const modalFocusStates = new WeakMap();
+
+// syncModalFocus mirrors the wasm shell's syncModalFocus: called after every
+// render, it detects the topmost dialog opening (records the trigger and moves
+// focus inside) and closing (releases the FocusTrap and restores focus to the
+// trigger). Because the JS shell patches the DOM before calling it, the modal
+// already exists when we focus the first control.
+export function syncModalFocus(doc = globalThis.document, key = "") {
+  if (!doc) {
+    return;
+  }
+  const nextKey = key || "";
+  let st = modalFocusStates.get(doc);
+  if (!st) {
+    st = { trap: new FocusTrap(), key: "", trigger: null };
+    modalFocusStates.set(doc, st);
+  }
+  if (st.key === nextKey) {
+    return;
+  }
+  if (nextKey === "") {
+    st.key = "";
+    const closed = st.trap.close();
+    const trigger = st.trigger;
+    st.trigger = null;
+    if (
+      closed.wasActive &&
+      trigger &&
+      typeof trigger.focus === "function" &&
+      (!("isConnected" in trigger) || trigger.isConnected)
+    ) {
+      trigger.focus();
+    }
+    return;
+  }
+  if (st.trap.active) {
+    st.trap.close();
+  } else {
+    st.trigger = doc.activeElement || null;
+  }
+  st.key = nextKey;
+  st.trap.open(nextKey, 0);
+  const modal = topmostModal(doc);
+  if (!modal) {
+    return;
+  }
+  const focusables = focusableElements(modal);
+  st.trap.open(nextKey, focusables.length);
+  if (focusables.length > 0) {
+    const first = focusables[0];
+    if (typeof first.focus === "function") {
+      first.focus();
+    }
+  } else if (typeof modal.querySelector === "function") {
+    const popup = modal.querySelector(".modal-dialog__popup");
+    if (popup && typeof popup.focus === "function") {
+      popup.focus();
+    }
+  }
+}
+
 const installedDocs = new WeakSet();
 
 // installKeydownListener installs the document-level keydown listener once.

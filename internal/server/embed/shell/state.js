@@ -51,7 +51,18 @@ function initialState() {
     // Placeholders for later pages and dialogs.
     offers: [],
     powerboxRequest: null,
-    grainSettings: { grainId: "", confirm: null },
+    // Grain settings page (M12-10): offered/saved capabilities and the revoke
+    // confirmation modal.
+    grainSettings: {
+      grainId: "",
+      loaded: false,
+      loadFailed: false,
+      loading: false,
+      error: "",
+      offered: [],
+      saved: [],
+      confirm: null,
+    },
     apiTokenShown: "",
     activity: { unread: 0, items: [] },
   };
@@ -356,6 +367,13 @@ function openGrainTabOn(st, id, path) {
     path: normalized,
     reloadCount: 0,
     debugLogOpen: false,
+    debugLog: [],
+    debugLogNextSeq: 0,
+    debugLogEpoch: 0,
+    usage: null,
+    usageLoaded: false,
+    usageEpoch: 0,
+    usagePolling: false,
   };
   return st.openGrains[id];
 }
@@ -405,13 +423,23 @@ export function flushOpenTabs(st = state) {
   persistOpenTabs(st);
 }
 
+// beginGrainFocusOn mirrors the wasm shell's FocusGrain: every new focus
+// starts a fresh usage poll epoch and cancels the previous chain's polling
+// flag so a stale timer is ignored and a new chain can start.
+function beginGrainFocusOn(st, id) {
+  openGrainTabOn(st, id, "");
+  const og = st.openGrains[id];
+  og.usageEpoch = (og.usageEpoch || 0) + 1;
+  og.usagePolling = false;
+  st.focusedGrain = id;
+}
+
 function focusGrainOn(st, id) {
   if (!id) {
     return;
   }
-  openGrainTabOn(st, id, "");
+  beginGrainFocusOn(st, id);
   const og = st.openGrains[id];
-  st.focusedGrain = id;
   st.focus = { name: "grain", params: { id, path: og.path || "" } };
   persistOpenTabs(st);
 }
@@ -420,22 +448,24 @@ function focusGrainPathOn(st, id, path) {
   if (!id) {
     return;
   }
-  const og = openGrainTabOn(st, id, "");
+  beginGrainFocusOn(st, id);
+  const og = st.openGrains[id];
   og.path = String(path === null || path === undefined ? "" : path).replace(
     /^\/+/,
     ""
   );
-  st.focusedGrain = id;
   st.focus = { name: "grain", params: { id, path: og.path } };
   persistOpenTabs(st);
 }
 
 export function focusGrain(id) {
   focusGrainOn(state, id);
+  startGrainUsageOn(state, id);
 }
 
 export function focusGrainPath(id, path) {
   focusGrainPathOn(state, id, path);
+  startGrainUsageOn(state, id);
 }
 
 function closeGrainOn(st, id) {
@@ -466,9 +496,22 @@ export function closeGrain(id) {
 
 export function toggleDebugLog(id) {
   const og = state.openGrains && state.openGrains[id];
-  if (og) {
-    og.debugLogOpen = !og.debugLogOpen;
+  if (!og) {
+    return;
   }
+  // Every open/close toggle advances the epoch so a reply or timer from the
+  // previous opening is discarded.
+  og.debugLogEpoch = (og.debugLogEpoch || 0) + 1;
+  og.debugLog = [];
+  og.debugLogNextSeq = 0;
+  og.debugLogOpen = !og.debugLogOpen;
+  if (!og.debugLogOpen) {
+    return;
+  }
+  if (!state.grains || !state.grains[id]) {
+    return;
+  }
+  void fetchDebugLog(id, og.debugLogEpoch, 0);
 }
 
 // restoreOpenTabsOn runs once after the first grain snapshot: it filters the
@@ -491,10 +534,315 @@ function restoreOpenTabsOn(st) {
     if (target && st.openGrains[target]) {
       const tab = saved.tabs.find((t) => t.id === target);
       focusGrainPathOn(st, target, tab ? tab.path : "");
+      startGrainUsageOn(st, target);
     }
   }
   persistOpenTabs(st);
 }
+
+// --- Grain panels and settings state (M12-10) ------------------------------
+//
+// Debug log lines are fetched on open with the panel's epoch and polled every
+// 2 s only after the previous reply resolves, so requests never overlap. Usage
+// is fetched on grain focus and polled every 5 s with the focus epoch. The
+// settings page loads offered/saved capabilities on route enter and after a
+// successful revoke.
+
+export const DEBUG_LOG_POLL_MS = 2000;
+export const DEBUG_LOG_MAX_LINES = 2000;
+export const USAGE_POLL_MS = 5000;
+
+export async function fetchDebugLog(id, epoch, sinceSeq) {
+  const since =
+    sinceSeq === null || sinceSeq === undefined ? 0 : Number(sinceSeq) || 0;
+  const path =
+    `/shell/api/grains/${encodeURIComponent(String(id))}/debug-log` +
+    `?sinceSeq=${encodeURIComponent(String(since))}`;
+  try {
+    const data = await apiFetch(path);
+    dispatch({
+      type: "DebugLogLines",
+      id,
+      epoch,
+      lines: data && Array.isArray(data.lines) ? data.lines : [],
+      nextSeq: data && typeof data.nextSeq === "number" ? data.nextSeq : 0,
+    });
+    return true;
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+}
+
+// pollDebugLog is the timer callback for an open debug log panel. It drops
+// stale epochs/closed panels before doing anything and fetches only newer
+// lines from the captured sequence number.
+export async function pollDebugLog(id, epoch, sinceSeq) {
+  const og = state.openGrains && state.openGrains[id];
+  if (!og || !og.debugLogOpen || (og.debugLogEpoch || 0) !== epoch) {
+    return false;
+  }
+  if (!state.grains || !state.grains[id]) {
+    return false;
+  }
+  await fetchDebugLog(id, epoch, sinceSeq);
+  return true;
+}
+
+function scheduleDebugLogPoll(id, epoch, sinceSeq) {
+  const schedule = globalThis.setTimeout;
+  if (typeof schedule !== "function") {
+    return;
+  }
+  schedule(() => {
+    void pollDebugLog(id, epoch, sinceSeq);
+  }, DEBUG_LOG_POLL_MS);
+}
+
+registerMessage("DebugLogLines", (st, msg) => {
+  const og = st.openGrains && st.openGrains[msg.id];
+  if (!og || !og.debugLogOpen || (og.debugLogEpoch || 0) !== msg.epoch) {
+    // The panel was closed or reopened while this fetch was in flight.
+    return;
+  }
+  const incoming = Array.isArray(msg.lines) ? msg.lines : [];
+  if (incoming.length > 0) {
+    const current = Array.isArray(og.debugLog) ? og.debugLog : [];
+    let combined = current.concat(incoming);
+    if (combined.length > DEBUG_LOG_MAX_LINES) {
+      combined = combined.slice(combined.length - DEBUG_LOG_MAX_LINES);
+    }
+    og.debugLog = combined;
+  } else if (!Array.isArray(og.debugLog)) {
+    og.debugLog = [];
+  }
+  og.debugLogNextSeq = msg.nextSeq;
+  scheduleDebugLogPoll(msg.id, msg.epoch, msg.nextSeq);
+});
+
+export async function fetchGrainUsage(id, epoch) {
+  const path = `/shell/api/grains/${encodeURIComponent(String(id))}/usage`;
+  try {
+    const usage = await apiFetch(path);
+    dispatch({
+      type: "GrainUsageReceived",
+      id,
+      epoch,
+      usage: usage && typeof usage === "object" ? usage : {},
+    });
+    return true;
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+}
+
+// pollGrainUsage is the timer callback for the focused grain's usage panel.
+// It stops the chain when focus moved away or the grain closed.
+export async function pollGrainUsage(id, epoch) {
+  const og = state.openGrains && state.openGrains[id];
+  if (!og || (og.usageEpoch || 0) !== epoch) {
+    return false;
+  }
+  if (!state.focus || state.focus.name !== "grain" || state.focusedGrain !== id) {
+    og.usagePolling = false;
+    return false;
+  }
+  if (!state.grains || !state.grains[id]) {
+    og.usagePolling = false;
+    return false;
+  }
+  await fetchGrainUsage(id, epoch);
+  return true;
+}
+
+function scheduleGrainUsagePoll(id, epoch) {
+  const schedule = globalThis.setTimeout;
+  if (typeof schedule !== "function") {
+    return;
+  }
+  schedule(() => {
+    void pollGrainUsage(id, epoch);
+  }, USAGE_POLL_MS);
+}
+
+function startGrainUsageOn(st, id) {
+  if (!st || !id) {
+    return false;
+  }
+  if (!st.focus || st.focus.name !== "grain" || st.focusedGrain !== id) {
+    return false;
+  }
+  const og = st.openGrains && st.openGrains[id];
+  if (!og || og.usagePolling) {
+    return false;
+  }
+  if (!st.grains || !st.grains[id]) {
+    return false;
+  }
+  og.usagePolling = true;
+  void fetchGrainUsage(id, og.usageEpoch || 0);
+  return true;
+}
+
+registerMessage("GrainUsageReceived", (st, msg) => {
+  const og = st.openGrains && st.openGrains[msg.id];
+  if (!og || (og.usageEpoch || 0) !== msg.epoch) {
+    return;
+  }
+  og.usage = msg.usage || {};
+  og.usageLoaded = true;
+  if (!st.focus || st.focus.name !== "grain" || st.focusedGrain !== msg.id) {
+    og.usagePolling = false;
+    return;
+  }
+  scheduleGrainUsagePoll(msg.id, msg.epoch);
+});
+
+export async function loadCapabilities(id) {
+  if (!id) {
+    return false;
+  }
+  const gs = state.grainSettings;
+  if (!gs || gs.grainId !== id) {
+    return false;
+  }
+  gs.loading = true;
+  const path = `/shell/api/grains/${encodeURIComponent(String(id))}/capabilities`;
+  try {
+    const data = await apiFetch(path);
+    dispatch({
+      type: "CapabilitiesLoaded",
+      id,
+      offered: data && Array.isArray(data.offered) ? data.offered : [],
+      saved: data && Array.isArray(data.saved) ? data.saved : [],
+    });
+    return true;
+  } catch (err) {
+    dispatch({ type: "CapabilitiesLoadFailed", id, error: err });
+    return false;
+  }
+}
+
+function errorText(err, fallback = "") {
+  if (err && typeof err.message === "string" && err.message !== "") {
+    return err.message;
+  }
+  if (err === null || err === undefined) {
+    return fallback;
+  }
+  const text = String(err);
+  return text === "" ? fallback : text;
+}
+
+export async function revokeCapability(id, prefix) {
+  const path =
+    `/shell/api/grains/${encodeURIComponent(String(id))}/capabilities/revoke`;
+  try {
+    const res = await apiFetch(path, {
+      method: "POST",
+      body: { tokenHashPrefix: prefix },
+    });
+    if (!res || res.ok !== true) {
+      const message =
+        res && typeof res.message === "string" && res.message !== ""
+          ? res.message
+          : revokeFailedText();
+      dispatch({ type: "CapabilityRevokeResult", id, ok: false, message });
+      return false;
+    }
+    dispatch({
+      type: "CapabilityRevokeResult",
+      id,
+      ok: true,
+      message: res && typeof res.message === "string" ? res.message : "",
+    });
+    return true;
+  } catch (err) {
+    dispatch({
+      type: "CapabilityRevokeResult",
+      id,
+      ok: false,
+      message: errorText(err, revokeFailedText()),
+    });
+    return false;
+  }
+}
+
+function revokeFailedText(st = state) {
+  if (st && st.l10n && typeof st.l10n.t === "function") {
+    return st.l10n.t("capabilities.revoke_failed");
+  }
+  return "capabilities.revoke_failed";
+}
+
+registerMessage("CapabilitiesLoaded", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  gs.loading = false;
+  gs.loaded = true;
+  gs.loadFailed = false;
+  gs.offered = Array.isArray(msg.offered) ? msg.offered : [];
+  gs.saved = Array.isArray(msg.saved) ? msg.saved : [];
+  gs.error = "";
+});
+
+registerMessage("CapabilitiesLoadFailed", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  gs.loading = false;
+  gs.loaded = true;
+  gs.loadFailed = true;
+  gs.error = errorText(msg.error, "");
+});
+
+registerMessage("RequestRevokeCapability", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  gs.error = "";
+  gs.confirm = {
+    prefix: String(msg.prefix ?? ""),
+    label: String(msg.label ?? ""),
+  };
+});
+
+registerMessage("CancelRevokeCapability", (st) => {
+  if (st.grainSettings) {
+    st.grainSettings.confirm = null;
+  }
+});
+
+registerMessage("ConfirmRevokeCapability", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id || !gs.confirm) {
+    return;
+  }
+  const confirm = gs.confirm;
+  gs.confirm = null;
+  void revokeCapability(msg.id, confirm.prefix);
+});
+
+registerMessage("CapabilityRevokeResult", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  if (!msg.ok) {
+    gs.error =
+      typeof msg.message === "string" && msg.message !== ""
+        ? msg.message
+        : revokeFailedText(st);
+    return;
+  }
+  gs.error = "";
+  void loadCapabilities(msg.id);
+});
 
 // Built-in core messages.
 registerMessage("Navigate", (st, msg) => {
@@ -518,16 +866,31 @@ registerMessage("Navigate", (st, msg) => {
     st.focusedGrain = id;
     if (focus.name === "grain") {
       focusGrainPathOn(st, id, typeof params.path === "string" ? params.path : "");
+      startGrainUsageOn(st, id);
       return;
     }
     if (focus.name === "share-grain" || focus.name === "grain-settings") {
       // FocusGrain opens/focuses the tab without changing its stored path,
-      // then the route's own page owns CurrentFocus.
+      // then the route's own page owns CurrentFocus. It also advances the
+      // usage epoch so a poll from the grain page stops.
       openGrainTabOn(st, id, "");
+      const og = st.openGrains[id];
+      og.usageEpoch = (og.usageEpoch || 0) + 1;
+      og.usagePolling = false;
       st.focusedGrain = id;
       st.focus = focus;
       if (focus.name === "grain-settings") {
-        st.grainSettings.grainId = id;
+        st.grainSettings = {
+          grainId: id,
+          loaded: false,
+          loadFailed: false,
+          loading: false,
+          error: "",
+          offered: [],
+          saved: [],
+          confirm: null,
+        };
+        void loadCapabilities(id);
       }
       persistOpenTabs(st);
     }
@@ -833,6 +1196,21 @@ registerMessage("GrainsLoaded", (st, msg) => {
   st.grainListLoaded = true;
   if (!st.tabStateReady) {
     restoreOpenTabsOn(st);
+  }
+  // A deep-linked grain can arrive after the route and snapshot load in
+  // either order: start usage polling once its grain row exists.
+  if (st.focus && st.focus.name === "grain" && st.focusedGrain) {
+    startGrainUsageOn(st, st.focusedGrain);
+  }
+  if (
+    st.focus &&
+    st.focus.name === "grain-settings" &&
+    st.grainSettings &&
+    st.grainSettings.grainId &&
+    !st.grainSettings.loaded &&
+    !st.grainSettings.loading
+  ) {
+    void loadCapabilities(st.grainSettings.grainId);
   }
 });
 

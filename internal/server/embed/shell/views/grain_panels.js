@@ -1,0 +1,705 @@
+// Grain resource-usage and debug-log panels in the focused sidebar tab, plus
+// the grain settings page and its revoke confirmation modal (M12-10).
+//
+// The DOM shape, class names and text keys mirror the wasm shell's
+// view_grains.go / view_dialogs.go. All dynamic strings (grain titles,
+// capability labels, log lines) are assigned with textContent/el, never
+// innerHTML. Importing this module registers the grain-settings route.
+
+import {
+  el,
+  replaceChildren,
+  setAttr,
+  setText,
+} from "../dom.js";
+import { registerRoute } from "../state.js";
+import {
+  capabilityKindText,
+  debugLogLineText,
+  formatBytes,
+  formatCPUSeconds,
+  formatCPUPercent,
+  formatUnixDate,
+} from "./format.js";
+
+function resolveNavigator() {
+  const win = globalThis.window;
+  if (win && win.navigator) {
+    return win.navigator;
+  }
+  if (typeof globalThis.navigator !== "undefined") {
+    return globalThis.navigator;
+  }
+  return null;
+}
+
+// copyTextToClipboard uses the Clipboard API when available and falls back to
+// a temporary textarea + execCommand("copy"), matching copyTextToClipboard in
+// view_helpers.go. Absent APIs are guarded and never throw.
+export function copyTextToClipboard(text) {
+  const value = text === null || text === undefined ? "" : String(text);
+  if (value === "") {
+    return false;
+  }
+  const nav = resolveNavigator();
+  if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function") {
+    try {
+      const result = nav.clipboard.writeText(value);
+      if (result && typeof result.catch === "function") {
+        result.catch(() => {});
+      }
+      return true;
+    } catch {
+      // Fall through to the textarea fallback.
+    }
+  }
+  const doc = globalThis.document;
+  if (!doc || !doc.body || typeof doc.createElement !== "function") {
+    return false;
+  }
+  let area = null;
+  try {
+    area = doc.createElement("textarea");
+    area.value = value;
+    doc.body.appendChild(area);
+    if (typeof area.select === "function") {
+      area.select();
+    }
+    if (typeof doc.execCommand === "function") {
+      doc.execCommand("copy");
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    if (area && area.parentNode === doc.body) {
+      doc.body.removeChild(area);
+    }
+  }
+}
+
+// debugLogCopyText joins the rendered lines with a trailing newline per line,
+// matching the wasm shell's strings.Builder loop.
+export function debugLogCopyText(og) {
+  const lines = og && Array.isArray(og.debugLog) ? og.debugLog : [];
+  let out = "";
+  for (const line of lines) {
+    out += debugLogLineText(line) + "\n";
+  }
+  return out;
+}
+
+function numberOrZero(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function countText(value) {
+  const n = numberOrZero(value);
+  return String(n);
+}
+
+// createUsagePanel builds the focused grain's live cgroup usage panel. The
+// update method rebuilds the rows from an openGrain object; the outer node is
+// stable.
+export function createUsagePanel() {
+  const heading = el("h3");
+  const root = el("div", { class: "grain-usage" }, [heading]);
+
+  function update(og, ctx) {
+    const t = ctx.t;
+    const u = (og && og.usage) || {};
+    setText(heading, t("grain.resource_usage"));
+
+    const children = [];
+    if (!u.available) {
+      children.push(
+        el(
+          "div",
+          { class: "grain-usage__unavailable" },
+          t("grain.cgroup_unavailable")
+        )
+      );
+    }
+
+    const unlimited = t("grain.unlimited");
+    const memLimit =
+      numberOrZero(u.memoryMax) !== 0
+        ? formatBytes(u.memoryMax)
+        : unlimited;
+    let cpuLimit = unlimited;
+    if (
+      numberOrZero(u.cpuMaxQuota) !== 0 &&
+      numberOrZero(u.cpuMaxPeriod) !== 0
+    ) {
+      cpuLimit = formatCPUPercent(u.cpuMaxQuota, u.cpuMaxPeriod);
+    }
+    const pidsLimit =
+      numberOrZero(u.pidsMax) !== 0 ? countText(u.pidsMax) : unlimited;
+    const diskLimit =
+      numberOrZero(u.diskQuotaBytes) !== 0
+        ? formatBytes(u.diskQuotaBytes)
+        : unlimited;
+    let diskRow = t(
+      "grain.disk_usage",
+      formatBytes(u.diskUsedBytes),
+      diskLimit
+    );
+    if (u.diskOverQuota) {
+      diskRow += t(
+        u.diskQuotaEnforced ? "grain.disk_over_hard" : "grain.disk_over_soft"
+      );
+    } else if (!u.diskQuotaEnforced) {
+      diskRow += t("grain.disk_size_check");
+    }
+
+    children.push(
+      el(
+        "div",
+        { class: "grain-usage__row" },
+        t("grain.memory_usage", formatBytes(u.memoryCurrent), memLimit)
+      ),
+      el(
+        "div",
+        { class: "grain-usage__row" },
+        t("grain.cpu_usage", formatCPUSeconds(u.cpuUsageUsec), cpuLimit)
+      ),
+      el(
+        "div",
+        { class: "grain-usage__row" },
+        t("grain.pids_usage", countText(u.pidsCurrent), pidsLimit)
+      ),
+      el("div", { class: "grain-usage__row" }, diskRow)
+    );
+
+    if (numberOrZero(u.memoryPeak) !== 0) {
+      children.push(
+        el(
+          "div",
+          { class: "grain-usage__row" },
+          t("grain.memory_peak", formatBytes(u.memoryPeak))
+        )
+      );
+    }
+
+    const breakdown = [
+      u.memoryAnon,
+      u.memoryFile,
+      u.memoryKernel,
+      u.memorySlab,
+      u.memorySock,
+      u.memoryShmem,
+    ];
+    if (breakdown.some((value) => numberOrZero(value) !== 0)) {
+      children.push(
+        el(
+          "div",
+          { class: "grain-usage__row grain-usage__breakdown" },
+          t("grain.memory_breakdown", ...breakdown.map((v) => formatBytes(v)))
+        )
+      );
+    }
+
+    if (
+      numberOrZero(u.memoryEventsMax) > 0 ||
+      numberOrZero(u.memoryEventsOomKill) > 0
+    ) {
+      children.push(
+        el(
+          "div",
+          { class: "grain-usage__row grain-usage__limit-hit" },
+          t(
+            "grain.memory_limit_hit",
+            countText(u.memoryEventsMax),
+            countText(u.memoryEventsOomKill)
+          )
+        )
+      );
+    }
+
+    replaceChildren(root, [heading, ...children]);
+  }
+
+  return { node: root, update };
+}
+
+function streamClass(line) {
+  const stream = line && line.stream;
+  return stream === null || stream === undefined ? "" : String(stream);
+}
+
+// createDebugLogPanel builds the grain's debug log panel (header, copy button
+// and .debug-log-output). Scroll-to-bottom is deferred with setTimeout(0) and
+// only when the lines array changed (a new batch arrived).
+export function createDebugLogPanel() {
+  const title = el("h3");
+  const copyButton = el("button", {
+    type: "button",
+    class: "debug-log-panel__copy",
+  });
+  const header = el("div", { class: "debug-log-panel__header" }, [
+    title,
+    copyButton,
+  ]);
+  const output = el("div", { class: "debug-log-output" });
+  const root = el("div", { class: "debug-log-panel" }, [header, output]);
+
+  let current = null;
+  let lastLinesRef = null;
+
+  copyButton.addEventListener("click", () => {
+    const text = debugLogCopyText(current);
+    if (text === "") {
+      return;
+    }
+    copyTextToClipboard(text);
+  });
+
+  function update(og, ctx) {
+    const t = ctx.t;
+    current = og;
+    setText(title, t("grain.debug_log"));
+    setText(copyButton, t("common.copy"));
+    const lines =
+      og && Array.isArray(og.debugLog) ? og.debugLog : [];
+    const rows =
+      lines.length === 0
+        ? [
+            el(
+              "div",
+              { class: "debug-log-line debug-log-line--empty" },
+              t("grain.no_output")
+            ),
+          ]
+        : lines.map((line) =>
+            el(
+              "div",
+              {
+                class: `debug-log-line debug-log-line--${streamClass(line)}`,
+              },
+              debugLogLineText(line)
+            )
+          );
+    replaceChildren(output, rows);
+    if (lines !== lastLinesRef) {
+      lastLinesRef = lines;
+      const schedule = globalThis.setTimeout;
+      if (typeof schedule === "function") {
+        schedule(() => {
+          output.scrollTop = output.scrollHeight;
+        }, 0);
+      }
+    }
+  }
+
+  return { node: root, update };
+}
+
+function buildOfferedSection(offered, t) {
+  const section = el("section", { class: "grain-settings__section" });
+  section.appendChild(el("h3", null, t("capabilities.offered")));
+  if (!Array.isArray(offered) || offered.length === 0) {
+    section.appendChild(
+      el(
+        "p",
+        { class: "grain-settings__empty" },
+        t("capabilities.offered_empty")
+      )
+    );
+    return section;
+  }
+
+  const rows = [];
+  for (const offer of offered) {
+    const raw = offer || {};
+    const quality =
+      raw.quality === null || raw.quality === undefined
+        ? ""
+        : String(raw.quality);
+    const tags = Array.isArray(raw.tags) ? raw.tags : [];
+    if (tags.length === 0) {
+      rows.push(
+        el("tr", null, [
+          el("td", { colspan: "2" }, t("capabilities.untagged")),
+          el("td", null, quality),
+        ])
+      );
+      continue;
+    }
+    for (let j = 0; j < tags.length; j++) {
+      const tag = tags[j] || {};
+      const nameCell = el("td");
+      const interfaceName =
+        tag.interfaceName === null || tag.interfaceName === undefined
+          ? ""
+          : String(tag.interfaceName);
+      nameCell.appendChild(
+        el(
+          "div",
+          null,
+          interfaceName !== ""
+            ? interfaceName
+            : t("capabilities.unknown_interface")
+        )
+      );
+      const tagID =
+        tag.id === null || tag.id === undefined ? "" : String(tag.id);
+      nameCell.appendChild(
+        el("small", null, el("code", null, tagID))
+      );
+
+      const detailsCell = el("td");
+      const details = [];
+      if (tag.canonicalUrl) {
+        details.push(
+          el(
+            "div",
+            null,
+            t("capabilities.canonical_url", String(tag.canonicalUrl))
+          )
+        );
+      }
+      if (tag.authentication) {
+        details.push(
+          el(
+            "div",
+            null,
+            t("capabilities.authentication", String(tag.authentication))
+          )
+        );
+      }
+      if (tag.oauthRequired) {
+        const scopes = Array.isArray(tag.oauthScopes) ? tag.oauthScopes : [];
+        if (scopes.length === 0) {
+          details.push(
+            el("div", null, t("capabilities.oauth_no_scopes"))
+          );
+        } else {
+          details.push(
+            el(
+              "div",
+              null,
+              t("capabilities.oauth_scopes", scopes.map(String).join(", "))
+            )
+          );
+        }
+      }
+      if (tag.unreadable) {
+        details.push(el("div", null, t("capabilities.unreadable")));
+      }
+      if (details.length === 0) {
+        details.push(el("div", null, t("capabilities.no_details")));
+      }
+      for (const node of details) {
+        detailsCell.appendChild(node);
+      }
+
+      const cells = [nameCell, detailsCell];
+      if (j === 0) {
+        cells.push(el("td", { rowspan: String(tags.length) }, quality));
+      }
+      rows.push(el("tr", null, cells));
+    }
+  }
+
+  const table = el("table", { class: "capabilities-table" }, [
+    el(
+      "thead",
+      null,
+      el("tr", null, [
+        el("th", { scope: "col" }, t("capabilities.tags")),
+        el("th", { scope: "col" }, t("capabilities.details")),
+        el("th", { scope: "col" }, t("capabilities.quality")),
+      ])
+    ),
+    el("tbody", null, rows),
+  ]);
+  section.appendChild(
+    el("div", { class: "grain-settings__table-scroll" }, table)
+  );
+  return section;
+}
+
+// Saved capability rows are cached by hash prefix so the revoke button node
+// stays in the DOM across renders (focus is restored to it when the modal
+// closes).
+function createSavedRowCache() {
+  const rows = new Map();
+
+  function rowFor(key) {
+    let row = rows.get(key);
+    if (row) {
+      return row;
+    }
+    const labelCell = el("td");
+    const kindCell = el("td");
+    const sourceCell = el("td");
+    const dateCell = el("td");
+    const actionCell = el("td");
+    const button = el("button", {
+      type: "button",
+      class: "capabilities-revoke-button",
+    });
+    actionCell.appendChild(button);
+    const tr = el("tr", null, [
+      labelCell,
+      kindCell,
+      sourceCell,
+      dateCell,
+      actionCell,
+    ]);
+    row = {
+      key,
+      tr,
+      labelCell,
+      kindCell,
+      sourceCell,
+      dateCell,
+      button,
+      current: null,
+      ctx: null,
+      grainId: "",
+    };
+    button.addEventListener("click", () => {
+      if (!row.current || !row.ctx) {
+        return;
+      }
+      if (typeof button.focus === "function") {
+        button.focus();
+      }
+      row.ctx.dispatch({
+        type: "RequestRevokeCapability",
+        id: row.grainId,
+        prefix:
+          row.current.tokenHashPrefix === null ||
+          row.current.tokenHashPrefix === undefined
+            ? ""
+            : String(row.current.tokenHashPrefix),
+        label:
+          row.current.label === null || row.current.label === undefined
+            ? ""
+            : String(row.current.label),
+      });
+    });
+    rows.set(key, row);
+    return row;
+  }
+
+  function update(saved, grainId, ctx) {
+    const t = ctx.t;
+    const list = Array.isArray(saved) ? saved : [];
+    const counts = new Map();
+    const seen = new Set();
+    const nodes = [];
+    for (const cap of list) {
+      const raw = cap || {};
+      const prefix =
+        raw.tokenHashPrefix === null || raw.tokenHashPrefix === undefined
+          ? ""
+          : String(raw.tokenHashPrefix);
+      const occurrence = counts.get(prefix) || 0;
+      counts.set(prefix, occurrence + 1);
+      const key = `${prefix}#${occurrence}`;
+      seen.add(key);
+      const row = rowFor(key);
+      row.current = raw;
+      row.ctx = ctx;
+      row.grainId = grainId;
+      const rawLabel =
+        raw.label === null || raw.label === undefined
+          ? ""
+          : String(raw.label);
+      const label =
+        rawLabel !== "" ? rawLabel : t("capabilities.unlabeled");
+      const source = raw.providerGrainId
+        ? String(raw.providerGrainId)
+        : t("capabilities.no_value");
+      const when =
+        formatUnixDate(raw.created) || t("capabilities.no_value");
+      setText(row.labelCell, label);
+      setText(row.kindCell, capabilityKindText(raw.kind, t));
+      setText(row.sourceCell, source);
+      setText(row.dateCell, when);
+      setText(row.button, t("capabilities.revoke"));
+      setAttr(
+        row.button,
+        "aria-label",
+        t("capabilities.revoke_aria", label)
+      );
+      nodes.push(row.tr);
+    }
+    for (const key of Array.from(rows.keys())) {
+      if (!seen.has(key)) {
+        rows.delete(key);
+      }
+    }
+    return nodes;
+  }
+
+  return { update };
+}
+
+function buildSavedSection(nodes, t, empty) {
+  const section = el("section", { class: "grain-settings__section" });
+  section.appendChild(el("h3", null, t("capabilities.saved")));
+  if (empty) {
+    section.appendChild(
+      el(
+        "p",
+        { class: "grain-settings__empty" },
+        t("capabilities.saved_empty")
+      )
+    );
+    return section;
+  }
+  const table = el("table", { class: "capabilities-table" }, [
+    el(
+      "thead",
+      null,
+      el("tr", null, [
+        el("th", { scope: "col" }, t("capabilities.label")),
+        el("th", { scope: "col" }, t("capabilities.type")),
+        el("th", { scope: "col" }, t("capabilities.source")),
+        el("th", { scope: "col" }, t("capabilities.saved_at")),
+        el("th", { scope: "col" }, t("capabilities.actions")),
+      ])
+    ),
+    el("tbody", null, nodes),
+  ]);
+  section.appendChild(
+    el("div", { class: "grain-settings__table-scroll" }, table)
+  );
+  return section;
+}
+
+function buildRevokeModal(confirm, grainId, t, dispatch) {
+  const rawLabel =
+    confirm && confirm.label ? String(confirm.label) : "";
+  const label =
+    rawLabel !== "" ? rawLabel : t("capabilities.unlabeled");
+  const content = el("div", { class: "capabilities-revoke-dialog" }, [
+    el("p", null, t("capabilities.revoke_confirm", label)),
+    el(
+      "p",
+      { class: "capabilities-revoke-dialog__note" },
+      t("capabilities.revoke_confirm_note")
+    ),
+    el("div", { class: "capabilities-revoke-dialog__actions" }, [
+      el(
+        "button",
+        {
+          type: "button",
+          class: "capabilities-revoke-cancel",
+          onclick: () => dispatch({ type: "CancelRevokeCapability" }),
+        },
+        t("common.cancel")
+      ),
+      el(
+        "button",
+        {
+          type: "button",
+          class: "capabilities-revoke-confirm",
+          onclick: () =>
+            dispatch({ type: "ConfirmRevokeCapability", id: grainId }),
+        },
+        t("capabilities.revoke")
+      ),
+    ]),
+  ]);
+  const closeButton = el(
+    "button",
+    {
+      type: "button",
+      class: "close-button",
+      "aria-label": t("common.cancel"),
+      onclick: () => dispatch({ type: "CancelRevokeCapability" }),
+    },
+    t("common.cancel")
+  );
+  return el(
+    "div",
+    {
+      class: "modal-dialog",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": t("capabilities.revoke_title"),
+    },
+    [
+      el("div", { class: "modal-dialog__popup", tabindex: "-1" }, [
+        el("div", { class: "modal-dialog__content" }, content),
+        el("div", { class: "modal-dialog__close" }, closeButton),
+      ]),
+    ]
+  );
+}
+
+export function createGrainSettingsView() {
+  const root = el("div", { class: "grain-settings" });
+  const heading = el("h2");
+  const savedRows = createSavedRowCache();
+  let modalKey = "";
+  let modalNode = null;
+
+  function update(st, ctx) {
+    const t = ctx.t;
+    const dispatch = ctx.dispatch;
+    const gs = (st && st.grainSettings) || {};
+    const grainId = gs.grainId || (st && st.focusedGrain) || "";
+    const grain =
+      grainId && st && st.grains ? st.grains[grainId] : null;
+    const title =
+      grain && grain.title ? String(grain.title) : String(grainId);
+    setText(heading, t("grain.settings_title", title));
+
+    const kids = [heading];
+    if (gs.error) {
+      kids.push(
+        el(
+          "p",
+          { class: "grain-settings__error", role: "alert" },
+          String(gs.error)
+        )
+      );
+    }
+    if (!gs.loaded) {
+      kids.push(t("common.loading"));
+    } else if (!gs.loadFailed) {
+      kids.push(buildOfferedSection(gs.offered, t));
+      const savedNodes = savedRows.update(gs.saved, grainId, ctx);
+      const empty = !Array.isArray(gs.saved) || gs.saved.length === 0;
+      kids.push(buildSavedSection(savedNodes, t, empty));
+    }
+    if (gs.confirm) {
+      const key = `${grainId}:${gs.confirm.prefix || ""}:${
+        gs.confirm.label || ""
+      }`;
+      if (!modalNode || modalKey !== key) {
+        modalNode = buildRevokeModal(gs.confirm, grainId, t, dispatch);
+        modalKey = key;
+      }
+      kids.push(modalNode);
+    } else {
+      modalNode = null;
+      modalKey = "";
+    }
+    replaceChildren(root, kids);
+  }
+
+  return { node: root, update };
+}
+
+const grainSettingsViews = new WeakMap();
+
+registerRoute("grain-settings", function renderGrainSettings(st, params, ctx) {
+  const doc = globalThis.document;
+  let view = doc ? grainSettingsViews.get(doc) : null;
+  if (!view) {
+    view = createGrainSettingsView();
+    if (doc) {
+      grainSettingsViews.set(doc, view);
+    }
+  }
+  view.update(st, ctx);
+  return view.node;
+});
