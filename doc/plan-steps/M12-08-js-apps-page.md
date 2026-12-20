@@ -5,7 +5,7 @@ Plan item: M12.8
 Depends on: M12-03, M12-07
 Blocks: M12-20
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -156,3 +156,70 @@ JS: `apps.test.js`.
 - Keep `app-icon--missing` as a class on the existing icon node so the CSS
   placeholder renders; do not use an inline `onerror` string (CSP friendly and
   testable).
+
+## Implementation notes
+
+Implemented on branch `step/M12-08-js-apps`. No schema change, so no
+legacy-import parity mapping. All catalog keys already existed in
+`internal/browser/intl/locales/en.json`, so R4 needed no edits.
+
+- R1 state/actions live in `internal/server/embed/shell/state.js`
+  (`initialState` fields `appsLoaded`, `apps`, `appWarnings`, `appAction`,
+  `packageErrors`, `installGlobal`, `installing`, plus the message handlers
+  `AppsLoaded`, `AppsForbidden`, `EditAppAction`, `EditInstallGlobal`,
+  `InstallPackageStarted`/`Succeeded`/`Failed`, `UninstallPackageFailed`,
+  `PackageUninstalled`; exported actions `loadApps`, `editAppAction`,
+  `toggleInstallGlobal`, `createGrainFromApp`, `installPackageFile`,
+  `uninstallPackage`, and `isAdminSession`). The view is
+  `internal/server/embed/shell/views/apps.js` (route `apps`, cached per
+  document, side-effect-imported from `main.js`, with the change-triggered
+  upload handler and `UninstallPackage` dispatch handler; the `BootstrapLoaded` app-list load is registered in this module so
+  importing other feature modules does not trigger it). `createGrainFromApp`
+  uses `packages[0].id` and the clamped selection and delegates to M12-05's
+  `createGrain`.
+- Interpretations/notes (no user-facing deviation from the Goal):
+  1. R1's open question for a failed upload ("reload loadApps? keep the old
+     list") is resolved by keeping the old list and appending the server error
+     without a reload; a successful upload (including `unchanged: true`)
+     reloads `loadApps` and clears the file input.
+  2. Two additive state fields support the requirements: `appsForbidden` (set
+     by a 403 from `GET /shell/api/apps`; the view shows `apps.visitor_notice`
+     and the request is not retried or reported as an error) and
+     `appsUploadReset`, a counter bumped on install success so the view clears
+     the retained file input without recreating it. Visitors (`!hasUser`) make
+     no request at all.
+  3. The upload controls (label, `input[type=file][name=package]`, admin-only
+     `label`/`input[name=install-global]`, loading paragraph and `.app-list`)
+     are built once per document view and reused across renders; cards are
+     reconciled per app key, with legacy key-less apps keyed by their first
+     package id so their `span.app-icon.app-icon--missing` card still renders.
+     A `.app-list-loading` paragraph shows `common.loading` until `appsLoaded`.
+  4. The admin checkbox is rendered only for `isAdmin || hasAdmin`, and
+     `global=true` is sent only when `installGlobal && isAdminSession`; `force`
+     is never sent. Uninstall refusals (`200 {"ok":false,"reason"}`) stay
+     inline in `.error-notice.app-uninstall-error` and do not refresh; a
+     transport/500 error becomes a top-level `errors` entry.
+  5. The icon fallback uses an `error` listener on the `img.app-icon` node
+     (adds `app-icon--missing`, removes `src`), not an inline handler.
+- Tests: `internal/server/embed/jstest/apps.test.js` has seven tests covering
+  the fixture render (warning item, three cards, icons and error fallback,
+  unknown/legacy titles, versions text, action label three-way rule,
+  per-version uninstall buttons, loading state, node identity), selection
+  clamp/drop rules, visitor notice with no request plus non-retried 403, create
+  posts newest package and selected action index, uninstall refusal inline
+  versus success refresh, upload raw body with admin-only `global`/CSRF/clear/
+  reload and failure keeping the list, and in-flight disable. RED was proven
+  by nine compiling mutations (non-admin `global` gate, uninstall refusal
+  branch, warning class, newest-vs-oldest package, visitor notice, 403
+  special-case, input clear, post-upload reload, selection upper clamp); each
+  failed the expected test and was restored.
+- DoD: `./scripts/run-js-tests.sh` (56 tests),
+  `./scripts/run-tests.sh -count=1 -timeout 30m`, `make build` and
+  `./scripts/doc-check.sh` pass. On this host the Go `internal/server/main`
+  package exceeded `go test`'s default 10m package timeout (the pure-Go
+  xz-decoding install test alone takes ~1.5 min; the package run took over
+  10 minutes), so the suite was run with the forwarded `-timeout 30m` flag and
+  every package passed. The manual browser smoke test was not run (no dev
+  server/browser); the page is covered by the JS tests. Next in plan order is
+  `M12-09` (`M12-04` is implemented). `M12-18` is planned to share
+  `installGlobal` and call `loadApps` after a successful market install.
