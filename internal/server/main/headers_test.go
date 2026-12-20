@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	websessioncp "zenhack.net/go/tempest/capnp/web-session"
 )
 
 func TestSecurityHeadersBaseline(t *testing.T) {
@@ -131,14 +133,35 @@ func TestGrainHostDoesNotSetXFrameOptions(t *testing.T) {
 }
 
 func TestGrainCSPAllowsRootFrameAncestor(t *testing.T) {
-	secure := uiContentSecurityPolicy(true, "example.com")
+	secure := uiContentSecurityPolicy(true, "example.com", "ui-abc123.example.com")
 	assert.Contains(t, secure, "frame-ancestors 'self' https://example.com")
 	assert.Contains(t, secure, "http://example.com")
 	assert.Contains(t, secure, "default-src 'none'")
-	assert.Contains(t, secure, "script-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:;")
-	assert.Contains(t, secure, "connect-src 'self' wss://example.com;")
+	assert.Contains(t, secure, "script-src 'self' http://ui-abc123.example.com https://ui-abc123.example.com 'unsafe-inline' 'unsafe-eval' data: blob:;")
+	assert.Contains(t, secure, "style-src 'self' http://ui-abc123.example.com https://ui-abc123.example.com 'unsafe-inline' 'unsafe-eval' data: blob:;")
+	assert.Contains(t, secure, "connect-src 'self' http://ui-abc123.example.com https://ui-abc123.example.com wss://example.com;")
 
-	insecure := uiContentSecurityPolicy(false, "example.com")
+	insecure := uiContentSecurityPolicy(false, "example.com", "ui-abc123.example.com")
 	assert.Contains(t, insecure, "frame-ancestors 'self' http://example.com")
 	assert.Contains(t, insecure, "https://example.com")
+	assert.Contains(t, insecure, "style-src 'self' http://ui-abc123.example.com https://ui-abc123.example.com ")
+
+	// Unknown app host: no malformed extra source tokens.
+	noHost := uiContentSecurityPolicy(true, "example.com", "")
+	assert.Contains(t, noHost, "style-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:;")
+	assert.NotContains(t, noHost, "://  ")
+}
+
+func TestGrainCSPUsesRequestHost(t *testing.T) {
+	grain := httptest.NewRequest("GET", "/", nil)
+	grain.Host = "ui-abc123.example.com"
+	rec := httptest.NewRecorder()
+	ServeApp(
+		websessioncp.WebSession_ServerToClient(&apiTokenTestWebSession{body: "ok"}),
+		rec, grain, "example.com",
+	)
+	require.Equal(t, http.StatusOK, rec.Code)
+	csp := rec.Result().Header.Get("Content-Security-Policy")
+	assert.Contains(t, csp, "style-src 'self' http://ui-abc123.example.com https://ui-abc123.example.com ")
+	assert.Contains(t, csp, "script-src 'self' http://ui-abc123.example.com https://ui-abc123.example.com ")
 }

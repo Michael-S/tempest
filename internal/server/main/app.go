@@ -20,6 +20,7 @@ func ServeApp(
 		uiContentSecurityPolicy(
 			req.URL.Scheme == "https",
 			rootHost,
+			req.Host,
 		),
 	)
 
@@ -44,7 +45,7 @@ func ServeApp(
 //   - In the future, we should provide a way for apps to opt-in to more
 //     restrictive policies, as a useful mitigation for things like XSS vulns.
 //     in the apps.
-func uiContentSecurityPolicy(isSecure bool, rootHost string) string {
+func uiContentSecurityPolicy(isSecure bool, rootHost, appHost string) string {
 	const unsafe = "'unsafe-inline' 'unsafe-eval' data: blob:; "
 	rootHttpHost := "http"
 	wsHost := "ws"
@@ -54,21 +55,26 @@ func uiContentSecurityPolicy(isSecure bool, rootHost string) string {
 	}
 	rootHttpHost += "://" + rootHost
 	wsHost += "://" + rootHost
+	// Firefox gives nested srcdoc iframes an opaque origin, so 'self'
+	// does not match even same-origin subresources inside them (e.g.
+	// Etherpad's editor iframes). Spelling out the app origin makes
+	// those loads work without widening the policy beyond 'self'.
+	appOrigins := appOriginSources(appHost)
 	return "default-src 'none'; " +
 		"webrtc 'block'; " +
 
 		// TODO: change these to 'self' when we're ready, per above.
 		"img-src * " + unsafe +
 		"media-src * " + unsafe +
-		"script-src 'self' " + unsafe +
-		"style-src 'self' " + unsafe +
-		"child-src 'self' " + unsafe +
-		"font-src 'self' " + unsafe +
+		"script-src 'self' " + appOrigins + unsafe +
+		"style-src 'self' " + appOrigins + unsafe +
+		"child-src 'self' " + appOrigins + unsafe +
+		"font-src 'self' " + appOrigins + unsafe +
 
 		// frame-src needs to allow references to rootHost, because
 		// we allow apps to pull the content of offer-iframes from
 		// there:
-		"frame-src 'self' " + rootHttpHost + " " + unsafe +
+		"frame-src 'self' " + appOrigins + rootHttpHost + " " + unsafe +
 
 		// Service workers can intercept http requests and muck with
 		// response headers, possibly overriding our security settings,
@@ -77,7 +83,7 @@ func uiContentSecurityPolicy(isSecure bool, rootHost string) string {
 
 		// 'self' alone does not allow websocket connections; see:
 		// https://github.com/w3c/webappsec-csp/issues/7
-		"connect-src 'self' " + wsHost + "; " +
+		"connect-src 'self' " + appOrigins + wsHost + "; " +
 
 		// The shell frames the app from the root host, which is a different
 		// origin (ui-<grainID>.<root> vs <root>). Allow both root schemes so
@@ -95,4 +101,15 @@ func otherRootScheme(isSecure bool, rootHost string) string {
 		return "http://" + rootHost
 	}
 	return "https://" + rootHost
+}
+
+// appOriginSources returns both http and https origins for appHost, followed by
+// a trailing space, or "" when appHost is unknown. Both schemes are listed for
+// the same reason as the frame-ancestors fallback: the app proxy cannot always
+// tell whether the client connection is TLS.
+func appOriginSources(appHost string) string {
+	if appHost == "" {
+		return ""
+	}
+	return "http://" + appHost + " https://" + appHost + " "
 }

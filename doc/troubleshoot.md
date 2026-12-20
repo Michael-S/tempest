@@ -238,6 +238,15 @@ source install.
   `sudo install -d -m 0755 <localstatedir>/tmp` and
   `sudo install -d -m 0700 -o sandstorm -g sandstorm <localstatedir>/tmp/tempest`,
   or re-run `make install`.
+- **Market says "could not read installed apps" (or `listPackages` /
+  `AccountPackages: disk I/O error: permission denied`):** SQLite spilled a
+  query to a temporary file. Under `ProtectSystem=strict` the root filesystem,
+  including `/tmp` and `/var/tmp`, is read-only; only the unit's
+  `ReadWritePaths` are writable. The server points `TMPDIR` and
+  `SQLITE_TMPDIR` at `<localstatedir>/tmp/tempest` for this reason, so make
+  sure `<localstatedir>/tmp/tempest` exists, is owned by the service user,
+  and is listed in `ReadWritePaths` (the unit installed by `make install`
+  already does this), then reinstall and restart the service.
 - **Demo mode data disappearing:** that is the configured reset; check
   `DEMO_MODE`, `DEMO_RESET_INTERVAL`, and `DEMO_KEEP_ACCOUNTS`. A running
   `tempest backup` suppresses a reset while it holds `backup.lock`.

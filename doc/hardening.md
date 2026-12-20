@@ -109,7 +109,11 @@ including 403 host rejections and 404s:
   (`uiContentSecurityPolicy`) allows framing by the shell with
   `frame-ancestors 'self' <root origin>` (both the `http://` and `https://`
   root origins are listed, since the app proxy's scheme detection can fall
-  back to `http`).
+  back to `http`). The same-origin fetch directives (`script-src`,
+  `style-src`, `child-src`, `font-src`, `frame-src`, `connect-src`) also list
+  the app origin explicitly (both schemes), because Firefox treats nested
+  `srcdoc` iframes as opaque origins where `'self'` does not match; apps such
+  as Etherpad load their editor assets from inside such iframes.
 
 Existing per-surface `Content-Security-Policy` headers (grain app proxy,
 public sites) are unchanged and remain the source of truth; this middleware
