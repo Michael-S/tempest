@@ -299,3 +299,43 @@ redemption calls `redeemShareLink` (the sharing-token branch of
   shell's `ServerAddr.Root()` used: `initModel` built `ServerAddr` from
   `window.location`, not from server configuration, so links behind a proxy
   stay correct on the public host either way.
+
+## Activity and ongoing notifications
+
+These endpoints live in `internal/server/main/shell_bridge_activity.go` and
+adapt the capnp `UserSession` activity and ongoing-notification methods. They
+require the user role (a visitor or guest is 403 JSON, not an empty list).
+Account ids come from the session credential; mutations require the
+`X-Tempest-CSRF` header. The activity page and cursor come from
+`listActivityPage` (shared with `UserSession.activity`), mark-read uses
+`MarkActivityRead` + `UnreadActivityCount`, and dismissal delegates to
+`dismissOngoingNotification` (the helper `ExternalApi.dismissNotification`
+uses). No SQL lives in the bridge.
+
+| Endpoint | Query/body | Success response |
+|---|---|---|
+| `GET /shell/api/activity` | `since=<uint64>` (default 0) | `{"events":[eventDTO...],"next":N,"unread":N}` |
+| `POST /shell/api/activity/read` | `{"ids":[0,1]}` | `{"unread":N}` |
+| `GET /shell/api/notifications` | none | `{"notifications":[notificationDTO...]}` |
+| `POST /shell/api/notifications/{id}/dismiss` | none | `{}` |
+
+- `eventDTO` is `{"id":N,"grainId":"...","grainTitle":"...","path":"...",
+  "threadPath":"...","typeId":N,"title":"...","body":"...","created":
+  <unix seconds>,"read":bool}`. Events are newest first and only the caller's
+  rows are visible. `next` is the highest id returned (or `since` when the page
+  is empty), matching `UserSession.activity`; a malformed, negative or
+  out-of-range `since` is 400. A failure of the unread count query fails the
+  whole request rather than returning a zero badge (the old shell kept the
+  previous badge on a count error).
+- `notificationDTO` is `{"id":"...","grainId":"...","grainTitle":"...",
+  "caption":"...","created":<unix seconds, 0 unknown>}`; the order is the
+  database's (oldest first).
+- **Mark read** marks only ids owned by the caller's account and returns the
+  recomputed unread count; an empty or missing `ids` list is a no-op returning
+  the current count, and a repeated call is idempotent.
+- **Dismiss** is account-scoped and returns 200 `{}` for owned, unknown,
+  foreign and already-ended ids alike. Only when a row actually owned by the
+  caller was deleted is `stayAwakes.cancel` called, so another grain's
+  keepalive is not released.
+- `created` is Unix seconds; a zero timestamp stays 0. No database schema
+  change, so no legacy-import parity mapping.

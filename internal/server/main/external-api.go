@@ -772,6 +772,24 @@ func (s userSessionImpl) ListSharingTokens(ctx context.Context, p external.UserS
 // events, and the badge (unreadCount) stays exact.
 const activityPageLimit = 200
 
+// listActivityPage loads one activity page and advances the cursor to the
+// highest event id returned, or leaves it at since for an empty page. Shared
+// by UserSession.activity and the shell bridge so the cursor contract cannot
+// drift between the two transports.
+func listActivityPage(tx database.Tx, accountID types.AccountID, since int64) ([]database.ActivityEntry, uint64, error) {
+	entries, err := tx.ActivityForAccount(accountID, since, activityPageLimit)
+	if err != nil {
+		return nil, 0, err
+	}
+	next := since
+	for _, e := range entries {
+		if e.ID > next {
+			next = e.ID
+		}
+	}
+	return entries, uint64(next), nil
+}
+
 // Activity lists the caller's feed (M4-06a). See the schema comment for the
 // cursor contract: `since` 0 loads the newest page, and `next` is the id of the
 // newest event returned.
@@ -785,15 +803,11 @@ func (s userSessionImpl) Activity(ctx context.Context, p external.UserSession_ac
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
 		exn.WrapThrow(throw, "getting account id", err)
-		entries, err := tx.ActivityForAccount(accountID, since, activityPageLimit)
+		entries, next, err := listActivityPage(tx, accountID, since)
 		throw(err)
 		events, err := results.NewEvents(int32(len(entries)))
 		throw(err)
-		next := since
 		for i, e := range entries {
-			if e.ID > next {
-				next = e.ID
-			}
 			item := events.At(i)
 			item.SetId(uint64(e.ID))
 			throw(item.SetGrainId(string(e.GrainID)))
@@ -806,7 +820,7 @@ func (s userSessionImpl) Activity(ctx context.Context, p external.UserSession_ac
 			item.SetCreated(uint64(e.CreatedAt.Unix()))
 			item.SetRead(!e.ReadAt.IsZero())
 		}
-		results.SetNext(uint64(next))
+		results.SetNext(next)
 		throw(tx.Commit())
 	})
 }
@@ -882,11 +896,40 @@ func (s userSessionImpl) OngoingNotifications(ctx context.Context, p external.Us
 	})
 }
 
+// dismissOngoingNotification removes one notification owned by cred's account
+// and releases the grain's stay-awake handle (M4-06b R4/R5). The row is
+// deleted with the caller's account in the predicate, so another account's id
+// is a silent no-op; a dismissed or already-ended id is too, because the shell
+// may click a notification the app cancelled between polls. Shared by
+// ExternalApi.dismissNotification and the shell bridge.
+func dismissOngoingNotification(ctx context.Context, srv *server, cred types.Credential, id string) error {
+	tx, err := srv.db.BeginTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	accountID, err := tx.CredentialAccount(cred)
+	if err != nil {
+		return exc.WrapError("getting account id", err)
+	}
+	owned, err := tx.DeleteOngoingNotification(accountID, id)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if owned {
+		// cancel tells the app first (grain.capnp: prepare for shutdown) and
+		// then drops the keepalive; its own row deletion is a no-op now.
+		srv.stayAwakes.cancel(id)
+	}
+	return nil
+}
+
 // DismissNotification removes one ongoing notification and releases the
-// grain's stay-awake handle (M4-06b R4/R5). The row is deleted with the
-// caller's account in the predicate, so another account's id is a silent
-// no-op; a dismissed or already-ended id is too, because the shell may click
-// a notification the app cancelled between polls.
+// grain's stay-awake handle (M4-06b R4/R5). It delegates to the shared
+// dismissOngoingNotification helper.
 func (api externalApiImpl) DismissNotification(ctx context.Context, p external.ExternalApi_dismissNotification) error {
 	if api.userSession.Credential.Type == "" {
 		return ErrNotLoggedIn
@@ -894,22 +937,9 @@ func (api externalApiImpl) DismissNotification(ctx context.Context, p external.E
 	return exn.Try0(func(throw exn.Thrower) {
 		id, err := p.Args().Id()
 		throw(err)
-		tx, err := api.server.db.BeginTx(ctx)
-		throw(err)
-		defer tx.Rollback()
-		accountID, err := tx.CredentialAccount(api.userSession.Credential)
-		exn.WrapThrow(throw, "getting account id", err)
-		owned, err := tx.DeleteOngoingNotification(accountID, id)
-		throw(err)
-		throw(tx.Commit())
-		if !owned {
-			// Unknown, another account's, or already ended: nothing to
-			// release here.
-			return
+		if err := dismissOngoingNotification(ctx, api.server, api.userSession.Credential, id); err != nil {
+			throw(err)
 		}
-		// cancel tells the app first (grain.capnp: prepare for shutdown) and
-		// then drops the keepalive; its own row deletion is a no-op now.
-		api.server.stayAwakes.cancel(id)
 	})
 }
 

@@ -243,4 +243,13 @@ func (s *server) registerShellBridge(r *mux.Router) {
 		HandlerFunc(s.handleShellAccountsLookup)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/share-links/redeem").Methods(http.MethodPost).
 		HandlerFunc(s.handleShellRedeemShareLink)
+	// M12-14: activity feed and ongoing notifications.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/activity").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellActivity)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/activity/read").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellMarkActivityRead)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/notifications").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellNotifications)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/notifications/{id}/dismiss").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellDismissNotification)
 }
