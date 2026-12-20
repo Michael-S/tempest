@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"zenhack.net/go/tempest/internal/common/types"
 )
 
 func TestAllPermissions(t *testing.T) {
@@ -180,6 +182,39 @@ func TestMarketAllowsConcurrentInstalls(t *testing.T) {
 	(MarketInstallDone{AppID: "app2"}).Update(&m)
 	if len(m.Market.Installing) != 0 {
 		t.Fatalf("Installing = %v, want empty after all installs finish", m.Market.Installing)
+	}
+}
+
+func TestGrainRenamedDoesNotResyncOrReload(t *testing.T) {
+	id := types.GrainID("grain1")
+	m := Model{
+		Grains: map[types.GrainID]Grain{
+			id: {
+				Title:        "Old title",
+				RenameInput:  "  New title  ",
+				SessionToken: "stable-token",
+			},
+		},
+		OpenGrains: map[types.GrainID]OpenGrain{
+			id: {ReloadCount: 2},
+		},
+	}
+
+	cmd := GrainRenamed{ID: id, Title: "  New title  "}.Update(&m)
+	if cmd != nil {
+		t.Fatal("GrainRenamed returned a command; a keyring resync reloads the open grain")
+	}
+	if got := m.Grains[id].Title; got != "New title" {
+		t.Fatalf("title = %q, want trimmed %q", got, "New title")
+	}
+	if got := m.Grains[id].RenameInput; got != "" {
+		t.Fatalf("rename input = %q, want cleared", got)
+	}
+	if got := m.Grains[id].SessionToken; got != "stable-token" {
+		t.Fatalf("session token = %q, want unchanged", got)
+	}
+	if got := m.OpenGrains[id].ReloadCount; got != 2 {
+		t.Fatalf("reload count = %d, want unchanged at 2", got)
 	}
 }
 

@@ -65,7 +65,9 @@ type RenameGrain struct {
 	Title string
 }
 
-// GrainRenamed records a successful rename and refreshes the keyring.
+// GrainRenamed records a successful rename. It updates the title in place and
+// deliberately does not resync the keyring: a resync mints fresh session
+// tokens, which changes the open grain's iframe URL and reloads the app.
 type GrainRenamed struct {
 	ID    types.GrainID
 	Title string
@@ -549,13 +551,14 @@ func (msg RenameGrain) Update(m *Model) Cmd {
 
 func (msg GrainRenamed) Update(m *Model) Cmd {
 	grain := m.Grains[msg.ID]
-	grain.Title = msg.Title
+	// renameGrain validates and trims on the server; mirror the trim here so
+	// the list, tab, and iframe title match what was stored. Do not resync:
+	// the keyring would hand back a fresh session token, changing the iframe
+	// URL and reloading the running app.
+	grain.Title = strings.TrimSpace(msg.Title)
 	grain.RenameInput = ""
 	m.Grains[msg.ID] = grain
-	// The optimistic title above keeps the tab and list consistent
-	// immediately; the sync makes the server's (trimmed) title
-	// authoritative.
-	return ResyncGrains{}.Update(m)
+	return nil
 }
 
 func (msg TrashGrain) Update(m *Model) Cmd {
