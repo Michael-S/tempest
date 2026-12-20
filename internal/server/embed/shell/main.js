@@ -22,6 +22,7 @@ import "./views/apps.js";
 import "./views/grain_panels.js";
 import "./views/grains.js";
 import "./views/open_grains.js";
+import "./views/redeem.js";
 import "./views/sharing.js";
 
 const shellActions = { sendLoginEmail, navigateToLoginToken };

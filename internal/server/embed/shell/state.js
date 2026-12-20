@@ -98,6 +98,9 @@ function initialState() {
     share: initialShareDialog(),
     sharingLinks: [],
     sharingLinksLoaded: false,
+    // Share-link redemption (M12-13): the last (token, session) attempt so a
+    // repeated Navigate for the same pair does not POST again.
+    redeemAttempt: { token: "", session: null },
   };
 }
 
@@ -1184,6 +1187,88 @@ export function closeShareDialog(id) {
   dispatch({ type: "Navigate", hash: target });
 }
 
+// --- Share-link redemption (M12-13) ----------------------------------------
+//
+// Opening #/shared/<token> redeems the link through
+// POST /shell/api/share-links/redeem. Bootstrap mints the guest cookie before
+// the route runs, the shell sends the token only in the JSON body (the URL
+// fragment never reaches the server), and a response is applied only while the
+// shell is still on #/shared/<same token>.
+
+function onSharedRouteForToken(st, token) {
+  return !!(
+    st.focus &&
+    st.focus.name === "shared" &&
+    st.focus.params &&
+    st.focus.params.token === token
+  );
+}
+
+function restoreFailedText() {
+  if (state.l10n && typeof state.l10n.t === "function") {
+    return state.l10n.t("errors.restore_failed");
+  }
+  return "errors.restore_failed";
+}
+
+export async function redeemShareLink(token) {
+  const sturdyRef = typeof token === "string" ? token : String(token ?? "");
+  if (sturdyRef === "") {
+    return false;
+  }
+  let response;
+  try {
+    response = await apiFetch("/shell/api/share-links/redeem", {
+      method: "POST",
+      body: { sturdyRef },
+    });
+  } catch (err) {
+    if (!onSharedRouteForToken(state, sturdyRef)) {
+      return false;
+    }
+    const message =
+      err && typeof err.message === "string" && err.message !== ""
+        ? err.message
+        : restoreFailedText();
+    dispatch({ type: "AddError", error: message });
+    return false;
+  }
+  const bodyError =
+    response && typeof response.error === "string" && response.error !== ""
+      ? response.error
+      : "";
+  const grain =
+    response &&
+    response.grain &&
+    typeof response.grain.id === "string" &&
+    response.grain.id !== ""
+      ? response.grain
+      : null;
+  if (!grain) {
+    if (!onSharedRouteForToken(state, sturdyRef)) {
+      return false;
+    }
+    dispatch({
+      type: "AddError",
+      error: bodyError !== "" ? bodyError : restoreFailedText(),
+    });
+    return false;
+  }
+  if (!onSharedRouteForToken(state, sturdyRef)) {
+    // A late response must not yank the user off another page.
+    return false;
+  }
+  dispatch({ type: "ShareLinkRedeemed", grain });
+  await loadGrains();
+  if (!onSharedRouteForToken(state, sturdyRef)) {
+    return false;
+  }
+  const hash = "#/grain/" + grain.id;
+  navigate(hash);
+  dispatch({ type: "Navigate", hash });
+  return true;
+}
+
 registerMessage("EditSharePermission", (st, msg) => {
   const share = st.share;
   if (!share) {
@@ -1346,6 +1431,23 @@ registerMessage("SharingLinksResult", (st, msg) => {
 
 registerMessage("CloseShareDialog", (st, msg) => {
   closeShareDialog(msg.id);
+});
+
+// ShareLinkRedeemed merges the returned grain DTO into the grain map (the
+// grant was already attached server-side); the following loadGrains refresh
+// replaces the map with the authoritative snapshot.
+registerMessage("ShareLinkRedeemed", (st, msg) => {
+  const grain = msg.grain;
+  if (!grain || typeof grain.id !== "string" || grain.id === "") {
+    return;
+  }
+  st.grains[grain.id] = {
+    ...st.grains[grain.id],
+    ...grain,
+    renameInput:
+      typeof grain.renameInput === "string" ? grain.renameInput : "",
+  };
+  delete st.trashedGrains[grain.id];
 });
 
 // Built-in core messages.
