@@ -121,6 +121,36 @@ class Node {
     this.children.push(child);
     return child;
   }
+  insertBefore(child, reference) {
+    if (reference === null || reference === undefined) {
+      return this.appendChild(child);
+    }
+    const refIdx = this.children.indexOf(reference);
+    if (refIdx < 0) {
+      return this.appendChild(child);
+    }
+    if (child.parentNode) {
+      child.parentNode.removeChild(child);
+    }
+    const idx = this.children.indexOf(reference);
+    child.parentNode = this;
+    this.children.splice(idx < 0 ? this.children.length : idx, 0, child);
+    return child;
+  }
+  replaceChild(newChild, oldChild) {
+    const oldIdx = this.children.indexOf(oldChild);
+    if (oldIdx < 0) {
+      throw new Error("replaceChild: old child is not a child of this node");
+    }
+    if (newChild.parentNode) {
+      newChild.parentNode.removeChild(newChild);
+    }
+    const idx = this.children.indexOf(oldChild);
+    oldChild.parentNode = null;
+    newChild.parentNode = this;
+    this.children[idx] = newChild;
+    return oldChild;
+  }
   removeChild(child) {
     const idx = this.children.indexOf(child);
     if (idx < 0) return child;

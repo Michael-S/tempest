@@ -17,6 +17,10 @@ import {
   setText,
 } from "../dom.js";
 import { getRouteView } from "../state.js";
+import {
+  createGrainFrames,
+  createOpenGrainSidebar,
+} from "./open_grains.js";
 
 function pageTitle(st, t) {
   const route = st.focus || { name: "grains", params: {} };
@@ -125,7 +129,14 @@ export function createShellView(root, options = {}) {
   const mainEl = el("div", { class: "main-ui__main" }, [sidebar, content]);
   root.appendChild(mainEl);
 
+  // Open-grain sidebar tabs and iframe slots (M12-06). The iframe host
+  // appends nodes directly to .main-ui__content after the page content.
+  const openGrainSidebar = createOpenGrainSidebar(activeNavList, { dispatch });
+  const grainFrames = createGrainFrames(content, { dispatch });
+
   const loadingNode = el("div", { class: "shell-loading" });
+  // The grain page's own page area is empty while its iframe is showing.
+  const grainPageEmpty = el("div", { class: "dummy-node" });
 
   // Login form: stable nodes so typing keeps focus and caret across renders.
   const loginForm = el("div", { class: "shell-login-form" });
@@ -319,6 +330,21 @@ export function createShellView(root, options = {}) {
       return;
     }
 
+    if (route.name === "grain") {
+      const id =
+        (route.params && typeof route.params.id === "string" && route.params.id) ||
+        st.focusedGrain;
+      if (id && st.openGrains && st.openGrains[id]) {
+        if (pageKind !== "grain-open" || pageNode !== grainPageEmpty) {
+          pageKind = "grain-open";
+          pageNode = grainPageEmpty;
+          placeholderText = null;
+          replaceChildren(pageArea, grainPageEmpty);
+        }
+        return;
+      }
+    }
+
     const custom = getRouteView(route.name);
     if (custom) {
       const node = custom(st, route.params || {}, {
@@ -348,7 +374,10 @@ export function createShellView(root, options = {}) {
       placeholderText = p;
       replaceChildren(pageArea, container);
     }
-    setText(placeholderText, t("common.loading"));
+    setText(
+      placeholderText,
+      t(route.name === "grain" ? "grains.placeholder" : "common.loading")
+    );
   }
 
   function updateErrors(st) {
@@ -390,6 +419,8 @@ export function createShellView(root, options = {}) {
 
     updateBanners(st, t);
     updatePage(st, t);
+    openGrainSidebar.update(st, { dispatch, actions, t });
+    grainFrames.update(st, { dispatch, actions, t });
     updateErrors(st);
 
     const doc = globalThis.document;

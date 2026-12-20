@@ -19,6 +19,7 @@ import {
   loadGrains,
   registerMessage,
   registerRoute,
+  restoreBackup,
   restoreGrain,
   updateGrainApp,
 } from "../state.js";
@@ -182,12 +183,42 @@ function createGrainListView() {
   const nav = el("nav");
   const list = el("ul", { class: "nav-links" });
   nav.appendChild(list);
+  const restoreForm = el("div", { class: "restore-backup-form" });
+  const restoreLabel = el("label", { for: "grain-backup" });
+  const restoreInput = el("input", {
+    type: "file",
+    id: "grain-backup",
+    name: "grain-backup",
+    accept: ".zip,application/zip",
+  });
+  restoreForm.appendChild(restoreLabel);
+  restoreForm.appendChild(restoreInput);
   root.appendChild(loading);
   root.appendChild(nav);
   const rows = new Map();
+  let currentCtx = null;
+
+  restoreInput.addEventListener("change", (event) => {
+    const target = (event && event.target) || restoreInput;
+    const files = target.files || restoreInput.files;
+    const file = files && files.length > 0 ? files[0] : null;
+    if (file && currentCtx && typeof currentCtx.dispatch === "function") {
+      currentCtx.dispatch({ type: "RestoreBackupFile", file });
+    }
+    // Clear the input so selecting the same file again re-fires change.
+    restoreInput.value = "";
+  });
 
   function update(st, ctx) {
     const t = ctx.t;
+    currentCtx = ctx;
+    setText(restoreLabel, t("grains.restore_placeholder"));
+    const hasUser = !!(st.session && st.session.hasUser);
+    if (hasUser && restoreForm.parentNode !== root) {
+      root.appendChild(restoreForm);
+    } else if (!hasUser && restoreForm.parentNode === root) {
+      root.removeChild(restoreForm);
+    }
     if (!st.grainListLoaded) {
       setText(loading, t("common.loading"));
       setHidden(loading, false);
@@ -380,6 +411,10 @@ registerMessage("RestoreGrain", (st, msg) => {
 
 registerMessage("DeleteGrain", (st, msg) => {
   void deleteGrain(msg.id);
+});
+
+registerMessage("RestoreBackupFile", (st, msg) => {
+  void restoreBackup(msg.file);
 });
 
 export { createGrainListView, createTrashView };

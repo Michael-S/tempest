@@ -5,9 +5,17 @@
 // registers a window event listener (installed once by main.js). Importing
 // this module has no DOM side effects.
 
-import { apiFetch } from "./api.js";
+import { apiFetch, rawFetch } from "./api.js";
 import { makeL10N } from "./i18n.js";
 import { navigate, parseHash } from "./router.js";
+import {
+  StorageKey,
+  chooseFocus as chooseTabFocus,
+  decode as decodeTabState,
+  encode as encodeTabState,
+  filter as filterTabState,
+  shouldSave as shouldSaveTabs,
+} from "./tabs.js";
 
 function initialState() {
   return {
@@ -21,6 +29,9 @@ function initialState() {
     openGrains: {},
     trashedGrains: {},
     focusedGrain: "",
+    // Open-grain DOM slots and tab persistence (M12-06).
+    grainDomOrder: [],
+    tabStateReady: false,
     grainListLoaded: false,
     sidebarCollapsed: false,
     locale: "en",
@@ -69,8 +80,17 @@ export function getRouteView(name) {
 }
 
 const windowListeners = new Map();
-const attachedWindowListeners = new WeakSet();
+const attachedWindowListeners = new WeakMap();
 let windowInstallTarget = null;
+
+function attachedFor(win) {
+  let set = attachedWindowListeners.get(win);
+  if (!set) {
+    set = new WeakSet();
+    attachedWindowListeners.set(win, set);
+  }
+  return set;
+}
 
 // addWindowListener records a window event listener. If main.js has already
 // installed the target, the listener is attached immediately so feature steps
@@ -80,9 +100,12 @@ export function addWindowListener(type, fn) {
     windowListeners.set(type, []);
   }
   windowListeners.get(type).push(fn);
-  if (windowInstallTarget && !attachedWindowListeners.has(fn)) {
-    windowInstallTarget.addEventListener(type, fn);
-    attachedWindowListeners.add(fn);
+  if (windowInstallTarget) {
+    const attached = attachedFor(windowInstallTarget);
+    if (!attached.has(fn)) {
+      windowInstallTarget.addEventListener(type, fn);
+      attached.add(fn);
+    }
   }
 }
 
@@ -91,11 +114,12 @@ export function installWindowListeners(win) {
     return;
   }
   windowInstallTarget = win;
+  const attached = attachedFor(win);
   for (const [type, fns] of windowListeners) {
     for (const fn of fns) {
-      if (!attachedWindowListeners.has(fn)) {
+      if (!attached.has(fn)) {
         win.addEventListener(type, fn);
-        attachedWindowListeners.add(fn);
+        attached.add(fn);
       }
     }
   }
@@ -231,6 +255,237 @@ export function navigateToLoginToken(token) {
   }
 }
 
+// --- Open-grain tabs and persistence (M12-06) ------------------------------
+//
+// openGrains maps a grain id to its tab state; grainDomOrder is the stable
+// slot list (empty string = freed slot rendered as div.dummy-node). Slots are
+// reused before appending and only cleared on an explicit close, matching the
+// wasm shell's PoolSlice so iframe nodes never move or get recreated.
+
+function localStorageRef() {
+  try {
+    if (
+      globalThis.window &&
+      typeof globalThis.window.localStorage !== "undefined" &&
+      globalThis.window.localStorage
+    ) {
+      return globalThis.window.localStorage;
+    }
+    if (
+      typeof globalThis.localStorage !== "undefined" &&
+      globalThis.localStorage
+    ) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    // Storage access can throw (disabled storage or a sandboxed iframe).
+  }
+  return null;
+}
+
+function readStoredTabs() {
+  const storage = localStorageRef();
+  if (!storage || typeof storage.getItem !== "function") {
+    return decodeTabState("");
+  }
+  try {
+    return decodeTabState(storage.getItem(StorageKey) || "");
+  } catch {
+    return decodeTabState("");
+  }
+}
+
+function writeStoredTabs(value) {
+  const storage = localStorageRef();
+  if (!storage) {
+    return;
+  }
+  try {
+    if (value === "") {
+      if (typeof storage.removeItem === "function") {
+        storage.removeItem(StorageKey);
+      }
+    } else if (typeof storage.setItem === "function") {
+      storage.setItem(StorageKey, value);
+    }
+  } catch {
+    // A full quota or disabled storage must not break the shell.
+  }
+}
+
+function emptySlotIndex(order) {
+  for (let i = 0; i < order.length; i++) {
+    if (order[i] === "" || order[i] === null || order[i] === undefined) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function openGrainTabOn(st, id, path) {
+  if (!id) {
+    return null;
+  }
+  if (st.openGrains[id]) {
+    return st.openGrains[id];
+  }
+  if (!Array.isArray(st.grainDomOrder)) {
+    st.grainDomOrder = [];
+  }
+  let index = emptySlotIndex(st.grainDomOrder);
+  if (index === -1) {
+    index = st.grainDomOrder.length;
+    st.grainDomOrder.push(id);
+  } else {
+    st.grainDomOrder[index] = id;
+  }
+  const normalized = String(path === null || path === undefined ? "" : path)
+    .replace(/^\/+/, "");
+  st.openGrains[id] = {
+    domIndex: index,
+    path: normalized,
+    reloadCount: 0,
+    debugLogOpen: false,
+  };
+  return st.openGrains[id];
+}
+
+// persistOpenTabs writes the current open-tab list (M8-03 semantics): only
+// more than one open grain is stored, empty/one removes the key, and tabs
+// whose id is not in the current keyring are never saved. It is a no-op
+// until the first snapshot has been restored (tabStateReady).
+export function persistOpenTabs(st = state) {
+  if (!st || !st.tabStateReady) {
+    return;
+  }
+  const order = Array.isArray(st.grainDomOrder) ? st.grainDomOrder : [];
+  const tabs = [];
+  for (const id of order) {
+    if (!id) {
+      continue;
+    }
+    if (!st.grains || !st.grains[id]) {
+      continue;
+    }
+    const og = st.openGrains && st.openGrains[id];
+    if (!og) {
+      continue;
+    }
+    tabs.push({ id, path: og.path || "" });
+  }
+  if (!shouldSaveTabs(tabs.length)) {
+    writeStoredTabs("");
+    return;
+  }
+  const focused =
+    st.openGrains && st.openGrains[st.focusedGrain] ? st.focusedGrain : "";
+  const encoded = encodeTabState(focused, tabs);
+  if (!encoded) {
+    writeStoredTabs("");
+    return;
+  }
+  writeStoredTabs(encoded);
+}
+
+// flushOpenTabs is the pagehide last-chance save of the current tab state.
+export function flushOpenTabs(st = state) {
+  if (!st || !st.tabStateReady) {
+    return;
+  }
+  persistOpenTabs(st);
+}
+
+function focusGrainOn(st, id) {
+  if (!id) {
+    return;
+  }
+  openGrainTabOn(st, id, "");
+  const og = st.openGrains[id];
+  st.focusedGrain = id;
+  st.focus = { name: "grain", params: { id, path: og.path || "" } };
+  persistOpenTabs(st);
+}
+
+function focusGrainPathOn(st, id, path) {
+  if (!id) {
+    return;
+  }
+  const og = openGrainTabOn(st, id, "");
+  og.path = String(path === null || path === undefined ? "" : path).replace(
+    /^\/+/,
+    ""
+  );
+  st.focusedGrain = id;
+  st.focus = { name: "grain", params: { id, path: og.path } };
+  persistOpenTabs(st);
+}
+
+export function focusGrain(id) {
+  focusGrainOn(state, id);
+}
+
+export function focusGrainPath(id, path) {
+  focusGrainPathOn(state, id, path);
+}
+
+function closeGrainOn(st, id) {
+  const og = st.openGrains && st.openGrains[id];
+  if (!og) {
+    persistOpenTabs(st);
+    return;
+  }
+  delete st.openGrains[id];
+  const order = Array.isArray(st.grainDomOrder) ? st.grainDomOrder : [];
+  let index = typeof og.domIndex === "number" ? og.domIndex : -1;
+  if (index < 0 || order[index] !== id) {
+    index = order.indexOf(id);
+  }
+  if (index >= 0) {
+    order[index] = "";
+  }
+  if (st.focus && st.focus.name === "grain" && st.focusedGrain === id) {
+    st.focus = { name: "grains", params: {} };
+    st.focusedGrain = "";
+  }
+  persistOpenTabs(st);
+}
+
+export function closeGrain(id) {
+  closeGrainOn(state, id);
+}
+
+export function toggleDebugLog(id) {
+  const og = state.openGrains && state.openGrains[id];
+  if (og) {
+    og.debugLogOpen = !og.debugLogOpen;
+  }
+}
+
+// restoreOpenTabsOn runs once after the first grain snapshot: it filters the
+// stored list to visible grains, opens those tabs without changing focus, and
+// adopts the saved focused grain only when the current route is the default
+// grain list. The filtered list replaces the stored one.
+function restoreOpenTabsOn(st) {
+  st.tabStateReady = true;
+  const visible = new Set(Object.keys(st.grains || {}));
+  const saved = filterTabState(readStoredTabs(), visible);
+  for (const tab of saved.tabs) {
+    if (st.openGrains[tab.id]) {
+      // A deep link already opened this grain; keep its current path.
+      continue;
+    }
+    openGrainTabOn(st, tab.id, tab.path);
+  }
+  if (st.focus && st.focus.name === "grains") {
+    const target = chooseTabFocus("", saved);
+    if (target && st.openGrains[target]) {
+      const tab = saved.tabs.find((t) => t.id === target);
+      focusGrainPathOn(st, target, tab ? tab.path : "");
+    }
+  }
+  persistOpenTabs(st);
+}
+
 // Built-in core messages.
 registerMessage("Navigate", (st, msg) => {
   const hash =
@@ -247,10 +502,24 @@ registerMessage("Navigate", (st, msg) => {
   if (focus.name !== "grain-settings") {
     st.grainSettings.confirm = null;
   }
-  if (focus.params && typeof focus.params.id === "string" && focus.params.id) {
-    st.focusedGrain = focus.params.id;
-    if (focus.name === "grain-settings") {
-      st.grainSettings.grainId = focus.params.id;
+  const params = focus.params || {};
+  const id = typeof params.id === "string" ? params.id : "";
+  if (id !== "") {
+    st.focusedGrain = id;
+    if (focus.name === "grain") {
+      focusGrainPathOn(st, id, typeof params.path === "string" ? params.path : "");
+      return;
+    }
+    if (focus.name === "share-grain" || focus.name === "grain-settings") {
+      // FocusGrain opens/focuses the tab without changing its stored path,
+      // then the route's own page owns CurrentFocus.
+      openGrainTabOn(st, id, "");
+      st.focusedGrain = id;
+      st.focus = focus;
+      if (focus.name === "grain-settings") {
+        st.grainSettings.grainId = id;
+      }
+      persistOpenTabs(st);
     }
   }
 });
@@ -474,6 +743,57 @@ export async function restartGrain(id) {
   }
 }
 
+// restoreBackup uploads a raw backup zip to POST /grain/restore (M12-06 R4).
+// The endpoint takes a raw application/zip body, not JSON; a 2xx reloads the
+// grain snapshot, a non-2xx shows the response text (falling back to the
+// localized restore-failed message), and a transport failure shows the
+// restore-request-failed message.
+export async function restoreBackup(file) {
+  let response;
+  try {
+    response = await rawFetch("/grain/restore", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/zip" },
+      body: file,
+    });
+  } catch {
+    const message =
+      state.l10n && typeof state.l10n.t === "function"
+        ? state.l10n.t("errors.restore_request_failed")
+        : "errors.restore_request_failed";
+    dispatch({ type: "AddError", error: message });
+    return false;
+  }
+  const ok =
+    response && typeof response.ok === "boolean"
+      ? response.ok
+      : response &&
+          typeof response.status === "number" &&
+          response.status >= 200 &&
+          response.status < 300;
+  if (ok) {
+    await loadGrains();
+    return true;
+  }
+  let reason = "";
+  if (response && typeof response.text === "function") {
+    try {
+      reason = String(await response.text()).trim();
+    } catch {
+      reason = "";
+    }
+  }
+  if (reason === "") {
+    reason =
+      state.l10n && typeof state.l10n.t === "function"
+        ? state.l10n.t("errors.restore_failed")
+        : "errors.restore_failed";
+  }
+  dispatch({ type: "AddError", error: reason });
+  return false;
+}
+
 // updateGrainApp updates a grain's app. HTTP 200 with ok:false is an
 // intentional refusal whose message is shown as an ordinary error; it is not
 // a transport failure and triggers no retry or refresh.
@@ -501,6 +821,9 @@ registerMessage("GrainsLoaded", (st, msg) => {
   st.grains = grainMapFromList(msg.grains);
   st.trashedGrains = grainMapFromList(msg.trashed);
   st.grainListLoaded = true;
+  if (!st.tabStateReady) {
+    restoreOpenTabsOn(st);
+  }
 });
 
 registerMessage("GrainCreated", (st, msg) => {
@@ -538,21 +861,17 @@ registerMessage("GrainTrashed", (st, msg) => {
     delete st.grains[msg.id];
     st.trashedGrains[msg.id] = grain;
   }
-  // A trashed grain cannot be viewed: close its open tab (if any) and leave
-  // the grain page for the list.
+  // A trashed grain cannot be viewed: close its open tab (if any).
   if (st.openGrains && st.openGrains[msg.id]) {
-    delete st.openGrains[msg.id];
-  }
-  if (st.focusedGrain === msg.id) {
-    st.focusedGrain = "";
-  }
-  if (
+    closeGrainOn(st, msg.id);
+  } else if (
     st.focus &&
     st.focus.name === "grain" &&
     st.focus.params &&
     st.focus.params.id === msg.id
   ) {
     st.focus = { name: "grains", params: {} };
+    st.focusedGrain = "";
   }
 });
 
@@ -586,4 +905,18 @@ registerMessage("GrainAppUpdated", (st, msg) => {
   if (open) {
     open.reloadCount = (open.reloadCount || 0) + 1;
   }
+});
+
+// pagehide last-chance tab save (M12-06 R2). Installed once by main.js
+// through installWindowListeners; skip a bfcache freeze so live state is
+// restored as-is instead of being re-saved, and never save before the first
+// snapshot or a deep link would erase the stored list.
+addWindowListener("pagehide", (event) => {
+  if (event && event.persisted) {
+    return;
+  }
+  if (!state.tabStateReady) {
+    return;
+  }
+  flushOpenTabs(state);
 });

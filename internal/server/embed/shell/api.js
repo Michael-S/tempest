@@ -117,6 +117,14 @@ export async function apiFetch(path, options = {}) {
   return data;
 }
 
+// rawFetch performs one fetch without JSON parsing, using the same injectable
+// implementation as apiFetch. It is for raw-body uploads such as
+// POST /grain/restore whose success and failure bodies are not JSON.
+export async function rawFetch(path, init = {}) {
+  const fetchImpl = resolveFetch();
+  return fetchImpl(path, init);
+}
+
 // bootstrap fetches GET /shell/api/bootstrap and stores its CSRF token in
 // memory for later mutations.
 export async function bootstrap(options = {}) {
@@ -130,6 +138,7 @@ export async function bootstrap(options = {}) {
 // ShellAPI is the small named surface shared by shell modules.
 export const ShellAPI = {
   apiFetch,
+  rawFetch,
   bootstrap,
   configureAPI,
   resetAPI,
