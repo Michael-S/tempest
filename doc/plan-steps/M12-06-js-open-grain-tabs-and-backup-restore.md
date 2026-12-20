@@ -280,4 +280,4 @@ No schema change, so no legacy-import parity mapping.
   `./scripts/run-tests.sh -count=1`, `make build` and
   `./scripts/doc-check.sh` pass. The manual browser check was not run
   (covered by the JS tests). `M12-08` followed it; `M12-09` and `M12-10`
-  have since been implemented, so next in plan order is `M12-11`.
+  have since been implemented, so next in plan order is `M12-12`.

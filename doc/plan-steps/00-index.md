@@ -156,7 +156,7 @@ name; look the table up in the migration that creates it.
 | `M12-08` | implemented |
 | `M12-09` | implemented |
 | `M12-10` | implemented |
-| `M12-11` | planned |
+| `M12-11` | implemented |
 | `M12-12` | planned |
 | `M12-13` | planned |
 | `M12-14` | planned |
@@ -2569,7 +2569,7 @@ Decisions locked in with the user (2026-12-19):
 | `M12-08` | `M12-08-js-apps-page.md` | implemented | M12-03, M12-07 |
 | `M12-09` | `M12-09-bridge-grain-panels-and-capabilities.md` | implemented | M12-04 |
 | `M12-10` | `M12-10-js-grain-panels-and-settings.md` | implemented | M12-06, M12-09 |
-| `M12-11` | `M12-11-bridge-sharing-and-redeem.md` | planned | M12-04 |
+| `M12-11` | `M12-11-bridge-sharing-and-redeem.md` | implemented | M12-04 |
 | `M12-12` | `M12-12-js-share-dialog-and-shared-links.md` | planned | M12-03, M12-05, M12-11 |
 | `M12-13` | `M12-13-js-share-link-redemption.md` | planned | M12-05, M12-11 |
 | `M12-14` | `M12-14-bridge-activity-and-notifications.md` | planned | M12-02 |

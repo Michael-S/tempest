@@ -5,7 +5,7 @@ Plan item: M12.11
 Depends on: M12-04
 Blocks: M12-12, M12-13
 Size: two days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -195,3 +195,57 @@ Named in R3: `TestShellSharingTokens`, `TestShellSharedLinks`,
 - The old shell computed the share URL from the server's configured root
   (`ServerAddr.Root() + "/#/shared/" + token`), not the request host; keep the
   JS URL construction identical so links behind a proxy stay correct.
+
+## Implementation notes
+
+- Status: implemented. New `internal/server/main/shell_bridge_sharing.go`
+  (handlers, DTOs, strict id decoding) and
+  `internal/server/main/shell_bridge_sharing_test.go`; routes registered in
+  `shell_bridge.go`.
+- Extracted shared helpers: `addNamedGrant`, `listNamedGrants`,
+  `removeNamedGrant` in `viewcontroller.go` (used by the capnp
+  `UiView.Controller` methods and the bridge); `lookupAccounts`,
+  `listSharingLinkGroups`, `redeemedShareLink`/`(server).redeemShareLink` in
+  `external-api.go` (used by `UserSession.findAccounts`,
+  `UserSession.listSharingTokens` and `ExternalApi.Restore`). `Restore` keeps
+  building the `Util.Getter(KeyValue(Text, UiView))` result from the helper's
+  grain info and DTO session token; the bridge returns the DTO as
+  `{"grain": grainDTO}`. No database schema change, so no legacy-import parity
+  mapping.
+- `requireGrainOwner` now maps a missing grain (`sql.ErrNoRows`) to
+  `database.ErrNoSuchGrain` so the bridge answers 404 for an unknown grain.
+  `shellErrorStatus` was extended with `ErrNotGrainOwner` (403),
+  `ErrEmptySharingTokenPermissions` (400), `ErrVisitorCannotShare` (403),
+  `OutsideCollaborationError` (403 with its message),
+  `ErrSharingLinkInvalid` (404), `ErrNotLoggedIn` (401),
+  `database.ErrNoSuchAccount` (404) and `sql.ErrNoRows` (404).
+- Tests: the five named tests in `shell_bridge_sharing_test.go` pass. RED
+  proven by three compiling mutations: always reveal email in
+  `lookupAccounts`, disable `requireGrainOwner` in the token listing, and
+  disable the keyring `AttachGrain` in `redeemShareLink`; each failed its
+  expected test and was restored. `./scripts/run-tests.sh -count=1 -timeout 30m`
+  passed (all packages; `internal/server/main` 675s), `make build` passed, and
+  `./scripts/doc-check.sh` printed OK on a rerun after the known
+  `is_valid_make_target`/`spk` pipefail flake. The manual browser check was not
+  run because this is a bridge-only step with no JS surface; the handlers are
+  covered by the Go tests.
+- Doc: the endpoints and DTOs are documented in `doc/develop/shell-bridge.md`
+  (committed with the code).
+- Deviations:
+  1. R1/R3 describe `AddGrant` as clamping permissions; it does not. M2-04
+     decision 4 deliberately stores the requested bits exactly, so the bridge
+     reuses it unchanged and `TestShellGrants` asserts the clamp at
+     resolution (`resolvePermissions` sized to the app's current permission
+     count).
+  2. R1's note question: the 255-rune cap is client-only (wasm
+     `maxShareNoteLen`); the capnp path never truncated the note, so the bridge
+     stores it as sent. Documented in `doc/develop/shell-bridge.md`.
+  3. `requireGrainOwner`'s missing-grain mapping changes the capnp unknown-grain
+     error text from a wrapped `sql.ErrNoRows` to `no such grain`; no test
+     depended on the old text.
+  4. The Pitfall about the share URL cannot be satisfied by the bridge alone:
+     it returns only the token, `bootstrap` does not expose the configured
+     root, and `M12-12` R1 names `location.origin`. `M12-12` must choose
+     between exposing the root in bootstrap and using the request origin; this
+     is recorded in `doc/develop/shell-bridge.md`.
+  5. No manual browser check was run (bridge-only step).
