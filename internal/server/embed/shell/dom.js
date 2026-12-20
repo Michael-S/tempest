@@ -16,15 +16,20 @@ function getDocument() {
 // el(tag, attrs, children) creates an element with attributes and children.
 // `attrs` is an object of attribute names to values: a `class` entry sets
 // className, `true` sets an empty attribute (boolean attributes such as
-// `disabled`), and null/undefined/false are skipped. `children` may be a
-// single string, number or node, or an array of them; strings become text
-// nodes.
+// `disabled`), and null/undefined/false are skipped. An `on*` entry with a
+// function value attaches an event listener (`onclick`, `oninput`, ...).
+// `children` may be a single string, number or node, or an array of them;
+// strings become text nodes.
 export function el(tag, attrs, children) {
   const doc = getDocument();
   const node = doc.createElement(tag);
   if (attrs) {
     for (const [name, value] of Object.entries(attrs)) {
       if (value === null || value === undefined || value === false) {
+        continue;
+      }
+      if (typeof value === "function" && /^on[a-z]+$/.test(name)) {
+        node.addEventListener(name.slice(2).toLowerCase(), value);
         continue;
       }
       if (name === "class") {
@@ -52,6 +57,9 @@ export function el(tag, attrs, children) {
   return node;
 }
 
+// h is the concise alias for el used by view modules.
+export const h = el;
+
 // setText replaces a node's text content.
 export function setText(node, text) {
   node.textContent = text === null || text === undefined ? "" : String(text);
@@ -70,4 +78,53 @@ export function clear(node) {
 export function on(node, event, fn) {
   node.addEventListener(event, fn);
   return fn;
+}
+
+// setAttr sets or removes an attribute. false/null/undefined remove it; true
+// sets an empty attribute (the HTML boolean-attribute form).
+export function setAttr(node, name, value) {
+  if (value === null || value === undefined || value === false) {
+    node.removeAttribute(name);
+  } else if (value === true) {
+    node.setAttribute(name, "");
+  } else {
+    node.setAttribute(name, String(value));
+  }
+  return node;
+}
+
+// setClass replaces the element's class list.
+export function setClass(node, className) {
+  node.className = className || "";
+  return node;
+}
+
+// setHidden toggles the HTML hidden attribute.
+export function setHidden(node, hidden) {
+  return setAttr(node, "hidden", !!hidden);
+}
+
+// replaceChildren removes every child and appends the new list. Strings and
+// numbers become text nodes. Existing node references are kept (appended, not
+// cloned), so stable nodes remain usable across updates.
+export function replaceChildren(node, children) {
+  clear(node);
+  const list =
+    children === undefined || children === null
+      ? []
+      : Array.isArray(children)
+        ? children
+        : [children];
+  const doc = getDocument();
+  for (const child of list) {
+    if (child === null || child === undefined) {
+      continue;
+    }
+    if (typeof child === "string" || typeof child === "number") {
+      node.appendChild(doc.createTextNode(String(child)));
+    } else {
+      node.appendChild(child);
+    }
+  }
+  return node;
 }

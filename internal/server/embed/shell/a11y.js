@@ -1,0 +1,188 @@
+// Accessibility helpers ported from internal/common/a11y/focus.go (M12-03).
+//
+// FocusTrap is the modal focus-trap state machine: a dialog opens with
+// open(trigger, focusableCount), Tab/Shift+Tab consult step(current, backward)
+// to wrap focus, and close() releases the trap and returns the trigger to
+// restore focus to. The document keydown handler sends EscapeKey when a modal
+// is present and wraps Tab focus among the topmost .modal-dialog's visible
+// focusable controls.
+
+export function nextIndex(count, current, backward) {
+  if (count <= 0) {
+    return -1;
+  }
+  if (current < 0 || current >= count) {
+    return backward ? count - 1 : 0;
+  }
+  if (backward) {
+    if (current === 0) {
+      return count - 1;
+    }
+    return current - 1;
+  }
+  if (current === count - 1) {
+    return 0;
+  }
+  return current + 1;
+}
+
+export class FocusTrap {
+  constructor() {
+    this.active = false;
+    this.trigger = "";
+    this.count = 0;
+  }
+
+  // open activates the trap for a dialog with focusableCount controls.
+  // Opening while another trap is active replaces it.
+  open(trigger, focusableCount) {
+    let count = focusableCount;
+    if (!(count > 0)) {
+      count = 0;
+    }
+    this.active = true;
+    this.trigger = trigger;
+    this.count = count;
+  }
+
+  // close releases the trap and reports the trigger to restore focus to.
+  // wasActive is false on a second close so focus is not restored twice.
+  close() {
+    if (!this.active) {
+      return { trigger: "", wasActive: false };
+    }
+    const trigger = this.trigger;
+    this.active = false;
+    this.trigger = "";
+    this.count = 0;
+    return { trigger, wasActive: true };
+  }
+
+  // step returns the index to focus for Tab (backward=false) or Shift+Tab
+  // (backward=true) from current, or -1 when the trap is inactive or empty.
+  step(current, backward) {
+    if (!this.active) {
+      return -1;
+    }
+    return nextIndex(this.count, current, backward);
+  }
+}
+
+// topmostModal returns the last .modal-dialog in the document, or null.
+export function topmostModal(doc = globalThis.document) {
+  if (!doc || typeof doc.querySelectorAll !== "function") {
+    return null;
+  }
+  const list = doc.querySelectorAll(".modal-dialog");
+  return list.length > 0 ? list[list.length - 1] : null;
+}
+
+function isHidden(node) {
+  if (!node || typeof node.hasAttribute !== "function") {
+    return false;
+  }
+  if (node.hasAttribute("hidden")) {
+    return true;
+  }
+  if (node.getAttribute("aria-hidden") === "true") {
+    return true;
+  }
+  if (node.style && node.style.display === "none") {
+    return true;
+  }
+  return false;
+}
+
+function isDisabled(node) {
+  if (!node || typeof node.hasAttribute !== "function") {
+    return false;
+  }
+  return (
+    node.hasAttribute("disabled") || node.getAttribute("aria-disabled") === "true"
+  );
+}
+
+// focusableElements returns the visible, enabled controls inside modal in DOM
+// order. Anchors need an href and tabindex="-1" opts out, matching the CSS
+// focusable selector the wasm shell used.
+export function focusableElements(modal) {
+  if (!modal || typeof modal.querySelectorAll !== "function") {
+    return [];
+  }
+  const candidates = modal.querySelectorAll(
+    "button, a[href], input, select, textarea, [tabindex]"
+  );
+  const out = [];
+  for (const node of candidates) {
+    if (isHidden(node) || isDisabled(node)) {
+      continue;
+    }
+    if (node.tagName === "A" && !node.hasAttribute("href")) {
+      continue;
+    }
+    if (node.getAttribute("tabindex") === "-1") {
+      continue;
+    }
+    out.push(node);
+  }
+  return out;
+}
+
+// handleKeydown processes one keydown event against the topmost modal. It
+// returns true when the event was handled (and preventDefault was called).
+export function handleKeydown(event, options = {}) {
+  const doc = options.doc || globalThis.document;
+  const dispatch = options.dispatch;
+  if (!doc || !event) {
+    return false;
+  }
+  const modal = topmostModal(doc);
+  if (!modal) {
+    return false;
+  }
+  if (event.key === "Escape") {
+    if (typeof event.preventDefault === "function") {
+      event.preventDefault();
+    }
+    if (typeof dispatch === "function") {
+      dispatch({ type: "EscapeKey" });
+    }
+    return true;
+  }
+  if (event.key === "Tab") {
+    const focusables = focusableElements(modal);
+    if (focusables.length === 0) {
+      return false;
+    }
+    const current = focusables.indexOf(doc.activeElement || null);
+    const backward = !!event.shiftKey;
+    const next = nextIndex(focusables.length, current, backward);
+    if (next >= 0) {
+      if (typeof event.preventDefault === "function") {
+        event.preventDefault();
+      }
+      const target = focusables[next];
+      if (target && typeof target.focus === "function") {
+        target.focus();
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+const installedDocs = new WeakSet();
+
+// installKeydownListener installs the document-level keydown listener once.
+export function installKeydownListener(doc, dispatch) {
+  if (!doc || typeof doc.addEventListener !== "function") {
+    return null;
+  }
+  if (installedDocs.has(doc)) {
+    return null;
+  }
+  installedDocs.add(doc);
+  const handler = (event) => handleKeydown(event, { doc, dispatch });
+  doc.addEventListener("keydown", handler);
+  return handler;
+}

@@ -171,6 +171,41 @@ func ForLocale(locale string) L10N {
 	}
 }
 
+// CatalogJSON returns the shipped catalog for locale serialized in the
+// catalog's own JSON shape: string values for plain messages and
+// {"one":...,"other":...} objects for plural messages (M12-03). matched is
+// the locale tag actually used (an exact tag, a primary-subtag match, or "en"
+// when the request falls back); ok is false when the requested tag matched no
+// shipped catalog and the English fallback was used. Callers never learn a
+// filesystem path.
+func CatalogJSON(locale string) (matched string, data []byte, ok bool) {
+	cat, matched, ok := matchCatalog(locale)
+	if !ok {
+		cat = catalogs[defaultLocale]
+		matched = defaultLocale
+	}
+	out := make(map[string]any, len(cat))
+	for key, msg := range cat {
+		if msg.plural {
+			forms := make(map[string]string, 2)
+			if msg.one != "" {
+				forms["one"] = msg.one
+			}
+			if msg.other != "" {
+				forms["other"] = msg.other
+			}
+			out[key] = forms
+		} else {
+			out[key] = msg.text
+		}
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return matched, nil, false
+	}
+	return matched, data, ok
+}
+
 // An L10N is a localization bound to one catalog. Pass it by value.
 type L10N struct {
 	locale   string

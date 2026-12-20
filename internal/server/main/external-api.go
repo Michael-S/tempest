@@ -26,7 +26,6 @@ import (
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
-	"zenhack.net/go/tempest/internal/server/tokenutil"
 	"zenhack.net/go/tempest/pkg/exp/util/assign"
 	"zenhack.net/go/util"
 	"zenhack.net/go/util/exn"
@@ -270,59 +269,12 @@ func sanitizeEmailLoginAddress(raw string) (string, error) {
 }
 
 func (a authenticatorImpl) SendEmailAuthToken(ctx context.Context, p external.Authenticator_sendEmailAuthToken) error {
-	if a.api.server.demoModeEnabled() {
-		// R5: demo mode disables all email sending (M5-07).
-		return exc.New(exc.Failed, "Authenticator.sendEmailAuthToken",
-			"email sending is disabled in demo mode")
-	}
 	return exn.Try0(func(throw exn.Thrower) {
 		addr, err := p.Args().Address()
 		throw(err)
-		addr, err = sanitizeEmailLoginAddress(addr)
-		if err != nil {
+		if err := a.api.server.sendEmailAuthToken(ctx, addr); err != nil {
 			throw(exc.New(exc.Failed, "Authenticator.sendEmailAuthToken", err.Error()))
 		}
-		db := a.api.server.db
-		tx, err := db.BeginTx(ctx)
-		throw(err)
-		defer tx.Rollback()
-
-		_, seg := capnp.NewSingleSegmentMessage(nil)
-		oid, err := system.NewRootSystemObjectId(seg)
-		throw(err)
-		throw(oid.SetEmailLoginToken(addr))
-
-		token := tokenutil.Gen128Base64()
-
-		_, err = tx.SaveSturdyRef(
-			database.SturdyRefKey{
-				Token:     []byte(token),
-				OwnerType: "external",
-				Owner:     "",
-			},
-			database.SturdyRefValue{
-				Expires:  time.Now().Add(10 * time.Minute),
-				ObjectID: capnp.Struct(oid),
-			},
-		)
-		throw(err)
-		throw(tx.Commit())
-
-		cfg := a.api.server.cfg
-		throw(cfg.SMTP.SendMail(
-			[]string{addr},
-			[]byte(strings.Join([]string{
-				"To: " + addr,
-				"From: " + cfg.SMTP.Username,
-				"Subject: Email Login Token",
-				"",
-				"Login in as " + addr + " by visiting:",
-				"",
-				a.api.server.cfg.HTTP.BaseURL() + "/login/email/" + token,
-				"",
-				"Or entering " + token + " at the login prompt.",
-			}, "\r\n")),
-		))
 	})
 }
 

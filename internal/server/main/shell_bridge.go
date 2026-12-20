@@ -182,6 +182,13 @@ func (s *server) requireShellCSRF(
 // registerShellBridge installs the /shell/api/ routes on the root host. Later
 // bridge steps add their endpoints here.
 func (s *server) registerShellBridge(r *mux.Router) {
+	// Each chain starts from r: gorilla/mux mutates a Route in place, so a
+	// shared host route would accumulate every path matcher.
 	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/bootstrap").Methods(http.MethodGet).
 		HandlerFunc(s.handleShellBootstrap)
+	// M12-03: locale catalog and the email login-token request.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/locale/{locale}").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellLocale)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/login/email").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellLoginEmail)
 }

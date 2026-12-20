@@ -88,6 +88,46 @@ func TestLocaleNegotiation(t *testing.T) {
 	}
 }
 
+func TestCatalogJSON(t *testing.T) {
+	matched, data, ok := CatalogJSON("en")
+	if !ok || matched != "en" {
+		t.Fatalf("CatalogJSON(en) = (%q, %v), want (\"en\", true)", matched, ok)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("CatalogJSON(en) produced invalid JSON: %v", err)
+	}
+	var loading string
+	if err := json.Unmarshal(got["common.loading"], &loading); err != nil || loading != "Loading..." {
+		t.Errorf("common.loading = %s (%v), want %q", got["common.loading"], err, "Loading...")
+	}
+	// Plural messages keep their object shape, not a flattened string.
+	var plural struct {
+		One   string `json:"one"`
+		Other string `json:"other"`
+	}
+	if err := json.Unmarshal(got["share.permission_count"], &plural); err != nil {
+		t.Fatalf("plural message is not an object: %s", got["share.permission_count"])
+	}
+	if plural.One == "" || plural.Other == "" {
+		t.Errorf("plural forms = %+v, want both one and other", plural)
+	}
+
+	// A primary-subtag match reports the matched catalog.
+	if matched, _, ok := CatalogJSON("en-US"); !ok || matched != "en" {
+		t.Errorf("CatalogJSON(en-US) = (%q, %v), want (\"en\", true)", matched, ok)
+	}
+
+	// An unknown locale falls back to English, with ok reporting the fallback.
+	matched, fallbackData, ok := CatalogJSON("zz-ZZ")
+	if ok || matched != "en" {
+		t.Errorf("CatalogJSON(zz-ZZ) = (%q, %v), want (\"en\", false)", matched, ok)
+	}
+	if string(fallbackData) != string(data) {
+		t.Errorf("fallback catalog differs from English")
+	}
+}
+
 func TestPluralForms(t *testing.T) {
 	cat, err := parseCatalog([]byte(`{
 		"items": {"one": "{count} item", "other": "{count} items"},

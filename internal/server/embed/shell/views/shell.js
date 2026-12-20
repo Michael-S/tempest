@@ -1,0 +1,405 @@
+// Core shell view (M12-03): sidebar, banners, login form, error notices and
+// the placeholder page for the current route.
+//
+// The view builds its nodes once and updates text/attributes/children in
+// place. Inputs are never recreated while a user is typing, and dynamic text
+// is always assigned through textContent/createTextNode, never innerHTML.
+// Later feature steps register real pages with registerRoute from state.js;
+// the core view swaps the page area only when the route node or kind changes.
+
+import {
+  clear,
+  el,
+  replaceChildren,
+  setAttr,
+  setClass,
+  setHidden,
+  setText,
+} from "../dom.js";
+import { getRouteView } from "../state.js";
+
+function pageTitle(st, t) {
+  const route = st.focus || { name: "grains", params: {} };
+  switch (route.name) {
+    case "apps":
+      return t("title.apps");
+    case "market":
+      return t("title.market");
+    case "grains":
+      return t("title.grains");
+    case "trash":
+      return t("title.trash");
+    case "sharing":
+      return t("title.shared_links");
+    case "published":
+      return t("title.published_sites");
+    case "api-tokens":
+      return t("title.api_tokens");
+    case "account/sessions":
+      return t("title.active_sessions");
+    case "account/profile":
+      return t("title.account_profile");
+    case "activity":
+      return t("title.activity");
+    case "shared":
+      return t("title.loading_shared");
+    case "grain":
+    case "share-grain":
+    case "grain-settings": {
+      const id =
+        (route.params && typeof route.params.id === "string"
+          ? route.params.id
+          : "") || st.focusedGrain;
+      const grain = id && st.grains ? st.grains[id] : null;
+      const title = grain && grain.title ? grain.title : id;
+      return t("title.grain", title);
+    }
+    default:
+      return t("title.default");
+  }
+}
+
+function navItem(href, label, attrs = {}) {
+  const link = el("a", { ...attrs, href }, label);
+  return el("li", null, link);
+}
+
+export function createShellView(root, options = {}) {
+  const dispatch = options.dispatch || (() => {});
+  const actions = options.actions || {};
+
+  clear(root);
+  setClass(root, "main-ui");
+
+  // Sidebar structure.
+  const sidebar = el("div", { class: "main-ui__sidebar" });
+  const titleLink = el("a", { href: "#" });
+  const header = el("div", { class: "main-ui__sidebar-header" }, [
+    el("h1", null, titleLink),
+    el("button", {
+      type: "button",
+      class: "nav-toggle",
+      "aria-controls": "main-sidebar-nav",
+      "aria-expanded": "true",
+      onclick: () => dispatch({ type: "ToggleSidebar" }),
+    }),
+  ]);
+  const navToggle = header.children[1];
+
+  const sidebarNav = el("div", {
+    id: "main-sidebar-nav",
+    class: "main-ui__sidebar-nav",
+  });
+  const topNav = el("nav");
+  const topNavList = el("ul", { class: "nav-links" });
+  topNav.appendChild(topNavList);
+
+  const logoutForm = el(
+    "form",
+    { action: "/logout", method: "post", class: "logout-form" },
+    el("button", { type: "submit" })
+  );
+  const logoutButton = logoutForm.children[0];
+
+  const grainsHeading = el("h2");
+  const activeNav = el("nav");
+  const activeNavList = el("ul", { class: "nav-links" });
+  activeNav.appendChild(activeNavList);
+
+  sidebarNav.appendChild(topNav);
+  sidebarNav.appendChild(logoutForm);
+  sidebarNav.appendChild(grainsHeading);
+  sidebarNav.appendChild(activeNav);
+  sidebar.appendChild(header);
+  sidebar.appendChild(sidebarNav);
+
+  // Content: banners, the page area, and error notices below the main block.
+  const content = el("div", { class: "main-ui__content" });
+  const demoBanner = el("div", { class: "demo-banner", role: "status" });
+  const guestBanner = el("div", { class: "guest-banner", role: "status" });
+  const pageArea = el("div", { class: "shell-page" });
+  content.appendChild(demoBanner);
+  content.appendChild(guestBanner);
+  content.appendChild(pageArea);
+
+  const mainEl = el("div", { class: "main-ui__main" }, [sidebar, content]);
+  root.appendChild(mainEl);
+
+  const loadingNode = el("div", { class: "shell-loading" });
+
+  // Login form: stable nodes so typing keeps focus and caret across renders.
+  const loginForm = el("div", { class: "shell-login-form" });
+  const devForm = el("form", { action: "/login/dev", method: "post" });
+  const devLabel = el("label", { for: "name" });
+  const devInput = el("input", { name: "name" });
+  const devSubmit = el("button", { type: "submit" });
+  devForm.appendChild(devLabel);
+  devForm.appendChild(devInput);
+  devForm.appendChild(devSubmit);
+
+  const emailSection = el("div", { class: "login-email" });
+  const emailLabel = el("label", { for: "address" });
+  const emailInput = el("input", { name: "address", type: "email" });
+  const sendButton = el("button", {
+    type: "button",
+    onclick: () => {
+      const address = emailInput.value || "";
+      if (!address.includes("@")) {
+        return;
+      }
+      if (typeof actions.sendLoginEmail === "function") {
+        const result = actions.sendLoginEmail(address);
+        if (result && typeof result.catch === "function") {
+          result.catch((err) => dispatch({ type: "AddError", error: err }));
+        }
+      }
+    },
+  });
+  emailInput.addEventListener("input", () => {
+    dispatch({ type: "LoginEmailInput", value: emailInput.value || "" });
+  });
+  emailSection.appendChild(emailLabel);
+  emailSection.appendChild(emailInput);
+  emailSection.appendChild(sendButton);
+
+  const tokenSection = el("div", { class: "login-token" });
+  const tokenLabel = el("label", { for: "token" });
+  const tokenInput = el("input", { name: "token" });
+  const loginButton = el("button", {
+    type: "button",
+    onclick: () => {
+      const token = tokenInput.value || "";
+      if (token === "") {
+        return;
+      }
+      if (typeof actions.navigateToLoginToken === "function") {
+        actions.navigateToLoginToken(token);
+      }
+    },
+  });
+  tokenInput.addEventListener("input", () => {
+    dispatch({ type: "LoginTokenInput", value: tokenInput.value || "" });
+  });
+  tokenSection.appendChild(tokenLabel);
+  tokenSection.appendChild(tokenInput);
+  tokenSection.appendChild(loginButton);
+
+  loginForm.appendChild(devForm);
+  loginForm.appendChild(emailSection);
+  loginForm.appendChild(tokenSection);
+
+  // Render caches: rebuild only what changed, preserving input nodes.
+  let navKey = null;
+  let lastL10n = null;
+  let demoBannerSig = null;
+  let pageKind = null;
+  let pageNode = null;
+  let placeholderText = null;
+  let errorNodes = [];
+
+  function updateLoginForm(st, t) {
+    const lf = st.loginForm || { emailInput: "", tokenInput: "", tokenSent: false };
+    setText(devLabel, t("login.dev_account"));
+    setAttr(devInput, "placeholder", t("login.dev_placeholder"));
+    setText(devSubmit, t("common.submit"));
+    setText(emailLabel, t("login.email_address"));
+    setAttr(emailInput, "placeholder", t("login.email_placeholder"));
+    setText(sendButton, t("login.send_token"));
+    setText(tokenLabel, t("login.token"));
+    setText(loginButton, t("login.log_in"));
+
+    if (emailInput.value !== lf.emailInput) {
+      emailInput.value = lf.emailInput;
+    }
+    if (tokenInput.value !== lf.tokenInput) {
+      tokenInput.value = lf.tokenInput;
+    }
+    setHidden(emailSection, !!lf.tokenSent);
+    setHidden(tokenSection, !lf.tokenSent);
+    setAttr(sendButton, "disabled", !String(lf.emailInput || "").includes("@"));
+    setAttr(loginButton, "disabled", (lf.tokenInput || "") === "");
+  }
+
+  function updateNav(st, t) {
+    const trashCount = st.trashedGrains
+      ? Object.keys(st.trashedGrains).length
+      : 0;
+    const unread =
+      st.activity && typeof st.activity.unread === "number"
+        ? st.activity.unread
+        : 0;
+    const isAdmin = !!(st.session && (st.session.isAdmin || st.session.hasAdmin));
+    const hasUser = !!(st.session && st.session.hasUser);
+    const key =
+      JSON.stringify([hasUser, isAdmin, trashCount, unread, st.locale]) +
+      (lastL10n === st.l10n ? "" : "-l10n");
+    if (key === navKey) {
+      return;
+    }
+    navKey = key;
+    lastL10n = st.l10n;
+
+    const items = [
+      navItem("#/apps", t("nav.apps")),
+      navItem("#/market", t("nav.market")),
+      navItem("#/grains", t("nav.grains")),
+      navItem("#/trash", t("nav.trash_count", trashCount)),
+    ];
+    if (hasUser) {
+      items.push(
+        navItem("#/activity", t("nav.activity_count", unread), {
+          class: "activity-bell",
+        }),
+        navItem("#/sharing", t("nav.shared_links")),
+        navItem("#/published", t("nav.published_sites")),
+        navItem("#/api-tokens", t("nav.api_tokens")),
+        navItem("#/account/sessions", t("nav.active_sessions")),
+        navItem("#/account/profile", t("nav.account_profile"))
+      );
+    }
+    if (isAdmin) {
+      items.push(navItem("/admin", t("nav.administration")));
+    }
+    replaceChildren(topNavList, items);
+  }
+
+  function updateBanners(st, t) {
+    const text = st.session ? String(st.session.demoBannerText || "") : "";
+    const interval = st.session
+      ? String(st.session.demoResetInterval || "")
+      : "";
+    const showDemo = !!st.session && (text !== "" || interval !== "");
+    setHidden(demoBanner, !showDemo);
+    const sig = showDemo
+      ? text + "\u0000" + interval + "\u0000" + t("demo.reset_banner", interval)
+      : "";
+    if (sig !== demoBannerSig) {
+      demoBannerSig = sig;
+      if (!showDemo) {
+        replaceChildren(demoBanner, []);
+      } else {
+        const kids = [];
+        if (text !== "") {
+          kids.push(el("strong", null, text));
+        }
+        if (interval !== "") {
+          kids.push(el("div", null, t("demo.reset_banner", interval)));
+        }
+        replaceChildren(demoBanner, kids);
+      }
+    }
+
+    const showGuest = !!(st.session && st.session.isAnonymous);
+    setHidden(guestBanner, !showGuest);
+    setText(guestBanner, showGuest ? t("guest.banner") : "");
+  }
+
+  function updatePage(st, t) {
+    const route = st.focus || { name: "grains", params: {} };
+
+    if (!st.session && !st.sessionFailed) {
+      if (pageKind !== "loading" || pageNode !== loadingNode) {
+        pageKind = "loading";
+        pageNode = loadingNode;
+        placeholderText = null;
+        replaceChildren(pageArea, loadingNode);
+      }
+      setText(loadingNode, t("common.loading"));
+      return;
+    }
+
+    if (!st.session && st.sessionFailed) {
+      if (pageKind !== "login" || pageNode !== loginForm) {
+        pageKind = "login";
+        pageNode = loginForm;
+        placeholderText = null;
+        replaceChildren(pageArea, loginForm);
+      }
+      updateLoginForm(st, t);
+      return;
+    }
+
+    const custom = getRouteView(route.name);
+    if (custom) {
+      const node = custom(st, route.params || {}, {
+        dispatch,
+        actions,
+        t,
+      });
+      if (pageKind !== "route:" + route.name || pageNode !== node) {
+        pageKind = "route:" + route.name;
+        pageNode = node;
+        placeholderText = null;
+        replaceChildren(pageArea, node);
+      }
+      return;
+    }
+
+    const kind = "route:" + route.name;
+    if (pageKind !== kind || !placeholderText) {
+      const p = el("p", null, "");
+      const container = el("div", {
+        class: "shell-placeholder",
+        "data-route": route.name,
+      });
+      container.appendChild(p);
+      pageKind = kind;
+      pageNode = container;
+      placeholderText = p;
+      replaceChildren(pageArea, container);
+    }
+    setText(placeholderText, t("common.loading"));
+  }
+
+  function updateErrors(st) {
+    for (const node of errorNodes) {
+      if (node.parentNode) {
+        node.parentNode.removeChild(node);
+      }
+    }
+    errorNodes = (st.errors || []).map((entry) => {
+      const text =
+        entry && typeof entry.message === "string"
+          ? entry.message
+          : String(entry === null || entry === undefined ? "" : entry);
+      return el("div", { class: "error-notice" }, text);
+    });
+    for (const node of errorNodes) {
+      root.appendChild(node);
+    }
+  }
+
+  function update(st) {
+    const t = st.l10n.t;
+
+    setText(titleLink, t("common.tempest"));
+    setText(navToggle, t("nav.menu"));
+    setAttr(navToggle, "aria-label", t("nav.toggle_label"));
+    setAttr(navToggle, "aria-expanded", String(!st.sidebarCollapsed));
+    setClass(
+      sidebar,
+      "main-ui__sidebar" +
+        (st.sidebarCollapsed ? " main-ui__sidebar--collapsed" : "")
+    );
+
+    updateNav(st, t);
+
+    setText(logoutButton, t("auth.logout"));
+    setHidden(logoutForm, !st.session);
+    setText(grainsHeading, t("nav.grains"));
+
+    updateBanners(st, t);
+    updatePage(st, t);
+    updateErrors(st);
+
+    const doc = globalThis.document;
+    if (doc) {
+      const title = pageTitle(st, t);
+      if (doc.title !== title) {
+        doc.title = title;
+      }
+    }
+  }
+
+  return { root, update };
+}

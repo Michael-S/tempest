@@ -1,0 +1,325 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const { installDOM } = await import("./dom_stub.js");
+const { createShellView } = await import("../shell/views/shell.js");
+const {
+  dispatch,
+  flushRender,
+  registerMessage,
+  resetState,
+  sendLoginEmail,
+  setRenderer,
+  state,
+} = await import("../shell/state.js");
+const { makeL10N } = await import("../shell/i18n.js");
+const { configureAPI, resetAPI } = await import("../shell/api.js");
+
+const enCatalog = JSON.parse(
+  readFileSync(
+    new URL("../../../browser/intl/locales/en.json", import.meta.url),
+    "utf8"
+  )
+);
+
+function setup() {
+  const dom = installDOM();
+  resetState();
+  resetAPI();
+  state.locale = "en";
+  state.catalog = enCatalog;
+  state.l10n = makeL10N(enCatalog);
+  const root = dom.document.createElement("div");
+  root.className = "main-ui";
+  dom.document.body.appendChild(root);
+  return { ...dom, root };
+}
+
+function hrefsOf(root) {
+  return root.querySelectorAll("a").map((a) => a.getAttribute("href"));
+}
+
+test("sidebar, banners, errors and role-gated links", () => {
+  const { document, root } = setup();
+  const view = createShellView(root, { dispatch, actions: {} });
+  setRenderer((st) => view.update(st));
+
+  state.session = {
+    hasUser: true,
+    isAdmin: false,
+    isAnonymous: false,
+    locale: "en",
+    demoBannerText: "Maintenance window",
+    demoResetInterval: "24h",
+    offline: false,
+  };
+  state.trashedGrains = { g1: {}, g2: {} };
+  state.activity = { unread: 3, items: [] };
+  state.errors = ["something broke"];
+  view.update(state);
+
+  const hrefs = hrefsOf(root);
+  for (const href of [
+    "#/apps",
+    "#/market",
+    "#/grains",
+    "#/trash",
+    "#/activity",
+    "#/sharing",
+    "#/published",
+    "#/api-tokens",
+    "#/account/sessions",
+    "#/account/profile",
+  ]) {
+    assert.ok(hrefs.includes(href), `missing nav link ${href}`);
+  }
+  assert.ok(!hrefs.includes("/admin"), "non-admin must not get the admin link");
+
+  const links = root.querySelectorAll("a");
+  const trash = links.find((a) => a.getAttribute("href") === "#/trash");
+  assert.equal(trash.textContent, "Trash (2)");
+  const activity = links.find((a) => a.getAttribute("href") === "#/activity");
+  assert.equal(activity.textContent, "Activity (3)");
+  assert.ok(activity.classList.contains("activity-bell"));
+
+  const logout = root.querySelector(".logout-form");
+  assert.equal(logout.getAttribute("action"), "/logout");
+  assert.equal(logout.getAttribute("method"), "post");
+  assert.equal(logout.hasAttribute("hidden"), false);
+
+  const demo = root.querySelector(".demo-banner");
+  assert.equal(demo.hasAttribute("hidden"), false);
+  assert.match(demo.textContent, /Maintenance window/);
+  assert.match(demo.textContent, /resets every 24h/);
+
+  const guest = root.querySelector(".guest-banner");
+  assert.equal(guest.hasAttribute("hidden"), true);
+
+  const notices = root.querySelectorAll(".error-notice");
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].textContent, "something broke");
+
+  // Narrow-layout toggle updates the class and aria-expanded.
+  const toggle = root.querySelector(".nav-toggle");
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  toggle.click();
+  flushRender();
+  const sidebar = root.querySelector(".main-ui__sidebar");
+  assert.ok(sidebar.classList.contains("main-ui__sidebar--collapsed"));
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+
+  // Admin gets the /admin link.
+  state.session = {
+    hasUser: true,
+    isAdmin: true,
+    isAnonymous: false,
+    locale: "en",
+  };
+  view.update(state);
+  const adminLink = root
+    .querySelectorAll("a")
+    .find((a) => a.getAttribute("href") === "/admin");
+  assert.ok(adminLink);
+  assert.equal(adminLink.textContent, "Administration");
+
+  // A guest visitor loses the user-only links but keeps the core ones and the
+  // guest banner; the logout form stays (a session exists).
+  state.session = {
+    hasUser: false,
+    isAdmin: false,
+    isAnonymous: true,
+    locale: "en",
+  };
+  state.errors = [];
+  state.trashedGrains = {};
+  view.update(state);
+  const guestHrefs = hrefsOf(root);
+  for (const href of ["#/apps", "#/market", "#/grains", "#/trash"]) {
+    assert.ok(guestHrefs.includes(href), `guest missing core link ${href}`);
+  }
+  for (const href of [
+    "#/activity",
+    "#/sharing",
+    "#/published",
+    "#/api-tokens",
+    "#/account/sessions",
+    "#/account/profile",
+    "/admin",
+  ]) {
+    assert.ok(
+      !guestHrefs.includes(href),
+      `guest must not get user link ${href}`
+    );
+  }
+  const guestBanner = root.querySelector(".guest-banner");
+  assert.equal(guestBanner.hasAttribute("hidden"), false);
+  assert.match(guestBanner.textContent, /browsing as a guest/);
+  assert.equal(
+    root.querySelector(".logout-form").hasAttribute("hidden"),
+    false
+  );
+  assert.equal(root.querySelectorAll(".error-notice").length, 0);
+
+  // A logged-in visitor (hasUser false, not anonymous) is gated the same way.
+  state.session = {
+    hasUser: false,
+    isAdmin: false,
+    isAnonymous: false,
+    locale: "en",
+  };
+  view.update(state);
+  assert.ok(!hrefsOf(root).includes("#/activity"));
+
+  // Routes without a registered view render a placeholder.
+  state.session = {
+    hasUser: true,
+    isAdmin: false,
+    isAnonymous: false,
+    locale: "en",
+  };
+  state.focus = { name: "apps", params: {} };
+  view.update(state);
+  let placeholder = root.querySelector(".shell-placeholder");
+  assert.equal(placeholder.getAttribute("data-route"), "apps");
+  assert.equal(placeholder.textContent, "Loading...");
+
+  state.focus = { name: "trash", params: {} };
+  view.update(state);
+  placeholder = root.querySelector(".shell-placeholder");
+  assert.equal(placeholder.getAttribute("data-route"), "trash");
+  assert.equal(document.title, "Tempest - Trash");
+});
+
+test("login form: dev form, email token flow and token login", async () => {
+  const { root } = setup();
+  const calls = [];
+  configureAPI({
+    csrf: "csrf-token",
+    fetch: async (path, init) => {
+      calls.push({ path, init });
+      return { ok: true, status: 200, text: async () => "{}" };
+    },
+  });
+  let navigatedTo = null;
+  const actions = {
+    sendLoginEmail,
+    navigateToLoginToken: (token) => {
+      navigatedTo = token;
+    },
+  };
+  const view = createShellView(root, { dispatch, actions });
+  setRenderer((st) => view.update(st));
+  state.session = null;
+  state.sessionFailed = true;
+  view.update(state);
+
+  assert.ok(root.querySelector(".shell-login-form"));
+  const devForm = root.querySelector("form[action='/login/dev']");
+  assert.ok(devForm);
+  assert.equal(devForm.getAttribute("method"), "post");
+  const devInput = devForm.querySelector("input[name='name']");
+  assert.ok(devInput);
+  const devButton = devForm.querySelector("button");
+  assert.equal(devButton.getAttribute("type"), "submit");
+  assert.equal(devButton.textContent, "Submit");
+
+  const emailSection = root.querySelector(".login-email");
+  const tokenSection = root.querySelector(".login-token");
+  assert.equal(emailSection.hasAttribute("hidden"), false);
+  assert.equal(tokenSection.hasAttribute("hidden"), true);
+
+  const emailInput = emailSection.querySelector("input[name='address']");
+  const sendButton = emailSection.querySelector("button");
+  assert.equal(sendButton.textContent, "Send token");
+  assert.equal(sendButton.hasAttribute("disabled"), true);
+
+  emailInput.value = "alice@example.com";
+  emailInput.dispatchEvent({ type: "input" });
+  flushRender();
+  assert.equal(sendButton.hasAttribute("disabled"), false);
+
+  sendButton.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  flushRender();
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, "/shell/api/login/email");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(calls[0].init.credentials, "same-origin");
+  assert.equal(calls[0].init.headers["Content-Type"], "application/json");
+  assert.equal(calls[0].init.headers["X-Tempest-CSRF"], "csrf-token");
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    address: "alice@example.com",
+  });
+
+  // Success switches to the token input with login disabled until non-empty.
+  assert.equal(state.loginForm.tokenSent, true);
+  assert.equal(emailSection.hasAttribute("hidden"), true);
+  assert.equal(tokenSection.hasAttribute("hidden"), false);
+  const tokenInput = tokenSection.querySelector("input[name='token']");
+  const loginButton = tokenSection.querySelector("button");
+  assert.equal(tokenInput.value, "");
+  assert.equal(loginButton.textContent, "Log In");
+  assert.equal(loginButton.hasAttribute("disabled"), true);
+
+  tokenInput.value = "tok-123";
+  tokenInput.dispatchEvent({ type: "input" });
+  flushRender();
+  assert.equal(loginButton.hasAttribute("disabled"), false);
+
+  loginButton.click();
+  assert.equal(navigatedTo, "tok-123");
+
+  resetAPI();
+});
+
+test("login email failure appends an error and keeps the address form", async () => {
+  const { root } = setup();
+  configureAPI({
+    csrf: "csrf-token",
+    fetch: async () => ({
+      ok: false,
+      status: 400,
+      text: async () => JSON.stringify({ error: "invalid email address" }),
+    }),
+  });
+  const view = createShellView(root, {
+    dispatch,
+    actions: { sendLoginEmail, navigateToLoginToken: () => {} },
+  });
+  setRenderer((st) => view.update(st));
+  state.session = null;
+  state.sessionFailed = true;
+  view.update(state);
+
+  const emailInput = root.querySelector(".login-email input[name='address']");
+  const sendButton = root.querySelector(".login-email button");
+  emailInput.value = "bad@example.com";
+  emailInput.dispatchEvent({ type: "input" });
+  flushRender();
+  sendButton.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  flushRender();
+
+  assert.ok(state.errors.includes("invalid email address"));
+  const notices = root.querySelectorAll(".error-notice");
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].textContent, "invalid email address");
+  assert.equal(state.loginForm.tokenSent, false);
+  assert.equal(root.querySelector(".login-email").hasAttribute("hidden"), false);
+  assert.equal(root.querySelector(".login-token").hasAttribute("hidden"), true);
+
+  resetAPI();
+});
+
+test("dispatch catches handler errors and never throws", () => {
+  setup();
+  registerMessage("Boom", () => {
+    throw new Error("handler exploded");
+  });
+  assert.doesNotThrow(() => dispatch({ type: "Boom" }));
+  assert.ok(state.errors.includes("handler exploded"));
+  assert.doesNotThrow(() => dispatch({ type: "NoSuchMessage" }));
+  assert.doesNotThrow(() => dispatch(null));
+});

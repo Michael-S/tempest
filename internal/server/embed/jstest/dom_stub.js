@@ -46,10 +46,33 @@ class Node {
     this.attributes = {};
     this.children = [];
     this.parentNode = null;
+    this.ownerDocument = null;
     this.style = {};
     this._textContent = "";
+    this._value = undefined;
     this._listeners = new Map();
     this.classList = new ClassList(this);
+  }
+  get value() {
+    if (this._value !== undefined) return this._value;
+    const attr = this.getAttribute("value");
+    return attr === null ? "" : attr;
+  }
+  set value(v) {
+    this._value = String(v);
+  }
+  focus() {
+    const doc = this.ownerDocument || globalThis.document;
+    if (doc) doc.activeElement = this;
+    this.dispatchEvent({ type: "focus" });
+  }
+  blur() {
+    const doc = this.ownerDocument || globalThis.document;
+    if (doc && doc.activeElement === this) doc.activeElement = null;
+    this.dispatchEvent({ type: "blur" });
+  }
+  remove() {
+    if (this.parentNode) this.parentNode.removeChild(this);
   }
   get className() {
     return this.getAttribute("class") || "";
@@ -119,7 +142,14 @@ class Node {
     const ev = event || {};
     if (!ev.type) ev.type = "event";
     if (!ev.target) ev.target = this;
-    if (!ev.preventDefault) ev.preventDefault = () => {};
+    if (!ev.preventDefault) {
+      ev.preventDefault = () => {
+        ev.defaultPrevented = true;
+      };
+    }
+    if (!ev.stopPropagation) {
+      ev.stopPropagation = () => {};
+    }
     const list = this._listeners.get(ev.type) || [];
     for (const fn of list.slice()) {
       fn.call(this, ev);
@@ -133,11 +163,17 @@ class Node {
     return this.querySelectorAll(selector)[0] || null;
   }
   querySelectorAll(selector) {
+    const selectors = String(selector)
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
     const out = [];
     const visit = (node) => {
       for (const child of node.children) {
         if (child.nodeType === 1) {
-          if (matchesSelector(child, selector)) out.push(child);
+          if (selectors.some((sel) => matchesSelector(child, sel))) {
+            out.push(child);
+          }
           visit(child);
         }
       }
@@ -227,10 +263,18 @@ export function createDocument() {
   const doc = new Node(9, "#document");
   doc.body = new Node(1, "body");
   doc.body.parentNode = doc;
+  doc.body.ownerDocument = doc;
   doc.documentElement = doc.body;
-  doc.createElement = (tag) => new Node(1, tag);
+  doc.activeElement = null;
+  doc.title = "";
+  doc.createElement = (tag) => {
+    const node = new Node(1, tag);
+    node.ownerDocument = doc;
+    return node;
+  };
   doc.createTextNode = (text) => {
     const node = new Node(3);
+    node.ownerDocument = doc;
     node._textContent = String(text);
     return node;
   };
