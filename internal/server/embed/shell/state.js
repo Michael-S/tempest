@@ -33,6 +33,16 @@ function initialState() {
     grainDomOrder: [],
     tabStateReady: false,
     grainListLoaded: false,
+    // Apps page (M12-08).
+    appsLoaded: false,
+    appsForbidden: false,
+    apps: [],
+    appWarnings: [],
+    appAction: {},
+    packageErrors: {},
+    installGlobal: false,
+    installing: false,
+    appsUploadReset: 0,
     sidebarCollapsed: false,
     locale: "en",
     catalog: {},
@@ -905,6 +915,220 @@ registerMessage("GrainAppUpdated", (st, msg) => {
   if (open) {
     open.reloadCount = (open.reloadCount || 0) + 1;
   }
+});
+
+// --- Apps page state and actions (M12-08) ----------------------------------
+//
+// The server owns grouping and manifest parsing (M12-07): the shell keeps the
+// grouped app DTOs as returned by GET /shell/api/apps, the local action
+// selection per app key and the inline uninstall refusal messages per package
+// id. Visitors get a 403 from the list endpoint; that shows the visitor
+// notice and is never retried.
+
+function appByKey(key) {
+  const apps = Array.isArray(state.apps) ? state.apps : [];
+  return apps.find((app) => app && app.key === key) || null;
+}
+
+function appActionCount(app) {
+  return app && Array.isArray(app.actions) ? app.actions.length : 0;
+}
+
+function clampAppAction(key, value) {
+  const app = appByKey(key);
+  const count = appActionCount(app);
+  let idx = Number(value);
+  if (!Number.isFinite(idx)) {
+    idx = 0;
+  }
+  idx = Math.trunc(idx);
+  if (idx < 0 || idx >= count) {
+    idx = 0;
+  }
+  return idx;
+}
+
+export function isAdminSession(st = state) {
+  return !!(st.session && (st.session.isAdmin || st.session.hasAdmin));
+}
+
+// loadApps fetches GET /shell/api/apps and replaces the grouped app list.
+// A visitor's 403 is not an error: it shows the visitor notice and is not
+// retried. Other failures append the server error and keep the current list.
+export async function loadApps() {
+  try {
+    const data = await apiFetch("/shell/api/apps");
+    dispatch({
+      type: "AppsLoaded",
+      apps: data ? data.apps : [],
+      warnings: data ? data.warnings : [],
+    });
+    return true;
+  } catch (err) {
+    if (err && err.status === 403) {
+      dispatch({ type: "AppsForbidden" });
+      return false;
+    }
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+}
+
+export function editAppAction(key, index) {
+  dispatch({ type: "EditAppAction", key, index });
+}
+
+export function toggleInstallGlobal(value) {
+  dispatch({ type: "EditInstallGlobal", global: !!value });
+}
+
+// createGrainFromApp creates a grain from the newest installed package of an
+// app using the action selected in its dropdown. It delegates to M12-05's
+// createGrain, which merges the returned grain and navigates to it.
+export async function createGrainFromApp(key) {
+  const app = appByKey(key);
+  if (!app || !Array.isArray(app.packages) || app.packages.length === 0) {
+    return null;
+  }
+  const selection = clampAppAction(key, state.appAction ? state.appAction[key] : 0);
+  return createGrain(app.packages[0].id, selection);
+}
+
+// installPackageFile uploads the raw File as the request body (no JSON
+// wrapper, no arrayBuffer copy). `global` is sent only when the admin
+// checkbox is on and the session is admin; `force` is not offered here. A
+// success reloads the app list and clears the file input; a failure appends
+// the error and leaves the current list in place.
+export async function installPackageFile(file) {
+  if (!file) {
+    return null;
+  }
+  dispatch({ type: "InstallPackageStarted" });
+  const global = !!state.installGlobal && isAdminSession(state);
+  const path = "/shell/api/packages/install" + (global ? "?global=true" : "");
+  try {
+    const res = await apiFetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+    dispatch({ type: "InstallPackageSucceeded", result: res });
+    await loadApps();
+    return res;
+  } catch (err) {
+    dispatch({ type: "InstallPackageFailed" });
+    dispatch({ type: "AddError", error: err });
+    return null;
+  }
+}
+
+// uninstallPackage removes an installed package. A 200 with ok:false is an
+// intentional refusal: its reason is shown inline on that package's card and
+// the list is not refreshed. A success clears any inline error and reloads.
+export async function uninstallPackage(id) {
+  try {
+    const res = await apiFetch(
+      `/shell/api/packages/${encodeURIComponent(String(id))}/uninstall`,
+      { method: "POST" }
+    );
+    if (!res || res.ok !== true) {
+      const reason =
+        res && typeof res.reason === "string" && res.reason !== ""
+          ? res.reason
+          : "uninstall failed";
+      dispatch({ type: "UninstallPackageFailed", id, reason });
+      return false;
+    }
+    dispatch({ type: "PackageUninstalled", id });
+    await loadApps();
+    return true;
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+}
+
+registerMessage("AppsLoaded", (st, msg) => {
+  st.apps = Array.isArray(msg.apps) ? msg.apps : [];
+  st.appWarnings = Array.isArray(msg.warnings) ? msg.warnings : [];
+  st.appsLoaded = true;
+  st.appsForbidden = false;
+  const actions = {};
+  const pkgIDs = new Set();
+  for (const app of st.apps) {
+    if (!app || typeof app.key !== "string" || app.key === "") {
+      continue;
+    }
+    const count = appActionCount(app);
+    let selected = Number(st.appAction ? st.appAction[app.key] : 0);
+    if (!Number.isFinite(selected)) {
+      selected = 0;
+    }
+    selected = Math.trunc(selected);
+    if (selected < 0 || selected >= count) {
+      selected = 0;
+    }
+    actions[app.key] = selected;
+    for (const pkg of app.packages || []) {
+      if (pkg && typeof pkg.id === "string" && pkg.id !== "") {
+        pkgIDs.add(pkg.id);
+      }
+    }
+  }
+  // Selections for apps that disappeared are dropped by replacing the map;
+  // inline refusal texts for packages no longer listed are cleared too.
+  st.appAction = actions;
+  const errors = {};
+  for (const [id, reason] of Object.entries(st.packageErrors || {})) {
+    if (pkgIDs.has(id)) {
+      errors[id] = reason;
+    }
+  }
+  st.packageErrors = errors;
+});
+
+registerMessage("AppsForbidden", (st) => {
+  st.appsLoaded = true;
+  st.appsForbidden = true;
+  st.apps = [];
+  st.appWarnings = [];
+  st.appAction = {};
+  st.packageErrors = {};
+});
+
+registerMessage("EditAppAction", (st, msg) => {
+  if (!msg.key) {
+    return;
+  }
+  st.appAction[msg.key] = clampAppAction(msg.key, msg.index);
+});
+
+registerMessage("EditInstallGlobal", (st, msg) => {
+  st.installGlobal = !!msg.global;
+});
+
+registerMessage("InstallPackageStarted", (st) => {
+  st.installing = true;
+});
+
+registerMessage("InstallPackageSucceeded", (st) => {
+  st.installing = false;
+  st.appsUploadReset = (st.appsUploadReset || 0) + 1;
+});
+
+registerMessage("InstallPackageFailed", (st) => {
+  st.installing = false;
+});
+
+registerMessage("UninstallPackageFailed", (st, msg) => {
+  if (!msg.id) {
+    return;
+  }
+  st.packageErrors[msg.id] = String(msg.reason ?? "");
+});
+
+registerMessage("PackageUninstalled", (st, msg) => {
+  delete st.packageErrors[msg.id];
 });
 
 // pagehide last-chance tab save (M12-06 R2). Installed once by main.js

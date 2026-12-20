@@ -18,6 +18,7 @@ import {
 } from "./state.js";
 import { createShellView } from "./views/shell.js";
 // Feature modules register their routes and message handlers on import.
+import "./views/apps.js";
 import "./views/grains.js";
 import "./views/open_grains.js";
 
