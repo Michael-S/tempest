@@ -10,9 +10,10 @@ Status: planned
 ## Context
 
 `internal/server/embed/shell/` now holds the scaffold from M12-01 (`dom.js`,
-`main.js`, `index-js.html`, `package.json`, `jstest/`), and the bridge
-foundation from M12-02 provides `GET /shell/api/bootstrap`,
-`requireShellSession` and `requireShellCSRF` in
+`main.js`); `index-js.html`, `package.json` (setting `"type": "module"`) and
+`jstest/` (the DOM stub and tests) sit beside it under
+`internal/server/embed/`. The bridge foundation from M12-02 provides
+`GET /shell/api/bootstrap`, `requireShellSession` and `requireShellCSRF` in
 `internal/server/main/shell_bridge.go`.
 
 The Go shell's core behaviour lives in:

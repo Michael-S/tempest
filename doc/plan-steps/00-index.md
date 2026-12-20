@@ -146,7 +146,7 @@ name; look the table up in the migration that creates it.
 | `M11-02a` | implemented |
 | `M11-02b` | implemented |
 | `M11-02c` | implemented |
-| `M12-01` | planned |
+| `M12-01` | implemented |
 | `M12-02` | planned |
 | `M12-03` | planned |
 | `M12-04` | planned |
@@ -2559,7 +2559,7 @@ Decisions locked in with the user (2026-12-19):
 
 | Step | File | Status | Depends on |
 |---|---|---|---|
-| `M12-01` | `M12-01-js-shell-scaffold-and-test-harness.md` | planned | nothing |
+| `M12-01` | `M12-01-js-shell-scaffold-and-test-harness.md` | implemented | nothing |
 | `M12-02` | `M12-02-shell-bridge-foundation.md` | planned | nothing |
 | `M12-03` | `M12-03-js-shell-core-and-auth-pages.md` | planned | M12-01, M12-02 |
 | `M12-04` | `M12-04-bridge-grains-and-lifecycle.md` | planned | M12-02 |

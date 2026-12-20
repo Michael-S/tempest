@@ -5,7 +5,7 @@ Plan item: M12.1
 Depends on: nothing
 Blocks: M12-03
 Size: half a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -189,3 +189,37 @@ never expose tests.
   modules under Node, and the wasm shell's old main also waited for `Main()`.
 - Do not add npm scripts, lockfiles or dependencies. `scripts/run-js-tests.sh`
   must never run `npm install`.
+
+## Implementation notes
+
+Implemented on `main` (commit `7f109c4` plus this docs commit).
+
+- `internal/server/embed/shell/dom.js` exports `el`, `setText`, `clear`, `on`;
+  `el` accepts `[{class: "..."}]` attributes, boolean `true` as an empty
+  attribute, and strings/numbers/nodes as children (strings become text nodes
+  via `createTextNode`). `internal/server/embed/shell/main.js` exports `boot`
+  (returns `null` when no document body exists) and calls it on import only
+  when a browser document with a body is present, so Node imports are
+  side-effect free.
+- `dom_stub.js` exports `createDocument`, `createWindow` and `installDOM`; it
+  adds a few helpers beyond the required surface (`createTextNode`,
+  `firstChild`, `childNodes`, `hasAttribute`, `removeEventListener`, `click`,
+  `toggle`) that the later view modules need. Tests live in `jstest/dom.test.js`
+  and `jstest/scaffold.test.js`; the innerHTML ban test strips comments before
+  scanning (`dom.js`'s own comment mentions the word).
+- `scripts/run-js-tests.sh` forwards extra arguments to `node --test` before
+  the test directory. `Makefile` `check` runs it after `run-wasm-tests.sh`;
+  `doc/develop/testing.md` documents it.
+- Server selector: `HTTPConfig.Shell` is populated from `WEBUI_SHELL` in
+  `HTTPConfigFromSettings` (trimmed, lowercased; empty/`wasm` -> `wasm`, `js`
+  -> `js`, unknown logs one warning and uses `wasm`). `server.go`'s root
+  routes `GET /` and `GET /index.html` call `handleShellIndex` before the
+  `http.FileServer` catch-all, serving `index.html` or `index-js.html` with
+  `Content-Type: text/html; charset=utf-8` and `Cache-Control: no-cache`.
+- Tests: `internal/server/main/shell_selector_test.go`
+  (`TestShellSelector`, `TestHTTPConfigShellFromEnv`); JS suite has 7 tests.
+  RED proven by temporarily disabling `setText` and forcing the wasm document.
+- DoD: `./scripts/run-js-tests.sh`, the named Go tests,
+  `./scripts/run-tests.sh -count=1`, `./scripts/run-wasm-tests.sh`,
+  `./scripts/doc-check.sh` and `make build` all pass.
+- No schema change, so no legacy-import parity mapping is required.
