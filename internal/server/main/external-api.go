@@ -126,106 +126,164 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 		tx, err := api.server.db.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
-		v, err := tx.RestoreSturdyRef(database.SturdyRefKey{
-			Token:     token,
-			OwnerType: "external-api",
-		})
-		if errors.Is(err, sql.ErrNoRows) {
-			// Unknown, expired and revoked all land here: RestoreSturdyRef
-			// filters on `expires > now`, and a revoke deletes the row.
-			throw(ErrSharingLinkInvalid)
-		}
+		accountID, err := tx.CredentialAccount(api.userSession.Credential)
+		throw(exc.WrapError("no account for credential", err))
+		redeemed, err := api.server.redeemShareLink(
+			ctx, tx, api.userSession, accountID, token,
+		)
 		throw(err)
-		if v.GrainID == "" {
-			oid := system.SystemObjectId(v.ObjectID)
-			switch oid.Which() {
-			case system.SystemObjectId_Which_sharingToken:
-				s := oid.SharingToken()
-				id, err := s.GrainId()
-				throw(err)
-				permList, err := s.Permissions()
-				throw(err)
-				// Pass the token's slice exactly, even when every bit is
-				// false: AttachGrain(nil) stores an empty permission
-				// string, which AccountGrainPermissions reports as "no
-				// grant at all" (M0-04).
-				perms := make([]bool, permList.Len())
-				for i := range perms {
-					perms[i] = permList.At(i)
-				}
-				accountID, err := tx.CredentialAccount(api.userSession.Credential)
-				throw(err)
+		info := redeemed.Grain
 
-				// M3-08: a link is a bearer credential, so the policy is
-				// enforced here, on the server, not only in the UI. The grain
-				// owner's organization disallows outside collaboration and the
-				// redeemer is not one of its members -> refuse. A guest
-				// identity is never a member; it gets an explicit "log in to
-				// continue" message so the prompt is actionable.
-				grainOwner, err := tx.GrainOwner(types.GrainID(id))
-				throw(err)
-				if err := canCollaborate(tx, grainOwner, accountID); err != nil {
-					var outside *OutsideCollaborationError
-					if api.userSession.IsAnonymous() && errors.As(err, &outside) {
-						outside.LoginRequired = true
-					}
-					throw(err)
-				}
-
-				// Attach-on-redeem: the recipient's grant is the token's
-				// permission set. The upsert unions with any grant they
-				// already hold (a second link, or an invite), and reuses
-				// their existing sturdyRef rather than minting one per
-				// redemption.
-				throw(tx.AccountKeyring(accountID).AttachGrain(types.GrainID(id), perms))
-
-				_, seg := capnp.NewMultiSegmentMessage(nil)
-				kv, err := utilcp.NewKeyValue(seg)
-				throw(err)
-				key, err := capnp.NewText(seg, id)
-				throw(err)
-				throw(kv.SetKey(key.ToPtr()))
-				view, err := external.NewUiView(seg)
-				throw(err)
-				info, err := tx.GrainInfo(types.GrainID(id))
-				throw(err)
-				throw(view.SetTitle(info.Title))
-				throw(setUiViewViewInfo(tx, info.ID, view))
-				sessionToken, err := session.GrainSession{
-					GrainID:   info.ID,
-					SessionID: api.userSession.SessionID,
-					AccountID: string(accountID),
-				}.Seal(api.sessionStore)
-				throw(err)
-				throw(view.SetSessionToken(sessionToken))
-				// The view host is a pure function of the grain ID; the
-				// shell adds the "ui-" prefix. A stable host keeps the
-				// grain session cookie valid across keyring syncs.
-				throw(view.SetSubdomain(string(info.ID)))
-				throw(view.SetController(external.UiView_Controller_ServerToClient(uiViewControllerImpl{
-					GrainID: info.ID,
-					Session: api.userSession,
-					DB:      api.server.db,
-					Server:  api.server,
-				})))
-				throw(kv.SetValue(view.ToPtr()))
-				// Commit before returning the capability: the grant is the
-				// point of the redemption, and the view was built by reads
-				// through this transaction.
-				throw(tx.Commit())
-				api.server.log.Info("share link redeemed",
-					"grain", string(info.ID),
-					"account", string(accountID),
-					"permissions", len(perms),
-				)
-				throw(results.SetCap(capnp.Client(assign.FixedGetter(kv.ToPtr()))))
-			default:
-				throw(fmt.Errorf("Restore not supported on system objects of type %v", oid.Which()))
-			}
-		} else {
-			throw(errors.New("ExternalApi.restore() only restores system objects (share links); non-system objects are not supported"))
-		}
+		_, seg := capnp.NewMultiSegmentMessage(nil)
+		kv, err := utilcp.NewKeyValue(seg)
+		throw(err)
+		key, err := capnp.NewText(seg, string(info.ID))
+		throw(err)
+		throw(kv.SetKey(key.ToPtr()))
+		view, err := external.NewUiView(seg)
+		throw(err)
+		throw(view.SetTitle(info.Title))
+		throw(setUiViewViewInfo(tx, info.ID, view))
+		throw(view.SetSessionToken(redeemed.DTO.SessionToken))
+		// The view host is a pure function of the grain ID; the shell adds
+		// the "ui-" prefix. A stable host keeps the grain session cookie
+		// valid across keyring syncs.
+		throw(view.SetSubdomain(string(info.ID)))
+		throw(view.SetController(external.UiView_Controller_ServerToClient(uiViewControllerImpl{
+			GrainID: info.ID,
+			Session: api.userSession,
+			DB:      api.server.db,
+			Server:  api.server,
+		})))
+		throw(kv.SetValue(view.ToPtr()))
+		// Commit before returning the capability: the grant is the point of
+		// the redemption, and the view was built by reads through this
+		// transaction.
+		throw(tx.Commit())
+		api.server.log.Info("share link redeemed",
+			"grain", string(info.ID),
+			"account", string(accountID),
+			"permissions", len(redeemed.Permissions),
+		)
+		throw(results.SetCap(capnp.Client(assign.FixedGetter(kv.ToPtr()))))
 	})
+}
+
+// redeemedShareLink is the result of redeeming one share link inside an open
+// transaction: the grain row, the permissions attached to the caller's
+// keyring, and the shell snapshot entry for the grain (a fresh grain session
+// token, cached ViewInfo and update state).
+type redeemedShareLink struct {
+	Grain       database.GrainInfo
+	Permissions []bool
+	DTO         shellGrainDTO
+}
+
+// redeemShareLink performs the sharing-token branch of ExternalApi.Restore
+// inside tx: it resolves token, enforces the grain owner's outside-
+// collaboration policy (marking LoginRequired for a guest), attaches the
+// token's permission set to the caller's keyring and builds the shell grain
+// DTO. It is shared by the capnp Restore method and the shell bridge's
+// /shell/api/share-links/redeem endpoint. It does not commit: the caller
+// commits before returning anything to the client.
+func (s *server) redeemShareLink(
+	ctx context.Context,
+	tx database.Tx,
+	sess session.UserSession,
+	accountID types.AccountID,
+	token []byte,
+) (redeemedShareLink, error) {
+	v, err := tx.RestoreSturdyRef(database.SturdyRefKey{
+		Token:     token,
+		OwnerType: "external-api",
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		// Unknown, expired and revoked all land here: RestoreSturdyRef
+		// filters on `expires > now`, and a revoke deletes the row.
+		return redeemedShareLink{}, ErrSharingLinkInvalid
+	}
+	if err != nil {
+		return redeemedShareLink{}, err
+	}
+	if v.GrainID != "" {
+		return redeemedShareLink{}, errors.New("ExternalApi.restore() only restores system objects (share links); non-system objects are not supported")
+	}
+	oid := system.SystemObjectId(v.ObjectID)
+	if oid.Which() != system.SystemObjectId_Which_sharingToken {
+		return redeemedShareLink{}, fmt.Errorf("Restore not supported on system objects of type %v", oid.Which())
+	}
+	st := oid.SharingToken()
+	id, err := st.GrainId()
+	if err != nil {
+		return redeemedShareLink{}, err
+	}
+	permList, err := st.Permissions()
+	if err != nil {
+		return redeemedShareLink{}, err
+	}
+	// Pass the token's slice exactly, even when every bit is false:
+	// AttachGrain(nil) stores an empty permission string, which
+	// AccountGrainPermissions reports as "no grant at all" (M0-04).
+	perms := make([]bool, permList.Len())
+	for i := range perms {
+		perms[i] = permList.At(i)
+	}
+	grainID := types.GrainID(id)
+
+	// M3-08: a link is a bearer credential, so the policy is enforced here,
+	// on the server, not only in the UI. The grain owner's organization
+	// disallows outside collaboration and the redeemer is not one of its
+	// members -> refuse. A guest identity is never a member; it gets an
+	// explicit "log in to continue" message so the prompt is actionable.
+	grainOwner, err := tx.GrainOwner(grainID)
+	if err != nil {
+		return redeemedShareLink{}, err
+	}
+	if err := canCollaborate(tx, grainOwner, accountID); err != nil {
+		var outside *OutsideCollaborationError
+		if sess.IsAnonymous() && errors.As(err, &outside) {
+			outside.LoginRequired = true
+		}
+		return redeemedShareLink{}, err
+	}
+
+	// Attach-on-redeem: the recipient's grant is the token's permission set.
+	// The upsert unions with any grant they already hold (a second link, or
+	// an invite), and reuses their existing sturdyRef rather than minting one
+	// per redemption.
+	if err := tx.AccountKeyring(accountID).AttachGrain(grainID, perms); err != nil {
+		return redeemedShareLink{}, err
+	}
+	info, err := tx.GrainInfo(grainID)
+	if err != nil {
+		return redeemedShareLink{}, err
+	}
+	updates, err := tx.UpdatableGrains(accountID)
+	if err != nil {
+		return redeemedShareLink{}, err
+	}
+	updatesByGrain := make(map[types.GrainID]database.GrainUpdate, len(updates))
+	for _, update := range updates {
+		if update.GrainID == grainID {
+			updatesByGrain[grainID] = update
+		}
+	}
+	dtos, err := s.shellGrainDTOs(
+		tx, sess, accountID,
+		[]database.UiViewInfo{{Grain: info}},
+		updatesByGrain,
+	)
+	if err != nil {
+		return redeemedShareLink{}, err
+	}
+	if len(dtos) != 1 {
+		return redeemedShareLink{}, errors.New("redeeming share link: snapshot builder returned no grain")
+	}
+	return redeemedShareLink{
+		Grain:       info,
+		Permissions: perms,
+		DTO:         dtos[0],
+	}, nil
 }
 
 func (api externalApiImpl) Authenticator(ctx context.Context, p external.ExternalApi_authenticator) error {
@@ -573,6 +631,37 @@ func (s userSessionImpl) UninstallPackage(ctx context.Context, p external.UserSe
 // has an autocomplete, not a directory.
 const findAccountsLimit = 10
 
+// lookupAccounts is the shared implementation behind UserSession.findAccounts
+// and the shell bridge's account lookup: it runs FindAccounts with the caller's
+// role and applies the M2-04 R6 email privacy rule (email only for admins, or
+// when it is the exact address searched for; a prefix search cannot harvest
+// addresses). Empty results are a non-nil slice so JSON encodes [].
+func lookupAccounts(
+	tx database.Tx,
+	role types.Role,
+	query string,
+) ([]shellAccountLookupDTO, error) {
+	accounts, err := tx.FindAccounts(query, findAccountsLimit, role.Encompasses(types.RoleUser))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]shellAccountLookupDTO, 0, len(accounts))
+	isAdmin := role.Encompasses(types.RoleAdmin)
+	for _, a := range accounts {
+		email := ""
+		if isAdmin || (a.Email != "" && strings.EqualFold(a.Email, strings.TrimSpace(query))) {
+			email = a.Email
+		}
+		out = append(out, shellAccountLookupDTO{
+			ID:          string(a.ID),
+			DisplayName: a.DisplayName,
+			Handle:      a.Handle,
+			Email:       email,
+		})
+	}
+	return out, nil
+}
+
 func (s userSessionImpl) FindAccounts(ctx context.Context, p external.UserSession_findAccounts) error {
 	return exn.Try0(func(throw exn.Thrower) {
 		query, err := p.Args().Query()
@@ -587,27 +676,65 @@ func (s userSessionImpl) FindAccounts(ctx context.Context, p external.UserSessio
 		// A visitor session is never handed a UserSession capability, so
 		// prefix matching is always allowed here; the check keeps the
 		// privacy rule visible if that ever changes.
-		accounts, err := tx.FindAccounts(query, findAccountsLimit, role.Encompasses(types.RoleUser))
+		accounts, err := lookupAccounts(tx, role, query)
 		throw(err)
 		dst, err := results.NewAccounts(int32(len(accounts)))
 		throw(err)
-		isAdmin := role.Encompasses(types.RoleAdmin)
 		for i, a := range accounts {
 			item := dst.At(i)
-			throw(item.SetId(string(a.ID)))
+			throw(item.SetId(a.ID))
 			throw(item.SetDisplayName(a.DisplayName))
 			throw(item.SetHandle(a.Handle))
-			// M2-04 R6: email only for admins, or when it is the exact
-			// address searched for. A prefix search cannot harvest
-			// addresses.
-			email := ""
-			if isAdmin || (a.Email != "" && strings.EqualFold(a.Email, strings.TrimSpace(query))) {
-				email = a.Email
-			}
-			throw(item.SetEmail(email))
+			throw(item.SetEmail(a.Email))
 		}
 		throw(tx.Commit())
 	})
+}
+
+// sharingLinkGroup is one owned grain with live sharing links, as returned by
+// listSharingLinkGroups.
+type sharingLinkGroup struct {
+	Grain  database.GrainInfo
+	Tokens []database.SharingTokenInfo
+}
+
+// listSharingLinkGroups returns the caller's owned grains that have live
+// sharing tokens, sorted by grain title then id, tokens newest first. It is
+// shared by UserSession.listSharingTokens and the shell bridge's
+// /shell/api/sharing-links endpoint: a grain the caller merely holds a grant
+// on is skipped rather than surfacing a per-row error (only the owner manages
+// its links).
+func listSharingLinkGroups(
+	tx database.Tx,
+	accountID types.AccountID,
+) ([]sharingLinkGroup, error) {
+	views, err := tx.AccountKeyring(accountID).AllUiViews()
+	if err != nil {
+		return nil, err
+	}
+	var groups []sharingLinkGroup
+	for _, view := range views {
+		if view.Grain.Owner != string(accountID) {
+			continue
+		}
+		tokens, err := tx.SharingTokensForGrain(view.Grain.ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(tokens) == 0 {
+			continue
+		}
+		groups = append(groups, sharingLinkGroup{Grain: view.Grain, Tokens: tokens})
+	}
+	// AllUiViews has no ORDER BY, so sort for a stable page between loads.
+	// Within a group SharingTokensForGrain already sorts newest first.
+	sort.SliceStable(groups, func(i, j int) bool {
+		if groups[i].Grain.Title != groups[j].Grain.Title {
+			return groups[i].Grain.Title < groups[j].Grain.Title
+		}
+		return groups[i].Grain.ID < groups[j].Grain.ID
+	})
+	return groups, nil
 }
 
 func (s userSessionImpl) ListSharingTokens(ctx context.Context, p external.UserSession_listSharingTokens) error {
@@ -619,47 +746,18 @@ func (s userSessionImpl) ListSharingTokens(ctx context.Context, p external.UserS
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
 		exn.WrapThrow(throw, "getting account id", err)
-		views, err := tx.AccountKeyring(accountID).AllUiViews()
+		groups, err := listSharingLinkGroups(tx, accountID)
 		throw(err)
-
-		type group struct {
-			grain  database.GrainInfo
-			tokens []database.SharingTokenInfo
-		}
-		var groups []group
-		for _, view := range views {
-			// Only the owner may manage a grain's links (requireGrainOwner
-			// on the per-grain controller). A grain the caller merely has a
-			// grant on is skipped rather than surfacing a per-row error.
-			if view.Grain.Owner != string(accountID) {
-				continue
-			}
-			tokens, err := tx.SharingTokensForGrain(view.Grain.ID)
-			throw(err)
-			if len(tokens) == 0 {
-				continue
-			}
-			groups = append(groups, group{grain: view.Grain, tokens: tokens})
-		}
-		// AllUiViews has no ORDER BY, so sort for a stable page between
-		// loads. Within a group SharingTokensForGrain already sorts newest
-		// first.
-		sort.SliceStable(groups, func(i, j int) bool {
-			if groups[i].grain.Title != groups[j].grain.Title {
-				return groups[i].grain.Title < groups[j].grain.Title
-			}
-			return groups[i].grain.ID < groups[j].grain.ID
-		})
 
 		dst, err := results.NewGrains(int32(len(groups)))
 		throw(err)
 		for i, group := range groups {
 			item := dst.At(i)
-			throw(item.SetGrainId(string(group.grain.ID)))
-			throw(item.SetGrainTitle(group.grain.Title))
-			tokens, err := item.NewTokens(int32(len(group.tokens)))
+			throw(item.SetGrainId(string(group.Grain.ID)))
+			throw(item.SetGrainTitle(group.Grain.Title))
+			tokens, err := item.NewTokens(int32(len(group.Tokens)))
 			throw(err)
-			for j, token := range group.tokens {
+			for j, token := range group.Tokens {
 				if err := setSharingTokenInfo(tokens.At(j), token); err != nil {
 					throw(err)
 				}

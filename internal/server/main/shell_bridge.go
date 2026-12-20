@@ -224,4 +224,23 @@ func (s *server) registerShellBridge(r *mux.Router) {
 		HandlerFunc(s.handleShellCapabilities)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/capabilities/revoke").Methods(http.MethodPost).
 		HandlerFunc(s.handleShellRevokeCapability)
+	// M12-11: sharing tokens, grants, account lookup and share-link redeem.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/sharing-tokens").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellMakeSharingToken)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/sharing-tokens").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellListSharingTokens)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/sharing-tokens/revoke").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellRevokeSharingToken)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/sharing-links").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellSharingLinks)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/grants").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellListGrants)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/grants").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellAddGrant)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/grants/remove").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellRemoveGrant)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/accounts").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellAccountsLookup)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/share-links/redeem").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellRedeemShareLink)
 }

@@ -229,3 +229,72 @@ plain collaborator) and side effects match. Handlers live in
   nothing is `ok:true` with `"the capability was already gone"`. A trashed
   grain is 409; authorization and I/O failures are 403/404/500. The mutation
   requires the `X-Tempest-CSRF` header.
+
+## Sharing, grants and share-link redemption
+
+These endpoints live in `internal/server/main/shell_bridge_sharing.go` and are
+thin adapters over the same server operations the capnp methods use: sharing
+tokens call `makeSharingToken`/`requireGrainOwner`, grants call
+`addNamedGrant`/`listNamedGrants`/`removeNamedGrant`, the cross-grain link list
+calls `listSharingLinkGroups`, account lookup calls `lookupAccounts`, and
+redemption calls `redeemShareLink` (the sharing-token branch of
+`ExternalApi.Restore`). No SQL or duplicated authorization lives in the bridge.
+
+| Endpoint | Query/body | Success response |
+|---|---|---|
+| `POST /shell/api/grains/{id}/sharing-tokens` | `{"permissions":[bool],"note":"...","expiresInSeconds":0}` | `{"token":"<token>"}` |
+| `GET /shell/api/grains/{id}/sharing-tokens` | none | `{"tokens":[tokenDTO...]}` |
+| `POST /shell/api/grains/{id}/sharing-tokens/revoke` | `{"id":"<unpadded base64url>"}` | `{}` |
+| `GET /shell/api/sharing-links` | none | `{"grains":[{"grainId":"...","grainTitle":"...","tokens":[tokenDTO...]}]}` |
+| `GET /shell/api/grains/{id}/grants` | none | `{"grants":[grantDTO...]}` |
+| `POST /shell/api/grains/{id}/grants` | `{"grantee":"<account id>","permissions":[bool],"note":"..."}` | `{}` |
+| `POST /shell/api/grains/{id}/grants/remove` | `{"grantee":"<account id>"}` | `{}` |
+| `GET /shell/api/accounts?query=<text>` | `query` (optional) | `{"accounts":[{"id","displayName","handle","email"}]}` |
+| `POST /shell/api/share-links/redeem` | `{"sturdyRef":"<token text>"}` | `{"grain": grainDTO}` |
+
+- `tokenDTO` is `{"id":"<unpadded base64url sha256>","note":"...",
+  "permissions":[bool],"created":<unix seconds, 0 unknown>}`. A minted token
+  string is returned only once; listings carry the hash id, never the token.
+- **Create link** requires a session and CSRF header and runs
+  `makeSharingToken`: the requested permissions are clamped to what the caller
+  holds, an empty request from a caller holding permissions is 400
+  (`sharing token request has no permissions, but the caller holds some`), a
+  visitor minting outside its own grain is 403, an org policy that disallows
+  outside collaboration is 403, and a non-owner without access is 403. The
+  note is stored exactly as sent; the 255-rune `maxShareNoteLen` cap is
+  client-side (the capnp method never truncated it either).
+- **List/revoke links** are owner-only (`requireGrainOwner`): a non-owner is
+  403 and an unknown grain is 404. Revoke decodes `id` strictly as unpadded
+  base64url naming exactly 32 bytes; anything else (empty, padded, malformed
+  or wrong length) is 400.
+- **Sharing links** requires the user role (visitor 403). It returns the same
+  grouped snapshot as `UserSession.listSharingTokens`: only owned grains with
+  live links, groups sorted by grain title then id, tokens newest first, and a
+  grain the caller merely holds a grant on is omitted.
+- **Grants** use the `ListGrants`/`AddGrant`/`RemoveGrant` authorization (owner
+  or admin; a non-owner non-admin is 403). `grantDTO` is
+  `{"accountId","displayName","handle","permissions":[bool],"note","created":
+  <unix seconds>,"grantorId"}`. Add stores the requested permission bits
+  exactly (M2-04 decision 4; resolution clamps to the app's current permission
+  count), refuses an unknown grantee with 404 (`no such account`), refuses an
+  empty grantee with 400, and enforces the owner organization's
+  outside-collaboration policy (403). Remove deletes only the caller's own
+  grant row, so two grantors revoke independently; it is idempotent and
+  answers `{}`.
+- **Account lookup** requires the user role (visitor 403) and uses
+  `findAccountsLimit` (10). Prefix matching uses display name or handle; email
+  is revealed only to an admin or when the query is the exact email address.
+  An empty or whitespace-only query returns `{"accounts":[]}` without a query.
+- **Redeem** accepts a guest session (like `ExternalApi.Restore`): it resolves
+  the token, enforces the outside-collaboration policy (403; a guest gets
+  "; log in to continue"), attaches the token's permission set to the caller's
+  keyring and commits before returning. The response's `grain` is the
+  `grainDTO` from the grain snapshot (fresh `sessionToken`, `subdomain`, cached
+  `ViewInfo` and update fields), so the next `GET /shell/api/grains` contains
+  the grain. An unknown, expired or revoked link is 404 with `"this link has
+  expired or been revoked"`; an empty `sturdyRef` is 400.
+- The bridge returns only the token; the shell builds the share URL
+  (`.../#/shared/<token>`). The old shell used the server's configured root
+  (`ServerAddr.Root()`) rather than the request host so links behind a proxy
+  stay correct; `M12-12` must choose the JS equivalent (`bootstrap` does not
+  expose the configured root today).

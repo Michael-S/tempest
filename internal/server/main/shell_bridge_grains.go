@@ -545,6 +545,10 @@ func (s *server) handleShellCreateGrain(w http.ResponseWriter, req *http.Request
 // status contract (M12-04 Design). Unexpected errors are logged by the caller
 // and reported generically, never echoed.
 func shellErrorStatus(err error) (int, string) {
+	var outside *OutsideCollaborationError
+	if errors.As(err, &outside) {
+		return http.StatusForbidden, outside.Error()
+	}
 	switch {
 	case errors.Is(err, ErrInvalidTitle):
 		return http.StatusBadRequest, ErrInvalidTitle.Error()
@@ -552,7 +556,21 @@ func shellErrorStatus(err error) (int, string) {
 		return http.StatusForbidden, ErrInsufficientRole.Error()
 	case errors.Is(err, ErrNoAccess):
 		return http.StatusForbidden, ErrNoAccess.Error()
+	case errors.Is(err, ErrNotGrainOwner):
+		return http.StatusForbidden, ErrNotGrainOwner.Error()
+	case errors.Is(err, ErrEmptySharingTokenPermissions):
+		return http.StatusBadRequest, ErrEmptySharingTokenPermissions.Error()
+	case errors.Is(err, ErrVisitorCannotShare):
+		return http.StatusForbidden, ErrVisitorCannotShare.Error()
+	case errors.Is(err, ErrSharingLinkInvalid):
+		return http.StatusNotFound, ErrSharingLinkInvalid.Error()
+	case errors.Is(err, ErrNotLoggedIn):
+		return http.StatusUnauthorized, ErrNotLoggedIn.Error()
+	case errors.Is(err, database.ErrNoSuchAccount):
+		return http.StatusNotFound, err.Error()
 	case errors.Is(err, database.ErrNoSuchGrain):
+		return http.StatusNotFound, "no such grain"
+	case errors.Is(err, sql.ErrNoRows):
 		return http.StatusNotFound, "no such grain"
 	case errors.Is(err, database.ErrNoSuchPackage):
 		return http.StatusNotFound, "no such package"
