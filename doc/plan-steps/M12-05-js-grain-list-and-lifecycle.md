@@ -5,7 +5,7 @@ Plan item: M12.5
 Depends on: M12-03, M12-04
 Blocks: M12-06, M12-12, M12-13, M12-15
 Size: one to two days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -172,3 +172,56 @@ unchanged except for any missing field).
 - Keep the `#/grains` list sorted by title using the same tie-break as the old
   shell (map iteration was sorted with `slices.SortOn` by title; sort by title
   then id for stability).
+
+## Implementation notes
+
+- `internal/server/embed/shell/state.js` now holds the grain state and actions:
+  `grains`/`trashedGrains` (objects keyed by id), `openGrains`, `focusedGrain`,
+  `grainListLoaded`, and `loadGrains`, `createGrain`, `renameGrain`,
+  `trashGrain`, `restoreGrain`, `deleteGrain`, `restartGrain`,
+  `updateGrainApp`. Message handlers (`GrainsLoaded`, `GrainCreated`,
+  `EditGrainTitle`, `GrainRenamed`, `GrainTrashed`, `GrainRestored`,
+  `GrainPurged`, `GrainRestarted`, `GrainAppUpdated`) perform the local updates;
+  each action awaits its POST and then refreshes only where required. Rename
+  trims and clears `renameInput` without reloading the snapshot; trash moves the
+  grain to `trashedGrains`, closes its `openGrains` entry, leaves a focused
+  grain page for `grains`, then reloads; restore/delete/update clear or update
+  locally and reload; restart only bumps `reloadCount`. `update-app` HTTP 200
+  with `ok:false` dispatches `AddError` with the server's message and does not
+  refresh or retry.
+- `internal/server/embed/shell/views/grains.js` registers `#/grains` and
+  `#/trash` with `registerRoute` (per-document cached view instances) and loads
+  the first snapshot from a `BootstrapLoaded` handler when a session exists.
+  `main.js` side-effect-imports the module so the routes register at boot. The
+  grain list is `<div><p class="grain-list-loading">...</p><nav><ul
+  class="nav-links">` with `<li><span class="grain-list-item"><a
+  href="#/grain/ID">title</a>` plus either a
+  `button.grain-update-badge.grain-update-badge--available` (confirmed with
+  `grain.update_confirm`, then dispatches `UpdateGrainApp`) or a
+  `span.grain-update-badge.grain-update-badge--unavailable`. The trash page is
+  `div.trash-grain-list` with `h2` (`common.trash`), loading/empty/help
+  paragraphs and `ul.nav-links` of `li.trashed-grain` rows (title span,
+  restore button, `button.trashed-grain__delete` confirmed with
+  `grain.delete_forever_confirm`). Rows are reused by grain id and text/attrs
+  update in place; dynamic strings use `textContent` only.
+- Deviations: (1) the trash page adds classes `.trash-loading`,
+  `.trash-empty`, `.trash-help` and a loading state before the first snapshot;
+  (2) the trash list is sorted by title then id (the Go shell sorted title only,
+  ties unspecified); (3) `createGrain` navigates to `#/grain/<id>` only once the
+  `grain` route view exists (M12-06), as R1 allows; (4) an empty trash renders
+  the empty text in a paragraph rather than a bare text child; (5) the sidebar
+  trash count remains the `shell.js` rendering from M12-03 (`nav.trash_count`
+  over `Object.keys(trashedGrains).length`).
+- Tests: `internal/server/embed/jstest/grains.test.js` (9 tests, 30 total JS)
+  with an in-memory fake bridge: sorted list and badge variants, loading state,
+  confirmations and stable row/link nodes across renders, empty/populated
+  trash rows and delete confirmation, rename trim without a GET,
+  trash/restore/delete endpoint+refresh pairing and open-tab close, restart
+  bump without refresh, update refresh/clear, `ok:false` refusal message,
+  failed requests keeping the prior list, `createGrain` DTO merge and
+  `BootstrapLoaded` initial load. RED proven by two mutations (rename trim
+  removed; trash refresh removed) and restored.
+- DoD: `./scripts/run-js-tests.sh`, `./scripts/run-tests.sh -count=1`,
+  `make build` and `./scripts/doc-check.sh` pass. Manual browser check not run
+  (no dev server/browser), covered by the JS tests. No schema/capnp change, so
+  no legacy-import parity mapping.
