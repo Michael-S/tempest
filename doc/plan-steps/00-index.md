@@ -151,7 +151,7 @@ name; look the table up in the migration that creates it.
 | `M12-03` | implemented |
 | `M12-04` | implemented |
 | `M12-05` | implemented |
-| `M12-06` | planned |
+| `M12-06` | implemented |
 | `M12-07` | planned |
 | `M12-08` | planned |
 | `M12-09` | planned |
@@ -2564,7 +2564,7 @@ Decisions locked in with the user (2026-12-19):
 | `M12-03` | `M12-03-js-shell-core-and-auth-pages.md` | implemented | M12-01, M12-02 |
 | `M12-04` | `M12-04-bridge-grains-and-lifecycle.md` | implemented | M12-02 |
 | `M12-05` | `M12-05-js-grain-list-and-lifecycle.md` | implemented | M12-03, M12-04 |
-| `M12-06` | `M12-06-js-open-grain-tabs-and-backup-restore.md` | planned | M12-05 |
+| `M12-06` | `M12-06-js-open-grain-tabs-and-backup-restore.md` | implemented | M12-05 |
 | `M12-07` | `M12-07-bridge-apps-and-package-install.md` | planned | M12-02 |
 | `M12-08` | `M12-08-js-apps-page.md` | planned | M12-03, M12-07 |
 | `M12-09` | `M12-09-bridge-grain-panels-and-capabilities.md` | planned | M12-04 |

@@ -5,7 +5,7 @@ Plan item: M12.6
 Depends on: M12-05
 Blocks: M12-10, M12-17
 Size: one to two days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -205,3 +205,78 @@ JS: `tabs.test.js`, `open_grains.test.js`.
   resync must not reopen a tab the user closed.
 - `pagehide` flushing must not run before the first snapshot (`tabStateReady`),
   or a deep link loading before the list erases the stored tabs.
+
+## Implementation notes
+
+Implemented on branch `step/M12-06-js-open-tabs` as commit
+`M12-06: add JS open-grain tabs, iframes, tab persistence and backup/restore`.
+No schema change, so no legacy-import parity mapping.
+
+- R1: `internal/server/embed/shell/tabs.js` ports the Go `tabstate` constants
+  and pure functions (`validGrainID`, `normalizePath`, `sanitize`, `encode`,
+  `decode`, `filter`, `chooseFocus`, `shouldSave`) plus `tabID`/`validTabID`
+  from `tabid.go`; storage and crypto are injectable and default to
+  `window.sessionStorage`/`window.crypto` (falling back to the globals).
+  `tabs.test.js` translates every Go `tabstate_test.go` and `tabid_test.go`
+  case and adds the creation/reuse/replacement cases through injected
+  storage/crypto.
+- R2: `state.js` adds `openGrains[id]` (`domIndex`, `path`, `reloadCount`,
+  `debugLogOpen`), the stable `grainDomOrder` slot array, `tabStateReady`,
+  `focusGrain`, `focusGrainPath`, `closeGrain`, `persistOpenTabs`,
+  `flushOpenTabs`, and a `pagehide` listener registered through
+  `addWindowListener` (skips `event.persisted` and pre-snapshot events).
+  `GrainsLoaded` restores saved tabs once after the first snapshot, filters
+  them to visible grains, keeps an explicit deep link's focus, and persists
+  the filtered list. Slots reuse the lowest empty index before appending, so a
+  single close/reopen returns to the same slot. `Navigate` opens/focuses
+  `#/grain/<id>[/path]` and `#/share-grain/<id>`/`#/grain-settings/<id>` tabs;
+  `GrainTrashed` closes the tab through the same helper. `installWindowListeners`
+  now tracks attached listeners per window target in a WeakMap so Node tests
+  with a fresh stub window get the `pagehide` listener too.
+- R3: `internal/server/embed/shell/views/open_grains.js` renders the sidebar
+  open-grain rows (`li.open-grain-tab`, focused/unfocused, title link, close
+  button with `aria-label`, focused-only menu and rename form; row and input
+  nodes are reused by grain id and sorted by title) and the iframe slot host
+  (one node per `grainDomOrder` slot, `div.dummy-node` for empty slots).
+  Iframes are updated in place (src/title/class) and never recreated while
+  their slot keeps the same grain; the URL is the wasm formula
+  `scheme://ui-<subdomain>.<host>/_sandstorm-init?...` with sorted keys
+  (`path`, optional `sandstorm-reload`, `sandstorm-sid`, `sandstorm-tab`).
+  The active class follows the `Focus.HasGrain` rule: grain and share-grain
+  focus show the iframe, while grain-settings and other pages hide it with
+  `grain-iframe--inactive`. `shell.js` renders the grain page with an empty
+  page area while the grain is open and wires the sidebar and iframe host.
+  The sidebar menu dispatches `CloseGrain`, `RestartGrain`, `TrashGrain`,
+  `RenameGrain`, `ToggleDebugLog` and the existing `UpdateGrainApp` handlers.
+- R4: `views/grains.js` adds the restore form on the grain list only when
+  `session.hasUser` (`label for="grain-backup"`, file input
+  `name="grain-backup"`, `accept=".zip,application/zip"`); `state.js`'s
+  `restoreBackup` posts the raw File with `Content-Type: application/zip` and
+  `credentials: "same-origin"` through the injectable `rawFetch` helper,
+  reloads the snapshot on 2xx, shows the trimmed response text (falling back
+  to `errors.restore_failed`) on non-2xx, and `errors.restore_request_failed`
+  on a transport failure. The menu's backup download is the plain
+  `/grain/<id>/backup` link.
+- Deviations: (1) R4 names the label key `grain.restore_backup`, which does
+  not exist in `en.json`; the wasm reference and the existing catalog use
+  `grains.restore_placeholder`, so that key is used (no unused-key catalog
+  churn while the old shell still exists). (2) Empty-slot reuse uses the
+  lowest free index (the R2 wording) rather than Go `PoolSlice`'s LIFO free
+  list; this only matters when two holes exist, and the DOM-slot invariants
+  are identical. (3) The debug log menu button toggles `debugLogOpen` only;
+  the panel and polling arrive with M12-10 R1 as planned. (4) `dom_stub.js`
+  gained `insertBefore`/`replaceChild` so the iframe host can replace a
+  slot's node without detaching other iframes.
+- Tests: `internal/server/embed/jstest/tabs.test.js`,
+  `internal/server/embed/jstest/open_grains.test.js` (slot create/close/reuse
+  and iframe identity, URL query order/encoding and reload handling, active
+  class transitions, deep links, restore filtering/focus, pagehide guard,
+  restore upload success/failure messages, menu/rename behavior). RED was
+  proven by four compiling mutations: disabling the decode version check,
+  disabling `sandstorm-reload`, forcing iframe recreation on re-render, and
+  disabling the saved-focus adoption branch; each failed the expected test
+  and was restored. `./scripts/run-js-tests.sh` (49 tests),
+  `./scripts/run-tests.sh -count=1`, `make build` and
+  `./scripts/doc-check.sh` pass. The manual browser check was not run
+  (covered by the JS tests). Next in plan order is M12-07 (its dependency
+  M12-02 is implemented).
