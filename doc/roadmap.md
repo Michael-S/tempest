@@ -1,71 +1,81 @@
 This document contains a high-level roadmap for tempest development.
-It is mostly unordered; a lot of stuff can in principle proceed in
-parallel.
+
+Step-by-step status lives in `doc/plan-steps/00-index.md`; keep this file in
+sync with that index (and `doc/develop/api-compat.md` for app-facing gaps)
+whenever a plan step lands or is added.
+
+# Current status
+
+All milestones in `doc/plan-steps/` through M11 are implemented except the
+items listed under "Remaining and deferred" below. The sections below
+summarize the areas rather than tracking individual checkboxes.
 
 # App platform/APIs
 
-Things that interact with running apps that still need implementing
+Implemented app-facing platform features (see `doc/develop/api-compat.md`):
 
-## Platform API Features
+- Grain lifecycle: create, rename, trash, restore, permanent delete/purge,
+  restart, app update (including app-ID replacements), backup download/restore,
+  per-user app ownership, app uninstall and metadata UI.
+- Sharing: link sharing tokens, named account grants, visitor sessions,
+  permission resolution/enforcement, organizations and domain policy.
+- Identity/session: profile fields, identity IDs, tab IDs, session revocation,
+  logout, email login, OAuth (Google/GitHub), invites and signup.
+- Powerbox: offer path, request path over keyring grains, platform IP network
+  capability request, saved capability view/revoke on the grain settings page.
+- Capability lifecycle: open/close/save/restore/drop/deleted views, `shareView`.
+- Scheduling, activity feed, notifications, email digests, email from apps.
+- WebDAV: all `web-session.capnp` HTTP methods, including `PROPFIND`,
+  `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK`, and `ACL`.
+- Network: IP network capability over TCP with per-grain limits, policy checks,
+  and audit logging (UDP is not implemented).
+- Publishing and tokens: static public sites from `/var/www`, API tokens
+  (grain-scoped or account-wide, host or bearer delivery).
+- Market: signed app index and opt-in Sandstorm App Market index, install,
+  update, reinstall, install-by-URL.
+- Sandbox resources: cgroup v2 memory/CPU/PID limits, disk quotas, Cap'n Proto
+  message limits, sandbox hardening.
 
-These are things that are not related to isolation of apps, but are
-necessary for the functioning of some existing apps.
+Known app-facing gaps (tracked in `doc/develop/api-compat.md`):
 
-- [ ] Support passing WebDAV methods through to apps.
-- [ ] Pass all necessary information through to grains when spawning a
-  session.
-  - [x] Permissions
-  - [ ] audit the implementation to make sure there's nothing else.
-- [ ] Implement methods of `SandstormApi` and `SessionContext` from
-  `grain.capnp`; right now all of these just throw "unimplemented"
-  exceptions.
-- [ ] Implement the postMessage APIs provided on the client side.
-  - [ ] Powerbox requests
-  - [ ] Offer iframes
-  - [ ] Calls for mucking with the title/setting the URL bar
-  - [ ] any others? Go through sandstorm docs/implementation to generate
-    a complete list, which can replace this.
+- Generic `SessionContext.request` and powerbox create-new/publish sources;
+  cross-grain powerbox offers.
+- `shareCap`.
+- Powerbox claim attenuation is partial and mints no SturdyRef; apps persist
+  with `SandstormApi.save`.
+- `IpNetwork.getUdpPort` (UDP).
+- Activity/notification identity mentions require an `Identity` capability that
+  is not yet handed to apps.
+- Guest-to-account conversion (`convertAnonymous`/`mergeAccounts`).
 
-# User Interface
+# User interface
 
-Things to do in the user interface. This section is mostly high-level
-ideas, but in addition to what's here, as we add features those will
-of course need corresponding interfaces to be built.
+- Accessibility and responsive layout are in place (M7-03b); keep following
+  the guidance in `doc/develop/accessibility.md`.
+- Internationalization: shared catalog across the wasm shell and server-rendered
+  pages, string extraction/CI gate, locale negotiation (M7-03a). Only the
+  English catalog ships today; adding a locale is one JSON file.
+- Styling: palette, dark mode, and contrast checks are in place.
 
-## A11Y
+# User features
 
-Tempest should be accessible from the start; Sandstorm was reportedly
-pretty good on this, we should not regress.
+Implemented: install/update/uninstall apps, create/delete/restore/backup grains,
+sharing and sharing links, market browsing, API tokens, published sites,
+organizations, profile editing.
 
-Some of this comes down to following standard best-practices for
-authoring HTML, but we should also devise a strategy for
-testing/validating this, rather than just waiting for bug reports from
-potential users who have a11y needs.
+# Administrative features
 
-## I18n
+Implemented: HTTPS setup (self-signed, explicit certs, ACME DNS-01 with lego),
+user management, invites, admin apps/settings/SMTP test, organizations and
+branding, audit log.
 
-Tempest should be internationalized, ideally from early on. Exactly what
-this looks like requires a bit of research.
+# Remaining and deferred
 
-## Styling
-
-- [ ] We should pick out pallets to use for color, size, and fonts early
-  on. There is already a little bit of this in style.css, but it will
-  need further definition.
-- [x] We should think about how to do dark mode support early on.
-
-# User Features
-
-Things users should be able to do, other than just interact with apps
-
-- [x] Install apps
-- [x] Create grains
-- [ ] Delete grains
-- [ ] Sharing stuff
-
-# Administrative Features
-
-Features used by admins
-
-- [ ] HTTPS setup
-- [ ] User management
+- M3-06 LDAP/SAML login: deferred (email links and Google/GitHub OAuth exist).
+- M6-04 inbound email: conditional plan item, not implemented.
+- M6-07 payments / hosted market / Oasis: out of scope.
+- M7-02 hosted CI workflows: postponed; local `make check`, `scripts/ci-lint.sh`
+  and the privileged/e2e scripts remain.
+- Longer-term project goals from the README: ARM64 support, a lighter-weight
+  frontend, and support for init systems and operating systems beyond systemd
+  and Linux.
