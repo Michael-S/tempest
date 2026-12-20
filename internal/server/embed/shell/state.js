@@ -93,7 +93,15 @@ function initialState() {
       confirm: null,
     },
     apiTokenShown: "",
-    activity: { unread: 0, items: [] },
+    // Activity feed, unread bell and ongoing-notification strip (M12-15).
+    activityFeed: [],
+    activityLoaded: false,
+    activityNext: 0,
+    unreadActivity: 0,
+    ongoingNotifications: [],
+    activityPolling: false,
+    activityGeneration: 0,
+    activityInFlight: false,
     // Share dialog and shared-links page (M12-12).
     share: initialShareDialog(),
     sharingLinks: [],
@@ -2138,6 +2146,277 @@ registerMessage("UninstallPackageFailed", (st, msg) => {
 
 registerMessage("PackageUninstalled", (st, msg) => {
   delete st.packageErrors[msg.id];
+});
+
+// --- Activity feed and ongoing notifications (M12-15) ----------------------
+//
+// One poll chain per user session refreshes the activity page, the unread
+// badge and the ongoing-notification strip together. A generation counter
+// drops replies that arrive after a re-bootstrap/logout, setTimeout schedules
+// the next tick only after the current one settles (never overlapping), and
+// the merge rules mirror the wasm shell's ActivityResult exactly.
+
+export const ACTIVITY_POLL_MS = 30000;
+export const ACTIVITY_FEED_CAP = 200;
+
+let activityGenerationSeq = 0;
+
+function isUserShellSession(st = state) {
+  return !!(st.session && st.session.hasUser);
+}
+
+function activityCursor(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) {
+    return 0;
+  }
+  return Math.trunc(n);
+}
+
+function normalizeActivityEntry(raw) {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  return {
+    id: activityCursor(raw.id),
+    grainId: String(raw.grainId ?? ""),
+    grainTitle: String(raw.grainTitle ?? ""),
+    path: String(raw.path ?? ""),
+    threadPath: String(raw.threadPath ?? ""),
+    typeId: activityCursor(raw.typeId),
+    title: String(raw.title ?? ""),
+    body: String(raw.body ?? ""),
+    created: activityCursor(raw.created),
+    read: !!raw.read,
+  };
+}
+
+function normalizeActivityEvents(events) {
+  if (!Array.isArray(events)) {
+    return [];
+  }
+  const out = [];
+  for (const raw of events) {
+    const entry = normalizeActivityEntry(raw);
+    if (entry) {
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+function normalizeNotifications(list) {
+  if (!Array.isArray(list)) {
+    return [];
+  }
+  const out = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    out.push({
+      id: String(raw.id ?? ""),
+      grainId: String(raw.grainId ?? ""),
+      grainTitle: String(raw.grainTitle ?? ""),
+      caption: String(raw.caption ?? ""),
+      created: activityCursor(raw.created),
+    });
+  }
+  return out;
+}
+
+function resetActivityDataOn(st) {
+  st.activityFeed = [];
+  st.activityLoaded = false;
+  st.activityNext = 0;
+  st.unreadActivity = 0;
+  st.ongoingNotifications = [];
+}
+
+// startActivityPoll starts the single poll chain for a user session. A chain
+// already running is left alone, so repeated BootstrapLoaded messages (or
+// navigating to #/activity) never start a second one.
+export function startActivityPoll() {
+  if (!isUserShellSession() || state.activityPolling) {
+    return false;
+  }
+  activityGenerationSeq += 1;
+  state.activityGeneration = activityGenerationSeq;
+  state.activityPolling = true;
+  state.activityInFlight = false;
+  resetActivityDataOn(state);
+  void pollActivity(0);
+  return true;
+}
+
+// stopActivityPoll invalidates any in-flight tick and clears the feed so a
+// visitor never sees a previous user's activity.
+export function stopActivityPoll() {
+  activityGenerationSeq += 1;
+  state.activityGeneration = activityGenerationSeq;
+  state.activityPolling = false;
+  state.activityInFlight = false;
+  resetActivityDataOn(state);
+}
+
+// pollActivity performs one tick: it fetches the activity page for `since`
+// and the ongoing notifications in parallel. A failed activity request appends
+// an error and keeps the cursor; a failed notifications request keeps the
+// previous strip. The next tick is scheduled 30 s after this one completes.
+export async function pollActivity(since = 0) {
+  if (!isUserShellSession() || state.activityInFlight) {
+    return false;
+  }
+  const generation = state.activityGeneration;
+  const cursor = activityCursor(since);
+  state.activityInFlight = true;
+  try {
+    const [activity, notifications] = await Promise.allSettled([
+      apiFetch(
+        `/shell/api/activity?since=${encodeURIComponent(String(cursor))}`
+      ),
+      apiFetch("/shell/api/notifications"),
+    ]);
+    if (generation !== state.activityGeneration) {
+      return false;
+    }
+    if (activity.status === "fulfilled") {
+      const data =
+        activity.value && typeof activity.value === "object"
+          ? activity.value
+          : {};
+      dispatch({
+        type: "ActivityResult",
+        since: cursor,
+        events: data.events,
+        next: data.next,
+        unread: data.unread,
+      });
+    } else {
+      dispatch({ type: "AddError", error: activity.reason });
+    }
+    if (notifications.status === "fulfilled") {
+      const data =
+        notifications.value && typeof notifications.value === "object"
+          ? notifications.value
+          : {};
+      dispatch({
+        type: "NotificationsFetched",
+        notifications: data.notifications,
+      });
+    }
+    return activity.status === "fulfilled";
+  } finally {
+    if (generation === state.activityGeneration) {
+      state.activityInFlight = false;
+      if (state.activityPolling && isUserShellSession()) {
+        const next = activityCursor(state.activityNext);
+        const schedule = globalThis.setTimeout;
+        if (typeof schedule === "function") {
+          schedule(() => {
+            if (generation !== state.activityGeneration) {
+              return;
+            }
+            void pollActivity(next);
+          }, ACTIVITY_POLL_MS);
+        }
+      }
+    }
+  }
+}
+
+// markActivityRead marks one feed entry read on the server. The reply carries
+// the server's recomputed unread count, which becomes the badge value.
+export async function markActivityRead(id) {
+  const raw = Number(id);
+  if (!Number.isFinite(raw) || raw < 0) {
+    return false;
+  }
+  const entryId = Math.trunc(raw);
+  try {
+    const res = await apiFetch("/shell/api/activity/read", {
+      method: "POST",
+      body: { ids: [entryId] },
+    });
+    const unread = res && typeof res.unread === "number" ? res.unread : -1;
+    dispatch({ type: "ActivityRead", id: entryId, unread });
+    return true;
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+}
+
+// dismissNotification removes one strip entry only after the server call
+// succeeds; a failure keeps the entry and appends the error.
+export async function dismissNotification(id) {
+  const target = String(id ?? "");
+  if (target === "") {
+    return false;
+  }
+  try {
+    await apiFetch(
+      `/shell/api/notifications/${encodeURIComponent(target)}/dismiss`,
+      { method: "POST" }
+    );
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+  dispatch({ type: "NotificationDismissed", id: target });
+  return true;
+}
+
+registerMessage("ActivityResult", (st, msg) => {
+  const events = normalizeActivityEvents(msg.events);
+  if (activityCursor(msg.since) === 0) {
+    st.activityFeed = events;
+  } else {
+    const seen = new Set();
+    const merged = [];
+    const existing = Array.isArray(st.activityFeed) ? st.activityFeed : [];
+    for (const entry of events.concat(existing)) {
+      if (!entry || seen.has(entry.id)) {
+        continue;
+      }
+      seen.add(entry.id);
+      merged.push(entry);
+    }
+    st.activityFeed = merged.slice(0, ACTIVITY_FEED_CAP);
+  }
+  st.activityLoaded = true;
+  st.activityNext = activityCursor(msg.next);
+  if (typeof msg.unread === "number" && msg.unread >= 0) {
+    st.unreadActivity = msg.unread;
+  }
+});
+
+registerMessage("NotificationsFetched", (st, msg) => {
+  st.ongoingNotifications = normalizeNotifications(msg.notifications);
+});
+
+registerMessage("ActivityRead", (st, msg) => {
+  const id = activityCursor(msg.id);
+  const feed = Array.isArray(st.activityFeed) ? st.activityFeed : [];
+  for (const entry of feed) {
+    if (entry && entry.id === id) {
+      entry.read = true;
+      break;
+    }
+  }
+  if (typeof msg.unread === "number" && msg.unread >= 0) {
+    st.unreadActivity = msg.unread;
+  }
+});
+
+registerMessage("NotificationDismissed", (st, msg) => {
+  const id = String(msg.id ?? "");
+  const list = Array.isArray(st.ongoingNotifications)
+    ? st.ongoingNotifications
+    : [];
+  st.ongoingNotifications = list.filter(
+    (n) => !n || String(n.id ?? "") !== id
+  );
 });
 
 // pagehide last-chance tab save (M12-06 R2). Installed once by main.js

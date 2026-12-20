@@ -22,6 +22,7 @@ import {
   createGrainFrames,
   createOpenGrainSidebar,
 } from "./open_grains.js";
+import { createNotificationStrip } from "./notifications.js";
 
 function pageTitle(st, t) {
   const route = st.focus || { name: "grains", params: {} };
@@ -123,6 +124,7 @@ export function createShellView(root, options = {}) {
   const demoBanner = el("div", { class: "demo-banner", role: "status" });
   const guestBanner = el("div", { class: "guest-banner", role: "status" });
   const pageArea = el("div", { class: "shell-page" });
+  const notificationStrip = createNotificationStrip();
   content.appendChild(demoBanner);
   content.appendChild(guestBanner);
   content.appendChild(pageArea);
@@ -237,9 +239,7 @@ export function createShellView(root, options = {}) {
       ? Object.keys(st.trashedGrains).length
       : 0;
     const unread =
-      st.activity && typeof st.activity.unread === "number"
-        ? st.activity.unread
-        : 0;
+      typeof st.unreadActivity === "number" ? st.unreadActivity : 0;
     const isAdmin = !!(st.session && (st.session.isAdmin || st.session.hasAdmin));
     const hasUser = !!(st.session && st.session.hasUser);
     const key =
@@ -399,6 +399,19 @@ export function createShellView(root, options = {}) {
     }
   }
 
+  function updateNotificationStrip(st, ctx) {
+    notificationStrip.update(st, ctx);
+    const hasNotifications =
+      Array.isArray(st.ongoingNotifications) &&
+      st.ongoingNotifications.length > 0;
+    const attached = notificationStrip.node.parentNode === content;
+    if (hasNotifications && !attached) {
+      content.insertBefore(notificationStrip.node, content.firstChild);
+    } else if (!hasNotifications && attached) {
+      content.removeChild(notificationStrip.node);
+    }
+  }
+
   function update(st) {
     const t = st.l10n.t;
 
@@ -419,6 +432,7 @@ export function createShellView(root, options = {}) {
     setText(grainsHeading, t("nav.grains"));
 
     updateBanners(st, t);
+    updateNotificationStrip(st, { dispatch, actions, t });
     updatePage(st, t);
     openGrainSidebar.update(st, { dispatch, actions, t });
     grainFrames.update(st, { dispatch, actions, t });

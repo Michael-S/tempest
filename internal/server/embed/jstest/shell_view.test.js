@@ -55,7 +55,7 @@ test("sidebar, banners, errors and role-gated links", () => {
     offline: false,
   };
   state.trashedGrains = { g1: {}, g2: {} };
-  state.activity = { unread: 3, items: [] };
+  state.unreadActivity = 3;
   state.errors = ["something broke"];
   view.update(state);
 
