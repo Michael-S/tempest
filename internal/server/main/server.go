@@ -965,6 +965,14 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/org/splash").Methods("GET").
 		HandlerFunc(s.handleOrgSplash)
 
+	// Root HTML document selector (M12-01). Register these before the static
+	// catch-all: http.FileServer would redirect /index.html to /, and the
+	// chosen document must depend on WEBUI_SHELL rather than on file names.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/").Methods("GET").
+		HandlerFunc(s.handleShellIndex)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/index.html").Methods("GET").
+		HandlerFunc(s.handleShellIndex)
+
 	r.Host(s.cfg.HTTP.RootDomain).Handler(http.FileServer(http.FS(embed.Content)))
 
 	// A bearer token on the root host (M6-03b R2) is dispatched before the
@@ -972,6 +980,24 @@ func (s *server) Handler() http.Handler {
 	// token host route above is separate; a bearer header on a token host is
 	// not consulted (one delivery form per token).
 	return s.securityHeaders(s.observeInterfaces(s.checkExternalHost(s.languageOverride(s.dispatchBearerToken(r)))))
+}
+
+// handleShellIndex serves the selected shell HTML document at / and
+// /index.html (M12-01). The rest of the embedded assets stay on the
+// http.FileServer catch-all.
+func (s *server) handleShellIndex(w http.ResponseWriter, req *http.Request) {
+	page := "index.html"
+	if s.cfg.HTTP.Shell == "js" {
+		page = "index-js.html"
+	}
+	content, err := embed.Content.ReadFile(page)
+	if err != nil {
+		http.NotFound(w, req)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(content)
 }
 
 // dispatchBearerToken routes requests that present an `Authorization: Bearer`

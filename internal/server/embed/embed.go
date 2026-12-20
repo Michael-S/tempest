@@ -8,6 +8,7 @@ import (
 //go:embed *.js
 //go:embed *.html
 //go:embed *.css
+//go:embed shell
 //go:embed _dev/*
 //go:embed icons/*
 var Content embed.FS

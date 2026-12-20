@@ -47,6 +47,20 @@ modals, localStorage, websockets) is not covered by unit tests; it stays
 covered by manual checks and the e2e journeys; the persisted-tab state machine
 is host-tested in `internal/common/tabstate`.
 
+## JavaScript shell tests
+
+```sh
+./scripts/run-js-tests.sh       # optionally: ./scripts/run-js-tests.sh --test-name-pattern=...
+```
+
+The JavaScript shell (`internal/server/embed/shell`) uses Node's built-in test
+runner (`node --test`) with a small in-repo DOM stub
+(`internal/server/embed/jstest/dom_stub.js`); there are no npm dependencies, no
+install step and no bundler. `scripts/run-js-tests.sh` requires `node`, exits 2
+locally and 1 under `CI` when it is missing, and `make check` runs it next to
+`run-wasm-tests.sh`. The wasm shell suite still exists until the migration
+removes it.
+
 ## Coverage
 
 ```sh
