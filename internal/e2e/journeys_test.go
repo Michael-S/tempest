@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -281,7 +282,12 @@ func TestHarnessCleanupLeavesNoProcesses(t *testing.T) {
 	openGrainOK(t, h, alice, grainID)
 	h.Close()
 
-	out, err := exec.Command("pgrep", "-f", "tempest-sandbox-launcher").Output()
+	// Only inspect launchers whose parent is this test process: a real
+	// tempest systemd service running on the host has its own launchers,
+	// and this harness (in-process fake containers) must not touch or
+	// report them.
+	out, err := exec.Command("pgrep", "-P", strconv.Itoa(os.Getpid()),
+		"-f", "tempest-sandbox-launcher").Output()
 	if err != nil {
 		if _, ok := err.(*exec.ExitError); ok {
 			return // pgrep exits 1 when nothing matched

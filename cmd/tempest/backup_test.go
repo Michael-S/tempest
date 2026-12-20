@@ -35,6 +35,7 @@ func newCLITestEnv(t *testing.T) (sandstormDir, envFile, archive string) {
 // TestBackupAndRestoreCommands runs the two subcommands end to end through
 // their flag parsing, the same way an operator would.
 func TestBackupAndRestoreCommands(t *testing.T) {
+	stubServiceInactive(t)
 	sandstormDir, envFile, archive := newCLITestEnv(t)
 
 	var stdout, stderr bytes.Buffer
@@ -69,6 +70,15 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 	require.Equal(t, "PORT=8080\n", string(body))
 }
 
+// stubServiceInactive keeps command tests hermetic when the real tempest
+// systemd unit happens to be running on the test host.
+func stubServiceInactive(t *testing.T) {
+	t.Helper()
+	prev := serviceIsActive
+	serviceIsActive = func() (bool, error) { return false, nil }
+	t.Cleanup(func() { serviceIsActive = prev })
+}
+
 // TestRestoreCommandRefusesRunningService: restoring over a live server
 // corrupts it, so the check happens before anything is extracted (Pitfalls).
 func TestRestoreCommandRefusesRunningService(t *testing.T) {
@@ -91,6 +101,7 @@ func TestRestoreCommandRefusesRunningService(t *testing.T) {
 
 // TestBackupRestoreUsage covers the flag parser's obvious failures.
 func TestBackupRestoreUsage(t *testing.T) {
+	stubServiceInactive(t)
 	var stdout, stderr bytes.Buffer
 	cases := map[string][]string{
 		"no-argument":   {},
