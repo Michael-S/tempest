@@ -17,6 +17,8 @@ import {
   state,
 } from "./state.js";
 import { createShellView } from "./views/shell.js";
+// Feature modules register their routes and message handlers on import.
+import "./views/grains.js";
 
 const shellActions = { sendLoginEmail, navigateToLoginToken };
 
