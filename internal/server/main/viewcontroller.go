@@ -551,7 +551,18 @@ func (c uiViewControllerImpl) UpdateApp(ctx context.Context, p external.UiView_C
 	return exn.Try0(func(throw exn.Thrower) {
 		results, err := p.AllocResults()
 		throw(err)
+		ok, message, err := c.updateApp(ctx)
+		throw(err)
+		results.SetOk(ok)
+		throw(results.SetMessage_(message))
+	})
+}
 
+// updateApp is the shared implementation of UiView.Controller.updateApp and
+// POST /shell/api/grains/{id}/update-app (M12-04). It returns the intentional
+// refusal outcomes as ok=false with a message rather than an error.
+func (c uiViewControllerImpl) updateApp(ctx context.Context) (ok bool, message string, err error) {
+	err = exn.Try0(func(throw exn.Thrower) {
 		tx, err := c.DB.BeginTx(ctx)
 		throw(err)
 		defer tx.Rollback()
@@ -570,34 +581,32 @@ func (c uiViewControllerImpl) UpdateApp(ctx context.Context, p external.UiView_C
 		if appID == "" {
 			// Legacy imports and pre-M1-06 packages: no identity means no
 			// way to tell which other package is "the same app".
-			results.SetOk(false)
-			throw(results.SetMessage_(
-				"this app has no recorded identity (a legacy import); it cannot be updated in place",
-			))
+			ok = false
+			message = "this app has no recorded identity (a legacy import); it cannot be updated in place"
 			return
 		}
 
 		target, err := newestVisiblePackage(tx, role, accountID, appID)
 		switch {
 		case errors.Is(err, database.ErrNoSuchPackage):
-			results.SetOk(true)
-			throw(results.SetMessage_("already up to date"))
+			ok = true
+			message = "already up to date"
 			return
 		case err != nil:
 			throw(err)
 		}
 		if target.ID == fromPackageID || target.AppVersion <= fromVersion {
-			results.SetOk(true)
-			throw(results.SetMessage_("already up to date"))
+			ok = true
+			message = "already up to date"
 			return
 		}
 		if target.MinUpgradableAppVersion > fromVersion {
-			results.SetOk(false)
-			throw(results.SetMessage_(fmt.Sprintf(
+			ok = false
+			message = fmt.Sprintf(
 				"cannot upgrade from v%d to v%d: version %d requires at least v%d",
 				fromVersion, target.AppVersion, target.AppVersion,
 				target.MinUpgradableAppVersion,
-			)))
+			)
 			return
 		}
 
@@ -648,11 +657,12 @@ func (c uiViewControllerImpl) UpdateApp(ctx context.Context, p external.UiView_C
 			"toPackage", target.ID,
 			"backup", backupPath,
 		)
-		results.SetOk(true)
-		throw(results.SetMessage_(fmt.Sprintf(
+		ok = true
+		message = fmt.Sprintf(
 			"updated from v%d to v%d", fromVersion, target.AppVersion,
-		)))
+		)
 	})
+	return ok, message, err
 }
 
 // AddGrant records a named grant from the caller to grantee. The caller must

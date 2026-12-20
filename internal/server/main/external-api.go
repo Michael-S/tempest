@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -21,7 +19,6 @@ import (
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/capnp/grain"
 	utilcp "zenhack.net/go/tempest/capnp/util"
-	grainagent "zenhack.net/go/tempest/internal/capnp/grain-agent"
 	"zenhack.net/go/tempest/internal/capnp/system"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
@@ -304,21 +301,30 @@ func setUiViewViewInfo(tx database.Tx, grainID types.GrainID, view external.UiVi
 // before the grain has been opened. It never starts a container.
 //
 // If into is valid, the ViewInfo is copied into it as well (SetViewInfo copies,
-// so nothing keeps pointing into the response message). A failure to reach the
-// app is reported to the caller, which decides whether it is fatal: at grain
-// creation it is not, because the grain exists and getWebSession retries the
-// write on the first web request.
+// so nothing keeps pointing into the response message). The plain DTO returned
+// for the shell bridge is built while the response message is still alive. A
+// failure to reach the app is reported to the caller, which decides whether it
+// is fatal: at grain creation it is not, because the grain exists and
+// getWebSession retries the write on the first web request.
 func cacheGrainViewInfo(
 	ctx context.Context,
 	db database.DB,
 	grainID types.GrainID,
 	mainView grain.MainView,
 	into external.UiView,
-) error {
-	return exn.Try0(func(throw exn.Thrower) {
+) (shellViewInfoDTO, bool, error) {
+	var dto shellViewInfoDTO
+	known := false
+	err := exn.Try0(func(throw exn.Thrower) {
 		viewInfoFut, rel := mainView.GetViewInfo(ctx, nil)
 		defer rel()
 		viewInfo, err := viewInfoFut.Struct()
+		throw(err)
+
+		// The future's message is released when this function returns, so
+		// both copies must happen before that; SetViewInfo copies the data.
+		dto, err = shellViewInfoFromCapnp(viewInfo)
+		known = true
 		throw(err)
 
 		tx, err := db.BeginTx(ctx)
@@ -327,13 +333,15 @@ func cacheGrainViewInfo(
 		throw(tx.SetGrainViewInfo(string(grainID), viewInfo))
 		throw(tx.Commit())
 
-		// The future's message is released when this function returns, so
-		// the copy must happen before that; SetViewInfo copies the data.
 		if capnp.Struct(into).IsValid() {
 			into.SetViewInfoKnown(true)
 			throw(into.SetViewInfo(viewInfo))
 		}
 	})
+	if err != nil {
+		return shellViewInfoDTO{}, false, err
+	}
+	return dto, known, nil
 }
 
 type visitorSessionImpl struct {
@@ -851,133 +859,17 @@ func (pc pkgController) Create(ctx context.Context, p external.Package_Controlle
 		title, err := args.Title()
 		exn.WrapThrow(th, "getting title", err)
 
-		actions, err := pc.pkg.Manifest.Actions()
-		exn.WrapThrow(th, "getting actions", err)
-		if actionIndex >= uint32(actions.Len()) {
-			th(errors.New("actionIndex out of bounds"))
-		}
-		grainID := newGrainID()
-
-		// Read the disk-quota default before opening the transaction: the
-		// layered settings source queries the database itself (M6-05b).
-		diskQuotaDefault := diskQuotaSetting(pc.server.settings, pc.server.log)
-		diskQuotaAvailable := projectQuotaAvailable(pc.server.grainsDir())
-		var projectID int64
-
-		tx, err := pc.server.db.BeginTx(ctx)
-		exn.WrapThrow(th, "creating database transaction", err)
-
-		defer tx.Rollback()
-		accountID, err := tx.CredentialAccount(pc.userSession.Credential)
-		exn.WrapThrow(th, "getting account id", err)
-		role, err := tx.CredentialRole(pc.userSession.Credential)
-		exn.WrapThrow(th, "getting role", err)
-		if !role.Encompasses(types.RoleUser) {
-			th(ErrInsufficientRole)
-		}
-		// The controller capability may be held from an earlier session, or
-		// copied by a caller, so list filtering alone is not an access check.
-		// Admit only the owner's package, a global package, or an admin.
-		if !packageAccessibleTo(role, accountID, pc.pkg) {
-			th(ErrInsufficientRole)
-		}
-
-		err = os.MkdirAll(
-			filepath.Join(pc.server.grainsDir(), string(grainID), "sandbox"),
-			0770,
-		)
-		exn.WrapThrow(th, "creating grain sandbox directory", err)
-		err = tx.AddGrain(database.NewGrain{
-			GrainID: grainID,
-			PkgID:   pc.pkg.ID,
-			Title:   title,
-			OwnerID: accountID,
-		})
-		exn.WrapThrow(th, "creating grain in database", err)
-		if diskQuotaAvailable {
-			projectID, err = tx.AllocateGrainProjectID(grainID)
-			exn.WrapThrow(th, "allocating grain project id", err)
-		}
-
-		startArg, err := exn.Try(func(throw exn.Thrower) string {
-			_, seg := capnp.NewSingleSegmentMessage(nil)
-			launchCmd, err := grainagent.NewRootLaunchCommand(seg)
-			throw(err)
-			launchCmd.SetInitGrain(actionIndex)
-			return base64.StdEncoding.EncodeToString(seg.Data())
-		})
-		exn.WrapThrow(th, "encoding LaunchCommand", err)
-
 		results, err := p.AllocResults()
 		th(err)
-
-		_ = results.SetId(string(grainID))
 		v, err := results.NewView()
 		th(err)
-		th(v.SetTitle(title))
-		th(v.SetSubdomain(string(grainID)))
-		sessionToken, err := session.GrainSession{
-			GrainID:   grainID,
-			SessionID: pc.userSession.SessionID,
-			AccountID: string(accountID),
-		}.Seal(pc.sessionStore)
-		exn.WrapThrow(th, "creating grain session token", err)
-		th(v.SetSessionToken(sessionToken))
-		th(v.SetController(external.UiView_Controller_ServerToClient(uiViewControllerImpl{
-			GrainID: grainID,
-			Session: pc.userSession,
-			DB:      pc.server.db,
-			Server:  pc.server,
-		})))
-		exn.WrapThrow(th, "committing database transaction", tx.Commit())
 
-		// Assign the filesystem project quota to the new directory (M6-05b
-		// R1). Non-fatal: without it the periodic size check still enforces
-		// the quota, and the next pass retries the assignment.
-		if projectID != 0 {
-			if err := applyProjectQuota(pc.server.grainSandboxDir(grainID), uint32(projectID), diskQuotaDefault, true); err != nil {
-				pc.server.log.Warn("grain created but its project quota could not be assigned",
-					"grain", grainID, "projectId", projectID, "error", err)
-			}
-		}
-
-		// TODO: maybe change container.Command so it can take tx instead of a DB?
-		// But probably we shouldn't do the actual spawning in a tx anyway.
-		var start containerStarter
-		pc.server.state.With(func(state *serverState) {
-			start = state.startContainer
-			if start == nil {
-				start = state.containers.Start
-			}
-		})
-		c, err := start(context.TODO(), pc.server.log, pc.server.db, grainID, []string{startArg})
-		exn.WrapThrow(th, "starting container", err)
-		// Track the container so lifecycle operations (restart, trash,
-		// purge) can stop it; ContainerSet.Start already records its
-		// own, this covers an injected test factory.
-		pc.server.state.With(func(st *serverState) {
-			if _, ok := st.containers.containersByGrainID[grainID]; !ok {
-				st.containers.containersByGrainID[grainID] = c
-			}
-		})
-
-		// Cache the app's ViewInfo now, so the share dialog can show the
-		// app's permissions before the grain has been opened once. This is
-		// deliberately not fatal: the grain exists and its container is
-		// running, and getWebSession retries the write on the first web
-		// request. Failing here would report an error for a grain that was
-		// in fact created.
-		mainView := grain.MainView(c.Bootstrap.AddRef())
-		defer mainView.Release()
-		if err := cacheGrainViewInfo(ctx, pc.server.db, grainID, mainView, v); err != nil {
-			pc.server.log.Warn(
-				"grain created but its ViewInfo could not be cached",
-				"grain", grainID,
-				"error", err,
-			)
-		}
+		dto, err := pc.server.createGrainFromPackage(
+			ctx, pc.userSession, pc.pkg, actionIndex, title, v,
+		)
+		th(err)
+		_ = results.SetId(dto.ID)
 	})
-
 }
 
 type userSessionImpl struct {

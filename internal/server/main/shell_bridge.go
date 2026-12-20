@@ -191,4 +191,21 @@ func (s *server) registerShellBridge(r *mux.Router) {
 		HandlerFunc(s.handleShellLocale)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/login/email").Methods(http.MethodPost).
 		HandlerFunc(s.handleShellLoginEmail)
+	// M12-04: grain snapshot and lifecycle endpoints.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellGrains)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellCreateGrain)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/rename").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellRenameGrain)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/trash").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellTrashGrain)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/restore").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellRestoreGrain)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/delete").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellDeleteGrain)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/restart").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellRestartGrain)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/update-app").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellUpdateGrainApp)
 }
