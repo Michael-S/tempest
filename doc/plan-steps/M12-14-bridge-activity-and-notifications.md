@@ -187,4 +187,5 @@ Named in R3: `TestShellActivity`, `TestShellMarkActivityRead`,
   `./scripts/doc-check.sh` passes (67 commands, 300 references). Endpoints and
   DTOs are documented in `doc/develop/shell-bridge.md`. No manual browser
   check applies to this bridge-only step. No schema change, no legacy-import
-  parity mapping. `M12-15` is next in plan order.
+  parity mapping. `M12-15` has since been implemented; `M12-16` is next in plan
+  order.

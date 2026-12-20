@@ -178,4 +178,5 @@ JS: `redeem.test.js`.
   JS-only change). The manual browser check was not run (no dev
   server/browser); the route, guest flow and error paths are covered by the
   JS tests. No database schema change, no legacy-import parity mapping.
-  `M12-14` has since been implemented; `M12-15` is next in plan order.
+  `M12-14` and `M12-15` have since been implemented; `M12-16` is next in plan
+  order.

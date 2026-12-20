@@ -214,4 +214,5 @@ Named in R3: `TestShellDebugLog`, `TestShellUsage`, `TestShellCapabilities`,
   references). No JS/browser surface is added by this bridge-only step, so the
   manual browser check does not apply. `M12-10`, `M12-11` and `M12-12` have
   since been implemented, and `M12-13` has since been implemented, and
-  `M12-14` followed; next in plan order is `M12-15`.
+  `M12-14` followed; `M12-15` has since been implemented, and `M12-16` is next
+  in plan order.

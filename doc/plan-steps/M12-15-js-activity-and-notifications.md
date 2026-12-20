@@ -5,7 +5,7 @@ Plan item: M12.15
 Depends on: M12-03, M12-05, M12-14
 Blocks: M12-20
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -147,3 +147,68 @@ JS: `activity.test.js`.
 - Activity titles/bodies/captions are app-provided; render with `textContent`.
 - Mark-read is idempotent server-side, but send it only for unread entries to
   match the old shell; the reply's unread count is authoritative.
+
+## Implementation notes
+
+- Status: implemented. New `internal/server/embed/shell/views/activity.js`
+  owns the `#/activity` route, the `BootstrapLoaded` poll start/stop hook and
+  the `MarkActivityRead` action dispatch. New
+  `internal/server/embed/shell/views/notifications.js` builds the ongoing
+  notification strip (stable rows keyed by id, caption fallback
+  `grain.ongoing`, `grain.ongoing_label`, dismiss button) and dispatches
+  `DismissNotification`. `internal/server/embed/shell/state.js` carries the
+  state fields (`activityFeed`, `activityLoaded`, `activityNext`,
+  `unreadActivity`, `ongoingNotifications`, `activityPolling`,
+  `activityInFlight`, `activityGeneration`), the actions `startActivityPoll`,
+  `stopActivityPoll`, `pollActivity`, `markActivityRead` and
+  `dismissNotification`, and the result message handlers (`ActivityResult`,
+  `NotificationsFetched`, `ActivityRead`, `NotificationDismissed`).
+  `views/shell.js` now labels the bell from `unreadActivity` and inserts or
+  removes the strip as the first `.main-ui__content` child (above the demo and
+  guest banners) only when the list is non-empty; `main.js` side-effect-imports
+  `views/activity.js`.
+- Polling: one chain starts only from `BootstrapLoaded` when the session has
+  `hasUser`; a repeat bootstrap or `Navigate` to `#/activity` keeps the running
+  chain. Each tick calls `GET /shell/api/activity?since=` and
+  `GET /shell/api/notifications` in one `Promise.allSettled`, guards against
+  overlap with `activityInFlight`, checks a module-monotonic generation stored
+  in `state.activityGeneration` before applying replies, and schedules the next
+  tick with `setTimeout(…, 30000)` only after the tick settles. An activity
+  failure appends the error and keeps the cursor/feed; a notifications failure
+  is silent and keeps the previous strip (mirroring the wasm shell's
+  `Unread: -1` / `NotificationsFetched: false` semantics). The feed applies the
+  same `since == 0` replace, otherwise de-dupe-by-id merge and 200-entry cap as
+  `ActivityResult`.
+- Activity page: header, loading/empty text, then `.activity-feed` with
+  `.activity-grain` sections in first-appearance order, `li.activity-item`
+  (plus `activity-item--unread` when unread), links
+  `#/grain/<id>[/path]` (leading slashes trimmed; empty path omits the suffix),
+  local `YYYY-MM-DD HH:MM` timestamps. Clicking an unread item dispatches
+  `MarkActivityRead` (POST `{"ids":[id]}` with CSRF) and calls `router.navigate`
+  like the wasm shell; already-read items navigate without a POST. The reply
+  marks the entry read and sets `unreadActivity` from the server count.
+- Deviations (minor): the placeholder `state.activity = {unread, items}` from
+  the earlier scaffold was replaced by the R1 field names (`unreadActivity`,
+  `activityFeed`, etc.) and `shell_view.test.js` was updated to set
+  `state.unreadActivity`; activity DTOs are normalised on receipt (numeric
+  cursors/ids, string text fields, boolean `read`) so rendering cannot see
+  odd types; the strip mounts by insert/remove at the top of the content
+  container rather than staying hidden. No bridge, schema or legacy-import
+  change.
+- Tests: `internal/server/embed/jstest/activity.test.js` has 8 cases covering
+  guest/user chain start, repeat bootstrap and navigation non-duplication,
+  cursor progression and non-overlap, failed activity/notifications preserving
+  cursor/strip, since=0 replace vs merge/dedupe/cap, bell label and
+  loading/empty/grouped page/time format/unread class, unread click payload +
+  navigation and read-click no-op, strip visibility/placement/caption fallback,
+  and dismiss success/failure including `encodeURIComponent` ids. RED proven by
+  ten compiling mutations (replace-vs-merge, cap, dedupe, read-click guard,
+  unread class, notifications failure, overlap guard, guest start guard,
+  caption fallback, dismiss failure), each failing the expected case; the guest
+  start guard is duplicated in the view hook and `startActivityPoll`, so the
+  guest test was proven RED by mutating both. `./scripts/run-js-tests.sh`
+  passes (94 tests; baseline 86), `./scripts/run-tests.sh -count=1 -timeout 30m`
+  passes, `make build` passes and `./scripts/doc-check.sh` passes (67 commands,
+  300 references). The manual browser check was not run (covered by the JS
+  tests). No schema change, no legacy-import parity mapping.
+- `M12-16` is next in plan order.
