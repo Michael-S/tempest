@@ -220,6 +220,7 @@ legacy-import parity mapping. All catalog keys already existed in
   xz-decoding install test alone takes ~1.5 min; the package run took over
   10 minutes), so the suite was run with the forwarded `-timeout 30m` flag and
   every package passed. The manual browser smoke test was not run (no dev
-  server/browser); the page is covered by the JS tests. Next in plan order is
-  `M12-09` (`M12-04` is implemented). `M12-18` is planned to share
+  server/browser); the page is covered by the JS tests. `M12-09` has since
+  been implemented; next in plan order is `M12-10` (`M12-06`, `M12-09`
+  implemented). `M12-18` is planned to share
   `installGlobal` and call `loadApps` after a successful market install.

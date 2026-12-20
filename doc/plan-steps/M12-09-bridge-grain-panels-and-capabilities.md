@@ -5,7 +5,7 @@ Plan item: M12.9
 Depends on: M12-04
 Blocks: M12-10
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -164,3 +164,53 @@ Named in R3: `TestShellDebugLog`, `TestShellUsage`, `TestShellCapabilities`,
   mandatory rather than writing a second delete path.
 - Reading usage may start no container; check `GetUsage`'s implementation for
   how it reads the cgroup state and mirror it exactly.
+
+## Implementation notes
+
+- Added `internal/server/main/shell_bridge_grain_panels.go`:
+  `GET /shell/api/grains/{id}/debug-log?sinceSeq=N`,
+  `GET /shell/api/grains/{id}/usage`,
+  `GET /shell/api/grains/{id}/capabilities` and
+  `POST /shell/api/grains/{id}/capabilities/revoke` (session + CSRF), with DTOs
+  matching R1's field lists and routes registered in `shell_bridge.go`.
+- Extracted the shared controller helpers in
+  `internal/server/main/viewcontroller.go`; the capnp methods are now thin
+  wrappers: `debugLogSince` (GetDebugLog), `usageSnapshot` (GetUsage),
+  `listCapabilities` (ListCapabilities) and `revokeCapability` with
+  `capabilityRevokeResult` (RevokeCapability). No authorization, audit, drop or
+  validation logic is duplicated in the bridge; the revoke handler calls the
+  same helper, so its error classification, `capability.revoke` audit row and
+  last-reference `MainView.drop` are shared.
+- Tests: `internal/server/main/shell_bridge_panels_test.go`
+  (`TestShellDebugLog`, `TestShellUsage`, `TestShellCapabilities`,
+  `TestShellRevokeCapability`) cover ordering/cursor/sinceSeq/bad query, 403
+  non-owner, admin, 404 unknown, 401 no session, the unavailable and live
+  cgroup usage shapes with memory details and RFC3339 `sampledAt`, offered
+  descriptors/tags (including a high 64-bit `0xfedcba9876543210` tag id as
+  lowercase hex) and saved rows (unpadded base64url prefix, folded label,
+  kind, no token in the body), revoke success with audit, idempotent
+  unknown/repeat, ambiguous `ok:false` deleting nothing, trashed-grain 409 and
+  invalid/empty/padded/overlong base64url 400s. RED proven by nine compiling
+  mutations (debug/usage/capabilities/revoke authorization disabled, usage
+  `sampledAt` suppressed, saved prefix encoded padded, decoded length check
+  disabled, trashed check disabled, ambiguous branch disabled); all failed the
+  expected test and were restored.
+- Deviations: (1) The existing capnp revoke accepts any prefix length from 1
+  to 32 bytes (it only refuses empty or >32) and reports those refusals as
+  `ok:false`; the bridge keeps that model, so it returns 400 only for empty,
+  padded, non-base64url or >32-byte decoded prefixes and still allows short
+  prefixes so ambiguity handling works per R1's "if the existing implementation
+  does" clause (it does not require exactly 8 bytes). (2) `tag.id` is already
+  formatted by `powerbox.OfferedTag.ID` (`0x%016x`), so the handler passes it
+  through. (3) `sampledAt` is RFC3339 UTC; `time` is Unix milliseconds matching
+  the capnp field, and `nextSeq` is the ring's next assigned sequence (equal to
+  the last returned line's seq after a non-empty read, so passing it back as
+  `sinceSeq` returns only newer lines).
+- Doc: endpoint/DTO documentation added to `doc/develop/shell-bridge.md`
+  (committed with the code). No database schema change, so no legacy-import
+  parity mapping. DoD: named tests pass; `./scripts/run-tests.sh -count=1
+  -timeout 30m` passes (all packages, `internal/server/main` 724s),
+  `make build` passes, `./scripts/doc-check.sh` passes (67 commands, 298
+  references). No JS/browser surface is added by this bridge-only step, so the
+  manual browser check does not apply. `M12-10` is next in plan order
+  (`Depends on: M12-06, M12-09`, both implemented).

@@ -278,5 +278,5 @@ No schema change, so no legacy-import parity mapping.
   and was restored. `./scripts/run-js-tests.sh` (49 tests),
   `./scripts/run-tests.sh -count=1`, `make build` and
   `./scripts/doc-check.sh` pass. The manual browser check was not run
-  (covered by the JS tests). `M12-08` followed it; next in plan order is
-  `M12-09`.
+  (covered by the JS tests). `M12-08` followed it; `M12-09` has since been
+  implemented, so next in plan order is `M12-10`.
