@@ -17,6 +17,7 @@ import (
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/config"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/tempest/pkg/exp/spk"
 	"zenhack.net/go/tempest/pkg/exp/util/bytestream"
 	"zenhack.net/go/util/exn"
@@ -50,7 +51,8 @@ func checkApiVersion(m packagecapnp.Manifest) error {
 	minVer, maxVer := m.MinApiVersion(), m.MaxApiVersion()
 	if minVer > SupportedApiVersion || maxVer < SupportedApiVersion {
 		return fmt.Errorf(
-			"package supports app API version %d-%d, but this server implements API version %d",
+			"%w: package supports app API version %d-%d, but this server implements API version %d",
+			errUnsupportedAPIVersion,
 			minVer, maxVer, SupportedApiVersion,
 		)
 	}
@@ -120,42 +122,69 @@ func startInstallStream(
 	return s
 }
 
-func (s *installStream) install(ctx context.Context, r io.Reader) {
+// errInvalidPackage is the user-facing sentinel for a package whose bytes
+// could not be unpacked or verified. The detailed spk.Unpack error can name
+// temporary paths, so callers log it and return this message instead.
+var errInvalidPackage = errors.New("invalid or unreadable package")
+
+// errUnsupportedAPIVersion marks a package whose declared app API range does
+// not include SupportedApiVersion (a user-facing 400 on the bridge).
+var errUnsupportedAPIVersion = errors.New("unsupported app API version")
+
+// installPackageResult is the outcome of installing an .spk from a reader.
+// dbPkg is the stored package row (its manifest carries appVersion/appId).
+type installPackageResult struct {
+	pkgID     types.ID[external.Package]
+	dbPkg     database.Package
+	unchanged bool
+}
+
+// installPackageFromReader is the shared install pipeline used by the capnp
+// InstallStream (startInstallStream) and POST /shell/api/packages/install
+// (M12-07 R1): unpack and verify the archive, enforce the API-version range,
+// apply the role/global rule, run the post-unpack duplicate guard, write the
+// row and pages, and mark it ready. It returns the stored row and whether the
+// duplicate guard skipped all mutation.
+func (s *server) installPackageFromReader(
+	ctx context.Context,
+	sess session.UserSession,
+	r io.Reader,
+	global bool,
+	force bool,
+) (installPackageResult, error) {
 	// Always remove the unpacked tree. After a successful install the
 	// directory has already been renamed into place, so this is a no-op for
 	// the payload and only removes the scratch parent.
-	dirs := s.userSession.visitor.server
 	var unpackedDir string
 	defer func() {
 		if unpackedDir != "" {
 			_ = os.RemoveAll(unpackedDir)
 			_ = os.RemoveAll(filepath.Dir(unpackedDir))
 		}
-		close(s.ready)
 	}()
 
+	var res installPackageResult
 	err := exn.Try0(func(throw exn.Thrower) {
-		db := s.userSession.visitor.server.db
-		meta, err := spk.Unpack(dirs.tempDir(), r)
-		throw(err)
+		meta, err := spk.Unpack(s.tempDir(), r)
+		if err != nil {
+			throw(fmt.Errorf("%w: %w", errInvalidPackage, err))
+		}
 		unpackedDir = meta.Dir
 		throw(checkApiVersion(meta.Manifest))
 
 		id := types.ID[external.Package](meta.Hash.ID())
 
-		// AddPackage is idempotent: reinstalling an already-present package
-		// updates its metadata (notably appId and the version columns) and
-		// keeps the original install time.
-		tx, err := db.BeginTx(ctx)
+		tx, err := s.db.BeginTx(ctx)
 		throw(err)
+		defer tx.Rollback()
 		// Sandstorm packages are signed by an app key; the AppID is only
 		// available here, from the verified signature, and is stored in
 		// Sandstorm's base32 text format so it matches imported packages.
-		accountID, err := tx.CredentialAccountID(s.userSession.visitor.userSession.Credential)
+		accountID, err := tx.CredentialAccountID(sess.Credential)
 		throw(err)
 		owner := accountID
-		if s.global {
-			role, err := tx.CredentialRole(s.userSession.visitor.userSession.Credential)
+		if global {
+			role, err := tx.CredentialRole(sess.Credential)
 			throw(err)
 			if !role.Encompasses(types.RoleAdmin) {
 				throw(ErrInsufficientRole)
@@ -171,12 +200,11 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 		// normal path below.
 		var dbPkg database.Package
 		unchanged := false
-		if !s.force {
+		if !force {
 			existing, ready, err := tx.PackageByID(types.ID[database.Package](id))
 			switch {
-			case err == nil && ready && packageVisibleInScope(existing, accountID, s.global):
+			case err == nil && ready && packageVisibleInScope(existing, accountID, global):
 				unchanged = true
-				s.unchanged = true
 				dbPkg = existing
 			case err != nil && !errors.Is(err, sql.ErrNoRows):
 				throw(err)
@@ -199,9 +227,9 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 
 			// Move the extracted package into place. If it is already there,
 			// keep the existing copy and drop the fresh one.
-			dest := filepath.Join(dirs.packagesDir(), string(id))
+			dest := filepath.Join(s.packagesDir(), string(id))
 			if _, err := os.Stat(dest); os.IsNotExist(err) {
-				if err := os.MkdirAll(dirs.packagesDir(), 0700); err != nil {
+				if err := os.MkdirAll(s.packagesDir(), 0700); err != nil {
 					throw(err)
 				}
 				throw(moveDir(meta.Dir, dest))
@@ -210,26 +238,52 @@ func (s *installStream) install(ctx context.Context, r io.Reader) {
 			}
 			// Otherwise it is already installed; nothing to move.
 
-			tx, err = db.BeginTx(ctx)
+			tx, err = s.db.BeginTx(ctx)
 			throw(err)
+			defer tx.Rollback()
 			throw(tx.ReadyPackage(types.ID[database.Package](id)))
 			dbPkg, _, err = tx.PackageByID(types.ID[database.Package](id))
 			throw(err)
 			throw(tx.Commit())
 		}
 
-		pkg, err := packageCapnp(dbPkg, s.userSession.visitor)
-		throw(err)
-		s.pkg = pkg
-		s.pkgID = id
+		res = installPackageResult{
+			pkgID:     id,
+			dbPkg:     dbPkg,
+			unchanged: unchanged,
+		}
 	})
+	if err != nil {
+		return installPackageResult{}, err
+	}
+	return res, nil
+}
+
+func (s *installStream) install(ctx context.Context, r io.Reader) {
+	defer close(s.ready)
+	res, err := s.userSession.visitor.server.installPackageFromReader(
+		ctx,
+		s.userSession.visitor.userSession,
+		r,
+		s.global,
+		s.force,
+	)
 	if err != nil {
 		s.installErr = err
 		// Unblock the writer, if any, with the real error.
 		if closer, ok := r.(interface{ CloseWithError(error) error }); ok {
 			_ = closer.CloseWithError(err)
 		}
+		return
 	}
+	pkg, err := packageCapnp(res.dbPkg, s.userSession.visitor)
+	if err != nil {
+		s.installErr = err
+		return
+	}
+	s.pkg = pkg
+	s.pkgID = res.pkgID
+	s.unchanged = res.unchanged
 }
 
 // packageVisibleInScope reports whether an installed package row satisfies an

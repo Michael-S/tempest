@@ -208,4 +208,11 @@ func (s *server) registerShellBridge(r *mux.Router) {
 		HandlerFunc(s.handleShellRestartGrain)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/update-app").Methods(http.MethodPost).
 		HandlerFunc(s.handleShellUpdateGrainApp)
+	// M12-07: grouped apps list, upload install and uninstall.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/apps").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellApps)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/packages/install").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellInstallPackage)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/packages/{id}/uninstall").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellUninstallPackage)
 }

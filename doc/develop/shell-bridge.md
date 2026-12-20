@@ -110,3 +110,75 @@ validation, 401 without a live session, 403 for role, authorization or CSRF
 failures, 404 for an unknown or invisible grain/package, 409 for state
 conflicts (a trashed grain, an unready package) and 500 for internal failures,
 which are logged and reported generically.
+
+## Apps and packages
+
+`GET /shell/api/apps` returns the caller's visible packages grouped for the
+Apps page, sorted by title with unknown apps last:
+
+```json
+{
+  "apps": [
+    {
+      "key": "app id or package id",
+      "unknown": false,
+      "title": "App title",
+      "description": "Marketing description",
+      "marketingVersion": "1.2",
+      "website": "https://example.org",
+      "packages": [{"id": "package id", "version": 2}],
+      "actions": [
+        {"index": 0, "title": "", "nounPhrase": "document", "description": "..."}
+      ]
+    }
+  ],
+  "warnings": ["package <id> has no readable manifest; skipped"]
+}
+```
+
+- Requires the user role (visitors get 403). It reads
+  `CredentialPackages` — the same visibility as `UserSession.listPackages` —
+  and groups with `appinfo.Group`; `packages` are newest first and `actions`
+  come from the newest package's manifest.
+- `key` is the canonical app ID (with Sandstorm app-ID replacements resolved),
+  or the package ID with `unknown: true` for legacy rows with no `appId`.
+- `warnings` are the plain strings `Group` returns; the shell shows each as
+  `.error-notice.app-warning`.
+
+`POST /shell/api/packages/install` uploads an `.spk` as the raw request body
+(`Content-Type: application/octet-stream`). Optional `global` and `force`
+booleans are query parameters (`?global=true&force=true`):
+
+```json
+{"packageId": "package id", "appId": "base32 app id", "appVersion": 3, "unchanged": false}
+```
+
+- Requires a session, CSRF header and the user role; `global=true` also
+  requires the admin role.
+- The body is capped at 200 MiB (`MaxBytesReader`; oversize is 413) and runs
+  through the shared `installPackageFromReader` pipeline used by the capnp
+  `Package.InstallStream` (signature verification, API-version check,
+  duplicate guard and filesystem move). `unchanged` is true when the
+  post-unpack duplicate guard skipped mutation; `force=true` bypasses it.
+- An unreadable or unsigned upload is 400 `invalid or unreadable package` (the
+  detailed error is logged server-side, never returned); an unsupported API
+  version is 400 with the version range.
+
+`POST /shell/api/packages/{id}/uninstall` requires a session and CSRF header.
+It runs the same `uninstallPackage` rules as `UserSession.uninstallPackage`
+and always answers 200 for an intentional refusal so the Apps page can show
+the reason inline:
+
+```json
+{"ok": true, "reason": ""}
+```
+
+- A refusal (`ok: false`) covers a visitor, an inaccessible package, a global
+  package for a non-admin, grains still using the package, and an unknown
+  package id. Only internal errors are 500.
+- On success the package row is committed as deleted and its directory is
+  removed; a failed directory removal is logged and the row stays deleted.
+
+The Apps page uses the existing `GET /app-icon/{appId}/{context}` route for
+icons and reuses the Market routes (`/account/apps/index*`,
+`/account/apps/install-url`) unchanged.
