@@ -212,5 +212,5 @@ Named in R3: `TestShellDebugLog`, `TestShellUsage`, `TestShellCapabilities`,
   -timeout 30m` passes (all packages, `internal/server/main` 724s),
   `make build` passes, `./scripts/doc-check.sh` passes (67 commands, 298
   references). No JS/browser surface is added by this bridge-only step, so the
-  manual browser check does not apply. `M12-10` is next in plan order
-  (`Depends on: M12-06, M12-09`, both implemented).
+  manual browser check does not apply. `M12-10` has since been implemented;
+  next in plan order is `M12-11` (`Depends on: M12-04`, implemented).

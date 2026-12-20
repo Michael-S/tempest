@@ -263,8 +263,9 @@ No schema change, so no legacy-import parity mapping.
   churn while the old shell still exists). (2) Empty-slot reuse uses the
   lowest free index (the R2 wording) rather than Go `PoolSlice`'s LIFO free
   list; this only matters when two holes exist, and the DOM-slot invariants
-  are identical. (3) The debug log menu button toggles `debugLogOpen` only;
-  the panel and polling arrive with M12-10 R1 as planned. (4) `dom_stub.js`
+  are identical. (3) The debug log menu button toggles `debugLogOpen`; M12-10
+  R1 has since added the open/close state, polling, epoch guard and panel.
+  (4) `dom_stub.js`
   gained `insertBefore`/`replaceChild` so the iframe host can replace a
   slot's node without detaching other iframes.
 - Tests: `internal/server/embed/jstest/tabs.test.js`,
@@ -278,5 +279,5 @@ No schema change, so no legacy-import parity mapping.
   and was restored. `./scripts/run-js-tests.sh` (49 tests),
   `./scripts/run-tests.sh -count=1`, `make build` and
   `./scripts/doc-check.sh` pass. The manual browser check was not run
-  (covered by the JS tests). `M12-08` followed it; `M12-09` has since been
-  implemented, so next in plan order is `M12-10`.
+  (covered by the JS tests). `M12-08` followed it; `M12-09` and `M12-10`
+  have since been implemented, so next in plan order is `M12-11`.

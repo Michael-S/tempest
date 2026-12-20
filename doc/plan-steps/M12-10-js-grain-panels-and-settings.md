@@ -5,7 +5,7 @@ Plan item: M12.10
 Depends on: M12-06, M12-09
 Blocks: M12-20
 Size: one to two days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -187,3 +187,92 @@ JS: `grain_panels.test.js`.
 - The revoke button is inside a modal-managed page; when the modal opens, the
   global Escape handler must close this modal (extend the `modalKey` mapping
   for `FocusGrainSettings` + `confirm`, mirroring `a11y.go`).
+
+## Implementation notes
+
+- Added `internal/server/embed/shell/views/format.js` with the pure
+  formatters (`formatBytes` MiB/KiB, `formatCPUSeconds`, `formatCPUPercent`,
+  `formatDebugLogTime` local 24-hour HH:MM:SS, `debugLogLineText`,
+  `formatUnixDate` local YYYY-MM-DD, `capabilityKindText`), and
+  `internal/server/embed/shell/views/grain_panels.js` with `createUsagePanel`,
+  `createDebugLogPanel`, `debugLogCopyText`, `copyTextToClipboard` (Clipboard
+  API with temporary-textarea `execCommand("copy")` fallback guarded for
+  absent APIs), `createGrainSettingsView` and the registered
+  `grain-settings` route (per-document view cache). `main.js` side-effect
+  imports the module; `open_grains.js` imports the two panel builders and
+  renders them inside the focused tab after the rename form (reconciling row
+  children in place so the rename input keeps focus while a panel appears).
+- `state.js` gained the open-grain fields `debugLog`, `debugLogNextSeq`,
+  `debugLogEpoch`, `usage`, `usageLoaded`, `usageEpoch`, `usagePolling` (and
+  the existing `debugLogOpen`), the expanded `grainSettings` state
+  (`grainId`, `loaded`, `loadFailed`, `loading`, `error`, `offered`, `saved`,
+  `confirm`), and the actions/handlers for debug log (`toggleDebugLog`,
+  `fetchDebugLog`, `pollDebugLog`, `DebugLogLines`, 2 s poll after each reply
+  with captured epoch/sinceSeq, max `DEBUG_LOG_MAX_LINES = 2000` dropping
+  oldest, stale epoch dropped), usage (`fetchGrainUsage`, `pollGrainUsage`,
+  `GrainUsageReceived`, 5 s poll after each reply, start on grain focus, tab
+  restore and snapshot arrival, epoch bump on focus, stop when focus leaves),
+  and capabilities (`loadCapabilities`, `revokeCapability`,
+  `CapabilitiesLoaded`, `CapabilitiesLoadFailed`, `RequestRevokeCapability`,
+  `CancelRevokeCapability`, `ConfirmRevokeCapability`,
+  `CapabilityRevokeResult`; `ok:true` reloads, `ok:false`/transport failure
+  sets the inline error, mirroring the wasm shell). `Navigate` resets the
+  settings state and loads capabilities on route enter; `GrainsLoaded` starts
+  usage for a late-arriving deep-linked grain and retries a settings load only
+  when none is in flight or loaded.
+- `a11y.js` added `modalKey(st)` (the wasm `a11y.go` mapping for
+  `grain-settings` + `confirm`) and `syncModalFocus(doc, key)` built on the
+  M12-03 `FocusTrap`: it records the trigger (`doc.activeElement`; the revoke
+  button focuses itself before dispatching), opens the trap and focuses the
+  first modal control when the key changes to a dialog, releases the trap and
+  restores focus when the key clears. `views/shell.js` calls it after the DOM
+  update. The modal markup is the wasm `viewModal` shape (`div.modal-dialog`
+  role dialog/aria-modal/aria-label, `.modal-dialog__popup`, content,
+  `.modal-dialog__close` `.close-button`), so a11y's Escape/Tab handling sees
+  it and the catalog's `capabilities.revoke_*` keys render unchanged.
+- Deviations/interpretations:
+  1. `debugLogCopyText` mirrors the wasm shell's `strings.Builder`: each
+     rendered line gets a trailing `\n` (R1 says joined with `\n`; the copy
+     button text ends with a newline). The test asserts that exact string.
+  2. `grainSettings` carries the extra `loading` flag beyond R3's state list
+     so the deep-link snapshot hook does not start a second capabilities
+     request while the route-enter request is in flight.
+  3. `tokenHashPrefix` is the server's unpadded base64url string from the
+     capabilities DTO and is posted back unchanged as
+     `{"tokenHashPrefix": prefix}` (no decode/re-encode, no padding); the
+     test fixture uses `-__-_fz7_wE` to prove `-`/`_` survive.
+  4. Usage starts on `#/grain/<id>` route entry, the exported focus helpers,
+     tab restore and late snapshot arrival; settings/share-grain navigation
+     advances the usage epoch so a grain-page poll stops. Empty debug-log
+     replies keep the lines array reference so the panel does not scroll when
+     no lines arrived (scroll is deferred with `setTimeout(0)` only when a new
+     lines array arrived).
+- Tests: `internal/server/embed/jstest/grain_panels.test.js` has nine tests:
+  pure formatter table (bytes KiB/MiB boundary, CPU seconds/percent,
+  HH:MM:SS local time, line text with/without time, local YYYY-MM-DD, kind
+  mapping); usage panel rows/unavailable/nonzero detail rows/soft+hard+size
+  disk suffixes; usage focus fetch, 5 s timer, duplicate-snapshot suppression,
+  stale epoch discard, stop-on-blur and refocus; debug log open sinceSeq 0,
+  chained poll, stale epoch reply/poll while open, close/reopen epochs,
+  2000-line cap; panel empty placeholder, scroll only on new lines, line
+  classes/formatting, copy text and clipboard/textarea fallback; settings
+  offered table (rowspan, quality, unknown interface, tag code, canonical
+  URL/auth/OAuth scopes/no scopes/unreadable/no details, untagged) and saved
+  table (headers, label/kind/source/date fallbacks, aria-label, revoke
+  button), loading and empty/error states; deep-link route load and heading
+  update after snapshot without a second request; modal open/attributes,
+  Escape and cancel/close without POST and focus restore; confirm POST body
+  (`-__-_fz7_wE`, CSRF header, no padding), ok reload/row removal, `ok:false`
+  message and fallback, transport failure, unlabeled fallback label. RED was
+  proven by ten compiling mutations (DebugLogLines and pollDebugLog stale
+  epoch guards, 2000-line cap, usage stop-on-blur, offered rowspan, base64url
+  payload padding, reload-after-ok, modal focus restore, scroll guard); each
+  failed the expected test and was restored.
+- DoD: `./scripts/run-js-tests.sh` passes (65 tests), `./scripts/run-tests.sh
+  -count=1 -timeout 30m` passes (all packages), `make build` passes,
+  `./scripts/doc-check.sh` passes (67 commands, 298 references; one initial
+  run hit the known `is_valid_make_target` pipefail flake on `test-app` and
+  passed on rerun). The manual browser check was not run (no dev
+  server/browser); the panels, settings page and modal are covered by the JS
+  tests. No database schema change, no legacy-import parity mapping.
+  `M12-11` is next in plan order (`Depends on: M12-04`, implemented).

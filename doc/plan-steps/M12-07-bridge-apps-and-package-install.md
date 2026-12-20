@@ -225,5 +225,5 @@ No schema change, so no legacy-import parity mapping.
   RemoveAll cleanup: directory not empty` flake in `internal/server/main`
   (it passes standalone, reproduced three times, unrelated to this change).
   The manual browser check was not run; the bridge endpoints are covered by
-  the tests. `M12-08` and `M12-09` have since been implemented; next in plan
-  order is `M12-10` (`M12-06`, `M12-09` implemented).
+  the tests. `M12-08`, `M12-09` and `M12-10` have since been implemented; next
+  in plan order is `M12-11` (`M12-04` implemented).
