@@ -146,6 +146,29 @@ name; look the table up in the migration that creates it.
 | `M11-02a` | implemented |
 | `M11-02b` | implemented |
 | `M11-02c` | implemented |
+| `M12-01` | planned |
+| `M12-02` | planned |
+| `M12-03` | planned |
+| `M12-04` | planned |
+| `M12-05` | planned |
+| `M12-06` | planned |
+| `M12-07` | planned |
+| `M12-08` | planned |
+| `M12-09` | planned |
+| `M12-10` | planned |
+| `M12-11` | planned |
+| `M12-12` | planned |
+| `M12-13` | planned |
+| `M12-14` | planned |
+| `M12-15` | planned |
+| `M12-16` | planned |
+| `M12-17` | planned |
+| `M12-18` | planned |
+| `M12-19a` | planned |
+| `M12-19b` | planned |
+| `M12-20` | planned |
+| `M12-21` | planned |
+| `M12-22` | planned |
 
 Update this table in the same commit as the step.
 
@@ -254,6 +277,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | M9 resource monitoring | 6 | P2 | Added 2026-12-16 from `doc/resource-monitoring-options.md` (selected options S2, A1-A4, C6). See "M9 resource monitoring" below. |
 | M10 best-practices review | 13 | P2/P3 | Added 2026-12-16 from the Tempest best-practices review (`~/Documents/projects/tempest-best-practices-review.md`, commit `a39ffae`). One-step-per-finding hardening and maintainability work; `M10-01` is the only code defect. See "M10 best-practices review" below. |
 | M11 Sandstorm app market | 4 | P2 | Added 2026-12-18: consume the hosted `apps.sandstorm.org` index via an explicit legacy format setting, then follow up with same-version install detection and an explicit reinstall override. See "M11 Sandstorm app market compatibility" below. |
+| M12 JavaScript web client | 23 | P1 | Added 2026-12-19: replace the Go/TinyGo WASM shell with a no-dependency JavaScript shell and a session-authenticated JSON/SSE shell bridge, then remove the Go shell and TinyGo build. See "M12 JavaScript web client migration" below. |
 
 ## Critical path
 
@@ -2407,6 +2431,166 @@ Ed25519 signature. Signed entries without the fields keep the old listing
 change. No schema change, so the importer and `M7-05a` parity table are
 unchanged. This was the last planned step in the M11 series. See the step's
 Implementation notes.
+
+## M12 JavaScript web client migration
+
+Added 2026-12-19. Goal: replace the Go/TinyGo WebAssembly shell
+(`internal/browser/main`, `cmd/webui`, the loader in
+`internal/server/embed/index.html`, `internal/server/embed/wasm_exec.js` and
+`webui.wasm`) with a plain JavaScript web client under
+`internal/server/embed/shell/`, served and embedded by the existing Go server
+with no external JavaScript dependencies. The server-side capnp API stays for
+apps; the shell gets a small JSON/SSE bridge that reuses the server's existing
+operation and authorization code.
+
+Decisions locked in with the user (2026-12-19):
+
+1. **Transport:** a server-side shell bridge: session-authenticated HTTP JSON
+   under `/shell/api/` plus SSE for server pushes. Existing capnp API and
+   schemas stay unchanged.
+2. **Rollout:** develop the JS shell in parallel behind a runtime selector,
+   port feature by feature, then delete the Go shell and TinyGo/WASM build in
+   the final step.
+3. **Rendering:** vanilla ES modules with explicit targeted DOM updates and a
+   small in-repo helper; no virtual DOM, no framework.
+4. **Tests:** Node's built-in `node:test` for pure logic and a small in-repo
+   DOM stub for view tests, plus browser/Go e2e for real DOM and
+   accessibility. No external JS packages: `package.json` exists only to set
+   `"type": "module"`, there is no npm install, bundler or minifier.
+5. **Layout:** plain ES modules under `internal/server/embed/shell/` embedded
+   directly, no build step; tests under `internal/server/embed/jstest/` (not
+   embedded). The plan ends by deleting `cmd/webui`, `internal/browser/main`,
+   the TinyGo/wasm build and test tooling and unused Go dependencies.
+
+### M12 bridge contract (every bridge step)
+
+- **Namespace and placement.** Root-host routes under `/shell/api/...`.
+  Handlers live in new `internal/server/main/shell_bridge*.go` files in
+  package `servermain`; register them on `r.Host(s.cfg.HTTP.RootDomain)` in
+  `server.go`'s `Handler()` near the existing JSON routes. Tests use the
+  existing `newTestServer`/`serveHTTP` helpers.
+- **Bootstrap:** `GET /shell/api/bootstrap` mirrors the `/_capnp-api`
+  session setup exactly: a live session cookie wins; a rejected cookie is
+  cleared; otherwise mint a guest with `mintAnonymousSession` (429 on the
+  limiter, 500 on error). It returns
+  `{"csrf":"...","hasUser":bool,"isAdmin":bool,"isAnonymous":bool,
+  "locale":"...","demoBannerText":"...","demoResetInterval":"...",
+  "offline":bool}` and sets any guest cookie on the response.
+- **Other endpoints:** `requireShellSession` reads the live user session
+  (`readUserSession`); a rejected cookie is cleared and the response is 401
+  JSON. Guest (anonymous) sessions are valid; `hasUser` is false for them.
+  Never mint a guest outside bootstrap.
+- **CSRF:** every non-GET request must carry header `X-Tempest-CSRF` equal
+  (constant-time) to the session's `csrfToken(sess)`; return 403 JSON on a
+  mismatch. The cookie is `SameSite=Strict` as today.
+- **JSON conventions:** `writeJSON`/`writeJSONError` (already
+  `Cache-Control: no-store`), errors are `{"error":"message"}`, success is
+  200 unless a step says otherwise. Status mapping: 400 validation, 401 no
+  live session, 403 forbidden/role/CSRF, 404 unknown/not visible, 409 state
+  conflict, 429 rate limited, 500 internal. Only user-facing sentinel errors
+  are echoed; unexpected errors are logged and reported generically.
+- **DTO conventions:** camelCase fields; ids are strings; `Data` values
+  (token hashes, hash prefixes, descriptor bytes) are unpadded base64url
+  strings; permission sets are JSON arrays of booleans; timestamps are
+  RFC3339 strings where the equivalent existing JSON route uses strings and
+  Unix seconds where the capnp field is Unix seconds - each step states its
+  exact shape. Never expose a capability handle: operations name the grain
+  or account id and re-run the same authorization predicates as capnp
+  (`authorizeGrainWrite`, `requireGrainOwner`, `lookupPermissions`,
+  `packageAccessibleTo`, role checks).
+- **No SQL in bridge files.** Use `database.Tx` methods. When a capnp handler
+  body is the only implementation of an operation, extract an unexported
+  helper and call it from both the capnp method and the bridge handler; never
+  duplicate authorization, state transitions or validation.
+- **SSE `GET /shell/api/events`:** session authenticated, headers
+  `Content-Type: text/event-stream`, `Cache-Control: no-cache`,
+  `X-Accel-Buffering: no`; flush each event; offer events are
+  `event: offer\ndata: <JSON>\n\n` with the offer DTO; send `: keepalive\n\n`
+  every 25 s; subscribe through the existing `powerboxRegistries` as a
+  `ServerEvents` sink bound to account and user session, and unsubscribe +
+  release on disconnect. A reload's catch-up remains `GET
+  /shell/api/powerbox/offers`.
+- **No schema/capnp changes** in this milestone; no legacy-import parity
+  mapping is needed (each step states "no schema change").
+
+### M12 JS conventions
+
+- **Layout:** `internal/server/embed/shell/`: `main.js` (boot and window
+  listeners), `api.js` (fetch, CSRF header, JSON error handling), `state.js`
+  (state + message dispatch + render scheduling), `router.js` (hash route
+  parsing), `dom.js` (element/attribute/text/event helpers and stable node
+  reuse), `i18n.js`, `a11y.js`, `tabs.js`, `powerbox.js`, `views/*.js`.
+  `internal/server/embed/index-js.html` loads
+  `<script type="module" src="shell/main.js"></script>` and `style.css`.
+  Keep all existing CSS class names, element structure, ARIA attributes,
+  strings/keys and route hashes (`#/apps`, `#/market`, `#/grains`, `#/trash`,
+  `#/sharing`, `#/published`, `#/api-tokens`, `#/account/sessions`,
+  `#/account/profile`, `#/activity`, `#/grain/<id>[/path]`,
+  `#/share-grain/<id>`, `#/grain-settings/<id>`, `#/shared/<token>`).
+- **DOM:** never assign `innerHTML` with dynamic, app or user content; build
+  nodes with `createElement` and `textContent`. Use stable listeners or event
+  delegation. Grain iframes must keep DOM node identity and stable order
+  (dummy slots, hidden with the same classes) exactly like `GrainDomOrder`:
+  never remove/recreate an open iframe except on explicit close.
+- **Selector:** `HTTPConfig.Shell` read from env `WEBUI_SHELL` (`wasm`
+  default, `js`); `GET /` and `GET /index.html` serve `index.html` for wasm or
+  `index-js.html` for js; all other embedded assets keep the existing
+  `http.FileServer`. An invalid value logs a warning and falls back to wasm.
+  The final step removes the selector and serves JS only.
+- **Tests:** `scripts/run-js-tests.sh` mirrors `scripts/run-wasm-tests.sh`:
+  requires `node` (exit 2 locally, exit 1 under `CI` when missing), runs
+  `node --test internal/server/embed/jstest`. `internal/server/embed/jstest/dom_stub.js`
+  is a minimal in-repo DOM stub (createElement, textContent, attributes,
+  classList, appendChild, addEventListener, querySelector/All,
+  localStorage/sessionStorage, confirm) with no external packages.
+  `internal/server/embed/package.json` contains only `{"type":"module"}`.
+  `make check` runs the JS tests while the shell exists.
+- **i18n:** catalog stays in `internal/browser/intl/locales/en.json`; JS calls
+  `t("key", ...args)` and loads the catalog from `GET /shell/api/locale/{locale}`
+  (added in `M12-03`); `t` reproduces `intl.L10N.T` semantics: `{0}`/`{1}`
+  positional args, `{name}` from a single object argument, `{count}` plus
+  one/other plural selection for num/`{count}`.
+- **Accessibility:** port `internal/common/a11y`'s focus trap to JS, keep the
+  document Escape/Tab handler, modal `role="dialog"`/`aria-modal`/
+  `aria-label`, `.close-button` `aria-label`, skip links/landmark structure
+  and the no-autofocus rule for offer dialogs.
+
+### M12 steps
+
+| Step | File | Status | Depends on |
+|---|---|---|---|
+| `M12-01` | `M12-01-js-shell-scaffold-and-test-harness.md` | planned | nothing |
+| `M12-02` | `M12-02-shell-bridge-foundation.md` | planned | nothing |
+| `M12-03` | `M12-03-js-shell-core-and-auth-pages.md` | planned | M12-01, M12-02 |
+| `M12-04` | `M12-04-bridge-grains-and-lifecycle.md` | planned | M12-02 |
+| `M12-05` | `M12-05-js-grain-list-and-lifecycle.md` | planned | M12-03, M12-04 |
+| `M12-06` | `M12-06-js-open-grain-tabs-and-backup-restore.md` | planned | M12-05 |
+| `M12-07` | `M12-07-bridge-apps-and-package-install.md` | planned | M12-02 |
+| `M12-08` | `M12-08-js-apps-page.md` | planned | M12-03, M12-07 |
+| `M12-09` | `M12-09-bridge-grain-panels-and-capabilities.md` | planned | M12-04 |
+| `M12-10` | `M12-10-js-grain-panels-and-settings.md` | planned | M12-06, M12-09 |
+| `M12-11` | `M12-11-bridge-sharing-and-redeem.md` | planned | M12-04 |
+| `M12-12` | `M12-12-js-share-dialog-and-shared-links.md` | planned | M12-03, M12-05, M12-11 |
+| `M12-13` | `M12-13-js-share-link-redemption.md` | planned | M12-05, M12-11 |
+| `M12-14` | `M12-14-bridge-activity-and-notifications.md` | planned | M12-02 |
+| `M12-15` | `M12-15-js-activity-and-notifications.md` | planned | M12-03, M12-05, M12-14 |
+| `M12-16` | `M12-16-bridge-powerbox-events-and-requests.md` | planned | M12-02, M12-04 |
+| `M12-17` | `M12-17-js-powerbox-dialogs-and-postmessage.md` | planned | M12-03, M12-06, M12-16 |
+| `M12-18` | `M12-18-js-market-page.md` | planned | M12-03, M12-07 |
+| `M12-19a` | `M12-19a-js-account-sessions-and-profile.md` | planned | M12-03 |
+| `M12-19b` | `M12-19b-js-published-sites-and-api-tokens.md` | planned | M12-03, M12-19a |
+| `M12-20` | `M12-20-js-i18n-and-accessibility-gates.md` | planned | M12-03, M12-05, M12-06, M12-08, M12-10, M12-12, M12-13, M12-15, M12-17, M12-18, M12-19a, M12-19b |
+| `M12-21` | `M12-21-browser-parity-verification.md` | planned | M12-20 (and all JS feature steps above) |
+| `M12-22` | `M12-22-remove-go-wasm-shell-and-tinygo.md` | planned | M12-21 |
+
+The existing HTTP routes the JS shell reuses unchanged (do not duplicate them
+under `/shell/api/`): `/logout`, `/account/sessions*`, `/account/profile`,
+`/account/avatar`, `/avatar/{accountId}/{size}`, `/account/published-sites*`,
+`/account/api-tokens*`, `/account/apps/index*`, `/account/apps/install-url`,
+`/grain/{id}/backup`, `/grain/restore`, `/app-icon/{appId}/{size}`,
+`/login/dev`, `/login/email/{token}`, `/admin*`. These routes have their own
+session checks; they are reached with the same session cookie and
+`credentials: "same-origin"`.
 
 ## Step file template
 
