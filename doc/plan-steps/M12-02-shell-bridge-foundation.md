@@ -5,7 +5,7 @@ Plan item: M12.2
 Depends on: nothing
 Blocks: M12-03, M12-04, M12-07, M12-11, M12-14, M12-16
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -178,3 +178,48 @@ confusing; the behaviour is what matters), `TestShellMutationRequiresCSRF`,
   origin rule that breaks same-origin fetch.
 - A guest session is a real live session: `requireShellSession` must accept it,
   and feature handlers gate on `hasUser`/role themselves.
+
+## Implementation notes
+
+Implemented on `main` (`21bc767` plus this docs commit).
+
+- `internal/server/main/shell_bridge.go` holds `shellSession` (the later
+  endpoints' holder, currently declared for M12-03+),
+  `shellSessionForRequest(w, req, mintGuest)`, `handleShellBootstrap`,
+  `requireShellSession`, `requireShellCSRF` and `registerShellBridge`.
+  `shellSessionForRequest` is the shared session decision: a live session wins,
+  a rejected cookie is cleared, and only `mintGuest=true` mints a guest through
+  `mintAnonymousSession`. `server.go`'s `/_capnp-api` handler now calls it too
+  (behaviour unchanged; the response text and status mapping stay the same), so
+  bootstrap cannot drift from the capnp entry point.
+- `GET /shell/api/bootstrap` is registered on the root host before the static
+  catch-all via `s.registerShellBridge(r)`. It rejects an unexpected `Origin`
+  with 403 JSON using `allowedCapnpOrigin`, mirrors the guest mint (429 JSON on
+  `errAnonymousRateLimited`, 500 JSON on other failures, preserving the guest
+  cookie), then returns `csrf`, `hasUser`, `isAdmin`, `isAnonymous`, `locale`,
+  `demoBannerText`, `demoResetInterval` and `offline`. Settings
+  (`demoBannerInfo`, `offlineModeEnabled`) are read before any transaction; the
+  role comes from `tx.CredentialRole` (`role.Encompasses(types.RoleUser)` /
+  `RoleAdmin`).
+- `requireShellSession` answers 401 JSON `{"error":"authentication required"}`
+  for missing/rejected/dead sessions, clears a rejected cookie, and never mints.
+  `requireShellCSRF` passes GET/HEAD/OPTIONS and otherwise compares the
+  `X-Tempest-CSRF` header to `csrfToken(sess)` in constant time (403 JSON on
+  mismatch/empty; a token-read failure is logged and answered 500 JSON). All
+  bridge responses use `writeJSON`/`writeJSONError`; no `http.Error` and no
+  HTML.
+- `doc/develop/testing.md` gained the R5 note: bridge tests are ordinary host
+  Go tests in `internal/server/main/shell_bridge_test.go`; browser-side JSON
+  usage is covered by later JS tests.
+- Tests (all in `shell_bridge_test.go`): `TestShellBootstrapGuestMintsSession`,
+  `TestShellBootstrapLiveSession` (user/admin/visitor subtests),
+  `TestShellBootstrapRejectedCookieCleared`, `TestShellBootstrapRateLimited`,
+  `TestShellRequireSessionRejectsMissingSession`,
+  `TestShellMutationRequiresCSRF` (missing/wrong token, valid token, GET
+  without header, guest session accepted) and `TestShellBridgeErrorShape`.
+  RED was not separately mutation-proven for this step.
+- DoD: the named tests, `./scripts/run-tests.sh -count=1`, `make build` and
+  `./scripts/doc-check.sh` pass. One full-suite run hit the pre-existing
+  `TestConnectProxiesBytes` `TempDir` cleanup flake; it passed on rerun and the
+  full suite then passed green.
+- No schema/capnp change, so no legacy-import parity mapping is required.
