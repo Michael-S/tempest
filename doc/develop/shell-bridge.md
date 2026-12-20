@@ -182,3 +182,50 @@ the reason inline:
 The Apps page uses the existing `GET /app-icon/{appId}/{context}` route for
 icons and reuses the Market routes (`/account/apps/index*`,
 `/account/apps/install-url`) unchanged.
+
+## Grain panels and capabilities
+
+These endpoints mirror `UiView.Controller`'s `getDebugLog`, `getUsage`,
+`listCapabilities` and `revokeCapability` methods; the handlers call the same
+extracted controller helpers, so authorization (owner or admin only, never a
+plain collaborator) and side effects match. Handlers live in
+`internal/server/main/shell_bridge_grain_panels.go`.
+
+| Endpoint | Query/body | Success response |
+|---|---|---|
+| `GET /shell/api/grains/{id}/debug-log` | `?sinceSeq=N` (optional, default 0) | `{"lines":[...],"nextSeq":N}` |
+| `GET /shell/api/grains/{id}/usage` | none | `shellUsageDTO` |
+| `GET /shell/api/grains/{id}/capabilities` | none | `{"offered":[...],"saved":[...]}` |
+| `POST /shell/api/grains/{id}/capabilities/revoke` | `{"tokenHashPrefix":"<unpadded base64url>"}` | `{"ok":bool,"message":"..."}` |
+
+- **Debug log** returns the retained ring lines with `seq`, `stream`, `time`
+  (Unix milliseconds, 0 when absent) and `text`. Lines are oldest first; a
+  caller that passes the returned `nextSeq` as the next `sinceSeq` receives
+  only newer lines. A non-integer, negative or overflowing `sinceSeq` is 400.
+  An unknown grain is 404 and a shared non-owner is 403.
+- **Usage** mirrors `GrainUsage` with camelCase fields: `available`,
+  `memoryCurrent`, `memoryMax`, `cpuUsageUsec`, `cpuMaxQuota`, `cpuMaxPeriod`,
+  `pidsCurrent`, `pidsMax`, `diskUsedBytes`, `diskQuotaBytes`,
+  `diskOverQuota`, `diskQuotaEnforced`, `memoryPeak`, `memoryAnon`,
+  `memoryFile`, `memoryKernel`, `memorySlab`, `memorySock`, `memoryShmem`,
+  `memoryEventsHigh`, `memoryEventsMax`, `memoryEventsOom`,
+  `memoryEventsOomKill` and `sampledAt` (RFC3339, or empty when no sample
+  exists). When cgroup v2 data is unavailable `available` is false, the
+  counters are zero and the limit fields carry the effective configured
+  limits. Reading usage never starts a container.
+- **Capabilities** returns the offered powerbox descriptors with their tags
+  (`id` as a lowercase `0x...` 16-digit hex string because JSON numbers lose
+  64-bit precision, `interfaceName`, `canonicalUrl`, `authentication`,
+  `oauthRequired`, `oauthScopes`, `unreadable`) and the grain's saved
+  capability rows (`tokenHashPrefix` as unpadded base64url, folded `label`,
+  `kind` of `grainObject`/`grainView`/`unknown`, `created` in Unix seconds,
+  `providerGrainId`, `providerRole`). Neither the full token nor an object id
+  is ever returned.
+- **Revoke** decodes `tokenHashPrefix` strictly as unpadded base64url (empty,
+  invalid, padded or longer than 32 bytes is 400) and runs the same delete,
+  `capability.revoke` audit and last-reference `MainView.drop` sequence as the
+  capnp method. Intentional refusals are 200: an ambiguous prefix is
+  `ok:false` with a message and deletes nothing, and a prefix that matches
+  nothing is `ok:true` with `"the capability was already gone"`. A trashed
+  grain is 409; authorization and I/O failures are 403/404/500. The mutation
+  requires the `X-Tempest-CSRF` header.

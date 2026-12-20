@@ -13,9 +13,11 @@ import (
 	"capnproto.org/go/capnp/v3/exc"
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/internal/common/appids"
+	"zenhack.net/go/tempest/internal/common/powerbox"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/cgroup"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/util/exn"
 )
@@ -286,24 +288,35 @@ func (c uiViewControllerImpl) RevokeSharingToken(ctx context.Context, p external
 	})
 }
 
+// debugLogSince reads the ring's lines newer than since after checking that
+// the caller may administer the grain (owner or admin). It is the shared
+// implementation behind GetDebugLog and the shell bridge's debug-log endpoint.
+// Reading is side-effect free: the ring is not consumed, and a caller that
+// passes the returned nextSeq as the next sinceSeq sees only new lines.
+func (c uiViewControllerImpl) debugLogSince(ctx context.Context, since uint64) ([]logging.Line, uint64, error) {
+	tx, err := c.DB.BeginTx(ctx)
+	if err != nil {
+		return nil, 0, exc.WrapError("beginning transaction", err)
+	}
+	defer tx.Rollback()
+	if err := authorizeGrainWrite(tx, c.Session.Credential, c.GrainID); err != nil {
+		return nil, 0, err
+	}
+	if c.Server == nil {
+		return nil, 0, errNoServer
+	}
+	lines, next := c.Server.logRing(c.GrainID).Lines(since)
+	return lines, next, nil
+}
+
 // GetDebugLog returns the tail of the grain's in-memory output log. It is
 // authorised like every other controller action (owner or admin); the app's
 // output is not filtered, so anything the app prints is visible to whoever may
 // administer the grain.
-//
-// Reading is side-effect free: the ring is not consumed, and a caller that
-// passes the returned nextSeq as the next sinceSeq sees only new lines.
 func (c uiViewControllerImpl) GetDebugLog(ctx context.Context, p external.UiView_Controller_getDebugLog) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		since := p.Args().SinceSeq()
-		tx, err := c.DB.BeginTx(ctx)
+		lines, next, err := c.debugLogSince(ctx, p.Args().SinceSeq())
 		throw(err)
-		defer tx.Rollback()
-		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
-		if c.Server == nil {
-			throw(errNoServer)
-		}
-		lines, next := c.Server.logRing(c.GrainID).Lines(since)
 
 		results, err := p.AllocResults()
 		throw(err)
@@ -326,6 +339,45 @@ func (c uiViewControllerImpl) GetDebugLog(ctx context.Context, p external.UiView
 	})
 }
 
+// usageSnapshot computes the grain's live cgroup usage and effective limits
+// plus its measured disk usage after checking that the caller may administer
+// the grain (owner or admin). It is shared by GetUsage and the shell bridge's
+// usage endpoint; it never starts a container.
+func (c uiViewControllerImpl) usageSnapshot(ctx context.Context) (cgroup.Usage, grainDiskStatus, error) {
+	tx, err := c.DB.BeginTx(ctx)
+	if err != nil {
+		return cgroup.Usage{}, grainDiskStatus{}, exc.WrapError("beginning transaction", err)
+	}
+	defer tx.Rollback()
+	if err := authorizeGrainWrite(tx, c.Session.Credential, c.GrainID); err != nil {
+		return cgroup.Usage{}, grainDiskStatus{}, err
+	}
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return cgroup.Usage{}, grainDiskStatus{}, exc.WrapError("rolling back read", err)
+	}
+	if c.Server == nil {
+		return cgroup.Usage{}, grainDiskStatus{}, errNoServer
+	}
+	usage, err := cgroup.ReadUsage(c.GrainID)
+	if err != nil {
+		c.Server.log.Warn("reading grain cgroup usage",
+			"grainID", c.GrainID, "error", err)
+		usage = cgroup.Usage{}
+	}
+	if !usage.Available {
+		limits := resolveGrainLimits(c.DB, c.Server.settings, c.GrainID, c.Server.log)
+		usage.MemoryMax, usage.CPUMaxQuota, usage.CPUMaxPeriod, usage.PidsMax =
+			cgroup.LimitNumbers(limits)
+	}
+	disk, err := c.Server.grainDiskStatusFor(c.GrainID)
+	if err != nil {
+		c.Server.log.Warn("reading grain disk usage",
+			"grainID", c.GrainID, "error", err)
+		disk = grainDiskStatus{}
+	}
+	return usage, disk, nil
+}
+
 // GetUsage returns the grain's live cgroup v2 usage and effective limits
 // (M6-05a R5) plus its measured disk usage and limit (M6-05b R4). It is
 // authorised like getDebugLog (owner or admin). When cgroup v2 is unavailable
@@ -334,31 +386,8 @@ func (c uiViewControllerImpl) GetDebugLog(ctx context.Context, p external.UiView
 // call.
 func (c uiViewControllerImpl) GetUsage(ctx context.Context, p external.UiView_Controller_getUsage) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := c.DB.BeginTx(ctx)
+		usage, disk, err := c.usageSnapshot(ctx)
 		throw(err)
-		defer tx.Rollback()
-		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
-		throw(tx.Rollback())
-		if c.Server == nil {
-			throw(errNoServer)
-		}
-		usage, err := cgroup.ReadUsage(c.GrainID)
-		if err != nil {
-			c.Server.log.Warn("reading grain cgroup usage",
-				"grainID", c.GrainID, "error", err)
-			usage = cgroup.Usage{}
-		}
-		if !usage.Available {
-			limits := resolveGrainLimits(c.DB, c.Server.settings, c.GrainID, c.Server.log)
-			usage.MemoryMax, usage.CPUMaxQuota, usage.CPUMaxPeriod, usage.PidsMax =
-				cgroup.LimitNumbers(limits)
-		}
-		disk, err := c.Server.grainDiskStatusFor(c.GrainID)
-		if err != nil {
-			c.Server.log.Warn("reading grain disk usage",
-				"grainID", c.GrainID, "error", err)
-			disk = grainDiskStatus{}
-		}
 		results, err := p.AllocResults()
 		throw(err)
 		out, err := results.NewUsage()
@@ -770,19 +799,32 @@ func (c uiViewControllerImpl) RemoveGrant(ctx context.Context, p external.UiView
 	})
 }
 
+// listCapabilities is the shared implementation behind ListCapabilities and
+// the shell bridge's capabilities endpoint.
+func (c uiViewControllerImpl) listCapabilities(ctx context.Context) ([]powerbox.OfferedCapability, []database.SavedCapability, error) {
+	tx, err := c.DB.BeginTx(ctx)
+	if err != nil {
+		return nil, nil, exc.WrapError("beginning transaction", err)
+	}
+	defer tx.Rollback()
+	if err := authorizeGrainWrite(tx, c.Session.Credential, c.GrainID); err != nil {
+		return nil, nil, err
+	}
+	offered := offeredCapabilities(tx, c.GrainID)
+	saved, err := tx.GrainSavedCapabilities(c.GrainID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return offered, saved, nil
+}
+
 // ListCapabilities returns the grain's offered capability descriptors (decoded
 // from its cached ViewInfo) and its saved capabilities (M8-02 R3/R4). Both
 // lists are safe for the browser: no full token, no object id, and no
 // arbitrary app pointer is ever copied into the response.
 func (c uiViewControllerImpl) ListCapabilities(ctx context.Context, p external.UiView_Controller_listCapabilities) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := c.DB.BeginTx(ctx)
-		throw(err)
-		defer tx.Rollback()
-		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
-
-		offered := offeredCapabilities(tx, c.GrainID)
-		saved, err := tx.GrainSavedCapabilities(c.GrainID)
+		offered, saved, err := c.listCapabilities(ctx)
 		throw(err)
 
 		res, err := p.AllocResults()
@@ -829,6 +871,104 @@ func (c uiViewControllerImpl) ListCapabilities(ctx context.Context, p external.U
 	})
 }
 
+// capabilityRevokeResult is the outcome of revoking one saved capability by a
+// prefix of its token hash. It mirrors the capnp result so the controller
+// method and the shell bridge classify intentional refusals identically.
+type capabilityRevokeResult struct {
+	Ok      bool
+	Message string
+}
+
+// revokeCapability is the shared implementation behind RevokeCapability and
+// the shell bridge's revoke endpoint. It deletes one of the grain's saved
+// sturdyRefs named by prefix, writes a capability.revoke audit row in the same
+// transaction, and tells the app once the committed delete left no references
+// to the object.
+func (c uiViewControllerImpl) revokeCapability(ctx context.Context, prefix []byte) (capabilityRevokeResult, error) {
+	if len(prefix) == 0 || len(prefix) > 32 {
+		return capabilityRevokeResult{
+			Ok:      false,
+			Message: "invalid capability identifier",
+		}, nil
+	}
+
+	tx, err := c.DB.BeginTx(ctx)
+	if err != nil {
+		return capabilityRevokeResult{}, exc.WrapError("beginning transaction", err)
+	}
+	defer tx.Rollback()
+	if err := authorizeGrainWrite(tx, c.Session.Credential, c.GrainID); err != nil {
+		return capabilityRevokeResult{}, err
+	}
+	trashed, err := tx.GrainTrashed(c.GrainID)
+	if err != nil {
+		return capabilityRevokeResult{}, exc.WrapError("checking trashed grain", err)
+	}
+	if trashed {
+		return capabilityRevokeResult{}, ErrGrainTrashed
+	}
+	actor, err := tx.CredentialAccount(c.Session.Credential)
+	if err != nil {
+		return capabilityRevokeResult{}, exc.WrapError("no account for credential", err)
+	}
+
+	ref, deleted, err := tx.DeleteGrainRefByHashPrefix(c.GrainID, prefix)
+	if errors.Is(err, database.ErrAmbiguousCapabilityPrefix) {
+		return capabilityRevokeResult{
+			Ok:      false,
+			Message: "capability identifier is ambiguous; refusing to guess which capability to revoke",
+		}, nil
+	}
+	if err != nil {
+		return capabilityRevokeResult{}, err
+	}
+	if !deleted {
+		return capabilityRevokeResult{Ok: true, Message: "the capability was already gone"}, nil
+	}
+
+	// Count the remaining references in the same transaction, like
+	// SandstormApi.drop/deleted (M4-03b): a separate transaction lets a
+	// concurrent drop/revoke both believe they were last.
+	last := false
+	if ref.ObjectID.IsValid() {
+		n, err := tx.CountRefsToObject(c.GrainID, ref.ObjectID)
+		if err != nil {
+			return capabilityRevokeResult{}, err
+		}
+		last = n == 0
+	}
+
+	detail := fmt.Sprintf("prefix=%x label=%s", prefix, foldCapabilityLabel(ref.Label))
+	if c.Server != nil {
+		if err := c.Server.writeAudit(tx, actor, auditActionCapabilityRevoke, string(c.GrainID), detail); err != nil {
+			return capabilityRevokeResult{}, err
+		}
+	} else {
+		if err := tx.WriteAudit(database.AuditEntry{
+			At:     time.Now(),
+			Actor:  actor,
+			Action: auditActionCapabilityRevoke,
+			Target: string(c.GrainID),
+			Detail: detail,
+		}); err != nil {
+			return capabilityRevokeResult{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return capabilityRevokeResult{}, err
+	}
+
+	if last && c.Server != nil {
+		// Advisory and outside the transaction, like M4-03b; a failure
+		// to notify the app must not undo a committed revocation.
+		if err := c.Server.notifyDroppedObject(ctx, c.GrainID, ref.ObjectID); err != nil {
+			c.Server.log.Warn("revokeCapability: MainView.drop failed",
+				"grainId", string(c.GrainID), "err", err)
+		}
+	}
+	return capabilityRevokeResult{Ok: true, Message: "capability revoked"}, nil
+}
+
 // RevokeCapability deletes one of the grain's saved sturdyRefs, named by a
 // prefix of its token hash (M8-02 R5). The row is deleted in a transaction
 // together with a capability.revoke audit row; MainView.drop is called after
@@ -840,72 +980,11 @@ func (c uiViewControllerImpl) RevokeCapability(ctx context.Context, p external.U
 		prefix, err := p.Args().TokenHashPrefix()
 		throw(err)
 		prefix = append([]byte(nil), prefix...)
-		res, err := p.AllocResults()
+		res, err := c.revokeCapability(ctx, prefix)
 		throw(err)
-		if len(prefix) == 0 || len(prefix) > 32 {
-			res.SetOk(false)
-			throw(res.SetMessage_("invalid capability identifier"))
-			return
-		}
-
-		tx, err := c.DB.BeginTx(ctx)
+		results, err := p.AllocResults()
 		throw(err)
-		defer tx.Rollback()
-		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
-		trashed, err := tx.GrainTrashed(c.GrainID)
-		throw(err)
-		if trashed {
-			throw(ErrGrainTrashed)
-		}
-		actor, err := tx.CredentialAccount(c.Session.Credential)
-		throw(err)
-
-		ref, deleted, err := tx.DeleteGrainRefByHashPrefix(c.GrainID, prefix)
-		if errors.Is(err, database.ErrAmbiguousCapabilityPrefix) {
-			res.SetOk(false)
-			throw(res.SetMessage_("capability identifier is ambiguous; refusing to guess which capability to revoke"))
-			return
-		}
-		throw(err)
-		if !deleted {
-			res.SetOk(true)
-			throw(res.SetMessage_("the capability was already gone"))
-			return
-		}
-
-		// Count the remaining references in the same transaction, like
-		// SandstormApi.drop/deleted (M4-03b): a separate transaction lets a
-		// concurrent drop/revoke both believe they were last.
-		last := false
-		if ref.ObjectID.IsValid() {
-			n, err := tx.CountRefsToObject(c.GrainID, ref.ObjectID)
-			throw(err)
-			last = n == 0
-		}
-
-		detail := fmt.Sprintf("prefix=%x label=%s", prefix, foldCapabilityLabel(ref.Label))
-		if c.Server != nil {
-			throw(c.Server.writeAudit(tx, actor, auditActionCapabilityRevoke, string(c.GrainID), detail))
-		} else {
-			throw(tx.WriteAudit(database.AuditEntry{
-				At:     time.Now(),
-				Actor:  actor,
-				Action: auditActionCapabilityRevoke,
-				Target: string(c.GrainID),
-				Detail: detail,
-			}))
-		}
-		throw(tx.Commit())
-
-		res.SetOk(true)
-		throw(res.SetMessage_("capability revoked"))
-		if last && c.Server != nil {
-			// Advisory and outside the transaction, like M4-03b; a failure
-			// to notify the app must not undo a committed revocation.
-			if err := c.Server.notifyDroppedObject(ctx, c.GrainID, ref.ObjectID); err != nil {
-				c.Server.log.Warn("revokeCapability: MainView.drop failed",
-					"grainId", string(c.GrainID), "err", err)
-			}
-		}
+		results.SetOk(res.Ok)
+		throw(results.SetMessage_(res.Message))
 	})
 }

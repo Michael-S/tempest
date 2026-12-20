@@ -215,4 +215,13 @@ func (s *server) registerShellBridge(r *mux.Router) {
 		HandlerFunc(s.handleShellInstallPackage)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/packages/{id}/uninstall").Methods(http.MethodPost).
 		HandlerFunc(s.handleShellUninstallPackage)
+	// M12-09: grain debug log, usage, capabilities and capability revoke.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/debug-log").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellDebugLog)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/usage").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellUsage)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/capabilities").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellCapabilities)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/capabilities/revoke").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellRevokeCapability)
 }
