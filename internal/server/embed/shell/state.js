@@ -16,6 +16,35 @@ import {
   filter as filterTabState,
   shouldSave as shouldSaveTabs,
 } from "./tabs.js";
+import {
+  MAX_SHARE_NOTE_LEN,
+  SHARE_ROLE_CUSTOM,
+  SHARE_ROLE_FULL_ACCESS,
+  allPermissions,
+  rolePermissions,
+  truncateRunes,
+} from "./views/sharing_format.js";
+
+// initialShareDialog is the share dialog state for one grain. One dialog is
+// open at a time; the fields mirror the wasm shell's ShareDialog plus the
+// in-flight guards the bridge needs (creating, grantsLoading).
+export function initialShareDialog() {
+  return {
+    grainId: "",
+    inited: false,
+    checked: [],
+    role: SHARE_ROLE_FULL_ACCESS,
+    note: "",
+    expiry: 0,
+    link: "",
+    grants: [],
+    grantsLoaded: false,
+    grantsLoading: false,
+    addQuery: "",
+    addMatches: [],
+    creating: false,
+  };
+}
 
 function initialState() {
   return {
@@ -65,6 +94,10 @@ function initialState() {
     },
     apiTokenShown: "",
     activity: { unread: 0, items: [] },
+    // Share dialog and shared-links page (M12-12).
+    share: initialShareDialog(),
+    sharingLinks: [],
+    sharingLinksLoaded: false,
   };
 }
 
@@ -374,6 +407,7 @@ function openGrainTabOn(st, id, path) {
     usageLoaded: false,
     usageEpoch: 0,
     usagePolling: false,
+    sharingTokens: [],
   };
   return st.openGrains[id];
 }
@@ -844,6 +878,476 @@ registerMessage("CapabilityRevokeResult", (st, msg) => {
   void loadCapabilities(msg.id);
 });
 
+// --- Share dialog and shared-links page (M12-12) ---------------------------
+//
+// The share dialog state lives in state.share (one dialog at a time). Opening
+// the dialog on #/share-grain/<id> resets it and initialises the permission
+// set from the grain's ViewInfo when known; a deep link initialises the set
+// when the snapshot arrives. Closing or navigating away drops the one-time
+// link. The shared-links page keeps the grouped server snapshot and removes
+// revoked rows (and emptied groups) locally, matching the wasm shell.
+
+function l10nText(key, ...args) {
+  const l10n = state && state.l10n;
+  if (l10n && typeof l10n.t === "function") {
+    return l10n.t(key, ...args);
+  }
+  return key;
+}
+
+// initShareDialogFromGrain derives the initial permission set from the
+// grain's ViewInfo: full access with every permission checked. A grain whose
+// ViewInfo is not known leaves the dialog uninited.
+function initShareDialogFromGrain(dialog, grain) {
+  if (!dialog || !grain || !grain.viewInfoKnown || dialog.inited) {
+    return false;
+  }
+  const info = grain.viewInfo || {};
+  const permissions = Array.isArray(info.permissions) ? info.permissions : [];
+  dialog.inited = true;
+  dialog.checked = allPermissions(permissions.length);
+  dialog.role = SHARE_ROLE_FULL_ACCESS;
+  return true;
+}
+
+function openShareDialogOn(st, grainId) {
+  st.share = initialShareDialog();
+  st.share.grainId = grainId;
+  initShareDialogFromGrain(st.share, st.grains && st.grains[grainId]);
+}
+
+export function openShareDialog(grainId) {
+  const id = String(grainId === null || grainId === undefined ? "" : grainId);
+  openShareDialogOn(state, id);
+  return state.share;
+}
+
+// shareLinkOrigin is the root the shell was loaded from, matching the wasm
+// shell's ServerAddr.Root() (built from window.location protocol and host).
+// location.origin is used when available; otherwise scheme + host are derived
+// the same way.
+function shareLinkOrigin() {
+  let loc = null;
+  if (globalThis.window && globalThis.window.location) {
+    loc = globalThis.window.location;
+  } else if (typeof globalThis.location !== "undefined") {
+    loc = globalThis.location;
+  }
+  if (!loc) {
+    return "";
+  }
+  if (
+    typeof loc.origin === "string" &&
+    loc.origin !== "" &&
+    loc.origin !== "null"
+  ) {
+    return loc.origin;
+  }
+  const scheme = loc.protocol === "https:" ? "https" : "http";
+  const host = typeof loc.host === "string" ? loc.host : "";
+  if (host === "") {
+    return "";
+  }
+  return scheme + "://" + host;
+}
+
+export async function loadGrants(id) {
+  const target = String(id === null || id === undefined ? "" : id);
+  if (target === "") {
+    return false;
+  }
+  const dialog = state.share;
+  const current = !!(dialog && dialog.grainId === target);
+  if (current) {
+    dialog.grantsLoading = true;
+  }
+  try {
+    const data = await apiFetch(
+      `/shell/api/grains/${encodeURIComponent(target)}/grants`
+    );
+    dispatch({
+      type: "GrantsResult",
+      id: target,
+      grants: data && Array.isArray(data.grants) ? data.grants : [],
+    });
+    return true;
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  } finally {
+    if (current && state.share === dialog) {
+      dialog.grantsLoading = false;
+    }
+  }
+}
+
+export async function editGrantQuery(query) {
+  const share = state.share;
+  if (!share) {
+    return false;
+  }
+  share.addQuery = String(query === null || query === undefined ? "" : query);
+  const trimmed = share.addQuery.trim();
+  if (trimmed === "") {
+    share.addMatches = [];
+    return false;
+  }
+  if (!(state.session && state.session.hasUser)) {
+    return false;
+  }
+  try {
+    const data = await apiFetch(
+      `/shell/api/accounts?query=${encodeURIComponent(trimmed)}`
+    );
+    dispatch({
+      type: "GrantMatchesResult",
+      query: trimmed,
+      matches: data && Array.isArray(data.accounts) ? data.accounts : [],
+    });
+    return true;
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+}
+
+export async function addGrant(id, accountId) {
+  const grainId = String(id === null || id === undefined ? "" : id);
+  const grain = state.grains && state.grains[grainId];
+  if (!grain) {
+    dispatch({
+      type: "AddError",
+      error: l10nText("errors.grain_not_loaded_share"),
+    });
+    return false;
+  }
+  const share = state.share;
+  if (!share || share.grainId !== grainId) {
+    return false;
+  }
+  const checked = Array.isArray(share.checked) ? share.checked.slice() : [];
+  const note = truncateRunes(share.note, MAX_SHARE_NOTE_LEN);
+  try {
+    await apiFetch(`/shell/api/grains/${encodeURIComponent(grainId)}/grants`, {
+      method: "POST",
+      body: {
+        grantee: String(accountId === null || accountId === undefined ? "" : accountId),
+        permissions: checked,
+        note,
+      },
+    });
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+  dispatch({ type: "GrantAdded", id: grainId });
+  return true;
+}
+
+export async function removeGrant(id, accountId) {
+  const grainId = String(id === null || id === undefined ? "" : id);
+  if (!state.grains || !state.grains[grainId]) {
+    return false;
+  }
+  try {
+    await apiFetch(
+      `/shell/api/grains/${encodeURIComponent(grainId)}/grants/remove`,
+      {
+        method: "POST",
+        body: {
+          grantee: String(accountId === null || accountId === undefined ? "" : accountId),
+        },
+      }
+    );
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+  dispatch({ type: "GrantRemoved", id: grainId });
+  return true;
+}
+
+export async function loadSharingTokens(id) {
+  const target = String(id === null || id === undefined ? "" : id);
+  if (target === "") {
+    return false;
+  }
+  try {
+    const data = await apiFetch(
+      `/shell/api/grains/${encodeURIComponent(target)}/sharing-tokens`
+    );
+    dispatch({
+      type: "SharingTokensResult",
+      id: target,
+      tokens: data && Array.isArray(data.tokens) ? data.tokens : [],
+    });
+    return true;
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+}
+
+export async function confirmShare(id) {
+  const grainId = String(id === null || id === undefined ? "" : id);
+  const grain = state.grains && state.grains[grainId];
+  if (!grain) {
+    dispatch({
+      type: "AddError",
+      error: l10nText("errors.grain_not_loaded_share"),
+    });
+    return false;
+  }
+  const dialog = state.share;
+  if (
+    !dialog ||
+    dialog.grainId !== grainId ||
+    dialog.link !== "" ||
+    dialog.creating
+  ) {
+    // The dialog moved on (or the link was already created / is being
+    // created); a second click must not mint another token.
+    return false;
+  }
+  const checked = Array.isArray(dialog.checked) ? dialog.checked.slice() : [];
+  const note = truncateRunes(dialog.note, MAX_SHARE_NOTE_LEN);
+  const rawExpiry = Number(dialog.expiry);
+  const expiry = Number.isFinite(rawExpiry) && rawExpiry > 0 ? Math.trunc(rawExpiry) : 0;
+  dialog.creating = true;
+  try {
+    const res = await apiFetch(
+      `/shell/api/grains/${encodeURIComponent(grainId)}/sharing-tokens`,
+      {
+        method: "POST",
+        body: { permissions: checked, note, expiresInSeconds: expiry },
+      }
+    );
+    if (!res || typeof res.token !== "string" || res.token === "") {
+      throw new Error("invalid sharing token response");
+    }
+    dispatch({ type: "ShareLinkCreated", id: grainId, token: res.token });
+    void loadSharingTokens(grainId);
+    return true;
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  } finally {
+    if (state.share === dialog) {
+      dialog.creating = false;
+    }
+  }
+}
+
+export async function loadSharingLinks() {
+  if (!(state.session && state.session.hasUser)) {
+    return false;
+  }
+  try {
+    const data = await apiFetch("/shell/api/sharing-links");
+    dispatch({
+      type: "SharingLinksResult",
+      grains: data && Array.isArray(data.grains) ? data.grains : [],
+    });
+    return true;
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+}
+
+export async function revokeSharingToken(id, tokenId) {
+  const grainId = String(id === null || id === undefined ? "" : id);
+  const tid = tokenId === null || tokenId === undefined ? "" : String(tokenId);
+  try {
+    await apiFetch(
+      `/shell/api/grains/${encodeURIComponent(grainId)}/sharing-tokens/revoke`,
+      { method: "POST", body: { id: tid } }
+    );
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+  dispatch({ type: "SharingTokenRevoked", id: grainId, tokenId: tid });
+  return true;
+}
+
+// closeShareDialog resets the dialog (dropping the one-time link) and returns
+// to the grain page, matching the wasm shell's close button and EscapeKey.
+export function closeShareDialog(id) {
+  const grainId = String(id === null || id === undefined ? "" : id);
+  state.share = initialShareDialog();
+  if (grainId === "") {
+    return;
+  }
+  const target = "#/grain/" + grainId;
+  navigate(target);
+  dispatch({ type: "Navigate", hash: target });
+}
+
+registerMessage("EditSharePermission", (st, msg) => {
+  const share = st.share;
+  if (!share) {
+    return;
+  }
+  const index = Number(msg.index);
+  if (!Number.isInteger(index) || index < 0 || index >= share.checked.length) {
+    return;
+  }
+  share.checked[index] = !!msg.checked;
+  // The checkboxes no longer match any role the app offers.
+  share.role = SHARE_ROLE_CUSTOM;
+});
+
+registerMessage("EditShareRole", (st, msg) => {
+  const share = st.share;
+  if (!share) {
+    return;
+  }
+  const grain = st.grains && st.grains[share.grainId];
+  if (!grain || !grain.viewInfoKnown) {
+    return;
+  }
+  const info = grain.viewInfo || {};
+  const roles = Array.isArray(info.roles) ? info.roles : [];
+  const n = Array.isArray(info.permissions) ? info.permissions.length : 0;
+  const role = Number(msg.role);
+  if (role === SHARE_ROLE_FULL_ACCESS) {
+    share.role = SHARE_ROLE_FULL_ACCESS;
+    share.checked = allPermissions(n);
+  } else if (role >= 0 && role < roles.length) {
+    share.role = role;
+    share.checked = rolePermissions(roles[role], n);
+  }
+});
+
+registerMessage("EditShareNote", (st, msg) => {
+  if (st.share) {
+    st.share.note = String(msg.note === null || msg.note === undefined ? "" : msg.note);
+  }
+});
+
+registerMessage("EditShareExpiry", (st, msg) => {
+  if (!st.share) {
+    return;
+  }
+  const seconds = Number(msg.seconds);
+  st.share.expiry = Number.isFinite(seconds) && seconds > 0 ? Math.trunc(seconds) : 0;
+});
+
+registerMessage("ConfirmShare", (st, msg) => {
+  void confirmShare(msg.id);
+});
+
+registerMessage("ShareLinkCreated", (st, msg) => {
+  const share = st.share;
+  if (!share || share.grainId !== msg.id) {
+    // The dialog was closed or reset while the request was in flight.
+    return;
+  }
+  share.link = shareLinkOrigin() + "/#/shared/" + String(msg.token ?? "");
+});
+
+registerMessage("GrantsResult", (st, msg) => {
+  const share = st.share;
+  if (!share || share.grainId !== msg.id) {
+    return;
+  }
+  share.grants = Array.isArray(msg.grants) ? msg.grants : [];
+  share.grantsLoaded = true;
+  share.grantsLoading = false;
+});
+
+registerMessage("EditGrantQuery", (st, msg) => {
+  void editGrantQuery(msg.query);
+});
+
+registerMessage("GrantMatchesResult", (st, msg) => {
+  const share = st.share;
+  if (!share) {
+    return;
+  }
+  // Ignore a reply for text the user has already changed.
+  if (msg.query !== String(share.addQuery ?? "").trim()) {
+    return;
+  }
+  share.addMatches = Array.isArray(msg.matches) ? msg.matches : [];
+});
+
+registerMessage("AddGrant", (st, msg) => {
+  void addGrant(msg.id, msg.accountId);
+});
+
+registerMessage("GrantAdded", (st, msg) => {
+  const share = st.share;
+  if (!share || share.grainId !== msg.id) {
+    return;
+  }
+  share.addQuery = "";
+  share.addMatches = [];
+  void loadGrants(msg.id);
+});
+
+registerMessage("RemoveGrant", (st, msg) => {
+  void removeGrant(msg.id, msg.accountId);
+});
+
+registerMessage("GrantRemoved", (st, msg) => {
+  const share = st.share;
+  if (!share || share.grainId !== msg.id) {
+    return;
+  }
+  void loadGrants(msg.id);
+});
+
+registerMessage("SharingTokensResult", (st, msg) => {
+  const og = st.openGrains && st.openGrains[msg.id];
+  if (!og) {
+    return;
+  }
+  og.sharingTokens = Array.isArray(msg.tokens) ? msg.tokens : [];
+});
+
+registerMessage("RevokeSharingToken", (st, msg) => {
+  void revokeSharingToken(msg.id, msg.tokenId);
+});
+
+registerMessage("SharingTokenRevoked", (st, msg) => {
+  const og = st.openGrains && st.openGrains[msg.id];
+  if (og && Array.isArray(og.sharingTokens)) {
+    og.sharingTokens = og.sharingTokens.filter(
+      (token) => !token || String(token.id ?? "") !== msg.tokenId
+    );
+  }
+  // The shared-links page is one grouped snapshot, so drop the row there too.
+  // A grain whose last link was revoked disappears from the page, matching
+  // the server's "only grains with live links" rule.
+  const groups = Array.isArray(st.sharingLinks) ? st.sharingLinks : [];
+  const next = [];
+  for (const group of groups) {
+    if (!group || group.grainId !== msg.id) {
+      next.push(group);
+      continue;
+    }
+    const tokens = (Array.isArray(group.tokens) ? group.tokens : []).filter(
+      (token) => !token || String(token.id ?? "") !== msg.tokenId
+    );
+    if (tokens.length === 0) {
+      continue;
+    }
+    next.push({ ...group, tokens });
+  }
+  st.sharingLinks = next;
+});
+
+registerMessage("SharingLinksResult", (st, msg) => {
+  st.sharingLinks = Array.isArray(msg.grains) ? msg.grains : [];
+  st.sharingLinksLoaded = true;
+});
+
+registerMessage("CloseShareDialog", (st, msg) => {
+  closeShareDialog(msg.id);
+});
+
 // Built-in core messages.
 registerMessage("Navigate", (st, msg) => {
   const hash =
@@ -859,6 +1363,13 @@ registerMessage("Navigate", (st, msg) => {
   }
   if (focus.name !== "grain-settings") {
     st.grainSettings.confirm = null;
+  }
+  // Leaving the share dialog drops its state, including the one-time link.
+  if (focus.name !== "share-grain") {
+    st.share = initialShareDialog();
+  }
+  if (focus.name === "sharing" && st.session && st.session.hasUser) {
+    void loadSharingLinks();
   }
   const params = focus.params || {};
   const id = typeof params.id === "string" ? params.id : "";
@@ -891,6 +1402,10 @@ registerMessage("Navigate", (st, msg) => {
           confirm: null,
         };
         void loadCapabilities(id);
+      }
+      if (focus.name === "share-grain") {
+        openShareDialogOn(st, id);
+        void loadGrants(id);
       }
       persistOpenTabs(st);
     }
@@ -933,9 +1448,7 @@ registerMessage("EscapeKey", (st) => {
       (st.focus.params && typeof st.focus.params.id === "string"
         ? st.focus.params.id
         : "");
-    if (id) {
-      navigate("#/grain/" + id);
-    }
+    closeShareDialog(id);
   }
 });
 
@@ -1201,6 +1714,22 @@ registerMessage("GrainsLoaded", (st, msg) => {
   // either order: start usage polling once its grain row exists.
   if (st.focus && st.focus.name === "grain" && st.focusedGrain) {
     startGrainUsageOn(st, st.focusedGrain);
+  }
+  // A deep link to #/share-grain/<id> can arrive before the snapshot does;
+  // initialise the dialog as soon as the app's permissions are known.
+  if (
+    st.focus &&
+    st.focus.name === "share-grain" &&
+    st.share &&
+    st.share.grainId
+  ) {
+    const grain = st.grains[st.share.grainId];
+    if (grain && !st.share.inited) {
+      initShareDialogFromGrain(st.share, grain);
+    }
+    if (grain && !st.share.grantsLoaded && !st.share.grantsLoading) {
+      void loadGrants(st.share.grainId);
+    }
   }
   if (
     st.focus &&

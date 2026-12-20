@@ -294,7 +294,8 @@ redemption calls `redeemShareLink` (the sharing-token branch of
   the grain. An unknown, expired or revoked link is 404 with `"this link has
   expired or been revoked"`; an empty `sturdyRef` is 400.
 - The bridge returns only the token; the shell builds the share URL
-  (`.../#/shared/<token>`). The old shell used the server's configured root
-  (`ServerAddr.Root()`) rather than the request host so links behind a proxy
-  stay correct; `M12-12` must choose the JS equivalent (`bootstrap` does not
-  expose the configured root today).
+  (`.../#/shared/<token>`). The JS shell uses `location.origin` (falling back
+  to `location.protocol` + `location.host`), which is the same root the wasm
+  shell's `ServerAddr.Root()` used: `initModel` built `ServerAddr` from
+  `window.location`, not from server configuration, so links behind a proxy
+  stay correct on the public host either way.

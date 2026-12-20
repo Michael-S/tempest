@@ -191,6 +191,14 @@ export function modalKey(st) {
         : String(st.grainSettings.confirm.prefix);
     return "revoke:" + String(grainId) + ":" + prefix;
   }
+  if (st && st.focus && st.focus.name === "share-grain") {
+    const grainId =
+      st.focusedGrain ||
+      (st.focus.params && typeof st.focus.params.id === "string"
+        ? st.focus.params.id
+        : "");
+    return "share:" + String(grainId || "");
+  }
   return "";
 }
 
