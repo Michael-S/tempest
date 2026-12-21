@@ -96,6 +96,19 @@ function initialState() {
     accountProfileError: "",
     accountProfileSaved: false,
     avatarVersion: 0,
+    // Published sites and API tokens pages (M12-19b).
+    publishedSites: [],
+    publishedOwnedGrains: [],
+    publishedSitesLoaded: false,
+    publishedAllowScripts: {},
+    apiTokens: [],
+    apiTokensLoaded: false,
+    apiTokenLabel: "",
+    apiTokenGrainId: "",
+    apiTokenExpiryDays: "",
+    apiTokenDelivery: "",
+    apiTokenPermissions: [],
+    apiTokenError: "",
     sidebarCollapsed: false,
     locale: "en",
     catalog: {},
@@ -2755,6 +2768,338 @@ registerMessage("AvatarUploaded", (st) => {
   // version is what makes the browser refetch the new bytes.
   st.avatarVersion = (Number(st.avatarVersion) || 0) + 1;
   void loadAccountProfile();
+});
+
+// --- Published sites and API tokens pages (M12-19b) ------------------------
+//
+// Both pages use the existing root-host JSON routes (/account/published-sites,
+// /account/api-tokens) with same-origin credentials and are user-only: guests
+// get the visitor notice in the view and these actions refuse without making a
+// request. Published sites keep a per-grain allow-scripts checkbox map locally;
+// the API token form keeps its fields in state so route cleanup and create
+// validation can clear the show-once token.
+
+function emptyPublishedSites(st = state) {
+  st.publishedSites = [];
+  st.publishedOwnedGrains = [];
+  st.publishedSitesLoaded = false;
+  st.publishedAllowScripts = {};
+}
+
+export function resetPublishedSites(st = state) {
+  emptyPublishedSites(st);
+}
+
+export function resetAPITokens(st = state) {
+  st.apiTokens = [];
+  st.apiTokensLoaded = false;
+  st.apiTokenLabel = "";
+  st.apiTokenGrainId = "";
+  st.apiTokenExpiryDays = "";
+  st.apiTokenDelivery = "";
+  st.apiTokenPermissions = [];
+  st.apiTokenError = "";
+  st.apiTokenShown = "";
+}
+
+function normalizePublishedSite(raw) {
+  const s = raw && typeof raw === "object" ? raw : {};
+  return {
+    publicId: String(s.publicId ?? ""),
+    grainId: String(s.grainId ?? ""),
+    grainTitle: String(s.grainTitle ?? ""),
+    url: String(s.url ?? ""),
+    published: !!s.published,
+    allowScripts: !!s.allowScripts,
+  };
+}
+
+function normalizePublishedGrain(raw) {
+  const g = raw && typeof raw === "object" ? raw : {};
+  return { id: String(g.id ?? ""), title: String(g.title ?? "") };
+}
+
+function normalizeAPIToken(raw) {
+  const t = raw && typeof raw === "object" ? raw : {};
+  return {
+    id: String(t.id ?? ""),
+    hashPrefix: String(t.hashPrefix ?? ""),
+    label: String(t.label ?? ""),
+    grainId: String(t.grainId ?? ""),
+    grainTitle: String(t.grainTitle ?? ""),
+    accountWide: !!t.accountWide,
+    delivery: String(t.delivery ?? ""),
+    permissions: Array.isArray(t.permissions) ? t.permissions.map(Boolean) : [],
+    createdAt: String(t.createdAt ?? ""),
+    expiresAt:
+      t.expiresAt === null || t.expiresAt === undefined
+        ? ""
+        : String(t.expiresAt),
+    lastUsedAt:
+      t.lastUsedAt === null || t.lastUsedAt === undefined
+        ? ""
+        : String(t.lastUsedAt),
+  };
+}
+
+export async function loadPublishedSites() {
+  if (!hasUserShellSession()) {
+    resetPublishedSites();
+    return false;
+  }
+  try {
+    const data = await apiFetch("/account/published-sites");
+    if (
+      !data ||
+      typeof data !== "object" ||
+      !Array.isArray(data.sites) ||
+      !Array.isArray(data.grains)
+    ) {
+      dispatch({
+        type: "AddError",
+        error: l10nText("errors.published_read"),
+      });
+      return false;
+    }
+    dispatch({
+      type: "PublishedSitesLoaded",
+      sites: data.sites.map(normalizePublishedSite),
+      grains: data.grains.map(normalizePublishedGrain),
+    });
+    return true;
+  } catch (err) {
+    dispatch({
+      type: "AddError",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+}
+
+export async function publishSite(grainId, allowScripts) {
+  const target = String(grainId ?? "");
+  if (target === "" || !hasUserShellSession()) {
+    return false;
+  }
+  try {
+    await apiFetch("/account/published-sites/publish", {
+      method: "POST",
+      body: { grainId: target, allowScripts: !!allowScripts },
+    });
+  } catch (err) {
+    dispatch({ type: "AddError", error: accountRequestErrorText(err) });
+    return false;
+  }
+  await loadPublishedSites();
+  return true;
+}
+
+export async function unpublishSite(publicId) {
+  const target = String(publicId ?? "");
+  if (target === "" || !hasUserShellSession()) {
+    return false;
+  }
+  try {
+    await apiFetch(
+      `/account/published-sites/${encodeURIComponent(target)}/unpublish`,
+      { method: "POST" }
+    );
+  } catch (err) {
+    dispatch({ type: "AddError", error: accountRequestErrorText(err) });
+    return false;
+  }
+  await loadPublishedSites();
+  return true;
+}
+
+export async function loadAPITokens() {
+  if (!hasUserShellSession()) {
+    resetAPITokens();
+    return false;
+  }
+  try {
+    const data = await apiFetch("/account/api-tokens");
+    if (!data || typeof data !== "object" || !Array.isArray(data.tokens)) {
+      dispatch({
+        type: "AddError",
+        error: l10nText("errors.apitokens_read"),
+      });
+      return false;
+    }
+    dispatch({
+      type: "APITokensLoaded",
+      tokens: data.tokens.map(normalizeAPIToken),
+    });
+    return true;
+  } catch (err) {
+    dispatch({
+      type: "AddError",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+}
+
+// createAPIToken mirrors CreateAPIToken: trim label, parse a non-empty expiry
+// as a base-10 integer (invalid or negative is an inline error without a
+// request; 0 omits expiresInDays), default delivery to host, and only send
+// grainId + permissions when a grain is selected.
+export async function createAPIToken() {
+  if (!hasUserShellSession()) {
+    return false;
+  }
+  const body = { label: String(state.apiTokenLabel ?? "").trim() };
+  const grainId = String(state.apiTokenGrainId ?? "");
+  if (grainId !== "") {
+    body.grainId = grainId;
+    body.permissions = Array.isArray(state.apiTokenPermissions)
+      ? state.apiTokenPermissions.map(Boolean)
+      : [];
+  }
+  body.delivery = String(state.apiTokenDelivery ?? "") || "host";
+  const daysText = String(state.apiTokenExpiryDays ?? "").trim();
+  if (daysText !== "") {
+    if (!/^[+-]?\d+$/.test(daysText)) {
+      dispatch({
+        type: "APITokenErrorSet",
+        error: l10nText("apitokens.expiry_invalid"),
+      });
+      return false;
+    }
+    const days = Number(daysText);
+    if (!Number.isSafeInteger(days) || days < 0) {
+      dispatch({
+        type: "APITokenErrorSet",
+        error: l10nText("apitokens.expiry_invalid"),
+      });
+      return false;
+    }
+    if (days > 0) {
+      body.expiresInDays = days;
+    }
+  }
+  let res;
+  try {
+    res = await apiFetch("/account/api-tokens", { method: "POST", body });
+  } catch (err) {
+    dispatch({
+      type: "APITokenFailed",
+      reason: accountRequestErrorText(err),
+    });
+    return false;
+  }
+  if (!res || typeof res.token !== "string" || res.token === "") {
+    dispatch({
+      type: "APITokenFailed",
+      reason: l10nText("errors.apitokens_read_new"),
+    });
+    return false;
+  }
+  dispatch({ type: "APITokenCreated", token: res.token });
+  return true;
+}
+
+export async function revokeAPIToken(id) {
+  const target = String(id ?? "");
+  if (target === "" || !hasUserShellSession()) {
+    return false;
+  }
+  try {
+    await apiFetch(
+      `/account/api-tokens/${encodeURIComponent(target)}/revoke`,
+      { method: "POST" }
+    );
+  } catch (err) {
+    dispatch({ type: "AddError", error: accountRequestErrorText(err) });
+    return false;
+  }
+  await loadAPITokens();
+  return true;
+}
+
+registerMessage("PublishedSitesLoaded", (st, msg) => {
+  st.publishedSites = Array.isArray(msg.sites) ? msg.sites : [];
+  st.publishedOwnedGrains = Array.isArray(msg.grains) ? msg.grains : [];
+  st.publishedSitesLoaded = true;
+});
+
+registerMessage("TogglePublishedAllowScripts", (st, msg) => {
+  const id = String(msg.grainId ?? "");
+  if (id === "") {
+    return;
+  }
+  if (!st.publishedAllowScripts || typeof st.publishedAllowScripts !== "object") {
+    st.publishedAllowScripts = {};
+  }
+  st.publishedAllowScripts[id] = !st.publishedAllowScripts[id];
+});
+
+registerMessage("APITokensLoaded", (st, msg) => {
+  st.apiTokens = Array.isArray(msg.tokens) ? msg.tokens : [];
+  st.apiTokensLoaded = true;
+});
+
+registerMessage("EditAPITokenLabel", (st, msg) => {
+  st.apiTokenLabel = String(msg.value ?? "");
+  st.apiTokenError = "";
+});
+
+registerMessage("EditAPITokenGrain", (st, msg) => {
+  const grainId = String(msg.grainId ?? "");
+  st.apiTokenGrainId = grainId;
+  st.apiTokenError = "";
+  st.apiTokenPermissions = [];
+  if (grainId !== "") {
+    const grain = st.grains && st.grains[grainId];
+    if (grain && grain.viewInfoKnown) {
+      const info = grain.viewInfo || {};
+      const perms = Array.isArray(info.permissions) ? info.permissions : [];
+      st.apiTokenPermissions = perms.map(() => true);
+    }
+  }
+});
+
+registerMessage("EditAPITokenExpiry", (st, msg) => {
+  st.apiTokenExpiryDays = String(msg.value ?? "");
+  st.apiTokenError = "";
+});
+
+registerMessage("EditAPITokenDelivery", (st, msg) => {
+  st.apiTokenDelivery = String(msg.value ?? "");
+  st.apiTokenError = "";
+});
+
+registerMessage("ToggleAPITokenPermission", (st, msg) => {
+  const index = Number(msg.index);
+  const list = Array.isArray(st.apiTokenPermissions)
+    ? st.apiTokenPermissions
+    : [];
+  if (Number.isInteger(index) && index >= 0 && index < list.length) {
+    list[index] = !list[index];
+    st.apiTokenPermissions = list;
+  }
+  st.apiTokenError = "";
+});
+
+registerMessage("APITokenErrorSet", (st, msg) => {
+  st.apiTokenError = String(msg.error ?? "");
+});
+
+registerMessage("APITokenCreated", (st, msg) => {
+  st.apiTokenShown = String(msg.token ?? "");
+  st.apiTokenLabel = "";
+  st.apiTokenExpiryDays = "";
+  st.apiTokenError = "";
+  void loadAPITokens();
+});
+
+registerMessage("APITokenFailed", (st, msg) => {
+  st.apiTokenError = String(msg.reason ?? "");
+  st.apiTokenShown = "";
+});
+
+registerMessage("DismissAPIToken", (st) => {
+  st.apiTokenShown = "";
 });
 
 // pagehide last-chance tab save (M12-06 R2). Installed once by main.js
