@@ -228,11 +228,16 @@ if command -v spk >/dev/null 2>&1; then
     fi
 fi
 is_valid_spk_subcommand() {
-    local cmd=$1
+    local cmd=$1 candidate
     case "$cmd" in
         help|--help|-h) return 0 ;;
     esac
-    printf '%s\n' $spk_valid_commands | grep -qx -- "$cmd"
+    # spk_valid_commands is a space-separated list. Match it in-shell so no
+    # pipeline (and its SIGPIPE-under-pipefail race) is involved.
+    for candidate in $spk_valid_commands; do
+        [ "$candidate" = "$cmd" ] && return 0
+    done
+    return 1
 }
 
 # 5. make targets from this repository's Makefile.
@@ -252,7 +257,7 @@ fi
 # this Makefile.
 make_valid_targets="${make_valid_targets}"$'\n'"bpf_asm"
 is_valid_make_target() {
-    printf '%s\n' "$make_valid_targets" | grep -qx -- "$1"
+    grep -qx -- "$1" <<< "$make_valid_targets"
 }
 
 # 6. Token check pass over the same markdown corpus: spk subcommands, make

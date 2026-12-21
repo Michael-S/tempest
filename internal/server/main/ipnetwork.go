@@ -600,8 +600,13 @@ func (c *ipConnection) finish(reason error) {
 			c.release()
 		}
 		if c.server != nil {
-			c.server.ipConns.remove(c)
+			// Write the audit row before removing the connection from the
+			// open set: server.Release calls closeAll and then closes the
+			// database, and closeAll only waits on connections it can still
+			// see. Removing first lets an in-flight audit write race the
+			// database close.
 			c.server.writeIPConnection(c, reason)
+			c.server.ipConns.remove(c)
 		}
 	})
 }

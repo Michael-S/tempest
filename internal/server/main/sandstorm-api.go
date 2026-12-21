@@ -2,6 +2,7 @@ package servermain
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/exc"
 	cpserver "capnproto.org/go/capnp/v3/server"
+	sqlite3 "github.com/mattn/go-sqlite3"
 	"zenhack.net/go/tempest/capnp/grain"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
@@ -106,12 +108,18 @@ func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.
 		Owner:     types.AccountID(api.grainID),
 	}
 
-	tx, err := api.db.BeginTx(ctx)
+	// Look for an existing row in its own read transaction. The write below
+	// must not start by reading: SQLite returns SQLITE_BUSY immediately when
+	// a deferred transaction that has already taken a read snapshot tries
+	// to upgrade to a write while another saver holds the write lock, even
+	// with a busy timeout set. A transaction whose first statement is the
+	// INSERT waits on the write lock properly instead.
+	readTx, err := api.db.BeginTx(ctx)
 	if err != nil {
 		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
 	}
-	defer tx.Rollback()
-	existing, found, err := tx.FindGrainObjectRef(api.grainID, objectID)
+	existing, found, err := readTx.FindGrainObjectRef(api.grainID, objectID)
+	readTx.Rollback()
 	if err != nil {
 		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
 	}
@@ -130,27 +138,59 @@ func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.
 		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
 	}
 	key.Token = []byte(token)
-	_, err = tx.SaveSturdyRef(key, database.SturdyRefValue{
-		// Grain-held capabilities never expire; drop() removes them.
-		Expires:     time.Unix(math.MaxInt64, 0),
-		GrainID:     api.grainID,
-		ObjectID:    objectID,
-		Label:       label,
-		SealedToken: sealed,
-	})
-	if err != nil {
-		// A concurrent save of the same object won the unique index. Hand
-		// back its token instead; our row was never committed.
-		tx.Rollback()
+
+	const saveAttempts = 5
+	var lastErr error
+	for attempt := 0; attempt < saveAttempts; attempt++ {
+		tx, err := api.db.BeginTx(ctx)
+		if err != nil {
+			return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
+		}
+		_, err = tx.SaveSturdyRef(key, database.SturdyRefValue{
+			// Grain-held capabilities never expire; drop() removes them.
+			Expires:     time.Unix(math.MaxInt64, 0),
+			GrainID:     api.grainID,
+			ObjectID:    objectID,
+			Label:       label,
+			SealedToken: sealed,
+		})
+		if err == nil {
+			if cerr := tx.Commit(); cerr == nil {
+				return objectID, []byte(token), nil
+			} else {
+				lastErr = cerr
+				tx.Rollback()
+			}
+		} else {
+			lastErr = err
+			tx.Rollback()
+		}
+		// A concurrent save of the same object may have won the unique
+		// index (or committed after our lock race). Hand back its token
+		// instead; our row was never committed.
 		if winner, ok := api.findExistingGrainObject(objectID); ok {
 			return objectID, winner, nil
 		}
-		return capnp.Struct{}, nil, exc.New(exc.Failed, "SandstormApi.save", "storing the capability: "+err.Error())
+		if !isSQLiteBusy(lastErr) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", ctx.Err())
+		case <-time.After(time.Duration(attempt+1) * 10 * time.Millisecond):
+		}
 	}
-	if err := tx.Commit(); err != nil {
-		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
+	return capnp.Struct{}, nil, exc.New(exc.Failed, "SandstormApi.save", "storing the capability: "+lastErr.Error())
+}
+
+// isSQLiteBusy reports whether err is SQLite's transient lock contention
+// (SQLITE_BUSY / SQLITE_LOCKED), as opposed to a real failure.
+func isSQLiteBusy(err error) bool {
+	var sqlErr sqlite3.Error
+	if errors.As(err, &sqlErr) {
+		return sqlErr.Code == sqlite3.ErrBusy || sqlErr.Code == sqlite3.ErrLocked
 	}
-	return objectID, []byte(token), nil
+	return false
 }
 
 // findExistingGrainObject re-reads a saved object after a concurrent insert
