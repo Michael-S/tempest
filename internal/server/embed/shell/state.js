@@ -81,6 +81,21 @@ function initialState() {
       category: "",
       installing: {},
     },
+    // Active sessions and account profile pages (M12-19a).
+    accountSessions: [],
+    accountSessionsLoaded: false,
+    accountSessionsError: "",
+    accountProfile: {
+      displayName: "",
+      handle: "",
+      pronouns: "",
+      avatarUrl: "",
+      emailNotifications: false,
+    },
+    accountProfileLoaded: false,
+    accountProfileError: "",
+    accountProfileSaved: false,
+    avatarVersion: 0,
     sidebarCollapsed: false,
     locale: "en",
     catalog: {},
@@ -2426,6 +2441,320 @@ registerMessage("NotificationDismissed", (st, msg) => {
   st.ongoingNotifications = list.filter(
     (n) => !n || String(n.id ?? "") !== id
   );
+});
+
+// --- Active sessions and account profile (M12-19a) -------------------------
+//
+// Both pages use the existing root-host JSON routes (/account/sessions,
+// /account/profile, /account/avatar) with same-origin credentials. They are
+// user-only: guests get the visitor notice in the view and these actions
+// refuse without making a request. Profile save errors carry the server's
+// specific validation message inline; a transport failure or a non-JSON error
+// body falls back to the localized request-failed text.
+
+function hasUserShellSession(st = state) {
+  return !!(st.session && st.session.hasUser);
+}
+
+function accountRequestErrorText(err) {
+  if (
+    err &&
+    err.body &&
+    typeof err.body.error === "string" &&
+    err.body.error !== ""
+  ) {
+    return err.body.error;
+  }
+  return l10nText("errors.request_failed");
+}
+
+function emptyAccountProfile() {
+  return {
+    displayName: "",
+    handle: "",
+    pronouns: "",
+    avatarUrl: "",
+    emailNotifications: false,
+  };
+}
+
+function normalizeAccountProfile(raw, fallback) {
+  const base = fallback || emptyAccountProfile();
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    displayName:
+      typeof src.displayName === "string" ? src.displayName : base.displayName,
+    handle: typeof src.handle === "string" ? src.handle : base.handle,
+    pronouns:
+      typeof src.pronouns === "string" ? src.pronouns : base.pronouns,
+    avatarUrl:
+      typeof src.avatarUrl === "string" ? src.avatarUrl : base.avatarUrl,
+    emailNotifications:
+      typeof src.emailNotifications === "boolean"
+        ? src.emailNotifications
+        : !!base.emailNotifications,
+  };
+}
+
+// resetAccountSessions clears the sessions page (used by tests, visitor
+// gating, and a fresh load).
+export function resetAccountSessions(st = state) {
+  st.accountSessions = [];
+  st.accountSessionsLoaded = false;
+  st.accountSessionsError = "";
+}
+
+// resetAccountProfile clears the profile page so a visitor never sees a
+// previous user's fields.
+export function resetAccountProfile(st = state) {
+  st.accountProfile = emptyAccountProfile();
+  st.accountProfileLoaded = false;
+  st.accountProfileError = "";
+  st.accountProfileSaved = false;
+}
+
+function normalizeSessionRow(raw) {
+  const s = raw && typeof raw === "object" ? raw : {};
+  return {
+    id: String(s.id ?? ""),
+    idPrefix: String(s.idPrefix ?? ""),
+    current: !!s.current,
+    createdAt: String(s.createdAt ?? ""),
+    lastSeenAt: String(s.lastSeenAt ?? ""),
+    userAgent: String(s.userAgent ?? ""),
+    remoteAddr: String(s.remoteAddr ?? ""),
+  };
+}
+
+export async function loadAccountSessions() {
+  if (!hasUserShellSession()) {
+    resetAccountSessions();
+    return false;
+  }
+  try {
+    const data = await apiFetch("/account/sessions");
+    if (!data || !Array.isArray(data.sessions)) {
+      dispatch({
+        type: "AccountSessionsLoadFailed",
+        error: l10nText("errors.session_list_read"),
+      });
+      return false;
+    }
+    dispatch({
+      type: "AccountSessionsLoaded",
+      sessions: data.sessions.map(normalizeSessionRow),
+    });
+    return true;
+  } catch (err) {
+    dispatch({
+      type: "AccountSessionsLoadFailed",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+}
+
+export async function revokeAccountSession(id) {
+  const target = String(id ?? "");
+  if (target === "" || !hasUserShellSession()) {
+    return false;
+  }
+  try {
+    const res = await apiFetch(
+      `/account/sessions/${encodeURIComponent(target)}/revoke`,
+      { method: "POST" }
+    );
+    dispatch({
+      type: "AccountSessionRevoked",
+      id: target,
+      current: !!(res && res.current),
+    });
+    return true;
+  } catch (err) {
+    dispatch({ type: "AddError", error: accountRequestErrorText(err) });
+    return false;
+  }
+}
+
+export async function revokeAllAccountSessions() {
+  if (!hasUserShellSession()) {
+    return false;
+  }
+  try {
+    await apiFetch("/account/sessions/revoke-all", { method: "POST" });
+  } catch (err) {
+    dispatch({ type: "AddError", error: accountRequestErrorText(err) });
+    return false;
+  }
+  await loadAccountSessions();
+  return true;
+}
+
+export async function loadAccountProfile() {
+  if (!hasUserShellSession()) {
+    resetAccountProfile();
+    return false;
+  }
+  try {
+    const data = await apiFetch("/account/profile");
+    if (!data || typeof data !== "object") {
+      dispatch({
+        type: "AccountProfileLoadFailed",
+        error: l10nText("errors.profile_read"),
+      });
+      return false;
+    }
+    dispatch({
+      type: "AccountProfileLoaded",
+      profile: normalizeAccountProfile(data),
+    });
+    return true;
+  } catch (err) {
+    dispatch({
+      type: "AccountProfileLoadFailed",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+}
+
+// saveAccountProfile posts the whole profile form as JSON. The server returns
+// the saved profile; the follow-up GET refreshes any server-normalised value.
+export async function saveAccountProfile() {
+  if (!hasUserShellSession()) {
+    return false;
+  }
+  const p = state.accountProfile || emptyAccountProfile();
+  const body = {
+    displayName: String(p.displayName ?? ""),
+    handle: String(p.handle ?? ""),
+    pronouns: String(p.pronouns ?? ""),
+    avatarUrl: String(p.avatarUrl ?? ""),
+    emailNotifications: !!p.emailNotifications,
+  };
+  try {
+    const res = await apiFetch("/account/profile", { method: "POST", body });
+    if (!res || typeof res !== "object") {
+      dispatch({
+        type: "AccountProfileFailed",
+        error: l10nText("errors.profile_save"),
+      });
+      return false;
+    }
+    dispatch({
+      type: "AccountProfileSaved",
+      profile: normalizeAccountProfile(res, p),
+    });
+    await loadAccountProfile();
+    return true;
+  } catch (err) {
+    dispatch({
+      type: "AccountProfileFailed",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+}
+
+// uploadAvatar sends the selected file as multipart form field `image`. The
+// Content-Type header is deliberately left unset so the browser adds the
+// multipart boundary itself.
+export async function uploadAvatar(file) {
+  if (!file || !hasUserShellSession()) {
+    return false;
+  }
+  const form = new FormData();
+  form.append("image", file);
+  try {
+    await apiFetch("/account/avatar", { method: "POST", body: form });
+  } catch (err) {
+    dispatch({
+      type: "AccountProfileFailed",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+  dispatch({ type: "AvatarUploaded" });
+  return true;
+}
+
+registerMessage("AccountSessionsLoaded", (st, msg) => {
+  st.accountSessions = Array.isArray(msg.sessions) ? msg.sessions : [];
+  st.accountSessionsLoaded = true;
+  st.accountSessionsError = "";
+});
+
+registerMessage("AccountSessionsLoadFailed", (st, msg) => {
+  st.accountSessions = [];
+  st.accountSessionsLoaded = false;
+  st.accountSessionsError = String(msg.error ?? "");
+});
+
+registerMessage("AccountSessionRevoked", (st, msg) => {
+  if (msg.current) {
+    // The server expired the cookie in the same response; reload so the shell
+    // comes back without a session and shows the login form.
+    const loc = globalThis.location;
+    if (loc && typeof loc.reload === "function") {
+      loc.reload();
+    }
+    return;
+  }
+  const list = Array.isArray(st.accountSessions) ? st.accountSessions : [];
+  st.accountSessions = list.filter((sess) => !sess || sess.id !== msg.id);
+  void loadAccountSessions();
+});
+
+registerMessage("AccountProfileLoaded", (st, msg) => {
+  st.accountProfile = normalizeAccountProfile(msg.profile);
+  st.accountProfileLoaded = true;
+  st.accountProfileError = "";
+});
+
+registerMessage("AccountProfileLoadFailed", (st, msg) => {
+  st.accountProfileError = String(msg.error ?? "");
+});
+
+registerMessage("EditAccountProfileField", (st, msg) => {
+  const profile = st.accountProfile || emptyAccountProfile();
+  st.accountProfile = profile;
+  switch (String(msg.field ?? "")) {
+    case "displayName":
+      profile.displayName = String(msg.value ?? "");
+      break;
+    case "handle":
+      profile.handle = String(msg.value ?? "");
+      break;
+    case "pronouns":
+      profile.pronouns = String(msg.value ?? "");
+      break;
+    case "emailNotifications":
+      profile.emailNotifications = !!msg.value;
+      break;
+    default:
+      return;
+  }
+  st.accountProfileSaved = false;
+  st.accountProfileError = "";
+});
+
+registerMessage("AccountProfileSaved", (st, msg) => {
+  st.accountProfile = normalizeAccountProfile(msg.profile, st.accountProfile);
+  st.accountProfileLoaded = true;
+  st.accountProfileSaved = true;
+  st.accountProfileError = "";
+});
+
+registerMessage("AccountProfileFailed", (st, msg) => {
+  st.accountProfileError = String(msg.error ?? "");
+  st.accountProfileSaved = false;
+});
+
+registerMessage("AvatarUploaded", (st) => {
+  // The avatar URL is stable (Cache-Control max-age=3600), so bumping the
+  // version is what makes the browser refetch the new bytes.
+  st.avatarVersion = (Number(st.avatarVersion) || 0) + 1;
+  void loadAccountProfile();
 });
 
 // pagehide last-chance tab save (M12-06 R2). Installed once by main.js

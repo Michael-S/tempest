@@ -19,6 +19,7 @@ import {
 import { createShellView } from "./views/shell.js";
 import { startPowerboxEvents } from "./powerbox.js";
 // Feature modules register their routes and message handlers on import.
+import "./views/account.js";
 import "./views/activity.js";
 import "./views/apps.js";
 import "./views/market.js";
