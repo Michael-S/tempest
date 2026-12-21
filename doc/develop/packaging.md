@@ -227,7 +227,10 @@ grain with the **instance** action and open it; it should answer
 [Installing a package](#installing-a-package) below for the visibility rules.
 For a development server from a checkout, `sudo --preserve-env make dev` builds,
 installs and runs `tempest` as the configured server user (see
-[Install](../install.md)).
+[Install](../install.md)). Dev login (`/login/dev`) is disabled by default
+(`DEV_LOGIN_ENABLED=false`): export `DEV_LOGIN_ENABLED=true` before running
+`make dev` (preserved by `sudo --preserve-env`), or set it in
+`/etc/tempest/env`, when you want to sign in with a dev name.
 
 ## Installing a package
 

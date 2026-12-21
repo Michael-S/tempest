@@ -49,8 +49,9 @@ The repository runs these checks in `./scripts/run-tests.sh`:
 
 The automated checks above ran on the tree that added this page. The manual
 browser checks below were **not** run in that environment (no installed
-sandbox launcher or browser session); run them on a dev server (`sudo
---preserve-env make dev`) before a release and record the result here.
+sandbox launcher or browser session); run them on a dev server (`export
+DEV_LOGIN_ENABLED=true; sudo --preserve-env make dev`, so `/login/dev` works)
+before a release and record the result here.
 
 ### Keyboard-only pass (install -> create -> share)
 

@@ -84,7 +84,9 @@ localstatedir, a SQLite database and a fresh session key. Tests call
 The harness speaks the real protocols:
 
 - **Shell API**: capnp over `/_capnp-api` websocket, using the session cookie
-  from the real `POST /login/dev` form.
+  from the real `POST /login/dev` form. The package `TestMain` sets
+  `DEV_LOGIN_ENABLED=true` because dev login is off by default; a test that
+  toggles the setting itself must override that environment value.
 - **Grain routes**: plain HTTP to the `ui-<grain>.<root>` host, after the
   browser's `/_sandstorm-init?sandstorm-sid=...` flow sets the grain cookie.
 - **Package install**: the real `_build/test-app.spk` is uploaded through
