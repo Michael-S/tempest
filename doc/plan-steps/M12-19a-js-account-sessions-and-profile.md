@@ -5,7 +5,7 @@ Plan item: M12.19a
 Depends on: M12-03
 Blocks: M12-19b, M12-20
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -174,3 +174,82 @@ JS: `account_pages.test.js`.
   be omitted, not rendered as "Invalid Date".
 - Do not put full session ids in the DOM text; only use them in the request
   path. `idPrefix` is what the old view shows.
+
+## Implementation notes
+
+Implemented on `step/M12-19a-js-account-pages`. No database schema change and
+no new catalog keys (every `sessions.*`, `profile.*`, `nav.*`, `common.*` and
+`errors.*` key used already existed), so no legacy-import parity mapping.
+
+- **Files.** `internal/server/embed/shell/views/account.js` holds the pure
+  helpers (`formatSessionTime`, `avatarSrc`), the cached sessions and profile
+  route views, and the `Navigate`/`BootstrapLoaded` route-enter hooks.
+  `internal/server/embed/shell/state.js` gains the state fields
+  (`accountSessions`, `accountSessionsLoaded`, `accountSessionsError`,
+  `accountProfile`, `accountProfileLoaded`, `accountProfileError`,
+  `accountProfileSaved`, `avatarVersion`), the async actions
+  (`loadAccountSessions`, `revokeAccountSession`, `revokeAllAccountSessions`,
+  `loadAccountProfile`, `saveAccountProfile`, `uploadAvatar`), the reset helpers
+  (`resetAccountSessions`, `resetAccountProfile`) and the local-update message
+  handlers. `internal/server/embed/shell/main.js` side-effect-imports the
+  module. `internal/server/embed/jstest/account_pages.test.js` has the tests.
+- **Behaviour.** Entering `#/account/sessions` or `#/account/profile` (via
+  `Navigate` or a deep link arriving with `BootstrapLoaded`) loads through the
+  existing same-origin JSON routes only for a user session. The sessions page
+  matches `viewAccountSessions` exactly: header, help only when rows exist,
+  loading/empty text, `ul.account-sessions__list` of `li.account-session`
+  (`--current` on the current row), browser fallback, id prefix string (the full
+  id is only used in the revoke request path), optional address, local
+  `YYYY-MM-DD HH:MM` signed-in/last-seen lines (empty, Go zero and unparseable
+  values omitted), no revoke button on the current row, and the revoke-all
+  button only when a non-current row exists. Both revokes confirm with the old
+  texts and use the encoded id in the path; revoking one removes the row
+  locally before the list reload, and a failed revoke or revoke-all appends the
+  server error to `state.errors`. The profile page matches
+  `viewAccountProfile`: stable per-document input nodes, labels/help/
+  `maxlength`/`accept` attributes, `neutral|male|female|robot` pronoun options,
+  the boolean `emailNotifications` checkbox, avatar `src` with `?v=N`/`&v=N`
+  only when the version is above zero, the inline `.account-profile__error`
+  and `.account-profile__saved` nodes. Field edits clear saved/error; save posts
+  all five fields as JSON and refreshes with a follow-up GET; upload sends
+  `FormData` field `image` with no explicit `Content-Type`, bumps
+  `avatarVersion` and reloads the profile. Errors show the server's `error`
+  string verbatim; non-JSON/transport failures use `errors.request_failed`.
+- **Interpretation deviations.** (1) Visitor gating is client-side: a live
+  guest session is accepted by the server's `requireSession` (it has a sessions
+  row and `requireSession` has no role gate), so the step's premise that the
+  server "returns 401/403" is false for guests. The shell therefore makes no
+  request for a `!hasUser` session, clears any previous user's sessions/profile
+  state, renders a `.visitor-notice` using the existing `errors.visitor_role`
+  text (no sessions/profile-specific visitor key exists), and the actions
+  themselves refuse without a user session, matching M12-18/M12-19b's pattern.
+  (2) R1 names only `accountSessions`/`accountSessionsLoaded`; a dedicated
+  `accountSessionsError` field renders load errors inline (including
+  `errors.session_list_read` for a malformed 200 body) so a failed load shows
+  no stale rows. (3) R2 says "JSON of the five fields": the save body includes
+  `avatarUrl` even though the server's `profileUpdate` ignores unknown fields
+  (the old shell sent four); behaviour is unchanged. (4) A revoke response with
+  `current: true` reloads the page like the old shell (guarded for tests); the
+  UI never renders the button on the current row.
+- **Tests.** `internal/server/embed/jstest/account_pages.test.js` has ten tests:
+  sessions load/rendering (classes, current row without revoke, prefixes, local
+  times, full ids absent from text), loading/empty/omitted times, load error
+  and stale-row clearing plus malformed body, revoke-one confirm/cancel/encoded
+  id/local removal/reload/error, revoke-all visibility/confirm/payload/reload,
+  profile load/render/avatar presence, edits + stable node identity + save
+  payload/refresh, save error verbatim/fallback/edit clears error and profile
+  load error, avatar FormData/no `Content-Type`/version query/failure, and
+  visitor notice/no request/stale state cleared/actions refuse. RED was proven
+  by fourteen compiling mutations (zero-time check, full id in row, full id in
+  confirm, local removal, revoke-all condition, avatar version query, saved
+  flag on edit, server error fallback, boolean email payload, upload
+  Content-Type, visitor notice, FormData field name, stale rows on load
+  failure, profile-read fallback), each failing the expected test and restored
+  afterwards.
+- **Verification.** `./scripts/run-js-tests.sh` passes (139 tests; baseline
+  129), `./scripts/run-tests.sh -count=1 -timeout 30m` passes, `make build`
+  passes and `./scripts/doc-check.sh` passes (67 commands, 301 references).
+  The manual browser smoke check (revoke a second session, edit/save profile,
+  upload avatar) was not run (no dev server or installed launcher on this
+  host); the page and action flow are covered by the JS tests. `M12-19b` is
+  next in plan order.

@@ -189,4 +189,5 @@ Named in R3: `TestShellActivity`, `TestShellMarkActivityRead`,
   check applies to this bridge-only step. No schema change, no legacy-import
   parity mapping. `M12-15` has since been implemented, and `M12-16` has since
   been implemented; `M12-17` has since been implemented, `M12-18` has since
-  been implemented, and `M12-19a` is next in plan order.
+  been implemented, and `M12-19a` has since been implemented; `M12-19b` is
+  next in plan order.

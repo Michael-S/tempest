@@ -271,5 +271,5 @@ JS: `sharing.test.js`.
   schema change, no legacy-import parity mapping. `M12-13` has since been
   implemented, and `M12-14` followed; `M12-15` has since been implemented,
   `M12-16` has since been implemented, and `M12-17` has since been
-  implemented; `M12-18` has since been implemented, and `M12-19a` is next in
-  plan order.
+  implemented; `M12-18` has since been implemented, and `M12-19a` has since
+  been implemented; `M12-19b` is next in plan order.

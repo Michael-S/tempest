@@ -225,5 +225,5 @@ legacy-import parity mapping. All catalog keys already existed in
   since been implemented, and `M12-14` followed; `M12-15` has since been
   implemented; `M12-16` has since been implemented, and `M12-17` has since been
   implemented. `M12-18` has since been implemented; it shares `installGlobal`
-  and calls `loadApps` after a successful market install. `M12-19a` is next in
-  plan order.
+  and calls `loadApps` after a successful market install. `M12-19a` has since
+  been implemented; `M12-19b` is next in plan order.

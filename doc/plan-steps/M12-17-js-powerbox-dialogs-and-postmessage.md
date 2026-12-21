@@ -310,5 +310,6 @@ catalog keys, so there is no legacy-import parity mapping.
   `make build` passes and `./scripts/doc-check.sh` passes (67 commands, 301
   references). The manual browser/real-app offer and request check was not run
   (no dev server/installed launcher); the flows are covered by the JS tests.
-- `M12-18` has since been implemented; `M12-19a` is next in plan order
-  (`M12-03` is already implemented).
+- `M12-18` has since been implemented, and `M12-19a` has since been
+  implemented; `M12-19b` is next in plan order (`M12-03` is already
+  implemented).
