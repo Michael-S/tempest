@@ -5,7 +5,7 @@ Plan item: M12.21
 Depends on: M12-20 (and all JS feature steps above)
 Blocks: M12-22
 Size: one to two days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -148,3 +148,168 @@ prescribed, but each fixed gap must have one.
   catches up on reload.
 - Any fix that changes a bridge DTO must update the corresponding Go bridge
   test and `doc/develop/shell-bridge.md` in the same commit.
+
+## Implementation notes
+
+Implemented 2026-12-21. No database schema change, so no legacy-import parity
+mapping. No bridge endpoint/DTO changes, so `doc/develop/shell-bridge.md` and
+the testing commands in `doc/develop/testing.md` are unchanged.
+
+### Gaps fixed (each with a regression test)
+
+1. **Real-DOM crash on every JS-shell render (critical).** `syncChildren` and
+   the open-grain reconciliation called `node.children.slice()`. In a browser
+   `Element.children`/`childNodes` are collections without Array methods, and
+   `children` omits Text nodes; the DOM stub uses arrays, so tests passed while
+   every real page aborted its render and stayed on the boot placeholder.
+   `internal/server/embed/shell/dom.js` now exports `childrenOf` (prefers
+   `childNodes`, so text placeholders are reconciled too) and one shared
+   `syncChildren`; the duplicated copies in `views/account.js`,
+   `views/apitokens.js`, `views/sharing.js` and `views/open_grains.js` use it.
+   Test: `dom.test.js` "childrenOf and syncChildren accept an
+   HTMLCollection-like children object" (no `.slice`, includes a Text node).
+2. **Create grain never navigated to the new grain (high).** `createGrain`
+   guarded navigation on `getRouteView("grain")`, which is always null because
+   the grain route is handled directly by `views/shell.js` rather than
+   registered. It now always navigates to `#/grain/<id>`. Test:
+   `grains.test.js` "createGrain merges the returned DTO into the grain map".
+3. **Debug-log panel stopped auto-scrolling on same-lines renders (medium).**
+   Scroll-to-bottom was gated on the lines array identity, while the 2 s poll
+   re-renders even with no new lines (and the wasm shell scrolls every render).
+   `views/grain_panels.js` now scrolls on every open-panel render. Test:
+   `grain_panels.test.js` "debug log panel renders lines/empty state, scrolls
+   every render and copies text".
+4. **`#/grain-settings/<id>` document title differed (medium).** JS used
+   `title.grain`; the wasm shell has no `FocusGrainSettings` title case and
+   falls back to `title.default`. `views/shell.js` now leaves grain-settings in
+   the default branch. Test: `shell_view.test.js` "grain-settings keeps the
+   default document title".
+5. **Powerbox offer race (medium).** `startPowerboxEvents` fetched
+   `/shell/api/powerbox/offers` before constructing the SSE `EventSource`, so
+   an offer registered between the pending snapshot and the subscription could
+   be lost; the wasm shell subscribes first. `shell/powerbox.js` now creates
+   the stream before the pending fetch. Test: `powerbox.test.js`
+   "startPowerboxEvents subscribes to SSE before fetching pending offers".
+
+### Tooling / lint fixes (pre-existing findings surfaced by the DoD)
+
+`scripts/ci-lint.sh` previously failed on 7 existing findings plus two
+repo-state failures because hosted CI workflows were removed (postponed):
+- fixed errcheck (`shell_bridge_powerbox_test.go`), gosec G124 on stale-cookie
+  fixtures (`shell_bridge_test.go`), gosec G122 on WalkDir reads/symlinks
+  (`move.go`, `internal/browser/intl/cmd/intlgen/main.go`,
+  `internal/browser/intl/js_strings_test.go`), revive `indent-error-flow`
+  (`sandstorm-api.go`), staticcheck S1016 (`shell_bridge_grain_panels.go`),
+  unused `shellSession` type (`shell_bridge.go`) and two staticcheck QF1001
+  simplifications in `internal/browser/intl/jsscan/jsscan.go`;
+- `scripts/ci-lint.sh` now skips actionlint and `check-workflows.sh` when
+  `.github/workflows/*.yml` is absent (hosted CI postponed, per the index
+  corrections), instead of failing on the missing files.
+
+### Parity checklist (R1/R2/R5)
+
+Browser walkthrough: **run** in a real browser (Chrome via the agent browser)
+against the real server with the in-process test-app double on
+`http://localhost:18080` and `WEBUI_SHELL=js`. Headless Chrome did not fire
+`requestAnimationFrame` for the non-painted tab, so the JS shell renderer was
+driven with `requestAnimationFrame = setTimeout`; this is a headless test
+artifact, not a shell change. The sandbox was not installed, so real-app
+journeys were not run; the e2e suite covers the in-process double.
+
+- `/` default: **verified in browser** for live dev login, guest bootstrap
+  banner, sidebar/logout form and grain list; **covered by tests** for rejected
+  cookie clearing and guest-cookie reload reuse (`TestShellBootstrap*`), email
+  login send/token navigation and login form states (`shell_view.test.js`,
+  `TestShellLoginEmailSendsToken`; no SMTP relay was configured for a real
+  email). Logout form verified present; logout flow covered by
+  `TestJourneyLogoutRejectsSession`.
+- `#/grains`, `#/trash`: **verified in browser** for sorted list, rename (title
+  updated, iframe `src` unchanged), trash count/list and restore; **covered by
+  tests** for delete/restart/update-app/backup download/restore upload
+  (`grains.test.js`, `open_grains.test.js`, `TestShellTrashRestoreDelete`,
+  `TestShellRenameGrain`, `TestShellUpdateGrainApp`, e2e backup/restore
+  journeys).
+- `#/grain/<id>[/path]`, `#/share-grain/<id>`, `#/grain-settings/<id>`:
+  **verified in browser** for iframe `/_sandstorm-init` src, tab strip/close,
+  tab persistence across reload, debug panel, grain-settings render with
+  default title, and share dialog render (role/permission/people/note/expiry);
+  **covered by tests** for tab state/DOM order/path/query encoding,
+  usage-poll epoch handling, capabilities list/revoke modal and focused vs
+  unfocused tab markup (`open_grains.test.js`, `tabs.test.js`,
+  `grain_panels.test.js`, `sharing.test.js`, `TestShellDebugLog`,
+  `TestShellUsage`, `TestShellCapabilities`, `TestShellRevokeCapability`).
+- `#/apps`: **verified in browser** for app cards/icon fallback, create grain
+  (now navigates to the new grain with a new open tab/iframe) and inline
+  uninstall refusal; **covered by tests** for upload `.spk`, global/admin
+  checkbox, warnings and error paths (`apps.test.js`,
+  `TestShellInstallPackageUpload`, `TestShellUninstallPackage`,
+  `TestShellAppsList`).
+- `#/sharing` and share dialog: **verified in browser** for dialog markup and
+  permission checkbox; **covered by tests** for role picker, link creation
+  one-shot + copy, grants add/autocomplete/remove and shared-links revoke
+  (`sharing.test.js`, `TestShellSharingTokens`, `TestShellGrants`,
+  `TestShellSharedLinks`).
+- `#/shared/<token>`: **verified in browser** for invalid-link error notice
+  (`this link has expired or been revoked`) and loading/title state; guest
+  redemption success + navigation and the error cases are covered by
+  `redeem.test.js` and `TestShellRedeemShareLink` / `TestJourneyAnonymousVisitorRedeemsLink`.
+- `#/activity`: **covered by tests** (not walked in browser): bell count,
+  feed grouping, mark read, notification strip dismiss (`activity.test.js`,
+  `TestShellActivity`, `TestShellMarkActivityRead`, `TestShellNotifications`,
+  `TestShellDismissNotification`).
+- `#/market`: **covered by tests** (not walked in browser): load/refresh,
+  search/category, install/update/reinstall, offline mode and URL install
+  (`market.test.js`, `TestAppIndex*`, `TestOfflineMode*`).
+- `#/account/sessions`, `#/account/profile`, `#/published`, `#/api-tokens`:
+  **verified in browser** for sessions and API-tokens page rendering;
+  **covered by tests** for profile/published renders, save/revoke/create/
+  unpublish/error paths (`account_pages.test.js`,
+  `account_tokens_pages.test.js`, the corresponding Go session/profile/
+  publish/token tests).
+- Powerbox: **covered by tests** (not walked in browser: the in-process
+  test-app double does not emit powerbox offers/requests): SSE push +
+  pending catch-up order, offer add/open/save/dismiss, picker, network
+  candidate and exact-origin replies (`powerbox.test.js`,
+  `TestShellEventStream`, `TestShellPendingOffers`, `TestShellAcceptOffer`,
+  `TestShellPowerboxMatch`, `TestShellPowerboxBegin`,
+  `TestShellPowerboxNetwork`).
+- R2: CSRF enforcement was verified by reading every bridge handler (all
+  non-GET handlers call `requireShellCSRF`) plus `TestShellMutationRequiresCSRF`
+  and per-endpoint tests; guest reads/cookie reload reuse by
+  `TestShellBootstrapGuestMintsSession` and the browser guest banner;
+  `WEBUI_SHELL=wasm` still serves the old shell (`TestShellSelector`,
+  `run-wasm-tests.sh` pass; the browser was initially served the wasm shell
+  and worked); static asset content types/cache headers by `TestShellSelector`
+  (`text/html; charset=utf-8` + `no-cache` for shell docs, `javascript` for
+  `/shell/*.js`, `text/css` for `style.css`).
+
+### Remaining low-severity differences (recorded, not fixed)
+
+These came from the code-parity audit and are left as documented accepted
+differences (none blocks cutover; all are minor UI/error-text/edge-case
+differences, not broken flows):
+- unknown hash falls back to the grain list in JS, while wasm leaves the
+  current focus unchanged (`router.test.js` documents JS behavior);
+- email-login send failure keeps the address input in JS vs switching to token
+  input in wasm; around non-JSON/short error bodies JS renders
+  `request failed (status)` vs wasm showing trimmed body text;
+- account pages/sidebar gate user links on `hasUser` vs wasm `!isAnonymous`
+  (visitor-role logged-in accounts), and the logout form is hidden before a
+  session exists;
+- share/grain titles fall back to the grain id when the title is not loaded;
+  published rows omit an empty URL; restore upload network failures use the
+  localized generic message;
+- activity polling keeps retrying/stacking errors after a failed tick (wasm
+  stops the chain); notification strip rows and some checkbox rows are rebuilt
+  on render (focus can drop);
+- uninstall refusal text survives an unrelated app-list reload; market
+  category sort/case-fold differs on unusual Unicode; tab-state decode is
+  less tolerant of `null` fields;
+- debug log DOM rows are rebuilt on each render, and iframe query encoding
+  uses `URLSearchParams` (`~`/`*` encoding differs from Go while decoding
+  identically).
+
+Manual real-app browser checks (EtherCalc/Davros/Wekan/ttrss) and
+`./scripts/run-e2e.sh -apps` were **not run** (no installed sandbox launcher
+or real-app `.spk` packages on this host); the core e2e suite with the
+in-process app double passed.

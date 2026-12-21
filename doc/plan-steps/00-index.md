@@ -167,7 +167,7 @@ name; look the table up in the migration that creates it.
 | `M12-19a` | implemented |
 | `M12-19b` | implemented |
 | `M12-20` | implemented |
-| `M12-21` | planned |
+| `M12-21` | implemented |
 | `M12-22` | planned |
 
 Update this table in the same commit as the step.
@@ -2580,7 +2580,7 @@ Decisions locked in with the user (2026-12-19):
 | `M12-19a` | `M12-19a-js-account-sessions-and-profile.md` | implemented | M12-03 |
 | `M12-19b` | `M12-19b-js-published-sites-and-api-tokens.md` | implemented | M12-03, M12-19a |
 | `M12-20` | `M12-20-js-i18n-and-accessibility-gates.md` | implemented | M12-03, M12-05, M12-06, M12-08, M12-10, M12-12, M12-13, M12-15, M12-17, M12-18, M12-19a, M12-19b |
-| `M12-21` | `M12-21-browser-parity-verification.md` | planned | M12-20 (and all JS feature steps above) |
+| `M12-21` | `M12-21-browser-parity-verification.md` | implemented | M12-20 (and all JS feature steps above) |
 | `M12-22` | `M12-22-remove-go-wasm-shell-and-tinygo.md` | planned | M12-21 |
 
 The existing HTTP routes the JS shell reuses unchanged (do not duplicate them
