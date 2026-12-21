@@ -17,6 +17,7 @@ import {
   state,
 } from "./state.js";
 import { createShellView } from "./views/shell.js";
+import { startPowerboxEvents } from "./powerbox.js";
 // Feature modules register their routes and message handlers on import.
 import "./views/activity.js";
 import "./views/apps.js";
@@ -109,6 +110,7 @@ export async function start(options = {}) {
     state.catalog = loaded.catalog;
     state.l10n = makeL10N(loaded.catalog);
     dispatch({ type: "BootstrapLoaded", session });
+    startPowerboxEvents();
   } catch (err) {
     // 401 or network failure: render the login form (and a retry path via the
     // login forms and page reload).

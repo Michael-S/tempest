@@ -175,6 +175,19 @@ export function handleKeydown(event, options = {}) {
 // internal/browser/main/a11y.go's modalKey. Empty means no modal. Including
 // the grain/revoke prefix means switching dialogs counts as close+open.
 export function modalKey(st) {
+  if (st && Array.isArray(st.offers) && st.offers.length > 0) {
+    const token = st.offers[0] && st.offers[0].token;
+    if (typeof token === "string") {
+      return "offer:" + token;
+    }
+  }
+  if (st && st.powerboxRequest) {
+    const grainId =
+      typeof st.powerboxRequest.grainId === "string"
+        ? st.powerboxRequest.grainId
+        : "";
+    return "powerbox:" + grainId;
+  }
   if (
     st &&
     st.focus &&

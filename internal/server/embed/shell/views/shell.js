@@ -23,6 +23,7 @@ import {
   createOpenGrainSidebar,
 } from "./open_grains.js";
 import { createNotificationStrip } from "./notifications.js";
+import { createPowerboxDialogs } from "./powerbox.js";
 
 function pageTitle(st, t) {
   const route = st.focus || { name: "grains", params: {} };
@@ -125,6 +126,7 @@ export function createShellView(root, options = {}) {
   const guestBanner = el("div", { class: "guest-banner", role: "status" });
   const pageArea = el("div", { class: "shell-page" });
   const notificationStrip = createNotificationStrip();
+  const powerboxDialogs = createPowerboxDialogs(root, { dispatch });
   content.appendChild(demoBanner);
   content.appendChild(guestBanner);
   content.appendChild(pageArea);
@@ -437,6 +439,7 @@ export function createShellView(root, options = {}) {
     openGrainSidebar.update(st, { dispatch, actions, t });
     grainFrames.update(st, { dispatch, actions, t });
     updateErrors(st);
+    powerboxDialogs.update(st, { dispatch, actions, t });
 
     const doc = globalThis.document;
     if (doc) {
