@@ -144,9 +144,9 @@ func (s *server) requireShellSession(
 		return sess, accountID, true
 	case errors.Is(err, errSessionRejected):
 		session.ClearCookie(w, sess.CookieName(), s.cfg.HTTP.isHTTPS(req))
-		s.log.Debug("shell bridge: rejected dead session cookie", "url", req.URL)
+		s.log.Debug("shell bridge: rejected dead session cookie", "path", shellBridgeLogPath(req.URL.Path))
 	default:
-		s.log.Debug("shell bridge: no live user session", "error", err, "url", req.URL)
+		s.log.Debug("shell bridge: no live user session", "error", err, "path", shellBridgeLogPath(req.URL.Path))
 	}
 	s.writeJSONError(w, http.StatusUnauthorized, "authentication required")
 	return sess, "", false
@@ -252,4 +252,17 @@ func (s *server) registerShellBridge(r *mux.Router) {
 		HandlerFunc(s.handleShellNotifications)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/notifications/{id}/dismiss").Methods(http.MethodPost).
 		HandlerFunc(s.handleShellDismissNotification)
+	// M12-16: powerbox offer events, pending offers, accept, match and request.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/events").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellEvents)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/powerbox/offers").Methods(http.MethodGet).
+		HandlerFunc(s.handleShellPendingOffers)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/powerbox/offers/{token}/accept").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellAcceptOffer)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/powerbox/requests/match").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellPowerboxMatch)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/powerbox/requests/begin").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellPowerboxBeginRequest)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/powerbox/requests/network").Methods(http.MethodPost).
+		HandlerFunc(s.handleShellPowerboxNetworkRequest)
 }

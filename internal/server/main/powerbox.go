@@ -3,7 +3,6 @@ package servermain
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sort"
 	"sync"
@@ -672,6 +671,81 @@ func (api externalApiImpl) accountID() (types.AccountID, error) {
 	return tx.CredentialAccount(api.userSession.Credential)
 }
 
+// errPowerboxUnknownOfferAction is returned for an offer action other than
+// add, open, save or dismiss. The token is not consumed: an invalid request
+// must not let a wrong action discard the user's offer.
+var errPowerboxUnknownOfferAction = errors.New("unknown offer action")
+
+// resolveShellOffer is the shared body of ExternalApi.acceptOffer and the
+// shell bridge's accept endpoint. It consumes the offer for the caller's
+// account and user session, releases its capability on every outcome, and
+// returns the view id to open (empty for dismiss and save). A refusal for the
+// wrong account or session leaves the registration in place
+// (takeOfferForShell).
+func resolveShellOffer(
+	ctx context.Context,
+	srv *server,
+	accountID types.AccountID,
+	sessionID string,
+	token, action string,
+) (types.ViewID, error) {
+	switch action {
+	case "dismiss":
+		// Nothing to persist or attach.
+	case "add", "open", "save":
+	default:
+		return "", errPowerboxUnknownOfferAction
+	}
+
+	entry, err := srv.powerbox.takeOfferForShell(token, accountID, sessionID)
+	if err != nil {
+		return "", err
+	}
+	// Every outcome below releases the registration's capability.
+	defer entry.release()
+
+	if action == "dismiss" {
+		return "", nil
+	}
+
+	// The permission set to store is the app's current list. The offer
+	// carries the requiredPermissions the app passed, whose length is
+	// that list; fall back to the grain's cached ViewInfo when an app
+	// offered with an empty set.
+	permissionCount := len(entry.perms)
+	if permissionCount == 0 {
+		permissionCount, err = grainPermissionCount(srv.db, entry.bindings.grainID)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	view := entry.cap.AddRef()
+	defer view.Release()
+	persist := grain.AppPersistent(view.AddRef())
+	defer persist.Release()
+	fut, rel := persist.Save(ctx, nil)
+	defer rel()
+	res, err := fut.Struct()
+	if err != nil {
+		return "", err
+	}
+
+	id, err := attachView(
+		ctx, srv, accountID, entry.bindings.grainID, res, permissionCount,
+		"ExternalApi.acceptOffer",
+	)
+	if err != nil {
+		return "", err
+	}
+	if action == "save" {
+		// "Saved for later" is a keyring entry like "add", minus the
+		// navigation; the shell does not open it.
+		return "", nil
+	}
+	return id, nil
+}
+
 // AcceptOffer implements ExternalApi.acceptOffer. Every accepted or dismissed
 // offer is removed from the registry and its capability released, whatever the
 // action's later steps do; a refusal for the wrong account or session leaves
@@ -688,51 +762,15 @@ func (api externalApiImpl) AcceptOffer(ctx context.Context, p external.ExternalA
 
 		accountID, err := api.accountID()
 		throw(err)
-		entry, err := api.server.powerbox.takeOfferForShell(
-			token, accountID, session.IDKey(api.userSession.SessionID),
-		)
-		throw(err)
-		// Every outcome below releases the registration's capability.
-		defer entry.release()
-
-		switch action {
-		case "dismiss":
-			return
-		case "add", "open", "save":
-		default:
-			throw(fmt.Errorf("acceptOffer: unknown action %q", action))
-		}
-
-		// The permission set to store is the app's current list. The offer
-		// carries the requiredPermissions the app passed, whose length is
-		// that list; fall back to the grain's cached ViewInfo when an app
-		// offered with an empty set.
-		permissionCount := len(entry.perms)
-		if permissionCount == 0 {
-			permissionCount, err = grainPermissionCount(api.server.db, entry.bindings.grainID)
-			throw(err)
-		}
-
-		view := entry.cap.AddRef()
-		defer view.Release()
-		persist := grain.AppPersistent(view.AddRef())
-		defer persist.Release()
-		fut, rel := persist.Save(ctx, nil)
-		defer rel()
-		res, err := fut.Struct()
-		throw(err)
-
-		id, err := attachView(
-			ctx, api.server, accountID, entry.bindings.grainID, res, permissionCount,
-			"ExternalApi.acceptOffer",
+		id, err := resolveShellOffer(
+			ctx, api.server, accountID, session.IDKey(api.userSession.SessionID),
+			token, action,
 		)
 		throw(err)
 
 		results, err := p.AllocResults()
 		throw(err)
-		if action == "save" {
-			// "Saved for later" is a keyring entry like "add", minus the
-			// navigation; the shell does not open it.
+		if len(id) == 0 {
 			return
 		}
 		throw(results.SetViewId([]byte(id)))
@@ -758,6 +796,79 @@ func grainPermissionCount(db database.DB, grainID types.GrainID) (int, error) {
 	}
 	return perms.Len(), nil
 }
+
+// beginPowerboxRequestForGrain registers pickedGrain's running MainView as the
+// capability a requesting grain's app will claim. It is the shared body of
+// ExternalApi.beginPowerboxRequest (which recovers pickedGrain from the
+// controller capability the shell passed) and the shell bridge's request/begin
+// endpoint (which names pickedGrain directly by id). Both ends must be the
+// caller's: a shell can only offer what the user holds, and the token is
+// claimable on the requesting grain.
+//
+// It returns an error whose message is user-facing, matching the capnp path.
+// addRequest takes ownership of the view only on success; the view is released
+// on the error path.
+func beginPowerboxRequestForGrain(
+	ctx context.Context,
+	srv *server,
+	accountID types.AccountID,
+	sessionID string,
+	requestingGrain, pickedGrain types.GrainID,
+	descriptor pb.PowerboxDescriptor,
+) (string, error) {
+	if requestingGrain == "" {
+		return "", errPowerboxNoRequestingGrain
+	}
+	if !capnp.Struct(descriptor).IsValid() {
+		return "", errPowerboxNoDescriptor
+	}
+	if pickedGrain == "" {
+		return "", errPowerboxNoPickedGrain
+	}
+
+	tx, err := srv.db.BeginTx(ctx)
+	if err != nil {
+		return "", err
+	}
+	_, _, permErr := lookupPermissions(tx, accountID, requestingGrain)
+	if permErr != nil {
+		tx.Rollback()
+		return "", errPowerboxRequestingGrainAccess
+	}
+	_, _, permErr = lookupPermissions(tx, accountID, pickedGrain)
+	tx.Rollback()
+	if permErr != nil {
+		return "", errPowerboxPickedGrainAccess
+	}
+
+	// The app will use the capability, so the picked grain has to be
+	// running. Containers are started lazily; this is the first use.
+	view, err := srv.currentGrainView(ctx, pickedGrain)
+	if err != nil {
+		return "", err
+	}
+
+	token, err := srv.powerbox.addRequest(
+		powerboxBindings{
+			accountID: accountID,
+			grainID:   requestingGrain,
+			sessionID: sessionID,
+		},
+		[]pb.PowerboxDescriptor{descriptor},
+		capnp.Client(view),
+	)
+	if err != nil {
+		// addRequest did not take ownership on failure.
+		view.Release()
+		return "", err
+	}
+	return token, nil
+}
+
+var (
+	errPowerboxRequestingGrainAccess = errors.New("you no longer have access to the requesting grain")
+	errPowerboxPickedGrainAccess     = errors.New("you no longer have access to the picked grain")
+)
 
 // BeginPowerboxRequest implements ExternalApi.beginPowerboxRequest. The shell
 // picked one of the caller's keyring entries for a requesting grain's iframe;
@@ -805,41 +916,11 @@ func (api externalApiImpl) BeginPowerboxRequest(ctx context.Context, p external.
 
 		accountID, err := api.accountID()
 		throw(err)
-
-		// Both ends must be the caller's: a shell can only offer what the
-		// user holds, and the token is claimable on the requesting grain.
-		tx, err := api.server.db.BeginTx(ctx)
-		throw(err)
-		if _, _, err := lookupPermissions(tx, accountID, requestingGrain); err != nil {
-			tx.Rollback()
-			throw(exc.New(exc.Failed, "ExternalApi.beginPowerboxRequest",
-				"you no longer have access to the requesting grain"))
-		}
-		if _, _, err := lookupPermissions(tx, accountID, pickedGrain); err != nil {
-			tx.Rollback()
-			throw(exc.New(exc.Failed, "ExternalApi.beginPowerboxRequest",
-				"you no longer have access to the picked grain"))
-		}
-		tx.Rollback()
-
-		// The app will use the capability, so the picked grain has to be
-		// running. Containers are started lazily; this is the first use.
-		view, err := api.server.currentGrainView(ctx, pickedGrain)
-		throw(err)
-
-		bindings := powerboxBindings{
-			accountID: accountID,
-			grainID:   requestingGrain,
-			sessionID: session.IDKey(api.userSession.SessionID),
-		}
-		token, err := api.server.powerbox.addRequest(
-			bindings, []pb.PowerboxDescriptor{descriptor}, capnp.Client(view),
+		token, err := beginPowerboxRequestForGrain(
+			ctx, api.server, accountID, session.IDKey(api.userSession.SessionID),
+			requestingGrain, pickedGrain, descriptor,
 		)
-		if err != nil {
-			// addRequest did not take ownership on failure.
-			view.Release()
-			throw(err)
-		}
+		throw(err)
 
 		results, err := p.AllocResults()
 		throw(err)
@@ -868,10 +949,6 @@ func (api externalApiImpl) BeginNetworkCapabilityRequest(ctx context.Context, p 
 		grainIDText, err := args.GrainId()
 		throw(err)
 		grainID := types.GrainID(grainIDText)
-		if grainID == "" {
-			throw(exc.New(exc.Failed, "ExternalApi.beginNetworkCapabilityRequest",
-				"no requesting grain was named"))
-		}
 		hostList, err := args.Hosts()
 		throw(err)
 		hosts := make([]string, 0, hostList.Len())
@@ -880,62 +957,87 @@ func (api externalApiImpl) BeginNetworkCapabilityRequest(ctx context.Context, p 
 			throw(err)
 			hosts = append(hosts, host)
 		}
-		allowlist, err := newIPHostAllowlist(hosts)
-		if err != nil {
-			throw(exc.New(exc.Failed, "ExternalApi.beginNetworkCapabilityRequest", err.Error()))
-		}
 
 		accountID, err := api.accountID()
 		throw(err)
-
-		// The grant is made against the grain the app asked from, so the
-		// caller must still hold it.
-		tx, err := api.server.db.BeginTx(ctx)
-		throw(err)
-		_, _, permErr := lookupPermissions(tx, accountID, grainID)
-		tx.Rollback()
-		if permErr != nil {
-			throw(exc.New(exc.Failed, "ExternalApi.beginNetworkCapabilityRequest",
-				"you no longer have access to the requesting grain"))
-		}
-
-		// Bound the check: a name is resolved here, and a hung resolver must
-		// not hang the RPC. The same bound the dialer uses.
-		checkCtx, cancel := context.WithTimeout(ctx, dialTimeout)
-		err = allowlist.checkWithPolicy(checkCtx, api.server.ipNet)
-		cancel()
-		if err != nil {
-			throw(exc.New(exc.Failed, "ExternalApi.beginNetworkCapabilityRequest", err.Error()))
-		}
-
-		impl := ipNetworkImpl{
-			server:    api.server,
-			grainID:   grainID,
-			accountID: accountID,
-			hosts:     allowlist,
-		}
-		client := capnp.Client(ip.IpNetwork_ServerToClient(impl))
-		token, err := api.server.powerbox.addRequest(
-			powerboxBindings{
-				accountID: accountID,
-				grainID:   grainID,
-				sessionID: session.IDKey(api.userSession.SessionID),
-			},
-			// No query descriptor: the approval is the host list, and nothing
-			// reads a descriptor for a platform-served capability.
-			nil,
-			client,
+		token, err := beginNetworkCapabilityRequestForGrain(
+			ctx, api.server, accountID, session.IDKey(api.userSession.SessionID),
+			grainID, hosts,
 		)
-		if err != nil {
-			// addRequest did not take ownership on failure.
-			client.Release()
-			throw(err)
-		}
+		throw(err)
 
 		results, err := p.AllocResults()
 		throw(err)
 		throw(results.SetToken(token))
 	})
+}
+
+// beginNetworkCapabilityRequestForGrain is the shared body of
+// ExternalApi.beginNetworkCapabilityRequest and the shell bridge's
+// request/network endpoint. Host syntax, the caller's live access to the
+// requesting grain and M4-09a's policy are all checked before the capability
+// is registered; the capability re-checks the policy on every call (R7).
+func beginNetworkCapabilityRequestForGrain(
+	ctx context.Context,
+	srv *server,
+	accountID types.AccountID,
+	sessionID string,
+	grainID types.GrainID,
+	hosts []string,
+) (string, error) {
+	if grainID == "" {
+		return "", errPowerboxNoRequestingGrain
+	}
+	allowlist, err := newIPHostAllowlist(hosts)
+	if err != nil {
+		return "", powerboxValidationError{msg: err.Error()}
+	}
+
+	// The grant is made against the grain the app asked from, so the
+	// caller must still hold it.
+	tx, err := srv.db.BeginTx(ctx)
+	if err != nil {
+		return "", err
+	}
+	_, _, permErr := lookupPermissions(tx, accountID, grainID)
+	tx.Rollback()
+	if permErr != nil {
+		return "", errPowerboxRequestingGrainAccess
+	}
+
+	// Bound the check: a name is resolved here, and a hung resolver must
+	// not hang the RPC. The same bound the dialer uses.
+	checkCtx, cancel := context.WithTimeout(ctx, dialTimeout)
+	err = allowlist.checkWithPolicy(checkCtx, srv.ipNet)
+	cancel()
+	if err != nil {
+		return "", powerboxValidationError{msg: err.Error()}
+	}
+
+	impl := ipNetworkImpl{
+		server:    srv,
+		grainID:   grainID,
+		accountID: accountID,
+		hosts:     allowlist,
+	}
+	client := capnp.Client(ip.IpNetwork_ServerToClient(impl))
+	token, err := srv.powerbox.addRequest(
+		powerboxBindings{
+			accountID: accountID,
+			grainID:   grainID,
+			sessionID: sessionID,
+		},
+		// No query descriptor: the approval is the host list, and nothing
+		// reads a descriptor for a platform-served capability.
+		nil,
+		client,
+	)
+	if err != nil {
+		// addRequest did not take ownership on failure.
+		client.Release()
+		return "", err
+	}
+	return token, nil
 }
 
 // grainIDOfViewController recovers the grain id from a UiView.Controller

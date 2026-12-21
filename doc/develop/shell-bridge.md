@@ -339,3 +339,72 @@ uses). No SQL lives in the bridge.
   keepalive is not released.
 - `created` is Unix seconds; a zero timestamp stays 0. No database schema
   change, so no legacy-import parity mapping.
+
+## Powerbox offers, events and requests
+
+These endpoints live in `internal/server/main/shell_bridge_powerbox.go` and
+adapt the capnp powerbox surface (`ExternalApi.events`/`pendingOffers`/
+`acceptOffer`/`beginPowerboxRequest`/`beginNetworkCapabilityRequest`) to the
+JSON/SSE bridge. All are session-gated (a guest session is valid) and every
+non-GET requires the `X-Tempest-CSRF` header. Offer and request tokens are
+bearer secrets: they are never logged and never echoed in an error message.
+
+| Endpoint | Query/body | Success response |
+|---|---|---|
+| `GET /shell/api/events` | none (SSE stream) | `event: offer` frames; `: keepalive` every 25 s |
+| `GET /shell/api/powerbox/offers` | none | `{"offers":[offerDTO...]}` |
+| `POST /shell/api/powerbox/offers/{token}/accept` | `{"action":"add"\|"open"\|"save"\|"dismiss"}` | `{"viewId":"<unpadded base64url>"}` or `{}` |
+| `POST /shell/api/powerbox/requests/match` | `{"query":["<entry>",...]}` | `{"candidates":[candidateDTO...]}` |
+| `POST /shell/api/powerbox/requests/begin` | `{"requestingGrainId","pickedGrainId","query":[...],"queryIndex":N}` | `{"token":"..."}` |
+| `POST /shell/api/powerbox/requests/network` | `{"requestingGrainId","hosts":["..."]}` | `{"token":"..."}` |
+
+- `offerDTO` is `{"token":"...","grainId":"...","title":"...","verbPhrase":
+  "...","description":"...","tags":["0x0000000000000000",...]}`. Tags are
+  the descriptor tag ids as lowercase `0x` plus 16 hex digits (uint64
+  precision; a JSON number would lose values above 2^53). Display text is the
+  default text. `offers` is oldest first and an empty list is `[]`, never
+  null.
+- **Events (SSE).** Headers are `Content-Type: text/event-stream`,
+  `Cache-Control: no-cache` and `X-Accel-Buffering: no`; each frame is
+  flushed immediately. The stream subscribes a `ServerEvents` sink through
+  `powerboxRegistries` bound to the caller's account and user session, the
+  same subscription mechanism the capnp `ExternalApi.events` uses, and
+  unsubscribes (releasing the sink) when the request context ends. Offers
+  queued faster than the client reads are dropped; the reconnect catch-up is
+  `GET /shell/api/powerbox/offers`.
+- **Pending offers** lists the offers still waiting for this account and user
+  session, from `powerboxRegistries.pendingOffers`.
+- **Accept** runs the shared `resolveShellOffer` helper (`ExternalApi.
+  acceptOffer` calls it too): the offer is consumed and its capability
+  released on every outcome, a wrong account or user session gets 404 with
+  the invalid-token message and leaves the registration in place, and an
+  unknown token is 404 with that same message. `add` and `open` attach the
+  view to the keyring (via `attachView`) and return the new view id; `save`
+  attaches without returning a view id (`{}`); `dismiss` only releases. An
+  invalid `action` is 400 and does not consume the offer.
+- **Match** decodes the app's opaque query entries server-side with
+  `powerbox.DecodeQuery`; a malformed entry is 400 `{"error":"malformed
+  query"}` and an empty query is `{"candidates":[]}`. It returns at most one
+  platform network candidate (`{"grainId":"","title":"","network":true,
+  "queryIndex":N}`) when a query entry wants `IpNetwork`, plus one candidate
+  per keyring grain whose cached `ViewInfo.matchRequests` fulfil a query
+  entry (first matching query index). Candidates are sorted by title then
+  grain id, so the network candidate (empty title) sorts first. A grain with
+  no cached ViewInfo matches nothing, and a malformed cached descriptor is
+  skipped. The JS shell never parses descriptor bytes.
+- **Begin** decodes the query, takes descriptor `query[queryIndex]` (an
+  out-of-range index or malformed query is 400) and runs the shared
+  `beginPowerboxRequestForGrain` helper. The caller must have live access
+  (owner, keyring or grant) to the requesting and picked grains (403
+  otherwise), the picked grain is started lazily with the container's
+  `MainView`, and the returned token is single-use and claimable only by the
+  requesting grain's session (`SessionContext.claimRequest`). The caller must
+  still hold the requesting grain at claim time as well.
+- **Network** runs the shared `beginNetworkCapabilityRequestForGrain` helper:
+  the host list is validated with `newIPHostAllowlist` (an empty list is 400),
+  the caller must have live access to the requesting grain (403), and
+  `checkWithPolicy` refuses loopback, private (unless `ALLOW_PRIVATE_NETWORK`
+  is on), link-local, multicast and the server's own addresses at approval
+  time (400 with the reason). The registered `IpNetwork` capability re-checks
+  the policy on every call.
+- No database schema change, so no legacy-import parity mapping.
