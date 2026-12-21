@@ -21,10 +21,7 @@ require (
 	golang.org/x/crypto v0.61.0
 	golang.org/x/image v0.45.0
 	golang.org/x/sys v0.51.0
-	zenhack.net/go/jsapi v0.0.0-20230418065259-200f45ece3f9
-	zenhack.net/go/tea v0.0.0-20230524023758-356c069b5d8c
 	zenhack.net/go/util v0.0.0-20230607025951-8b02fee814ae
-	zenhack.net/go/websocket-capnp v0.0.0-20230212023810-f179b8b2c72b
 )
 
 require (

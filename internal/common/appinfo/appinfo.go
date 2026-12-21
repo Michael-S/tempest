@@ -1,9 +1,8 @@
 // Package appinfo turns installed package manifests into the presentation
 // data the shell's Apps page needs.
 //
-// It exists separately from internal/browser/main so that the grouping and
-// icon-selection logic can be unit-tested on the host: the wasm shell itself
-// only builds for GOOS=js and is not covered by ./scripts/run-tests.sh.
+// It lives in a host-buildable package so the grouping and icon-selection
+// logic can be unit-tested and reused by the server and the JavaScript shell.
 package appinfo
 
 import (

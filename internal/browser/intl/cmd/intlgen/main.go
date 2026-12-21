@@ -36,13 +36,11 @@ const catalogPath = "internal/browser/intl/locales/en.json"
 
 // scanDirs are the packages whose string usage feeds the catalog.
 var scanDirs = []string{
-	"internal/browser/main",
 	"internal/server/main",
 }
 
 // scanJSDirs hold the JavaScript shell sources; extractKeys walks their .js
-// files recursively and collects t("key") calls (M12-20). The Go shell scan
-// above stays until M12-22 removes internal/browser/main.
+// files recursively and collects t("key") calls (M12-20).
 var scanJSDirs = []string{
 	"internal/server/embed/shell",
 }

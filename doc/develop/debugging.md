@@ -57,31 +57,32 @@ neither is sent to the server or included in a backup:
   an explicit `#/grain/<id>` deep link wins the focus. A malformed or
   unreadable value is ignored. Clearing site data removes it.
 
-## Debugging the wasm shell
+## Debugging the JavaScript shell
 
-`make build` compiles `cmd/webui` with TinyGo using `-panic trap -no-debug`
-(`internal/make/make.go`, `buildWebui`). A Go panic in the shell therefore
-reaches the browser only as `RuntimeError: unreachable executed` with
-`wasm_exec.js` frames; the Go panic message and stack are stripped.
+The shell is plain ES modules under `internal/server/embed/shell/`, embedded
+into the server binary (`go:embed`) and loaded by `internal/server/embed/index.html`.
+There is no WASM module or separate shell build step: `make build` compiles the
+Go server binaries and the embedded JavaScript is served as source. Edit the
+modules, rebuild/restart the server, and reload the page.
 
-To get the panic text and stack, build a debug wasm into the embedded copy and
-rebuild the server binary (which embeds it via `go:embed`):
+Use the browser devtools:
 
-```sh
-tinygo build -target wasm -o internal/server/embed/webui.wasm ./cmd/webui
-go build -o _build/tempest-server ./cmd/tempest
-```
+- **Console/Sources:** `.js` modules are served directly at `/shell/*.js`, so
+  breakpoints and stack traces name the real file and line; there is no
+  minification or source-map step.
+- **Network:** the shell talks to the server over session-authenticated JSON
+  under `/shell/api/` and SSE at `/shell/api/events`; inspect those requests
+  and responses, plus the existing JSON routes (`/account/...`) the shell
+  calls with the same session cookie.
+- **Server logs:** RPC/HTTP errors from the root host are logged by the
+  `tempest` process (`tempest logs -f`).
 
-The debug build uses TinyGo's default `-panic print` and keeps DWARF info, so
-the browser console shows the Go file and line. Do not run `make build` after
-placing the debug wasm, or it will replace it with the production trap build;
-`make build` at the end restores the stripped artifact.
-
-One failure mode worth knowing: a capnp client call returns a result view into
-the response message plus a `capnp.ReleaseFunc`. Read everything needed from
-the result before calling the release function; calling it first leaves the
-view dangling and surfaces as `panic: runtime error: slice out of range` in
-capnp `Segment` reads (or just `unreachable executed` in the production wasm).
+One Go-side failure mode worth knowing when debugging the shell bridge or an
+app capability: a capnp client call returns a result view into the response
+message plus a `capnp.ReleaseFunc`. Read everything needed from the result
+before calling the release function; calling it first leaves the view dangling
+and surfaces as `panic: runtime error: slice out of range` in capnp `Segment`
+reads.
 
 ## `X-Sandstorm-*` headers
 

@@ -34,7 +34,7 @@ workflow deliberately has no `pull_request` trigger.
 ### `unit`
 
 Installs the build toolchain with `scripts/ci-install-tools.sh` (Go 1.27.5,
-`capnpc-go` matching `go.mod`, TinyGo 0.45.0, `spk` from a pinned Sandstorm
+`capnpc-go` matching `go.mod`, `spk` from a pinned Sandstorm
 bundle, and `bpf_asm` built from the Linux 6.3.1 source tree), then runs:
 
 ```sh
@@ -42,7 +42,6 @@ make build
 make test-app
 ./scripts/run-tests.sh -race -coverprofile=_build/coverage.out -covermode=atomic
 ./scripts/coverage.sh --check-file _build/coverage.out
-./scripts/run-wasm-tests.sh
 ./scripts/run-js-tests.sh
 ```
 
@@ -50,17 +49,14 @@ The unit step wraps the test command in `set -o pipefail` before `tee` so a
 failing `go test` cannot be masked by the log tee. The coverage gate compares
 the profile total with `scripts/coverage-baseline.txt` and fails when it drops
 more than 1.0 percentage point; the profile is uploaded as the `coverage`
-artifact (on success and failure, 14-day retention). The wasm shell tests use
-the Node preinstalled on `ubuntu-latest`, and `run-js-tests.sh` runs the
-JavaScript shell's `node --test` suite with the same preinstalled Node (no npm
-install or bundler). `run-wasm-tests.sh` exits 1 under CI when `node` or the
-wasm exec wrapper is missing, and `run-js-tests.sh` exits 1 under CI when
-`node` is missing, so neither suite can silently skip. The Go unit suite also
-runs the hardcoded-string gates (`TestNoHardcodedStringsInShell` and
-`TestJSNoHardcodedStrings`).
+artifact (on success and failure, 14-day retention). `run-js-tests.sh` runs the
+JavaScript shell's `node --test` suite with the Node preinstalled on
+`ubuntu-latest` (no npm install or bundler), and exits 1 under CI when `node`
+is missing, so the suite cannot silently skip. The Go unit suite also runs the
+JS hardcoded-string gate (`TestJSNoHardcodedStrings`).
 
 The toolchain is cached: Go modules and the user-local toolchain
-(`~/.local/go`, `~/.local/bin`, `~/.local/tinygo`,
+(`~/.local/go`, `~/.local/bin`,
 `~/.local/share/tempest-ci`) under a key hashed from
 `scripts/ci-install-tools.sh` and `go.mod`. `bpf_asm` is cached in its own
 entry keyed by the runner's kernel release (`uname -r`), not by commit, because
@@ -74,15 +70,13 @@ path and `SANDSTORM_INCLUDE` points at the unpacked package schemas.
 
 Installs only the minimal toolchain (Go, `capnpc-go`, `bpf_asm`,
 `golangci-lint` 2.16.0, `actionlint` 1.7.12 and `govulncheck` 1.11.0),
-generates the schema code with `./configure --use-tinygo=false` and
+generates the schema code with `./configure` and
 `make build`, then runs `scripts/ci-lint.sh`:
 
 - `gofmt -l` on tracked Go files (generated files are gitignored and not
   formatted);
-- `go vet` on the host-buildable packages plus `GOOS=js GOARCH=wasm go vet`
-  for `internal/browser/...` and `cmd/webui/`. `go vet ./...` cannot be used:
-  `cmd/webui` imports `internal/browser`, which only builds for `GOOS=js`;
-- `golangci-lint run` over the same two package groups, configured by
+- `go vet` on the host-buildable packages;
+- `golangci-lint run` over the same package group, configured by
   `.golangci.yml`. Enabled linters are `staticcheck`, `govet`, `gosec`,
   `misspell`, `revive`, `bodyclose`, `unconvert`, `errcheck`, `errorlint`,
   `unused` and `ineffassign`; generated files (`capnp/*.capnp.go`,
@@ -115,11 +109,11 @@ generates the schema code with `./configure --use-tinygo=false` and
 - the `intl` gates: `go generate ./internal/browser/intl/...` must leave
   `internal/browser/intl/locales/en.json` unchanged, and
   `go run ./internal/browser/intl/cmd/intlgen -root . -check` fails on a
-  missing, unused or unnormalized key across both the Go/JS shell scans and
-  the server templates;
+  missing, unused or unnormalized key across the JS shell scan, the server Go
+  scan and the server templates;
 - `scripts/check-fixmes.sh`;
 - `scripts/check-workflows.sh` (workflow supply-chain gate, see below);
-- `govulncheck` over the host and wasm package groups. It queries the
+- `govulncheck` over the host package group. It queries the
   vulnerability database (`vuln.go.dev`) by default, so it needs network
   access; CI always runs it and fails on a reachable vulnerability. Locally,
   `GOVULNCHECK_OFFLINE=1 ./scripts/ci-lint.sh` skips it with a warning. If a
@@ -134,7 +128,7 @@ lint locally:
 
 ```sh
 ./scripts/ci-install-tools.sh --minimal
-./configure --use-tinygo=false
+./configure
 make build
 ./scripts/ci-lint.sh
 ```
@@ -333,7 +327,7 @@ sudo TEMPEST_CI_PREFIX=/usr/local ./scripts/ci-install-tools.sh
 ```
 
 This installs Go into `/usr/local/go`, `capnpc-go`, `spk`,
-`sandstorm-http-bridge`, and the TinyGo wrapper into `/usr/local/bin`,
+`sandstorm-http-bridge` into `/usr/local/bin`,
 `bpf_asm` into `/usr/local/ci-bpf/bpf_asm`, and the Sandstorm schemas into
 `/usr/local/share/tempest-ci/sandstorm-308/usr/include` (the workflow sets
 `SANDSTORM_INCLUDE` to that path).
@@ -395,8 +389,7 @@ after seeding `/var/lib/tempest-ci/apps`. A run that dies mid-sandbox can
 leave a mount or cgroup behind; the workflow's cleanup step handles the normal
 case (`umount -l` on the mount point, removing the state directories and empty
 `tempest/*` cgroups), but restoring the snapshot is the reliable reset if the
-VM itself becomes wedged. Take a new snapshot after upgrading the kernel, Go,
-TinyGo, or the Sandstorm bundle.
+VM itself becomes wedged. Take a new snapshot after upgrading the kernel, Go or the Sandstorm bundle.
 
 The runner is a persistent machine, so self-hosted job failures can be caused
 by accumulated state rather than the commit. The cleanup step at the start of

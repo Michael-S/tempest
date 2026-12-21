@@ -952,9 +952,9 @@ func (s *server) Handler() http.Handler {
 	// registered before the static catch-all alongside the other JSON routes.
 	s.registerShellBridge(r)
 
-	// Root HTML document selector (M12-01). Register these before the static
-	// catch-all: http.FileServer would redirect /index.html to /, and the
-	// chosen document must depend on WEBUI_SHELL rather than on file names.
+	// Root HTML document. Register these before the static catch-all:
+	// http.FileServer would redirect /index.html to /, and the HTML document
+	// gets Cache-Control: no-cache.
 	r.Host(s.cfg.HTTP.RootDomain).Path("/").Methods("GET").
 		HandlerFunc(s.handleShellIndex)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/index.html").Methods("GET").
@@ -969,15 +969,11 @@ func (s *server) Handler() http.Handler {
 	return s.securityHeaders(s.observeInterfaces(s.checkExternalHost(s.languageOverride(s.dispatchBearerToken(r)))))
 }
 
-// handleShellIndex serves the selected shell HTML document at / and
-// /index.html (M12-01). The rest of the embedded assets stay on the
-// http.FileServer catch-all.
+// handleShellIndex serves the JavaScript shell HTML document at / and
+// /index.html. The rest of the embedded assets stay on the http.FileServer
+// catch-all.
 func (s *server) handleShellIndex(w http.ResponseWriter, req *http.Request) {
-	page := "index.html"
-	if s.cfg.HTTP.Shell == "js" {
-		page = "index-js.html"
-	}
-	content, err := embed.Content.ReadFile(page)
+	content, err := embed.Content.ReadFile("index.html")
 	if err != nil {
 		http.NotFound(w, req)
 		return

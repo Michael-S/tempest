@@ -1,9 +1,9 @@
 // Hash route parsing and navigation for the JavaScript shell.
 //
-// parseHash mirrors internal/browser/main/message.go's Navigate: it strips
-// leading "/" and "#" characters, trims trailing "/" characters and maps every
-// documented fragment to a route name with parameters. Unknown fragments fall
-// back to the grain list, which is the old shell's InitialFocus.
+// parseHash follows the shell's Navigate route grammar: it strips leading "/"
+// and "#" characters, trims trailing "/" characters and maps every documented
+// fragment to a route name with parameters. Unknown fragments fall back to the
+// grain list.
 
 const FIXED_ROUTES = {
   apps: "apps",

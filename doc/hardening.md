@@ -174,16 +174,11 @@ sources. Fixed in that step: the launcher's `waitpid` `EINTR` handling and pid
 fd error paths, email-login address validation (no header injection), the
 websession non-streaming body cap (an undeclared-length body is rejected, not
 truncated), ETag value validation, and a test fixture that omitted its
-manifest. The markers that remain are accepted risks, listed in
-`scripts/fixme-allowlist.txt` and checked by `make check`
-(`scripts/check-fixmes.sh`):
-
-- `internal/browser/main/messages_packages.go`: the wasm shell blocks on the
-  `InstallPackage` result. It is a workaround for issue #11 (suspected go-capnp
-  bug); only install UI latency is affected, and no authority or data crosses
-  a trust boundary.
-- `internal/browser/main/main.go`: the wasm shell blocks on `viewsFut` for the
-  same reason; only shell start-up latency is affected.
+manifest. The two remaining markers were wasm-shell workarounds (blocking on
+capnp futures); the JavaScript shell replaced them with synchronous HTTP
+requests and the Go/WASM shell was removed in M12-22, so no marker remains.
+`scripts/fixme-allowlist.txt` is now empty; `scripts/check-fixmes.sh` still
+runs in `make check` and fails on any new marker or stale allowlist entry.
 
 Other accepted risks from the same audit (no marker in code):
 

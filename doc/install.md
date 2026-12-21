@@ -19,9 +19,6 @@ capabilities below.
 Also required on `PATH`:
 
 - Go 1.27.5 or newer.
-- tinygo 0.45.0 or newer (requires Go 1.26+), or pass `--use-tinygo=false` to
-  `./configure` to build the web UI with the standard Go toolchain. If tinygo
-  reports a missing `wasm-opt`, install the `binaryen` package.
 - `capnp` (Cap'n Proto) version 1.0.1 or newer (the `capnproto` package on
   current Debian and Ubuntu).
 - `capnpc-go`, matching the exact version of `capnproto.org/go/capnp/v3` in

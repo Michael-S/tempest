@@ -17,7 +17,7 @@
 # committed baseline; an increase is printed but never updates the baseline
 # automatically.
 #
-# The e2e suite (internal/e2e) and the wasm packages are not included.
+# The e2e suite (internal/e2e) and the JavaScript shell tests are not included.
 
 set -euo pipefail
 

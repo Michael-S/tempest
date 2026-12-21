@@ -1,11 +1,10 @@
 // Pure open-grain tab persistence and per-tab id logic for the JS shell
-// (M12-06 R1). Mirrors internal/common/tabstate/tabstate.go and
-// internal/browser/main/tabid.go so saved tab lists from the wasm shell keep
-// working and Node tests need no globals: storage and crypto are injectable.
+// (M12-06 R1). Mirrors internal/common/tabstate/tabstate.go and preserves the
+// legacy tab-id format so saved tab lists keep working; Node tests need no
+// globals: storage and crypto are injectable.
 //
 // Stored JSON uses the exact field names of tabstate.State ("v", "focused",
-// "tabs" with "id"/"path") so a list written by either shell is readable by
-// the other.
+// "tabs" with "id"/"path") so a list written by an older shell is readable.
 
 export const StorageKey = "tempest-open-grains";
 export const Version = 1;

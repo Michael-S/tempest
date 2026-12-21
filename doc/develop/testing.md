@@ -11,10 +11,9 @@ developer loop stays fast.
 
 `run-tests.sh` runs `go test` over `internal/server`, `internal/common`,
 `internal/make`, `internal/browser/intl`, `pkg`, `cmd/tempest`, and the CLI
-helpers. It skips the rest of `internal/browser` because those packages only
-build for `GOOS=js`; the shell's pure-logic tests run under Node via
-`scripts/run-wasm-tests.sh` (below), and `make build` type-checks the whole
-wasm shell.
+helpers. The JavaScript shell's tests run under Node via
+`scripts/run-js-tests.sh` (below); `make build` no longer needs a Go/WASM
+toolchain.
 
 Tests that need root (namespaces, mounts, cgroups) are gated on
 `TEMPEST_PRIVILEGED_TESTS=1` and the installed launcher (`make install`):
@@ -26,27 +25,6 @@ TEMPEST_PRIVILEGED_TESTS=1 ./scripts/run-tests.sh -run Sandbox
 Without the variable they skip with the reason, so an unprivileged checkout
 always gets a green unit run.
 
-## Wasm shell tests
-
-```sh
-./scripts/run-wasm-tests.sh     # optionally: ./scripts/run-wasm-tests.sh -v -run TestValidTabID
-```
-
-The shell (`internal/browser/main`) and its entry point (`cmd/webui`) only build
-for `GOOS=js GOARCH=wasm`, so the host `run-tests.sh` suite cannot include them.
-`run-wasm-tests.sh` runs `GOOS=js GOARCH=wasm go test` with Go's wasm exec
-wrapper (`$(go env GOROOT)/lib/wasm/go_js_wasm_exec`, or `misc/wasm` on older
-Go) under Node. Node and the wrapper are required: the script exits 2 with the
-missing dependency named on a local machine and exits 1 when `CI` is set, so a
-CI runner cannot silently skip the suite. `make check` runs it too.
-
-The wasm tests cover pure shell logic only (`validTabID`, permission-set
-helpers, market filtering, path-prefix/URL helpers, and similar table tests),
-with a smoke test in `cmd/webui`. Browser/DOM behavior (rendering, clicks,
-modals, localStorage, websockets) is not covered by unit tests; it stays
-covered by manual checks and the e2e journeys; the persisted-tab state machine
-is host-tested in `internal/common/tabstate`.
-
 ## JavaScript shell tests
 
 ```sh
@@ -57,9 +35,9 @@ The JavaScript shell (`internal/server/embed/shell`) uses Node's built-in test
 runner (`node --test`) with a small in-repo DOM stub
 (`internal/server/embed/jstest/dom_stub.js`); there are no npm dependencies, no
 install step and no bundler. `scripts/run-js-tests.sh` requires `node`, exits 2
-locally and 1 under `CI` when it is missing, and `make check` runs it next to
-`run-wasm-tests.sh`. The wasm shell suite still exists until the migration
-removes it.
+locally and 1 under `CI` when it is missing, and `make check` runs it. The
+suite covers the shell's pure logic, views, modals, i18n and accessibility
+gates (see [Accessibility](accessibility.md)).
 
 The server-side shell bridge (`/shell/api/`, `internal/server/main/shell_bridge*.go`)
 is covered by ordinary host Go tests in `internal/server/main`: they exercise
@@ -77,7 +55,7 @@ The bridge endpoints and DTO shapes are documented in
 ```
 
 `coverage.sh` measures statement coverage over the same host package list as
-`run-tests.sh` (no `internal/e2e`, no wasm packages) with
+`run-tests.sh` (no `internal/e2e`) with
 `-covermode=atomic -coverprofile=_build/coverage.out`, prints the total computed
 by `go tool cover -func`, and compares it with the committed baseline in
 `scripts/coverage-baseline.txt` (one percentage number plus comments). A run
@@ -232,15 +210,16 @@ and the shell helpers. Keep assertions at the user-visible boundary (HTTP
 status/body, capnp results) rather than reaching into server internals.
 
 `make check` runs the documentation check, the FIXME check, the unit suite, the
-wasm shell tests and then `scripts/run-e2e.sh` (after `make test-app`), so all
-layers are required before a merge.
+JavaScript shell tests and then `scripts/run-e2e.sh` (after `make test-app`), so
+all layers are required before a merge.
 
 ## Continuous integration
 
 Hosted CI is currently **postponed**: the GitHub Actions workflows were removed
 from the repository. When restored, they are planned to run the unit suite,
-coverage gate, wasm shell tests and lint on every pull request, the privileged
-sandbox suite on a self-hosted VM runner, and the real-app smoke tests nightly;
+coverage gate, JavaScript shell tests and lint on every pull request, the
+privileged sandbox suite on a self-hosted VM runner, and the real-app smoke
+tests nightly;
 see [Continuous integration](ci.md) for the planned workflow contents, the
 runner's kernel requirements and setup, the fail-on-skip gate, the coverage
 artifact, and the failure artifacts. Until then, run the same checks locally

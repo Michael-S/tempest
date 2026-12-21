@@ -171,8 +171,9 @@ export function handleKeydown(event, options = {}) {
   return false;
 }
 
-// modalKey identifies the topmost dialog currently on screen, mirroring
-// internal/browser/main/a11y.go's modalKey. Empty means no modal. Including
+// modalKey identifies the topmost dialog currently on screen, preserving the
+// modal precedence order: offer, powerbox request, revoke confirm, share.
+// Empty means no modal. Including
 // the grain/revoke prefix means switching dialogs counts as close+open.
 export function modalKey(st) {
   if (st && Array.isArray(st.offers) && st.offers.length > 0) {

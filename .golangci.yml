@@ -1,5 +1,5 @@
 # golangci-lint configuration (M10-06). Used by scripts/ci-lint.sh on the
-# host-buildable packages and, with GOOS=js GOARCH=wasm, on the shell.
+# host-buildable packages.
 version: "2"
 
 run:

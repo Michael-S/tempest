@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -64,9 +65,30 @@ func jsHardcodedOffenders(root, shellDir string, catalog map[string]json.RawMess
 }
 
 // TestJSNoHardcodedStrings is the JS counterpart of
-// TestNoHardcodedStringsInShell: every string literal in
+// TestJSNoHardcodedStrings: every string literal in
 // internal/server/embed/shell must be empty, a catalog key, or listed in
 // internal/server/embed/jstest/string-allowlist.txt.
+func loadStringAllowlist(t *testing.T, path string) map[string]bool {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading allowlist: %v", err)
+	}
+	allow := make(map[string]bool)
+	for lineno, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		value, err := strconv.Unquote(line)
+		if err != nil {
+			t.Fatalf("%s:%d: invalid Go-quoted literal %q: %v", path, lineno+1, line, err)
+		}
+		allow[value] = true
+	}
+	return allow
+}
+
 func TestJSNoHardcodedStrings(t *testing.T) {
 	repoRoot := filepath.Join("..", "..", "..")
 	catalog := loadEnglishCatalog(t, repoRoot)

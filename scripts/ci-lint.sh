@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Lint checks for CI: gofmt on tracked Go files, go vet on every package that
-# builds on this host plus the GOOS=js wasm packages, golangci-lint (staticcheck,
-# gosec, govet, misspell, revive, ...) over the same two package groups,
-# shellcheck on scripts/*.sh, actionlint on .github/workflows, the bare-FIXME
-# gate, the workflow supply-chain gate (M10-05) and govulncheck for known
-# vulnerabilities. Expects generated capnp code to exist (the workflow runs
-# ./configure --use-tinygo=false && make build first).
+# Lint checks for CI: gofmt on tracked Go files, go vet on every host-buildable
+# package, golangci-lint (staticcheck, gosec, govet, misspell, revive, ...)
+# over the same package group, shellcheck on scripts/*.sh, actionlint on
+# .github/workflows, the bare-FIXME gate, the workflow supply-chain gate
+# (M10-05) and govulncheck for known vulnerabilities. Expects generated capnp
+# code to exist (the workflow runs ./configure && make build first).
 #
 # Usage: scripts/ci-lint.sh
 # Environment: CI (set by GitHub Actions: missing required tools fail),
@@ -24,8 +23,7 @@ if [ -n "$unformatted" ]; then
     exit 1
 fi
 
-# 2. go vet. Do not use ./...: cmd/webui imports internal/browser, which only
-# builds for GOOS=js; vet the host packages and the wasm packages separately.
+# 2. go vet.
 host_pkgs=(
     ./internal/server/...
     ./internal/common/...
@@ -40,13 +38,11 @@ host_pkgs=(
     ./cmd/test-app/...
 )
 go vet "${host_pkgs[@]}"
-GOOS=js GOARCH=wasm go vet ./internal/browser/... ./cmd/webui/
 
 # 3. golangci-lint (staticcheck/gosec/govet/misspell/revive, .golangci.yml).
 # CI always has it; locally warn and continue unless CI is set.
 if command -v golangci-lint >/dev/null 2>&1; then
     golangci-lint run "${host_pkgs[@]}"
-    GOOS=js GOARCH=wasm golangci-lint run ./internal/browser/... ./cmd/webui/
 elif [ -n "${CI:-}" ]; then
     echo "ci-lint: golangci-lint is required in CI; run scripts/ci-install-tools.sh" >&2
     exit 1
@@ -103,7 +99,6 @@ if [ "${GOVULNCHECK_OFFLINE:-0}" = "1" ] && [ -z "${CI:-}" ]; then
     echo "ci-lint: GOVULNCHECK_OFFLINE=1; skipping govulncheck" >&2
 elif command -v govulncheck >/dev/null 2>&1; then
     govulncheck "${host_pkgs[@]}"
-    GOOS=js GOARCH=wasm govulncheck ./internal/browser/... ./cmd/webui/
 elif [ -n "${CI:-}" ]; then
     echo "ci-lint: govulncheck is required in CI; run scripts/ci-install-tools.sh" >&2
     exit 1

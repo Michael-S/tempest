@@ -18,8 +18,6 @@ update-deps:
 	# no longer resolves under the import path Tempest uses. Pin the last
 	# revision that still declares zenhack.net/go/util.
 	go get zenhack.net/go/util@v0.0.0-20230607025951-8b02fee814ae
-	go get zenhack.net/go/tea@latest
-	go get zenhack.net/go/websocket-capnp@latest
 	# mongo-driver tracks the MongoDB 7 that current Sandstorm requires.
 	# and clean up:
 	go mod tidy
@@ -27,7 +25,6 @@ clean:
 	cd c && $(MAKE) clean
 	rm -rf _build
 	rm -f \
-		internal/server/embed/webui.wasm \
 		c/config.h \
 		internal/config/config.go
 	find . \( -path ./.git -o -path ./_build -o -path ./node_modules \) -prune -o \
@@ -42,7 +39,6 @@ check: all test-app
 	./scripts/doc-check.sh
 	./scripts/check-fixmes.sh
 	./scripts/run-tests.sh
-	./scripts/run-wasm-tests.sh
 	./scripts/run-js-tests.sh
 	./scripts/run-e2e.sh
 nuke: clean

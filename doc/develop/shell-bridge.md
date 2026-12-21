@@ -59,8 +59,8 @@ is a live session for reads, but creating a grain requires the user role.
   iframe: never log it and never expose it from any other endpoint.
 - `viewInfoKnown` is false when the grain has no cached ViewInfo; `viewInfo`
   then carries empty (never null) `permissions` and `roles` arrays.
-  Localized text is the app's default text (`DefaultText()`), matching the
-  wasm shell's `viewInfoToModel`; `matchRequests` are intentionally omitted
+  Localized text is the app's default text (`DefaultText()`);
+  `matchRequests` are intentionally omitted
   because powerbox matching stays server-side.
 - Update state comes from one `UpdatableGrains` query keyed by grain id; a
   trashed grain has no update flags.

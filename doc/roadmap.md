@@ -6,9 +6,12 @@ whenever a plan step lands or is added.
 
 # Current status
 
-All milestones in `doc/plan-steps/` through M11 are implemented except the
-items listed under "Remaining and deferred" below. The sections below
-summarize the areas rather than tracking individual checkboxes.
+All milestones in `doc/plan-steps/` through M12 are implemented except the
+items listed under "Remaining and deferred" below. The M12 JavaScript web client
+migration shipped the no-dependency JavaScript shell under
+`internal/server/embed/shell/` and removed the Go/WASM shell and its build
+tooling. The sections below summarize the areas rather than tracking individual
+checkboxes.
 
 # App platform/APIs
 
@@ -50,12 +53,17 @@ Known app-facing gaps (tracked in `doc/develop/api-compat.md`):
 
 # User interface
 
-- Accessibility and responsive layout are in place (M7-03b); keep following
+- Accessibility and responsive layout are in place (M7-03b) and the JavaScript
+  shell gates run in `scripts/run-js-tests.sh` (M12-20); keep following
   the guidance in `doc/develop/accessibility.md`.
-- Internationalization: shared catalog across the wasm shell and server-rendered
-  pages, string extraction/CI gate, locale negotiation (M7-03a). Only the
-  English catalog ships today; adding a locale is one JSON file.
+- Internationalization: shared catalog across the JavaScript shell and
+  server-rendered pages, string extraction/CI gate, locale negotiation
+  (M7-03a, M12-20). Only the English catalog ships today; adding a locale is
+  one JSON file.
 - Styling: palette, dark mode, and contrast checks are in place.
+- Client: no-dependency plain ES modules embedded by the Go server with a
+  session-authenticated JSON/SSE bridge (M12); no npm install, bundler or
+  WASM module.
 
 # User features
 
@@ -76,6 +84,6 @@ branding, audit log.
 - M6-07 payments / hosted market / Oasis: out of scope.
 - M7-02 hosted CI workflows: postponed; local `make check`, `scripts/ci-lint.sh`
   and the privileged/e2e scripts remain.
-- Longer-term project goals from the README: ARM64 support, a lighter-weight
-  frontend, and support for init systems and operating systems beyond systemd
-  and Linux.
+- Longer-term project goals from the README: ARM64 support, and support for
+  init systems and operating systems beyond systemd and Linux. (The lighter
+  front end goal was addressed by the M12 JavaScript shell.)

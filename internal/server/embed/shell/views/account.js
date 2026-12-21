@@ -222,6 +222,19 @@ function createSessionsView() {
 
 const PRONOUN_VALUES = ["neutral", "male", "female", "robot"];
 
+function pronounText(t, value) {
+  switch (value) {
+    case "neutral":
+      return t("profile.pronoun_neutral");
+    case "male":
+      return t("profile.pronoun_male");
+    case "female":
+      return t("profile.pronoun_female");
+    default:
+      return t("profile.pronoun_robot");
+  }
+}
+
 function createProfileView() {
   const doc = globalThis.document;
   const root = el("div", { class: "account-profile" });
@@ -380,7 +393,7 @@ function createProfileView() {
     setText(handleHelp, t("profile.handle_help"));
     setText(pronounsLabel, t("profile.pronouns"));
     for (const option of pronounOptions) {
-      setText(option.node, t(`profile.pronoun_${option.value}`));
+      setText(option.node, pronounText(t, option.value));
       setAttr(option.node, "selected", option.value === pronouns);
     }
     if (pronounsSelect.value !== pronouns) {

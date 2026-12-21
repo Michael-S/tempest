@@ -7,9 +7,8 @@ migrations from Sandstorm lossless.
 ## Build and test
 
 Prerequisites are listed in [Install](doc/install.md): Go 1.27.5+,
-`capnp`/`capnpc-go`, tinygo (or `--use-tinygo=false` in `./configure`),
-`bpf_asm`, `spk` (only for packaging the test app), and Node.js (to run the
-wasm shell tests under `scripts/run-wasm-tests.sh`).
+`capnp`/`capnpc-go`, `bpf_asm`, `spk` (only for packaging the test app), and
+Node.js (to run the JavaScript shell tests under `scripts/run-js-tests.sh`).
 
 ```sh
 ./configure
@@ -17,8 +16,8 @@ make build
 make test-app
 ```
 
-`make build` is the whole-tree build check (it also type-checks the wasm shell
-in `internal/browser`). `make test-app` packs `_build/test-app.spk` and
+`make build` is the whole-tree build check. `make test-app` packs
+`_build/test-app.spk` and
 `_build/test-app-v2.spk` and needs `spk` on `PATH` and, on a host without a
 Sandstorm install, `SANDSTORM_INCLUDE` pointing at a Sandstorm source tree's
 schema directory (`bundle/usr/include`).
@@ -27,17 +26,16 @@ The tests are layered (see [Testing](doc/develop/testing.md)):
 
 ```sh
 ./scripts/run-tests.sh
-./scripts/run-wasm-tests.sh
+./scripts/run-js-tests.sh
 ./scripts/coverage.sh
 ./scripts/run-e2e.sh
 ```
 
 `run-tests.sh` runs the unit and package tests over the host-buildable packages;
 tests that need root, namespaces or the installed launcher skip unless
-`TEMPEST_PRIVILEGED_TESTS=1`. `run-wasm-tests.sh` runs the shell's pure-logic
-tests (`internal/browser/main`, `cmd/webui`) under Node with the Go wasm exec
-wrapper and fails with a clear message when Node is missing (in CI it exits
-non-zero instead of skipping). `coverage.sh` runs the host suite with a coverage
+`TEMPEST_PRIVILEGED_TESTS=1`. `run-js-tests.sh` runs the JavaScript shell's
+`node --test` suite with an in-repo DOM stub and fails with a clear message
+when Node is missing (in CI it exits non-zero instead of skipping). `coverage.sh` runs the host suite with a coverage
 profile, compares the total with `scripts/coverage-baseline.txt` and fails when
 coverage drops more than 1.0 percentage point below the baseline (override the
 slack with `COVERAGE_SLACK`); raise the committed floor with
@@ -54,16 +52,15 @@ make check
 `make check` builds, builds the test-app packages, runs `scripts/doc-check.sh`
 (required doc pages, settings inventory, documented `tempest`/`spk`/`make`
 commands and repo path references), `scripts/check-fixmes.sh`, the unit suite,
-the wasm shell tests and the e2e suite. CI adds `scripts/ci-lint.sh` (gofmt, go
-vet on host and wasm packages, shellcheck, the translation-catalog gate, the
+the JavaScript shell tests and the e2e suite. CI adds `scripts/ci-lint.sh` (gofmt, go
+vet on host packages, shellcheck, the translation-catalog gate, the
 FIXME gate), runs the coverage gate against the profile from the unit run and
 uploads it as the `coverage` artifact; see
 [Continuous integration](doc/develop/ci.md).
 
 Run `go build -o /dev/null ./cmd/<x>/` (not `go build ./cmd/<x>/`) for a quick
 type-check: `go build` names the output after the package and leaves a binary
-in the repository root. Do not use `go build ./...` as a check: no single
-`GOOS` compiles both the host-only packages and the wasm packages.
+in the repository root.
 
 ## Step-file workflow
 
@@ -137,7 +134,7 @@ is a maintainer action, not part of a feature or step commit.
 
 Prerequisites before tagging a release:
 
-- `make check` passes on the release commit (the unit, wasm, e2e and doc gates).
+- `make check` passes on the release commit (the unit, JS shell, e2e and doc gates).
 - The privileged suite and the nightly/real-apps gate are green on the commit:
   `./scripts/run-privileged-tests.sh` with `TEMPEST_PRIVILEGED_TESTS=1` on an
   installed layout, and the nightly workflow's real-app run.

@@ -149,15 +149,16 @@ function makeAppCard() {
       }
 
       const versions = packages.map((pkg) => versionText(pkg ? pkg.version : 0));
-      const versionKey =
-        packages.length === 1
-          ? "apps.installed_version"
-          : "apps.installed_versions";
       children.push(
         el(
           "div",
           { class: "app-card__versions" },
-          t(versionKey, versions.join(", "))
+          t(
+            packages.length === 1
+              ? "apps.installed_version"
+              : "apps.installed_versions",
+            versions.join(", ")
+          )
         )
       );
 

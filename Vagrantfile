@@ -74,8 +74,6 @@ Vagrant.configure("2") do |config|
 
     dnf install -y \
       go \
-      tinygo \
-      binaryen \
       capnproto \
       flex \
       bison

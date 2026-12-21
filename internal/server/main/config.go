@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/smtp"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -56,10 +55,6 @@ type HTTPConfig struct {
 	// Only enable it when a reverse proxy is the sole way to reach the
 	// server; otherwise any client can spoof its scheme and host.
 	TrustProxy bool
-	// Shell selects the web shell document served at / and /index.html:
-	// "wasm" (the default) or "js" (M12-01). It is read from WEBUI_SHELL
-	// only, not from settings.capnp.
-	Shell string
 }
 
 // BaseURL returns the configured external base URL (scheme + host/port).
@@ -260,15 +255,6 @@ func HTTPConfigFromSettings(lg *slog.Logger, src settings.Source) HTTPConfig {
 			"base-url", baseURLStr,
 		)
 	}
-	shell := strings.ToLower(strings.TrimSpace(os.Getenv("WEBUI_SHELL")))
-	switch shell {
-	case "", "wasm":
-		shell = "wasm"
-	case "js":
-	default:
-		lg.Warn("unknown WEBUI_SHELL value; using wasm", "value", shell)
-		shell = "wasm"
-	}
 	cfg := HTTPConfig{
 		DefaultTLS:  baseURL.Scheme == "https",
 		RootDomain:  baseURL.Host,
@@ -278,7 +264,6 @@ func HTTPConfigFromSettings(lg *slog.Logger, src settings.Source) HTTPConfig {
 		CertFile:    src.GetString("HTTPS_CERT_FILE"),
 		KeyFile:     src.GetString("HTTPS_KEY_FILE"),
 		TrustProxy:  src.GetBool("TRUST_PROXY"),
-		Shell:       shell,
 	}
 	return cfg
 }

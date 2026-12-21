@@ -36,10 +36,7 @@ type Config struct {
 	EnvDir       string
 	WithSysvinit bool
 
-	WithGoCapnp    string
-	WithWasmExecJs string
-
-	TinyGo bool
+	WithGoCapnp string
 
 	// Actual arguments passed to configure:
 	Args []string
@@ -87,9 +84,6 @@ func (c *Config) ParseFlags(args []string, name string, errorHandling flag.Error
 		"also install a sysvinit script")
 
 	fs.StringVar(&c.WithGoCapnp, "with-go-capnp", "", "path to go-capnp source")
-	fs.StringVar(&c.WithWasmExecJs, "with-wasm_exec.js", "", "path to wasm_exec.js")
-
-	fs.BoolVar(&c.TinyGo, "use-tinygo", true, "Use tinygo for webassembly build")
 
 	// currently unused, but permitted, for compatibility with gnu coding guidelines/autoconf.
 	fs.String("sbindir", "", "unused")
@@ -353,124 +347,9 @@ func buildCapnp(r *BuildRecord) {
 	}
 }
 
-func findWasmExecJs(cfg Config) (string, error) {
-	if cfg.WithWasmExecJs != "" {
-		return cfg.WithWasmExecJs, nil
-	}
-	if cfg.TinyGo {
-		// Try to find wasm_exec.js based on the location of tinygo;
-		// e.g. if tinygo is at /usr/bin/tinygo, we look under
-		// /usr/lib/tinygo and other similar directories.
-		tinygoExe, err := exec.LookPath("tinygo")
-		if err != nil {
-			return "", fmt.Errorf("can't find tinygo executable: %w", err)
-		}
-		prefix := filepath.Dir(filepath.Dir(tinygoExe))
-		candidates := []string{"", "/lib", "/lib32", "/lib64", "/share"}
-		suffix := "/tinygo/targets/wasm_exec.js"
-		for _, c := range candidates {
-			if c == "" {
-				// Release tarballs put targets/ directly under the root.
-				path := prefix + "/targets/wasm_exec.js"
-				if _, err := os.Stat(path); err == nil {
-					return path, nil
-				}
-				continue
-			}
-			path := prefix + c + suffix
-			if _, err := os.Stat(path); err == nil {
-				return path, nil
-			}
-		}
-		return "", fmt.Errorf("failed to find wasm_exec.js")
-	}
-	// Regular go toolchain
-	cmd := exec.Command("go", "env", "GOROOT")
-	cmd.Env = append(cmd.Env, os.Environ()...)
-	gorootBytes, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("could not determine GOROOT: %w", err)
-	}
-	goroot := strings.TrimSpace(string(gorootBytes))
-	// Go 1.24 moved wasm_exec.js from misc/wasm to lib/wasm.
-	candidates := []string{
-		goroot + "/lib/wasm/wasm_exec.js",
-		goroot + "/misc/wasm/wasm_exec.js",
-	}
-	for _, path := range candidates {
-		if _, err := os.Stat(path); err == nil {
-			return path, nil
-		}
-	}
-	return "", fmt.Errorf("could not find wasm_exec.js under %q", goroot)
-}
-
-func buildWebui(r *BuildRecord, cfg Config) error {
-	const (
-		tmpPath   = "_build/webui.wasm"
-		finalPath = "internal/server/embed/webui.wasm"
-		srcDir    = "./cmd/webui"
-	)
-
-	wasmExecSrc, err := findWasmExecJs(cfg)
-	if err != nil {
-		return err
-	}
-
-	// Build the webassembly binary:
-	log.Println("Building wasm binary")
-	if cfg.TinyGo {
-		err := runInDir(".",
-			"tinygo", "build",
-			"-target", "wasm",
-			"-panic", "trap",
-			"-no-debug",
-			"-o="+tmpPath,
-			srcDir)
-		if err != nil {
-			return err
-		}
-	} else {
-		// Use the standard go toolchain.
-		cmd := exec.Command("go", "build", "-o", tmpPath, srcDir)
-		cmd.Env = append(cmd.Env, os.Environ()...)
-		cmd.Env = append(cmd.Env, "GOOS=js", "GOARCH=wasm")
-		err := withMyOuts(cmd).Run()
-		if err != nil {
-			return err
-		}
-	}
-	if !r.IsModified(tmpPath) {
-		return nil
-	}
-	chkfatal(r.RecordFile(tmpPath))
-	_ = runInDir(".", "du", "-hs", tmpPath)
-	chkfatal(copyFile(finalPath, tmpPath))
-	return copyFile("internal/server/embed/wasm_exec.js", wasmExecSrc)
-}
-
-func copyFile(dest, src string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.Create(dest)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = out.Close() }()
-	_, err = io.Copy(out, in)
-	return err
-}
-
 func buildGo(r *BuildRecord) error {
 	buildCapnp(r)
 
-	err := buildWebui(r, readConfig())
-	if err != nil {
-		return err
-	}
 	exes := []struct {
 		name   string
 		static bool
@@ -484,7 +363,7 @@ func buildGo(r *BuildRecord) error {
 		{"tempest-release-key", false},
 	}
 	for _, exe := range exes {
-		err = compileGoExe(exe.name, exe.static)
+		err := compileGoExe(exe.name, exe.static)
 		if err != nil {
 			return err
 		}

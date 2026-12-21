@@ -8,14 +8,13 @@ import (
 	"testing"
 )
 
-// makeTree writes a minimal repository with one shell file and one server
-// template file (containing the given Go source and template body) and the
-// given en.json content.
-func makeTree(t *testing.T, shellSrc, templateSrc, catalog string) string {
+// makeTree writes a minimal repository with one scanned Go source file and one
+// server file (containing the given Go source and template body) and the given
+// en.json content.
+func makeTree(t *testing.T, goSrc, templateSrc, catalog string) string {
 	t.Helper()
 	root := t.TempDir()
 	for _, dir := range []string{
-		filepath.Join(root, "internal/browser/main"),
 		filepath.Join(root, "internal/server/main"),
 		filepath.Join(root, "internal/browser/intl/locales"),
 	} {
@@ -23,14 +22,11 @@ func makeTree(t *testing.T, shellSrc, templateSrc, catalog string) string {
 			t.Fatal(err)
 		}
 	}
-	if shellSrc != "" {
-		if err := os.WriteFile(filepath.Join(root, "internal/browser/main/x.go"), []byte(shellSrc), 0644); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		if err := os.WriteFile(filepath.Join(root, "internal/browser/main/x.go"), []byte("package main\n"), 0644); err != nil {
-			t.Fatal(err)
-		}
+	if goSrc == "" {
+		goSrc = "package main\n"
+	}
+	if err := os.WriteFile(filepath.Join(root, "internal/server/main/x.go"), []byte(goSrc), 0644); err != nil {
+		t.Fatal(err)
 	}
 	if templateSrc == "" {
 		templateSrc = "package main\n"
@@ -143,6 +139,31 @@ func writeJSFile(t *testing.T, root, rel, src string) {
 	}
 	if err := os.WriteFile(path, []byte(src), 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIntlGenScansJSHelperKeys(t *testing.T) {
+	root := makeTree(t, "package main\n", "package main\n",
+		"{\n  \"helper.a\": \"A\",\n  \"helper.ternary.one\": \"One\",\n  \"helper.ternary.two\": \"Two\"\n}\n")
+	writeJSFile(t, root, "internal/server/embed/shell/views/x.js",
+		"const a = l10nText(\"helper.a\");\n"+
+			"const b = translate(t, \"helper.a\");\n"+
+			"const c = errorMessage(err, \"helper.a\");\n"+
+			"const d = t(kind === \"grain\" ? \"helper.ternary.one\" : \"helper.ternary.two\");\n")
+	var out, errOut bytes.Buffer
+	if code := run(root, true, &out, &errOut); code != 0 {
+		t.Fatalf("check exit = %d; stderr:\n%s", code, errOut.String())
+	}
+
+	missingRoot := makeTree(t, "package main\n", "package main\n", "{}\n")
+	writeJSFile(t, missingRoot, "internal/server/embed/shell/x.js",
+		"const a = l10nText(\"helper.missing\");\n")
+	errOut.Reset()
+	if code := run(missingRoot, true, &out, &errOut); code != 1 {
+		t.Fatalf("missing check exit = %d, want 1; stderr:\n%s", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "missing key: helper.missing") {
+		t.Fatalf("missing helper key not reported:\n%s", errOut.String())
 	}
 }
 

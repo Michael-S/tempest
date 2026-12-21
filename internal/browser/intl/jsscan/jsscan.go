@@ -40,20 +40,110 @@ func Literals(src string) []Literal {
 	return out
 }
 
-// TKeys returns the literal translation keys passed as the first argument of a
-// t(...) call, covering bare t("key"), object method calls such as
-// ctx.t("key") and l10n.t("key"), and either quote style.
+// tKeyHelperNames are the shell helpers whose first string-containing argument
+// is a translation key (M12-22). t is the translator itself; the others are
+// thin local wrappers that take either the translator or an error before the
+// key.
+var tKeyHelperNames = map[string]bool{
+	"t":            true,
+	"l10nText":     true,
+	"localText":    true,
+	"currentT":     true,
+	"translate":    true,
+	"errorMessage": true,
+}
+
+// TKeys returns the literal translation keys passed to the translator or a
+// wrapper around it: bare t("key"), method calls such as ctx.t("key") and
+// l10n.t("key"), helper calls like l10nText("key") and
+// errorMessage(err, "key"), and ternaries in the key argument
+// (t(cond ? "a" : "b")). For each call the first argument containing a key
+// literal is used; string literals inside nested expressions of that argument
+// or in a ternary condition are ignored.
 func TKeys(src string) []string {
 	tokens := lex(src)
 	var out []string
-	for i := 0; i+2 < len(tokens); i++ {
-		if tokens[i].kind == tokenIdent && tokens[i].text == "t" &&
-			tokens[i+1].kind == tokenPunct && tokens[i+1].text == "(" &&
-			tokens[i+2].kind == tokenString {
-			out = append(out, tokens[i+2].text)
+	for i := 0; i+1 < len(tokens); i++ {
+		if tokens[i].kind != tokenIdent || !tKeyHelperNames[tokens[i].text] {
+			continue
+		}
+		if tokens[i+1].kind != tokenPunct || tokens[i+1].text != "(" {
+			continue
+		}
+		closeIdx := matchingParen(tokens, i+1)
+		if closeIdx < 0 {
+			continue
+		}
+		for _, arg := range splitArgs(tokens, i+2, closeIdx) {
+			var lits []string
+			depth := 0
+			for j, tok := range arg {
+				switch {
+				case tok.kind == tokenPunct && (tok.text == "(" || tok.text == "[" || tok.text == "{"):
+					depth++
+				case tok.kind == tokenPunct && (tok.text == ")" || tok.text == "]" || tok.text == "}"):
+					depth--
+				case depth == 0 && tok.kind == tokenString:
+					// At the start of the argument, or as a ternary branch
+					// after ? / :. Strings in the condition (e.g.
+					// route.name === "grain") are not keys.
+					if j == 0 || (arg[j-1].kind == tokenPunct && (arg[j-1].text == "?" || arg[j-1].text == ":")) {
+						lits = append(lits, tok.text)
+					}
+				}
+			}
+			if len(lits) > 0 {
+				out = append(out, lits...)
+				break
+			}
 		}
 	}
 	return out
+}
+
+// matchingParen returns the index of the ")" matching the "(" at openIdx.
+func matchingParen(tokens []token, openIdx int) int {
+	depth := 0
+	for i := openIdx; i < len(tokens); i++ {
+		if tokens[i].kind != tokenPunct {
+			continue
+		}
+		switch tokens[i].text {
+		case "(":
+			depth++
+		case ")":
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// splitArgs splits the tokens between openIdx and closeIdx at top-level commas.
+func splitArgs(tokens []token, start, end int) [][]token {
+	var args [][]token
+	depth := 0
+	argStart := start
+	for i := start; i < end; i++ {
+		tok := tokens[i]
+		if tok.kind == tokenPunct {
+			switch tok.text {
+			case "(", "[", "{":
+				depth++
+			case ")", "]", "}":
+				depth--
+			case ",":
+				if depth == 0 {
+					args = append(args, tokens[argStart:i])
+					argStart = i + 1
+				}
+			}
+		}
+	}
+	args = append(args, tokens[argStart:end])
+	return args
 }
 
 func lex(src string) []token {

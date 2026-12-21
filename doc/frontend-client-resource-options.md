@@ -7,51 +7,27 @@ unchanged. It is a menu of proposals, not an implementation plan.
 
 ## Baseline: what the browser currently loads and does
 
-Facts observed in the tree:
+The earlier Go/WebAssembly client was replaced by the no-dependency JavaScript
+shell in M12 (see option 8). The current baseline:
 
-- The shell is a Go program compiled to WebAssembly by TinyGo
-  (`internal/make/make.go`, `buildWebui`) and loaded by
-  `internal/server/embed/index.html`. The embedded files are
-  `internal/server/embed/webui.wasm` (2,284,135 bytes on disk), `wasm_exec.js`
-  (18,014 bytes) and `style.css` (15,397 bytes). Parsing the module's sections
-  shows a 1,878,921-byte code section, a 204,846-byte data section and 189,471
-  bytes of custom sections; the declared initial memory is only 5 pages
-  (320 KiB) and grows at runtime.
-- The assets are served by `http.FileServer(http.FS(embed.Content))` on the
-  root host (`internal/server/main/server.go:968`) with no compression
-  middleware, no `Cache-Control`, and no ETag. Embedded files have a zero
-  modification time, so `http.FileServer` sends no `Last-Modified` either.
-  A cold or reloaded page therefore has no validator to revalidate against
-  and transfers the full uncompressed 2.3 MB module. (`gzip -c` of the current
-  `webui.wasm` is 834,692 bytes, about 36.5% of the original; Brotli would
-  typically be smaller still.)
-- The UI is an Elm-style loop (`internal/browser/main/main.go`, using
-  `zenhack.net/go/tea`). Every message updates the model and schedules one
-  frame; the whole `Model.View()` rebuilds the entire virtual DOM tree from
-  scratch (`internal/browser/main/view.go`) and diffs it against the previous
-  tree. The tree includes the sidebar, every open grain tab, the whole current
-  page and one iframe slot per grain ever opened this session.
-- Views allocate fresh `EventHandler` closures on every render
-  (`ms.Event(...)` / `events.OnInput(...)`). `vdom` compares handlers by
-  pointer, so every render sees every listener as changed and replaces the
-  DOM event handlers (releasing the old `js.Func` objects).
-- On top of user-driven messages, three poll chains continuously send
-  messages: the debug log panel polls every 2 s while open (up to 2000 lines
-  kept and re-rendered; `internal/browser/main/messages_grains.go`), the
-  focused grain's cgroup usage polls every 5 s (same file), and the activity
-  feed, unread count and ongoing notifications poll every 30 s for the whole
-  life of the page (`internal/browser/main/messages_account.go`). Each poll
-  result is applied even when the values did not change, so each poll causes
-  another full view rebuild and DOM diff. None of them checks whether the
-  page is visible.
-- The debug log renderer rebuilds a text node per line and schedules a
-  scroll-to-bottom timer on every render of an open panel
-  (`internal/browser/main/view_grains.go`).
-- All open grain iframes stay in the DOM, hidden with
-  `display: none` when unfocused, so app state survives tab switches
-  (`internal/browser/main/model.go`, `GrainDomOrder`). Their memory can
-  dominate the renderer, but unloading them would change behaviour, so it is
-  out of scope for this document.
+- The shell is plain ES modules under `internal/server/embed/shell/`, loaded by
+  `internal/server/embed/index.html` (served with `Cache-Control: no-cache` at
+  `/` and `/index.html`) plus `style.css` and icons; assets come from the
+  embedded `http.FileServer` on the root host.
+- There is no npm install, bundler, minifier, separate shell build step or
+  WebAssembly module; the JavaScript is embedded and served as source.
+- The shell uses explicit targeted DOM updates with stable nodes and event
+  delegation rather than a virtual DOM. It keeps one iframe slot per opened
+  grain in stable order (`shell/tabs.js`, `shell/state.js`), and polls the
+  debug log (2 s while open), grain usage (5 s while focused) and
+  activity/notifications (30 s); hidden iframe slots stay attached.
+- The shell's state and views live in `internal/server/embed/shell/*.js` and
+  are covered by Node tests in `internal/server/embed/jstest/`.
+
+The measurements that motivated options 1-7 in an earlier revision (a ~2.3 MB
+WebAssembly module and full-tree virtual-DOM rebuilds) no longer describe the
+shipped client. The options below remain a menu of ideas for the JavaScript
+shell; WebAssembly-specific details in option 2 are obsolete.
 
 ## Options at a glance
 
@@ -101,9 +77,9 @@ that do not advertise an encoding. The current `//go:embed` set and the
   keep the compressed variants in sync.
 - Upgrade correctness: the browser must pick up the new shell with the new
   server. Making only `index.html` non-cacheable while hashed assets are
-  immutable gets this without stale-shell problems. If `webui.wasm` ever
-  changes protocol compatibility with the server's capnp API, a reload during
-  an upgrade must not mix old wasm with a new `index.html`.
+  immutable gets this without stale-shell problems. If shell modules ever
+  change protocol compatibility with the server's shell bridge, a reload during
+  an upgrade must not mix old assets with a new `index.html`.
 - Security: the decoded bytes are identical to today, so no origin, header or
   content change is needed. Correct `Vary` and per-encoding ETags are needed
   so caches do not hand a gzip body to a client expecting identity. Static
@@ -115,42 +91,11 @@ that do not advertise an encoding. The current `//go:embed` set and the
 
 ## 2. Make the WASM module smaller
 
-**Idea.** Reduce what must be downloaded, compiled and instantiated on every
-cold load without changing a single screen or interaction. The current module
-is 2.28 MB, most of it generated code, generic runtime support and data.
-
-**Proposal.** Treat the module size as a build metric (report it in the build
-and fail on a regression budget) and investigate three levers:
-
-- Post-processing: run the TinyGo output through `wasm-opt`-style size
-  optimisation and strip unused name/debug/custom sections (the file currently
-  carries about 189 KB of custom sections).
-- Build settings: revisit TinyGo's GC, panic and optimisation settings for the
-  wasm target; the build currently uses `-target wasm -panic trap -no-debug`.
-  Some settings trade code size for runtime CPU or GC behaviour, so each needs
-  measuring in a real browser, not just `ls -l`.
-- Source-level trimming: the shell pulls in `encoding/json`, `fmt`,
-  `net/url` and other convenience packages for a handful of small payloads
-  and formatting tasks. Replacing hot spots with small hand-written helpers
-  where it is clearly safe (keeping all behaviour and error handling) may
-  remove reusable runtime code that is larger than the feature itself.
-
-**Trade-offs and challenges.**
-
-- Adds tools to the developer/CI image (the build already depends on TinyGo
-  and `wasm_exec.js` discovery in `internal/make/make.go`); the Node-based wasm
-  tests in `scripts/run-wasm-tests.sh` and `make check` must keep passing.
-- Aggressive optimisation flags can change runtime behaviour (GC pacing,
-  panic handling, asyncify cost for TinyGo goroutines). Every flag combination
-  needs browser verification of responsiveness and memory, which the existing
-  test suite cannot do from Node.
-- Replacing standard-library use is easy to get subtly wrong (JSON, URL
-  escaping, number formatting) and duplicates code the project intentionally
-  shares between server and shell. Only small, well-tested replacements are
-  worth it.
-- This option is orthogonal to option 1: compression makes the download
-  smaller, this makes the compiled artifact, parse cost and baseline heap
-  smaller too.
+**Status:** obsolete after M12. The shell ships as plain JavaScript ES modules
+and no WebAssembly module is built or downloaded. The earlier ideas (a module
+size budget, post-processing passes, GC/panic build flags and source-level
+runtime trimming) applied only to the old Go/WebAssembly build and no longer
+apply; keep the JS modules small and unbundled instead.
 
 ## 3. Load secondary feature code only when it is used
 
@@ -172,14 +117,14 @@ route and hash contract seen by the user stays the same.
 
 **Trade-offs and challenges.**
 
-- Go/TinyGo does not split a module after linking; "modules on demand" means
-  real architectural boundaries (separate entry points, a message/capability
-  bridge, shared i18n catalogue) or moving pages out of the wasm shell
-  entirely. Both are substantial work compared with options 1 and 2.
+- The shell's feature modules are all imported by `main.js`; loading them on
+  demand means real architectural boundaries (dynamic `import()`, a
+  message/capability bridge, shared i18n catalogue) or moving pages out of the
+  shell entirely. Both are substantial work compared with options 1 and 4.
 - Views, markup, accessibility attributes, focus handling and translated
-  strings must be reproduced exactly; the existing accessibility tests and
-  i18n string allowlist are built around the wasm package, so either every
-  new surface is duplicated into them or the checks need restructuring.
+  strings must be reproduced exactly; the existing JS accessibility tests and
+  i18n string allowlist are built around `internal/server/embed/shell`, so
+  either every new surface is updated in them or the checks need restructuring.
 - Server-rendered pages need the same CSRF, session, permission and error
   semantics as the shell's capnp API; that is new security-relevant surface
   even if the behaviour is intended to match.
@@ -189,50 +134,44 @@ route and hash contract seen by the user stays the same.
 
 ## 4. Stop rebuilding the whole view on every message
 
-**Idea.** The largest ongoing client CPU cost is not the DOM size, it is how
-often the shell rebuilds and reconciles all of it. Every timer tick and every
-keystroke goes through `Model.View()` for the entire application, allocating a
-new tree, new attribute maps and new closures, and then rebinding every event
-listener because handler pointers differ each render. Doing less of that work
-reduces CPU, garbage and GC pauses without changing what is on screen.
+**Status:** largely obsolete after M12. The JavaScript shell updates targeted
+DOM nodes (stable row maps and listeners) rather than rebuilding a virtual DOM
+tree on every message. The remaining ideas — keyed rows, batched debug-log
+lines, only scrolling when new lines arrived — still apply where a view does
+reconstruct children.
 
-**Proposal.** Introduce rendering boundaries and identity so unchanged parts
-of the model reuse their previous virtual nodes and handlers:
+**Proposal.** Keep rendering boundaries and identity so unchanged parts of a
+view reuse their previous nodes and handlers:
 
 - Give regions stable pre-built nodes or memoised results keyed by the state
   they actually depend on (sidebar shell, unchanged open-grain tab, usage
-  panel, debug log). A poll that returns identical values should not dirty
-  the view at all.
+  panel, debug log). A poll that returns identical values should not touch
+  the DOM at all.
 - Make event handlers stable (construct once per model/ID rather than once
-  per render) so the diff sees no listener change and the DOM listener is not
-  replaced. The same applies to the per-render `js.Func` wrappers used for
-  `setTimeout` and `requestAnimationFrame` callbacks.
-- Replace index-based child diffing with keyed children where lists are
-  sorted or filtered (grain list, market results, activity feed), so
-  insertions and reorders patch the moved node rather than rewriting text and
-  attributes in place.
+  per render) so a re-render does not replace the DOM listener.
+- Use keyed children where lists are sorted or filtered (grain list, market
+  results, activity feed), so insertions and reorders patch the moved node
+  rather than rewriting text and attributes in place.
 - Render long panels incrementally: append new debug-log lines as a batch
   instead of reconstructing up to 2000 text nodes each time; only scroll when
   new lines arrived and the user has not scrolled away.
 
 **Trade-offs and challenges.**
 
-- `zenhack.net/go/tea` and its `vdom` package are external dependencies
-  (`go.mod`); improving diffing or adding memoisation means either patching
-  through a `replace` directive/vendoring or building a thin renderer inside
-  `internal/browser/main`. Vendoring adds maintenance and upgrade work, and a
-  local renderer is a larger surface to test.
+- The JavaScript shell has no virtual-DOM dependency, so any memoisation is
+  local to the views in `internal/server/embed/shell/views/`; keep the
+  stable-node and keyed-row patterns rather than adding a framework.
 - Memoisation and stable handlers can cache stale state. The existing focus
-  trap and title updates are deliberately driven from `View`
-  (`internal/browser/main/a11y.go`, `view.go`), so moving or skipping render
-  work can break keyboard focus, `aria-*` updates or screen-reader behaviour
-  in ways visual checks will not catch.
+  trap and title updates are deliberately driven from the shell's render path
+  (`shell/a11y.js`, `views/shell.js`), so moving or skipping render work can
+  break keyboard focus, `aria-*` updates or screen-reader behaviour in ways
+  visual checks will not catch.
 - The DOM patch path has behaviours that tests rely on (iframe order never
-  changes, hidden nodes stay attached). A new diff must preserve DOM node
+  changes, hidden nodes stay attached). Changing it must preserve DOM node
   identity for iframes and for any focused input; otherwise the browser
   reloads an iframe or drops focus/caret.
 - Requires browser-level verification (real clicks, typing, focus, scroll)
-  in addition to the Node wasm tests; the project has no automated
+  in addition to the Node tests; the project has no automated
   performance benchmark for render work yet, so a before/after measurement
   method would have to be defined first.
 
@@ -246,15 +185,15 @@ websocket, rebuilds the view and patches the DOM. Suspending that work while
 visible again, is invisible to someone looking at the page and removes almost
 all idle CPU on background tabs.
 
-**Proposal.** Make the poll chains visibility-aware: pause the
-`time.After` loop when the document is hidden, and on `visibilitychange`
+**Proposal.** Make the poll chains visibility-aware: pause the shell's
+`setTimeout` chains when the document is hidden, and on `visibilitychange`
 resume and fetch once immediately so the user never sees stale numbers after
-returning. Additionally, compare poll results with the current model and
+returning. Additionally, compare poll results with the current state and
 suppress messages that carry no change (identical usage sample, empty
 activity delta, same unread count and notifications). For the 30 s activity
 poll, the same data could instead be pushed over the existing long-lived
-`ServerEvents` capnp subscription (already used for powerbox offers in
-`internal/browser/main/offer.go` and `internal/server/main/powerbox.go`),
+SSE event stream (`/shell/api/events`, already used for powerbox offers in
+`shell/powerbox.js` and `internal/server/main/powerbox.go`),
 removing the timer entirely.
 
 **Trade-offs and challenges.**
@@ -265,8 +204,9 @@ removing the timer entirely.
   but any code or test that expects a hidden page to keep polling would need
   updating.
 - Resuming all chains at once on visibility could burst RPC calls; the
-  existing epoch/timer guards in `messages_grains.go` must stay correct when
-  a chain is paused and restarted so two chains for one grain do not coexist.
+  existing epoch/timer guards in `shell/state.js` and the lazy-debug-log/usage
+  panel views must stay correct when a chain is paused and restarted so two
+  chains for one grain do not coexist.
 - Server push centralises change detection on the server and adds event
   types to the capnp schema; the server must handle many connected shells and
   their subscriptions the same way it already does for offers, including
@@ -305,10 +245,10 @@ same lifecycle points as the model drops the reference, as the existing
   unless the full text remains available to assistive technology, which is
   exactly the expensive part; treat list virtualisation as out of scope for
   this option.
-- The Go wasm linear memory only grows in many configurations; freeing Go
-  objects lowers GC work and heap reuse but may not shrink the browser
-  process's reported memory. Runtime GC tuning (option 2) and allocation
-  reduction (option 4) affect that more directly.
+- Browser JS heaps do not necessarily shrink their reported memory after GC;
+  freeing JS objects lowers GC work and heap reuse but may not shrink the
+  browser process's reported memory. Allocation reduction (option 4) affects
+  that more directly.
 
 ## 7. Small image and render-hint wins
 
@@ -337,38 +277,17 @@ value, rescheduling a scroll timer when no line was added).
 - The whole page's CSS is small and already lean, and the icons are usually
   cached (`Cache-Control: public, max-age=86400` in
   `internal/server/main/icons.go`), so the expected saving is modest. This is
-  a cheap cleanup, not a substitute for options 1, 2 and 4.
+  a cheap cleanup, not a substitute for options 1 and 4.
 
 ## 8. Reconsider the front-end stack (strategic, long term)
 
-**Idea.** The 2.3 MB Go/TinyGo module and its linear-memory runtime are paid
-for every session regardless of how the shell is optimised. The project
-already lists "a lighter weight front end, if possible" as a goal. Two
-directions exist:
-
-- Rewrite the shell in a much smaller client stack (minimal JavaScript or a
-  small component library) that speaks the same capnp-over-websocket API or a
-  thin JSON bridge, keeping `style.css` and the same markup contract.
-- Keep the Go shell but move more pages to server-rendered HTML with
-  progressive enhancement, as the admin pages already are, leaving only the
-  grain tabs and interactive dialogs in the client runtime.
-
-**Trade-offs and challenges.**
-
-- This is a full UI rewrite: every page, dialog, keyboard interaction, focus
-  trap, aria label and translation must be recreated and re-verified against
-  the accessibility and i18n documentation. The existing wasm code shares
-  capnp types and validation logic with the server; a second stack either
-  duplicates those types or adds a JSON API that becomes new
-  security-relevant surface.
-- A JavaScript dependency chain adds supply-chain and CSP concerns that the
-  current self-contained embedded module does not have. A no-dependency
-  vanilla implementation avoids that but is a lot of manual DOM code.
-- Until the old shell is retired both would have to be maintained in parallel,
-  and the e2e suite (`internal/e2e`, `scripts/run-e2e.sh`) would need to run
-  against both. The payoff is large (no wasm download, far lower baseline
-  memory), but it is a roadmap-level decision rather than an incremental
-  improvement.
+**Status:** implemented by M12. The Go/WebAssembly shell was replaced by a
+no-dependency JavaScript shell under `internal/server/embed/shell/`, using
+session-authenticated JSON under `/shell/api/` plus SSE pushes, with the same
+`style.css` and markup contract; the old shell and its build/test tooling were
+removed and no WebAssembly module is shipped. No measured memory or
+performance numbers are claimed here; the remaining options above are still
+candidates for future iteration on the JavaScript shell.
 
 ## Explicitly out of scope
 

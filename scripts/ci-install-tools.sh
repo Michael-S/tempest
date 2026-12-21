@@ -3,7 +3,6 @@
 #
 #   - Go 1.27.5 (the go.mod version)
 #   - capnpc-go matching capnproto.org/go/capnp/v3 in go.mod
-#   - TinyGo 0.45.0 (the wasm shell build)
 #   - spk and the Sandstorm package.capnp schemas (Sandstorm bundle build 308)
 #   - bpf_asm, built from the Linux 6.3.1 source tree (only on a cache miss)
 #   - golangci-lint, actionlint and govulncheck (the lint job; both modes)
@@ -14,8 +13,7 @@
 # its cache can be keyed by kernel release (it is the slow one).
 #
 # Usage: scripts/ci-install-tools.sh [--minimal]
-#   --minimal   skip TinyGo and spk: the lint job builds the wasm UI with
-#               the standard Go toolchain (./configure --use-tinygo=false)
+#   --minimal   skip spk (the lint job only needs the Go toolchain)
 #
 # When GITHUB_PATH/GITHUB_ENV are set, the PATH directories and
 # SANDSTORM_INCLUDE are written there for the following steps; otherwise the
@@ -43,7 +41,6 @@ prefix=${TEMPEST_CI_PREFIX:-$HOME/.local}
 mkdir -p "$prefix/bin" "$prefix/ci-bpf"
 
 GO_VERSION=1.27.5
-TINYGO_VERSION=0.45.0
 SANDSTORM_BUNDLE_BUILD=308
 LINUX_SOURCE_VERSION=6.3.1
 GOLANGCI_LINT_VERSION=2.16.0
@@ -115,32 +112,6 @@ if [ ! -x "$prefix/bin/govulncheck" ] ||
     echo "ci-install-tools: installing govulncheck $GOVULNCHECK_VERSION"
     GOBIN="$prefix/bin" go install \
         "golang.org/x/vuln/cmd/govulncheck@v${GOVULNCHECK_VERSION}"
-fi
-
-# TinyGo, with the wrapper layout internal/make's findWasmExecJs expects:
-# <prefix>/bin/tinygo -> <prefix>/tinygo/bin/tinygo and
-# <prefix>/lib/tinygo -> <prefix>/tinygo (so targets/wasm_exec.js is found).
-if [ "$minimal" -eq 0 ]; then
-    if [ ! -x "$prefix/tinygo/bin/tinygo" ] ||
-        ! "$prefix/tinygo/bin/tinygo" version | grep -q "tinygo version ${TINYGO_VERSION} "; then
-        echo "ci-install-tools: installing TinyGo $TINYGO_VERSION"
-        rm -rf "$prefix/tinygo"
-        fetch "https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo${TINYGO_VERSION}.linux-amd64.tar.gz" \
-            "$tmpdir/tinygo.tar.gz"
-        tar -xzf "$tmpdir/tinygo.tar.gz" -C "$prefix"
-    fi
-    cat >"$prefix/bin/tinygo" <<'EOF'
-#!/bin/sh
-# Wrapper for the TinyGo release tarball beside this prefix.
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
-prefix=$(dirname "$here")
-exec "$prefix/tinygo/bin/tinygo" "$@"
-EOF
-    chmod 0755 "$prefix/bin/tinygo"
-    if [ ! -e "$prefix/lib/tinygo" ] && [ ! -L "$prefix/lib/tinygo" ]; then
-        mkdir -p "$prefix/lib"
-        ln -s ../tinygo "$prefix/lib/tinygo"
-    fi
 fi
 
 # spk (the Sandstorm bundle binary) and the package schemas it imports.

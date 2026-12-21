@@ -53,11 +53,24 @@ function isChecked(input) {
 }
 
 const EXPIRY_OPTIONS = [
-  [0, "share.expiry_never"],
-  [24 * 60 * 60, "share.expiry_1day"],
-  [7 * 24 * 60 * 60, "share.expiry_7days"],
-  [30 * 24 * 60 * 60, "share.expiry_30days"],
+  [0],
+  [24 * 60 * 60],
+  [7 * 24 * 60 * 60],
+  [30 * 24 * 60 * 60],
 ];
+
+function expiryOptionLabel(t, seconds) {
+  switch (seconds) {
+    case 0:
+      return t("share.expiry_never");
+    case 24 * 60 * 60:
+      return t("share.expiry_1day");
+    case 7 * 24 * 60 * 60:
+      return t("share.expiry_7days");
+    default:
+      return t("share.expiry_30days");
+  }
+}
 
 function createPeopleSection() {
   const node = el("div", { class: "share-people" });
@@ -216,7 +229,7 @@ function createShareForm() {
 
   const expiryLabel = el("label", { for: "share-expiry" });
   const expirySelect = el("select", { id: "share-expiry", name: "share-expiry" });
-  const expiryNodes = EXPIRY_OPTIONS.map(([seconds, key]) =>
+  const expiryNodes = EXPIRY_OPTIONS.map(([seconds]) =>
     el("option", { value: String(seconds) })
   );
   for (const option of expiryNodes) {
@@ -358,8 +371,8 @@ function createShareForm() {
       const expiry = Number(dialog.expiry) || 0;
       for (let i = 0; i < expiryNodes.length; i++) {
         const option = expiryNodes[i];
-        const [seconds, key] = EXPIRY_OPTIONS[i];
-        setText(option, t(key));
+        const [seconds] = EXPIRY_OPTIONS[i];
+        setText(option, expiryOptionLabel(t, seconds));
         setAttr(option, "selected", seconds === expiry);
       }
       if (expirySelect.value !== String(expiry)) {

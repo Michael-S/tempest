@@ -42,7 +42,7 @@ Relevant facts in the tree (useful as a baseline for any option below):
   `internal/server/main/viewcontroller.go`) returns those plus disk fields and
   a sample timestamp; it is owner-or-admin only. The shell polls it every 5 s
   while a grain is focused and renders a Resource usage panel
-  (`internal/browser/main/view.go`), adding peak, breakdown and limit-hit
+  (`internal/server/embed/shell/views/grain_panels.js`), adding peak, breakdown and limit-hit
   rows when those values are non-zero. `ReadOOMEvents` reads `memory.events`
   on container exit only (`internal/server/container/container.go`).
 - **Nothing measures the server process or the browser.** There is no
@@ -61,13 +61,12 @@ Relevant facts in the tree (useful as a baseline for any option below):
     capnp/HTTP buffers. Messages are capped at 16 MiB with a 64 MiB traversal
     limit (`M6-06`), but connection count is not bounded per account.
   - Per-grain in-memory `powerbox`, watch, email limiter and stay-awake state.
-- **Client split.** The Tempest-managed shell is `index.html`,
-  `wasm_exec.js`, `webui.wasm` (about 2.3 MB on disk), `style.css` and icons,
-  all embedded in the Go binary (`internal/server/embed`, served by the root
-  host's `http.FileServer`), running in the browser on the root origin. Hosted
-  app UIs run in cross-origin iframes on `https://ui-<grainID>.<root>`
-  (`viewGrainIframe` in `internal/browser/main/view.go`), served by the app
-  through Tempest's reverse proxy (the `ui-` host route in
+- **Client split.** The Tempest-managed shell is `index.html`, the ES modules
+  under `internal/server/embed/shell/`, `style.css` and icons, all embedded in
+  the Go binary (`internal/server/embed`, served by the root host route and
+  `http.FileServer`), running in the browser on the root origin. Hosted
+  app UIs run in cross-origin iframes on `https://ui-<grainID>.<root>`,
+  served by the app through Tempest's reverse proxy (the `ui-` host route in
   `internal/server/main/server.go`). The shell and each grain iframe have
   different origins.
 
@@ -82,7 +81,7 @@ meant:
 | Grain process group | Grain cgroup processes (init, agent, bridge, app) | Server via `memory.*` files; host via cgroup/proc |
 | Server cost of serving the shell | `tempest` process | Server (counters, sampled Go profiles) |
 | Server cost of proxying an app UI | `tempest` process | Server (per-host counters, sampled profiles) |
-| Browser memory of the Tempest shell | Browser renderer, shell origin | Shell itself (Go/wasm memstats, JS APIs); browser tooling |
+| Browser memory of the Tempest shell | Browser renderer, shell origin | Shell itself (JS/`performance.memory` APIs, DOM counts); browser tooling |
 | Browser memory of an app iframe | Browser renderer, `ui-*` origin | Only browser tooling or the app itself; **not the shell** |
 
 Practical caveats:
@@ -111,9 +110,9 @@ Practical caveats:
   differ. Any "app iframe memory" number from the browser is therefore a
   tooling-level measurement, not something the platform can query from inside
   the page.
-- **Go's WASM heap is not the browser's renderer memory.** The shell can
-  measure its own Go runtime heap/linear memory and DOM counts, but the
-  renderer also holds JS wrapper objects, styles, layout and the iframes'
+- **A shell's own heap is not the browser's renderer memory.** The shell can
+  measure its JS heap (via `performance.memory` where available) and DOM
+  counts, but the renderer also holds styles, layout and the iframes'
   documents. `performance.memory` is Chromium-only, coarse, and measures the
   current realm's JS heap; it is not available in Firefox/Safari.
 
@@ -344,20 +343,16 @@ What is currently measurable, and options:
 
 ### C1. Shell self-instrumentation (Tempest-managed side only) — recommended
 
-The shell is Go/WASM (`internal/browser/main`, `cmd/webui`). It can measure
-itself and report a small diagnostic record to the server:
+The shell is plain JavaScript ES modules (`internal/server/embed/shell/`). It
+can measure itself and report a small diagnostic record to the server:
 
-- **Go runtime:** `runtime.ReadMemStats` (HeapAlloc, HeapInuse, HeapReleased,
-  Sys, NumGC) sampled on a timer (e.g. every 30 s) or on demand, not every
-  frame. In WASM, `Sys`/linear memory reflects the Go heap's wasm memory
-  pages, which is a useful proxy for the shell's JS/wasm footprint.
 - **Browser realm:** `performance.memory` when present (Chromium-only;
   `usedJSHeapSize`/`totalJSHeapSize`; coarse and subject to privacy
   precision reduction) — report `null` otherwise rather than guessing.
 - **Shell state:** DOM node count (`document.querySelectorAll('*').length`),
-  number of open grain entries and iframes rendered (the model already knows
-  them), and optionally navigation/resource timing sizes for the shell's own
-  same-origin assets.
+  number of open grain entries and iframes rendered (the shell state already
+  knows them), and optionally navigation/resource timing sizes for the shell's
+  own same-origin assets.
 - **Plumbing:** a new capnp method on `ExternalApi` (or a small method on the
   existing user session) called only when a diagnostics flag/setting is on,
   or piggybacked on an existing poll; the server keeps the latest record per
@@ -367,12 +362,12 @@ itself and report a small diagnostic record to the server:
   cheap.
 
 - **Pros:** the only way for the shell to report *its own* browser memory;
-  cheap and private (counters only); works in every browser for the Go heap
-  and DOM counts; zero app cooperation. Also lets the server relate "open
+  cheap and private (counters only); works in every browser for DOM counts;
+  zero app cooperation. Also lets the server relate "open
   grain tabs" to its own `grainSessions`/websocket memory.
 - **Cons:** measures the Tempest shell origin only; cannot see into
   cross-origin app iframes; `performance.memory` is Chromium-only and
-  approximate; Go's wasm memory does not include iframe DOM/layout. It is a
+  approximate and does not include iframe DOM/layout. It is a
   diagnostic estimate, not an accounting boundary.
 
 ### C2. Cooperative app-side probe (hosted-app-managed side, opt-in)
@@ -382,7 +377,7 @@ include: the shell posts `{type:"tempest:memory-probe", id}` to each grain
 iframe's exact origin, and an instrumented app replies with its own
 `performance.memory` (when present), DOM/worker counts, or app-defined memory
 metrics. The shell validates the event origin against the grain's `ui-`
-origin (the powerbox code in `internal/browser/main/powerbox.go` already
+origin (the powerbox code in `internal/server/embed/shell/powerbox.js` already
 models this pattern) and forwards the reply to the server/admin diagnostics.
 
 - **Pros:** gives per-iframe numbers on the app side for apps that opt in;
