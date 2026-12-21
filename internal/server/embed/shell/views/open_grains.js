@@ -274,18 +274,24 @@ function updateOpenGrainRow(row, grain, st, ctx, options) {
 }
 
 // createOpenGrainSidebar renders the open-grain tabs into the sidebar's
-// active list. Rows are keyed by grain id and sorted by title like the wasm
-// shell. Existing rows are never recreated on a normal render, so the rename
-// input keeps focus and caret while the user types.
+// active list. Rows are keyed by grain id; the focused grain stays on top and
+// the rest are sorted by title (case-insensitive, then id) so a rename only
+// reshuffles the unfocused tabs. Existing rows are never recreated on a normal
+// render, so the rename input keeps focus and caret while the user types.
 export function createOpenGrainSidebar(listNode, options = {}) {
   const rows = new Map();
 
   function update(st, ctx) {
     const open = st.openGrains || {};
     const grains = st.grains || {};
+    const focused = st.focusedGrain || "";
+    const titleKey = (id) =>
+      String((grains[id] && grains[id].title) || "").toLowerCase();
     const ids = Object.keys(open).sort((a, b) => {
-      const ta = String((grains[a] && grains[a].title) || "");
-      const tb = String((grains[b] && grains[b].title) || "");
+      if (a === focused) return -1;
+      if (b === focused) return 1;
+      const ta = titleKey(a);
+      const tb = titleKey(b);
       if (ta < tb) return -1;
       if (ta > tb) return 1;
       if (a < b) return -1;

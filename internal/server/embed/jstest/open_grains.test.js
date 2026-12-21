@@ -274,6 +274,31 @@ test("opening a grain creates a slot and closing/reopening reuses it without tou
   assert.equal(state.focusedGrain, "");
 });
 
+test("sidebar keeps the focused grain on top and sorts the rest case-insensitively", async () => {
+  const server = makeFakeServer({
+    grains: [
+      grain(ID_A, "beta"),
+      grain(ID_B, "Alpha"),
+      grain(ID_C, "Gamma"),
+    ],
+  });
+  const { root, view } = setup(server);
+  await loadGrains();
+
+  for (const id of [ID_A, ID_B, ID_C]) {
+    dispatch({ type: "Navigate", hash: "#/grain/" + id });
+  }
+  dispatch({ type: "Navigate", hash: "#/grain/" + ID_A });
+  render(view);
+  const titles = () =>
+    root.querySelectorAll(".open-grain-tab__title").map((n) => n.textContent);
+  assert.deepEqual(titles(), ["beta", "Alpha", "Gamma"]);
+
+  dispatch({ type: "Navigate", hash: "#/grain/" + ID_C });
+  render(view);
+  assert.deepEqual(titles(), ["Gamma", "Alpha", "beta"]);
+});
+
 test("iframe src matches the wasm formula, updates in place and tracks active class", async () => {
   const server = makeFakeServer({
     grains: [grain(ID_A, "Alpha", { sessionToken: "tok-a" })],
