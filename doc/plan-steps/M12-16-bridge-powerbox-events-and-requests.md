@@ -314,5 +314,5 @@ legacy-import parity mapping.
   flake (documented in M5-05b/M6-01b/M7-04/M10-03/M10-09/M12-02/M12-03), which
   passes standalone; no other test failed.
 - `M12-17` has since been implemented; `M12-18` has since been implemented;
-  `M12-19a` and `M12-19b` have since been implemented; `M12-20` is next in plan
+  `M12-19a` and `M12-19b` have since been implemented; `M12-21` is next in plan
   order.

@@ -157,10 +157,10 @@ R5. JS tests in `internal/server/embed/jstest/` using the DOM stub:
 
 R6. Keep all user-visible strings as catalog keys or in
    `internal/browser/intl/string-allowlist.txt` (the existing Go string gate
-   still scans the old shell; the JS gate arrives in M12-20). Prefer reusing
+   still scans the old shell; the JS gate was added in M12-20). Prefer reusing
    existing keys exactly; do not add new UI text without adding the key to
-   `en.json` via `go generate ./internal/browser/intl/...` (the Go scanner will
-   ignore JS for now, so manual additions may be needed; record them).
+   `en.json` via `go generate ./internal/browser/intl/...` (the JS scanner
+   added in M12-20 now extracts JS `t("key")` calls too).
 
 ## Design
 

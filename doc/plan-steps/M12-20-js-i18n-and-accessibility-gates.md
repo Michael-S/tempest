@@ -5,7 +5,7 @@ Plan item: M12.20
 Depends on: M12-03, M12-05, M12-06, M12-08, M12-10, M12-12, M12-13, M12-15, M12-17, M12-18, M12-19a, M12-19b
 Blocks: M12-21
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -175,3 +175,73 @@ Named in R5.
   the regenerated `en.json`.
 - The locale endpoint must stay session-gated; the JS `t()` fallback to the key
   is intentional (a missing catalog key shows the key, matching the Go `T`).
+
+## Implementation notes
+
+- **Files.** New `internal/browser/intl/jsscan/jsscan.go` is a small JS lexer
+  shared by both gates: it tokenizes identifiers/punctuation and single/double
+  quoted literals while skipping comments, template literals (including
+  `${...}` expressions) and regex literals (division/regex heuristic);
+  `TKeys` finds `t(` followed by a literal string, which covers bare `t("k")`,
+  `ctx.t("k")`, `l10n.t("k")` and both quote styles. `intlgen/main.go` adds
+  `scanJSDirs = {"internal/server/embed/shell"}`, walks `.js` files recursively
+  (skipping `jstest`) and adds those keys to the existing Go/template `used`
+  set. `intlgen/main_test.go` adds `TestIntlGenScansJSShell` (JS-only key not
+  unused, single quotes, recursive subdir, missing JS key, and keys in
+  line/block comments, string literals, template literals and regex literals
+  ignored).
+- **Catalog keys added.** `errors.invalid_message`, `errors.uninstall_failed`,
+  `errors.unknown` and `errors.update_failed` (quoted fallback UI error text
+  in `state.js`, now translated through `state.l10n.t(...)`), and the Market
+  page's English `localText`/`errorMessage` fallbacks now return the catalog
+  text/key instead of a hardcoded English literal (existing keys
+  `errors.market_*`/`errors.request_failed`). No JS-view key was missing from
+  `en.json`; `go generate` leaves the normalized catalog unchanged.
+- **Hardcoded-string gate.** `internal/browser/intl/js_strings_test.go` adds
+  `TestJSNoHardcodedStrings` and `TestJSStringGateReadsAllowlistAndNamesOffender`:
+  it scans `internal/server/embed/shell/**/*.js` with `jsscan.Literals`, allows
+  only empty literals, catalog keys and entries in the new
+  `internal/server/embed/jstest/string-allowlist.txt` (655 curated entries in
+  commented groups: module specifiers, routes, HTTP/protocol strings, HTML
+  tags, DOM attrs/selectors/events, JS type names, CSS classes, shell message
+  names, internal diagnostics, misc constants), and reports `file:line:
+  "literal"`.
+- **Close-button helper and JS a11y gate.** `shell/dom.js` exports
+  `closeButton(label, onClick)`, which builds `button.close-button` with
+  `type="button"`, visible text and `aria-label`, and throws on an empty label.
+  All JS `.close-button` creators now use it: `views/open_grains.js`
+  (`makeOpenGrainRow` receives `ctx.t("grain.close")`), `views/grain_panels.js`
+  (revoke confirm), `views/sharing.js` (created lazily on first update once
+  `t("share.close")` is available) and `views/powerbox.js` (local helper
+  removed). New `internal/server/embed/jstest/a11y_gate.test.js` tests the
+  helper, scans shell modules for any remaining literal `close-button` outside
+  `dom.js` with file/line reporting, and covers the DOM-stub focus trap
+  (Tab/Shift+Tab wrap, Escape dispatch on the topmost `.modal-dialog`, focus
+  restore to the trigger). `a11y.test.js` remains.
+- **Deviations.** (1) `main.js`'s synchronous pre-catalog loading placeholder
+  `"Loading…"` stays a literal and is allowlisted as the one user-visible
+  exception, documented in the allowlist under internal diagnostics; it is
+  replaced by the translated page once the catalog loads. (2) The lexer's
+  `TKeys` matches any method call ending in `.t(` (needed for `ctx.t`/`l10n.t`)
+  rather than only literal `i18n.t`; dynamic keys are still ignored. (3) The
+  Market page fallback literals were translated/removed rather than
+  allowlisted, per the "never allowlist UI text" rule.
+- **Tests.** Go: `TestIntlGenScansJSShell`, `TestJSNoHardcodedStrings`,
+  `TestJSStringGateReadsAllowlistAndNamesOffender` (plus existing
+  `TestNoHardcodedStringsInShell`/`TestIconsHaveAriaLabels` still run). JS:
+  `a11y_gate.test.js` cases (helper attributes/empty-label throw, close-button
+  literal scan, focus trap wrap/Escape/focus restore). RED proven by seven
+  compiling mutations: disabling JS key collection, disabling line-comment
+  stripping, removing an allowlist entry from the real allowlist, ignoring the
+  allowlist in the gate helper, changing the helper class, injecting a literal
+  `close-button` into a view, and disabling forward Tab wrap.
+- **Verification.** `go generate ./internal/browser/intl/...` produces no
+  change and `intlgen -check` passes;
+  `go test ./internal/browser/intl/... ./internal/browser/intl/cmd/intlgen
+  -count=1` passes; `./scripts/run-js-tests.sh` passes (153 tests, 3 new);
+  `./scripts/run-tests.sh -count=1 -timeout 30m` passes; `make build` passes;
+  `./scripts/doc-check.sh` passes (67 commands, 311 references). The manual
+  browser accessibility check was not run (no dev server/browser); covered by
+  the DOM-stub and source-scan tests. Developer docs updated in
+  `doc/develop/{i18n,accessibility,ci}.md`. No schema change, so no
+  legacy-import parity mapping. `M12-21` is next in plan order.

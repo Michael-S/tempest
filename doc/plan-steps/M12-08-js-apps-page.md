@@ -100,7 +100,7 @@ R3. Tests in `internal/server/embed/jstest/apps.test.js`:
 
 R4. Add the catalog keys if any are missing to
    `internal/browser/intl/locales/en.json` (manual addition is acceptable in
-   this step; M12-20 adds the JS scanner).
+   this step; M12-20 added the JS scanner).
 
 ## Design
 
@@ -227,4 +227,4 @@ legacy-import parity mapping. All catalog keys already existed in
   implemented. `M12-18` has since been implemented; it shares `installGlobal`
   and calls `loadApps` after a successful market install. `M12-19a` and
   `M12-19b` have since been implemented (the published-sites and API-token
-  pages reuse the existing JSON routes); `M12-20` is next in plan order.
+  pages reuse the existing JSON routes); `M12-21` is next in plan order.
