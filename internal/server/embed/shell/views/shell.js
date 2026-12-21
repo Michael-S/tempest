@@ -231,6 +231,7 @@ export function createShellView(root, options = {}) {
     }
     setHidden(emailSection, !!lf.tokenSent);
     setHidden(tokenSection, !lf.tokenSent);
+    setHidden(devForm, !st.devLoginEnabled);
     setAttr(sendButton, "disabled", !String(lf.emailInput || "").includes("@"));
     setAttr(loginButton, "disabled", (lf.tokenInput || "") === "");
   }

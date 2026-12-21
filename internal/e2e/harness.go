@@ -77,6 +77,13 @@ type Options struct {
 
 const defaultRootDomain = "tempest.test"
 
+// TestMain enables the dev login for the package: the journey tests sign in
+// through POST /login/dev, and DEV_LOGIN_ENABLED defaults to false.
+func TestMain(m *testing.M) {
+	os.Setenv("DEV_LOGIN_ENABLED", "true")
+	os.Exit(m.Run())
+}
+
 // Harness is one isolated Tempest server: a temporary localstatedir, a
 // SQLite database, a session key, an httptest server and the in-process app
 // double. Every test creates its own, so tests are independent and safe to run

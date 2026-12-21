@@ -56,6 +56,7 @@ type shellBootstrapResponse struct {
 	DemoBannerText    string `json:"demoBannerText"`
 	DemoResetInterval string `json:"demoResetInterval"`
 	Offline           bool   `json:"offline"`
+	DevLoginEnabled   bool   `json:"devLoginEnabled"`
 }
 
 // handleShellBootstrap implements GET /shell/api/bootstrap. It mirrors the
@@ -78,6 +79,7 @@ func (s *server) handleShellBootstrap(w http.ResponseWriter, req *http.Request) 
 	// external-api.go).
 	bannerText, resetInterval := demoBannerInfo(s.settings)
 	offline := s.offlineModeEnabled()
+	devLoginEnabled := s.devLoginEnabled()
 	locale := requestLocale(req)
 
 	sess, err := s.shellSessionForRequest(w, req, true)
@@ -121,6 +123,7 @@ func (s *server) handleShellBootstrap(w http.ResponseWriter, req *http.Request) 
 		DemoBannerText:    bannerText,
 		DemoResetInterval: resetInterval,
 		Offline:           offline,
+		DevLoginEnabled:   devLoginEnabled,
 	})
 }
 

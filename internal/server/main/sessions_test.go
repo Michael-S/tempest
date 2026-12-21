@@ -61,6 +61,46 @@ func withCookie(t *testing.T, srv *server, method, path string, cookie *http.Coo
 	return serveHTTP(t, srv, req)
 }
 
+// TestDevLoginDisabledByDefault: with DEV_LOGIN_ENABLED unset, GET and POST
+// /login/dev answer 404, no session cookie or account is created, and the
+// shell bootstrap reports devLoginEnabled false.
+func TestDevLoginDisabledByDefault(t *testing.T) {
+	t.Setenv("DEV_LOGIN_ENABLED", "")
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+
+	get := httptest.NewRequest("GET", "http://example.com/login/dev", nil)
+	get.Host = "example.com"
+	rec := serveHTTP(t, srv, get)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+
+	rec = serveHTTP(t, srv, devLoginRequest("alice", ""))
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Empty(t, rec.Result().Cookies(), "a refused dev login must not set a session")
+	assert.Equal(t, 0, testAccountCount(t, db), "a refused dev login must not create an account")
+
+	boot := serveHTTP(t, srv, shellBootstrapRequest("192.0.2.11:5555"))
+	require.Equal(t, http.StatusOK, boot.Code)
+	assert.Equal(t, false, decodeBootstrap(t, boot)["devLoginEnabled"])
+}
+
+// TestDevLoginEnabledSetting: with DEV_LOGIN_ENABLED=true the routes work and
+// bootstrap reports devLoginEnabled true.
+func TestDevLoginEnabledSetting(t *testing.T) {
+	t.Setenv("DEV_LOGIN_ENABLED", "true")
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+
+	get := httptest.NewRequest("GET", "http://example.com/login/dev", nil)
+	get.Host = "example.com"
+	assert.Equal(t, http.StatusOK, serveHTTP(t, srv, get).Code)
+	assert.Equal(t, http.StatusSeeOther, serveHTTP(t, srv, devLoginRequest("alice", "")).Code)
+
+	boot := serveHTTP(t, srv, shellBootstrapRequest("192.0.2.12:5555"))
+	require.Equal(t, http.StatusOK, boot.Code)
+	assert.Equal(t, true, decodeBootstrap(t, boot)["devLoginEnabled"])
+}
+
 // TestLoginCreatesSessionRow: the dev login path records a sessions row with
 // the account it resolved, and the cookie's id is what the row is keyed by.
 func TestLoginCreatesSessionRow(t *testing.T) {

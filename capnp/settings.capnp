@@ -154,6 +154,16 @@ const adminSettings: List(Setting) = [
     default = (bool = false),
   ),
 
+  ( # Enable the dev login at /login/dev, where the entered name is the
+    # credential and no password is required. Off by default so an exposed
+    # instance does not accept passwordless logins; enable only for
+    # development or testing. Read per request so a stored change applies
+    # immediately.
+    name = "DEV_LOGIN_ENABLED",
+    type = (bool = void),
+    default = (bool = false),
+  ),
+
   ( # Enable demo mode (M5-07): the server deletes all user data on a
     # schedule and shows a banner. It is off by default and must be turned
     # on explicitly so it can never be enabled by accident.

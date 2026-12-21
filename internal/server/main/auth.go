@@ -363,6 +363,13 @@ func (s *server) authErrorPage(req *http.Request, w http.ResponseWriter, status 
 
 var loginErrorTmpl = parsePage("login-error", templateSource("login-error"))
 
+// devLoginEnabled reports the live DEV_LOGIN_ENABLED setting. It defaults
+// to false: /login/dev is a passwordless login and must be turned on
+// explicitly for development or testing.
+func (s *server) devLoginEnabled() bool {
+	return s.settings != nil && s.settings.GetBool("DEV_LOGIN_ENABLED")
+}
+
 // loginWithCredential records a session for cred and sets the cookie. It is
 // the shared tail of the dev and email login handlers, which have no provider
 // redirect but must still go through startSession (M3-01).

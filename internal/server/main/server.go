@@ -603,9 +603,14 @@ func (s *server) Handler() http.Handler {
 
 	// The dev login page is plain HTML so it works without the shell bundle.
 	// An `org` hint (id or domain) shows that organization's branding, which
-	// is how an org member is expected to arrive at the login page.
+	// is how an org member is expected to arrive at the login page. Both
+	// routes are unavailable unless DEV_LOGIN_ENABLED is set (default false).
 	r.Host(s.cfg.HTTP.RootDomain).Path("/login/dev").Methods("GET").
 		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if !s.devLoginEnabled() {
+				http.Error(w, "dev login is disabled", http.StatusNotFound)
+				return
+			}
 			var branding *orgBranding
 			if org, ok := s.resolveOrgHint(req.URL.Query().Get("org")); ok {
 				branding = s.brandingForOrg(org)
@@ -620,6 +625,10 @@ func (s *server) Handler() http.Handler {
 
 	r.Host(s.cfg.HTTP.RootDomain).Path("/login/dev").Methods("POST").
 		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if !s.devLoginEnabled() {
+				http.Error(w, "dev login is disabled", http.StatusNotFound)
+				return
+			}
 			cred := types.Credential{
 				Type:     "dev",
 				ScopedID: req.FormValue("name"),

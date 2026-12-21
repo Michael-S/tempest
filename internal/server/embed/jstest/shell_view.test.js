@@ -212,11 +212,13 @@ test("login form: dev form, email token flow and token login", async () => {
   setRenderer((st) => view.update(st));
   state.session = null;
   state.sessionFailed = true;
+  state.devLoginEnabled = true;
   view.update(state);
 
   assert.ok(root.querySelector(".shell-login-form"));
   const devForm = root.querySelector("form[action='/login/dev']");
   assert.ok(devForm);
+  assert.equal(devForm.hasAttribute("hidden"), false);
   assert.equal(devForm.getAttribute("method"), "post");
   const devInput = devForm.querySelector("input[name='name']");
   assert.ok(devInput);
@@ -272,6 +274,21 @@ test("login form: dev form, email token flow and token login", async () => {
   assert.equal(navigatedTo, "tok-123");
 
   resetAPI();
+});
+
+test("login form hides the dev form when DEV_LOGIN_ENABLED is off", () => {
+  const { root } = setup();
+  const view = createShellView(root, { dispatch, actions: {} });
+  setRenderer((st) => view.update(st));
+  state.session = null;
+  state.sessionFailed = true;
+  state.devLoginEnabled = false;
+  view.update(state);
+
+  const devForm = root.querySelector("form[action='/login/dev']");
+  assert.ok(devForm);
+  assert.equal(devForm.hasAttribute("hidden"), true);
+  assert.equal(root.querySelector(".login-email").hasAttribute("hidden"), false);
 });
 
 test("login email failure appends an error and keeps the address form", async () => {

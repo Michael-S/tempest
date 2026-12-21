@@ -58,6 +58,7 @@ start.
 | `ACME_DNS_PROVIDER` | text | empty | yes | lego DNS provider name for DNS-01. Setting it enables ACME (with `ACME_EMAIL` and the directory). Provider credentials are read from the process environment, not the database. See [TLS](tls.md). |
 | `ACME_EMAIL` | text | empty | yes | Contact address for ACME expiry notices. An empty value logs a warning when ACME is enabled. |
 | `ALLOW_PRIVATE_NETWORK` | bool | `false` | no | Let apps holding a network capability reach RFC 1918 / IPv6 unique-local addresses. Loopback, link-local, multicast, unspecified, broadcast, and the server's own addresses are always refused. |
+| `DEV_LOGIN_ENABLED` | bool | `false` | no | Enable the passwordless dev login at `/login/dev`, where the entered name is the credential. Off by default so an exposed instance does not accept passwordless logins; set to `true` only for development or testing. Read per request. |
 | `DEMO_MODE` | bool | `false` | yes | Enable periodic deletion of user data and the demo banner. Must be explicitly enabled; logs a warning at startup. See [Demo](demo.md). |
 | `DEMO_RESET_INTERVAL` | text | `24h` | yes | Go duration string between demo resets (for example `24h`, `1m`). |
 | `DEMO_BANNER_TEXT` | text | empty | no | Extra banner text shown by the shell and login/signup pages in demo mode. |

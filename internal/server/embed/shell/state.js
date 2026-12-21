@@ -50,6 +50,7 @@ function initialState() {
   return {
     session: null,
     sessionFailed: false,
+    devLoginEnabled: false,
     bootError: null,
     focus: { name: "grains", params: {} },
     errors: [],
@@ -1602,6 +1603,7 @@ registerMessage("EscapeKey", (st) => {
 registerMessage("BootstrapLoaded", (st, msg) => {
   st.session = msg.session || null;
   st.sessionFailed = false;
+  st.devLoginEnabled = !!(msg.session && msg.session.devLoginEnabled);
   st.bootError = null;
 });
 

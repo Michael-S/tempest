@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -288,6 +289,11 @@ func newTestServer(t *testing.T, db database.DB) (*server, session.Store) {
 
 func newTestServerWithHTTP(t *testing.T, db database.DB, httpCfg HTTPConfig) (*server, session.Store) {
 	t.Helper()
+	// Most tests log in through /login/dev; DEV_LOGIN_ENABLED defaults to
+	// false, so enable it for the test unless the test sets it explicitly.
+	if _, ok := os.LookupEnv("DEV_LOGIN_ENABLED"); !ok {
+		t.Setenv("DEV_LOGIN_ENABLED", "true")
+	}
 	store := session.NewStore([][32]byte{{}})
 	srv := newServer(
 		Config{HTTP: httpCfg},
