@@ -223,6 +223,6 @@ legacy-import parity mapping. All catalog keys already existed in
   server/browser); the page is covered by the JS tests. `M12-09` and `M12-10`
   have since been implemented, as have `M12-11` and `M12-12`; `M12-13` has
   since been implemented, and `M12-14` followed; `M12-15` has since been
-  implemented; `M12-16` has since been implemented, and `M12-17` is next in
-  plan order. `M12-18` is planned to share
+  implemented; `M12-16` has since been implemented, and `M12-17` has since been
+  implemented; `M12-18` is next in plan order. `M12-18` is planned to share
   `installGlobal` and call `loadApps` after a successful market install.

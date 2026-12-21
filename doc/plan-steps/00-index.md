@@ -162,7 +162,7 @@ name; look the table up in the migration that creates it.
 | `M12-14` | implemented |
 | `M12-15` | implemented |
 | `M12-16` | implemented |
-| `M12-17` | planned |
+| `M12-17` | implemented |
 | `M12-18` | planned |
 | `M12-19a` | planned |
 | `M12-19b` | planned |
@@ -2575,7 +2575,7 @@ Decisions locked in with the user (2026-12-19):
 | `M12-14` | `M12-14-bridge-activity-and-notifications.md` | implemented | M12-02 |
 | `M12-15` | `M12-15-js-activity-and-notifications.md` | implemented | M12-03, M12-05, M12-14 |
 | `M12-16` | `M12-16-bridge-powerbox-events-and-requests.md` | implemented | M12-02, M12-04 |
-| `M12-17` | `M12-17-js-powerbox-dialogs-and-postmessage.md` | planned | M12-03, M12-06, M12-16 |
+| `M12-17` | `M12-17-js-powerbox-dialogs-and-postmessage.md` | implemented | M12-03, M12-06, M12-16 |
 | `M12-18` | `M12-18-js-market-page.md` | planned | M12-03, M12-07 |
 | `M12-19a` | `M12-19a-js-account-sessions-and-profile.md` | planned | M12-03 |
 | `M12-19b` | `M12-19b-js-published-sites-and-api-tokens.md` | planned | M12-03, M12-19a |

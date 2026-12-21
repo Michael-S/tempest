@@ -5,7 +5,7 @@ Plan item: M12.17
 Depends on: M12-03, M12-06, M12-16
 Blocks: M12-20
 Size: one to two days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -230,3 +230,85 @@ JS: `powerbox.test.js`.
 - The picker's requesting grain title lookup uses the grain map; a deep link
   can arrive before the snapshot, so retry/refresh the title when the grain
   arrives rather than rendering an empty name (old view falls back to id).
+
+## Implementation notes
+
+Implemented on `step/M12-17-js-powerbox`. No database schema change and no new
+catalog keys, so there is no legacy-import parity mapping.
+
+- **Files.** `internal/server/embed/shell/powerbox.js` holds the pure helpers
+  (`grainOrigin`, `originSubdomain`, `grainIDForSubdomain`, `parseHostList`,
+  `parsePowerboxMessage`, `postPowerboxReply`), the action functions, the
+  message handlers (`OffersLoaded`, `AcceptOffer`, `OfferResolved`,
+  `PowerboxRequestOpened`/`Cleared`, `EditPowerboxHosts`,
+  `PowerboxSelectRequest`, `PowerboxGrantNetworkRequest`,
+  `PowerboxCancelRequest`), the `message` window listener registered through
+  `addWindowListener`, and `startPowerboxEvents`/`loadPendingOffers`.
+  `internal/server/embed/shell/views/powerbox.js` builds the offer and picker
+  modals with the exact wasm `.modal-dialog`/`.offer-dialog`/
+  `.powerbox-request` markup, classes, labels and fallbacks (the shared
+  `.modal-dialog` wrapper is detected by `a11y.js`); it keeps the modal node
+  stable across renders so the hosts input keeps focus/caret, and refreshes the
+  requesting grain title when the snapshot arrives. `views/shell.js` appends
+  the active dialogs after the error notices; `a11y.js`'s `modalKey` now
+  returns `offer:<token>` then `powerbox:<grainId>` ahead of the revoke/share
+  keys (same order as `internal/browser/main/a11y.go`); `main.js` calls
+  `startPowerboxEvents()` after `BootstrapLoaded` (the real `EventSource` is
+  created there; tests inject a fake via the options argument).
+- **Behaviour.** Offers merge by token (existing queue order preserved, new
+  tokens appended) from both `GET /shell/api/powerbox/offers` and SSE `offer`
+  frames; an SSE `error` re-fetches pending offers without clearing the queue.
+  Accept posts `POST /shell/api/powerbox/offers/{encodeURIComponent(token)}/
+  accept` and removes the token on success or failure, appending the error on
+  failure; `add`/`save` call `loadGrains()`, `open` navigates to
+  `#/grain/<grainId>`. The request listener validates the origin with
+  `originSubdomain` before reading `event.data`, requires the subdomain to map
+  to a known grain, requires string/number `rpcId` and an object `source`;
+  malformed query replies `powerbox.malformed_query`, empty/missing query
+  `powerbox.no_capability_kind`, a second request while one is open or
+  matching `powerbox.busy`. Matching forwards the opaque query to
+  `POST /shell/api/powerbox/requests/match`; candidate order is the server's.
+  The picker clears as soon as a pick or grant starts and replies from the
+  captured request. Replies are always `{rpcId, token}` or `{rpcId, error}`
+  posted with `source.postMessage(reply, origin)` to the exact validated
+  origin; `postPowerboxReply` refuses `""` and `"*"`.
+- **Deviations / choices.** (1) The busy check runs before the empty-query
+  check, following R2's bullet order (the wasm shell checked empty first); a
+  request arriving while a match call is in flight also gets `powerbox.busy`.
+  (2) An absent/null `query` is treated as empty (`no_capability_kind`), while
+  a present non-array or non-string entry is `malformed_query`. (3) A
+  `PowerboxSelectRequest` naming a grain not in the candidate list replies
+  `powerbox.grain_gone` and clears the picker; the bridge takes grain ids, so
+  no controller capability is checked client-side. (4) The offer accept path
+  keeps an in-flight token set in addition to the queued-token check, so a
+  double click while the POST is outstanding is ignored. (5) The picker view
+  lives in `views/powerbox.js` (the plan's layout names only `powerbox.js`);
+  it imports `parseHostList` from `../powerbox.js`. (6) No explicit autofocus
+  attribute or focus call is added by these views; the shared M12-03
+  `syncModalFocus` still focuses the first control when a modal opens, the
+  same behaviour as `internal/browser/main/a11y.go`.
+- **Tests.** `internal/server/embed/jstest/powerbox.test.js` has 23 cases:
+  origin/subdomain parsing and rejection table plus grain lookup; host-list
+  parsing; offer merge/dedupe; pending+SSE push race and error refetch; offer
+  dialog markup/fallbacks/close button/actions (add/save/open/dismiss),
+  queue advance, grain reload, navigation, failure removal, double-click and
+  unknown-token guards; message validation (untrusted origins, origin checked
+  before `event.data`, bad `rpcId`/`source`, window-listener forwarding);
+  malformed/empty queries, match error mapping, busy reply; match payload and
+  grain/network/empty/error candidate rendering plus late grain-title refresh;
+  begin/network payloads and exact-origin `{rpcId, token}`/`{rpcId, error}`
+  replies; `grain_gone`, cancel/close/Escape, wildcard-origin refusal and
+  `postPowerboxReply` shape. RED proven by 12 compiling mutations (origin
+  subdomain charset guard, host dedupe, offer merge dedupe, busy check,
+  malformed-query branch, wildcard-origin refusal, offer in-flight guard,
+  network empty-hosts guard, SSE error refetch, offer modal key, and both
+  origin/grain guards in `parsePowerboxMessage` disabled together so the
+  origin-before-data trap throws), each failing the expected test and restored
+  afterwards (verified no mutation tokens remain).
+- **Verification.** `./scripts/run-js-tests.sh` passes (117 tests; baseline
+  94), `./scripts/run-tests.sh -count=1 -timeout 30m` passes all packages,
+  `make build` passes and `./scripts/doc-check.sh` passes (67 commands, 301
+  references). The manual browser/real-app offer and request check was not run
+  (no dev server/installed launcher); the flows are covered by the JS tests.
+- `M12-18` is next in plan order (`M12-03` and `M12-07` are already
+  implemented).

@@ -270,4 +270,5 @@ JS: `sharing.test.js`.
   `./scripts/doc-check.sh` passes (67 commands, 299 references). No database
   schema change, no legacy-import parity mapping. `M12-13` has since been
   implemented, and `M12-14` followed; `M12-15` has since been implemented,
-  `M12-16` has since been implemented, and `M12-17` is next in plan order.
+  `M12-16` has since been implemented, and `M12-17` has since been
+  implemented; `M12-18` is next in plan order.

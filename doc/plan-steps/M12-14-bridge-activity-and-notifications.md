@@ -188,4 +188,5 @@ Named in R3: `TestShellActivity`, `TestShellMarkActivityRead`,
   DTOs are documented in `doc/develop/shell-bridge.md`. No manual browser
   check applies to this bridge-only step. No schema change, no legacy-import
   parity mapping. `M12-15` has since been implemented, and `M12-16` has since
-  been implemented; `M12-17` is next in plan order.
+  been implemented; `M12-17` has since been implemented, and `M12-18` is next
+  in plan order.
