@@ -180,5 +180,5 @@ JS: `redeem.test.js`.
   JS tests. No database schema change, no legacy-import parity mapping.
   `M12-14` and `M12-15` have since been implemented, and `M12-16` has since
   been implemented; `M12-17` has since been implemented, `M12-18` has since
-  been implemented, and `M12-19a` has since been implemented; `M12-19b` is
-  next in plan order.
+  been implemented, `M12-19a` has since been implemented, and `M12-19b` has
+  since been implemented; `M12-20` is next in plan order.

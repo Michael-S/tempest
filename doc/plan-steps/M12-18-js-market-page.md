@@ -230,5 +230,5 @@ mapping.
   passes and `./scripts/doc-check.sh` passes (67 commands, 301 references).
   The manual browser/index-mirror smoke check was not run (no dev server or
   configured app index on this host); the page and action flow are covered by
-  the JS tests. `M12-19a` has since been implemented, and `M12-19b` is next in
-  plan order.
+  the JS tests. `M12-19a` and `M12-19b` have since been implemented; `M12-20`
+  is next in plan order.

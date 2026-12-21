@@ -278,5 +278,5 @@ JS: `grain_panels.test.js`.
   `M12-11` and `M12-12` have since been implemented, and `M12-13` has since
   been implemented, and `M12-14` followed; `M12-15` has since been implemented,
   and `M12-16` has since been implemented; `M12-17` has since been implemented,
-  `M12-18` has since been implemented, and `M12-19a` has since been
-  implemented; `M12-19b` is next in plan order.
+  `M12-18` has since been implemented, `M12-19a` has since been implemented,
+  and `M12-19b` has since been implemented; `M12-20` is next in plan order.

@@ -5,7 +5,7 @@ Plan item: M12.19b
 Depends on: M12-03, M12-19a
 Blocks: M12-20
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -174,3 +174,89 @@ JS: `account_tokens_pages.test.js`.
 - These routes have their own server-side role/session checks; the JS gating
   is presentation only, so a stale tab/forged request can never install/create
   as a visitor.
+
+## Implementation notes
+
+Implemented on `step/M12-19b-js-tokens-pages`. No database schema change and no
+new catalog keys (every `publish.*`, `apitokens.*`, `nav.*`, `errors.*`,
+`common.*` and `share.permission_index` key used already existed), so no
+legacy-import parity mapping.
+
+- **Files.** `internal/server/embed/shell/views/published.js` registers the
+  `published` route and its `Navigate`/`BootstrapLoaded` route-enter load,
+  renders the owned-grain rows (URL link, published/not-published status,
+  allow-scripts checkbox, Publish/Unpublish) and caches the view per document.
+  `internal/server/embed/shell/views/apitokens.js` registers `api-tokens`, the
+  exported `apiTokenDisplayTime` helper, the create form with stable input
+  nodes, the show-once box and the token list rows. Both modules reuse the
+  existing root-host JSON routes with same-origin credentials; no bridge
+  endpoints were added. `internal/server/embed/shell/state.js` gains the
+  published-sites and API-token state fields, the async actions
+  (`loadPublishedSites`, `publishSite`, `unpublishSite`, `loadAPITokens`,
+  `createAPIToken`, `revokeAPIToken`), the reset helpers and the local-update
+  message handlers. `internal/server/embed/shell/main.js` side-effect-imports
+  both modules. `internal/server/embed/jstest/account_tokens_pages.test.js`
+  has the tests.
+- **Behaviour.** Entering `#/published` loads `/account/published-sites` and
+  renders loading/empty/rows states; toggling a grain's allow-scripts checkbox
+  only updates `publishedAllowScripts`, publish posts `{grainId, allowScripts}`
+  from that map, unpublish posts with the encoded publicId, and both reload on
+  success or append the server error. Empty URLs
+  render no link (the URL paragraph is omitted). Entering `#/api-tokens` loads
+  the list and renders the show-once box, create form and metadata rows; the
+  grain select has account-wide first then keyring grains sorted by title then
+  id with an id fallback label; selecting a grain with known `viewInfoKnown`
+  initialises all permission checkboxes true, unknown ViewInfo shows the
+  unknown-permissions help with no checkboxes, and account-wide clears the
+  permission list. Changing any form field clears the inline error. Create
+  trims the label, rejects non-base-10/negative/fractional expiry with
+  `apitokens.expiry_invalid` and no request, omits `expiresInDays` for blank or
+  0, includes `delivery` (default `host`) and includes `grainId`/`permissions`
+  only for a selected grain; a non-empty token response sets
+  `apiTokenShown`, clears label/expiry/error and reloads the list; errors set
+  `apiTokenError` and clear the show-once token. The show-once box clears on
+  Dismiss and the existing Navigate cleanup clears it whenever the route leaves
+  `#/api-tokens`. Revoke posts to the encoded id path and reloads on success
+  with errors appended to `state.errors`. The list only renders metadata
+  (hash prefix, scope, delivery, timestamps), never a plaintext token.
+- **Interpretation deviations.** (1) No `apitokens.revoke_confirm` key exists
+  in `internal/browser/intl/locales/en.json` and the old wasm view
+  (`viewAPITokenRow`) posts on click with no confirm text, so revoke is not
+  confirmed; no new catalog key was invented. (2) The step's test note mentions
+  `apitokens.read_new`, but the existing key is `errors.apitokens_read_new`
+  (used when a 2xx create response has no token); the existing key is used.
+  (3) Visitor gating is client-side like M12-19a: a `!hasUser` session makes no
+  request, clears any previous page state (including `publishedAllowScripts`,
+  API-token form fields and `apiTokenShown`) and the actions themselves refuse
+  without a user session. (4) `apiTokenDisplayTime` requires an RFC3339-shaped
+  string before UTC formatting and otherwise returns the raw text, mirroring
+  `apiTokenDisplayTime` in the wasm shell.
+- **Tests.** `internal/server/embed/jstest/account_tokens_pages.test.js` has
+  eleven tests: published load/render (links, `noopener noreferrer`, empty-URL
+  row, title fallback, statuses, classes, checkbox); published loading/empty
+  states and visitor notice/no request/stale reset; published local toggle,
+  publish payloads for scripts on/off, unpublish encoded path and reloads;
+  published load/publish/unpublish errors and `errors.published_read` on a
+  malformed body; API-token list loading, metadata rendering and
+  `apiTokenDisplayTime` cases (empty/null, UTC offset, fractional, raw
+  fallback); create-form controls/attributes, grain sort/fallback and
+  permission init/toggle/unknown/account-wide; account-wide default-host create
+  with show-once box, dismiss and no plaintext in the list; grain-scoped create
+  with permissions, invalid/0/positive expiry and bearer delivery; failure
+  paths (server error, missing token, transport fallback, malformed list) and
+  show-once clearing on dismiss/error/navigation; revoke encoded id/reload/error;
+  and visitor notice/no request/action refusal for both pages. RED was proven
+  by nineteen compiling mutations (expiry regex and negative guard, account-wide
+  grainId inclusion, delivery default in action and view, zero-expiry omission,
+  failure clears shown, navigation clears shown, permission init, missing-token
+  check, malformed-token-list check, unpublish encoding, guest create guard,
+  publish allowScripts map read, empty-URL link guard, published-scripts
+  status, empty-time never, permission-name fallbacks, grain-label fallback
+  and delivery view default), each failing the expected test and restored
+  afterwards.
+- **Verification.** `./scripts/run-js-tests.sh` passes (150 tests; baseline
+  139), `make build` passes, `./scripts/doc-check.sh` passes (67 commands, 301
+  references). `./scripts/run-tests.sh -count=1 -timeout 30m` passes. The manual
+  browser smoke check (publish/unpublish and create/revoke a token) was not run
+  (no dev server or installed launcher on this host); the page and action flow
+  are covered by the JS tests. `M12-20` is next in plan order.
