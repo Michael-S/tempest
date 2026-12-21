@@ -51,8 +51,7 @@ function pageTitle(st, t) {
     case "shared":
       return t("title.loading_shared");
     case "grain":
-    case "share-grain":
-    case "grain-settings": {
+    case "share-grain": {
       const id =
         (route.params && typeof route.params.id === "string"
           ? route.params.id

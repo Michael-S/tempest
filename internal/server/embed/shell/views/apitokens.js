@@ -7,7 +7,7 @@
 // textContent/el, never innerHTML. Importing this module registers the route,
 // the route-enter load and the show-once token navigation cleanup.
 
-import { el, replaceChildren, setAttr, setText } from "../dom.js";
+import { el, replaceChildren, setAttr, setText, syncChildren } from "../dom.js";
 import {
   dispatch,
   createAPIToken,
@@ -59,32 +59,6 @@ function isChecked(input) {
     return input.hasAttribute("checked");
   }
   return false;
-}
-
-// syncChildren reconciles a container's children to the desired list without
-// recreating nodes that are already in place, so stable inputs keep focus and
-// caret across renders.
-function syncChildren(node, nodes) {
-  const current = node.children.slice();
-  if (
-    current.length === nodes.length &&
-    nodes.every((child, i) => current[i] === child)
-  ) {
-    return;
-  }
-  for (const child of current) {
-    if (!nodes.includes(child)) {
-      node.removeChild(child);
-    }
-  }
-  for (let i = 0; i < nodes.length; i++) {
-    const child = nodes[i];
-    const at = node.children[i] || null;
-    if (at === child) {
-      continue;
-    }
-    node.insertBefore(child, at);
-  }
 }
 
 // sortedGrains mirrors the wasm shell's grain selector: every keyring grain

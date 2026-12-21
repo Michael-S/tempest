@@ -70,6 +70,7 @@ func copyTree(dest, src string) error {
 			if err != nil {
 				return err
 			}
+			// #nosec G122 -- target is derived from the WalkDir entry under the caller's root; WalkTree copies the tree for backup/restore of the owner's own grain directories.
 			if err := os.Symlink(link, target); err != nil {
 				return err
 			}

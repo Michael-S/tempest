@@ -247,7 +247,6 @@ export function createDebugLogPanel() {
   const root = el("div", { class: "debug-log-panel" }, [header, output]);
 
   let current = null;
-  let lastLinesRef = null;
 
   copyButton.addEventListener("click", () => {
     const text = debugLogCopyText(current);
@@ -283,14 +282,13 @@ export function createDebugLogPanel() {
             )
           );
     replaceChildren(output, rows);
-    if (lines !== lastLinesRef) {
-      lastLinesRef = lines;
-      const schedule = globalThis.setTimeout;
-      if (typeof schedule === "function") {
-        schedule(() => {
-          output.scrollTop = output.scrollHeight;
-        }, 0);
-      }
+    // Scroll to the newest line on every render of an open panel, matching
+    // the wasm shell; polling re-renders even when the line list is unchanged.
+    const schedule = globalThis.setTimeout;
+    if (typeof schedule === "function") {
+      schedule(() => {
+        output.scrollTop = output.scrollHeight;
+      }, 0);
     }
   }
 

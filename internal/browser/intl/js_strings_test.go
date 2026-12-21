@@ -39,6 +39,7 @@ func jsHardcodedOffenders(root, shellDir string, catalog map[string]json.RawMess
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".js") {
 			return nil
 		}
+		// #nosec G122 -- scans only .js files under the repository root in a test fixture; no untrusted path is involved.
 		src, err := os.ReadFile(path)
 		if err != nil {
 			return err

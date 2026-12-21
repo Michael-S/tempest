@@ -5,7 +5,7 @@ import { installDOM } from "./dom_stub.js";
 
 const { document } = installDOM();
 
-const { el, setText, clear, on } = await import("../shell/dom.js");
+const { el, setText, clear, on, childrenOf, syncChildren } = await import("../shell/dom.js");
 
 test("el creates a node with tag, attributes, text and children", () => {
   const child = el("span", { id: "inner" }, "child");
@@ -49,6 +49,65 @@ test("clear removes children", () => {
   clear(node);
   assert.equal(node.children.length, 0);
   assert.equal(node.textContent, "");
+});
+
+test("childrenOf and syncChildren accept an HTMLCollection-like children object", () => {
+  // A real browser's node.children is an HTMLCollection: indexed and iterable,
+  // with no Array.prototype methods such as slice. The stub returns arrays, so
+  // this test uses a collection object to keep the shell from regressing to
+  // array-only calls that throw in a browser.
+  const store = [];
+  const collection = () => {
+    const items = store.slice();
+    const col = {
+      length: items.length,
+      item(i) {
+        return i >= 0 && i < items.length ? items[i] : null;
+      },
+      [Symbol.iterator]() {
+        return items[Symbol.iterator]();
+      },
+    };
+    for (let i = 0; i < items.length; i++) {
+      col[i] = items[i];
+    }
+    return col;
+  };
+  const node = {
+    get childNodes() {
+      return collection();
+    },
+    get children() {
+      return collection();
+    },
+    removeChild(child) {
+      const idx = store.indexOf(child);
+      assert.ok(idx >= 0, "removeChild called with a missing child");
+      store.splice(idx, 1);
+    },
+    insertBefore(child, ref) {
+      const idx = ref ? store.indexOf(ref) : store.length;
+      assert.ok(idx >= 0, "insertBefore called with a missing reference");
+      store.splice(idx, 0, child);
+    },
+  };
+  const a = { name: "a" };
+  const b = { name: "b" };
+  const c = { name: "c" };
+  const text = { nodeType: 3, textContent: "loading" };
+  store.push(a, text, b);
+
+  assert.deepEqual(childrenOf(node), [a, text, b]);
+  assert.equal(collection().slice, undefined, "collection must not expose array methods");
+
+  syncChildren(node, [c, a, b]);
+  assert.deepEqual(store, [c, a, b], "text nodes not in the desired list are removed");
+  syncChildren(node, [a, b]);
+  assert.deepEqual(store, [a, b]);
+  syncChildren(node, [a, b]);
+  assert.deepEqual(store, [a, b]);
+  syncChildren(node, [a, text, b]);
+  assert.deepEqual(store, [a, text, b], "text nodes stay in order with elements");
 });
 
 test("no shell module uses innerHTML", async () => {

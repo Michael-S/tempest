@@ -146,7 +146,7 @@ func TestShellBootstrapRejectedCookieCleared(t *testing.T) {
 	require.NoError(t, err)
 
 	req := shellBootstrapRequest("192.0.2.10:5555")
-	req.AddCookie(&http.Cookie{Name: stale.CookieName(), Value: token})
+	req.AddCookie(&http.Cookie{Name: stale.CookieName(), Value: token, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: true})
 	rec := serveHTTP(t, srv, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 
@@ -236,7 +236,7 @@ func TestShellRequireSessionRejectsMissingSession(t *testing.T) {
 	token, err := stale.Seal(store)
 	require.NoError(t, err)
 	req = httptest.NewRequest(http.MethodPost, "http://example.com/shell/api/test", nil)
-	req.AddCookie(&http.Cookie{Name: stale.CookieName(), Value: token})
+	req.AddCookie(&http.Cookie{Name: stale.CookieName(), Value: token, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: true})
 	rec = httptest.NewRecorder()
 	handler(rec, req)
 	assertJSONError(t, rec, http.StatusUnauthorized)

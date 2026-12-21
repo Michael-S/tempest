@@ -244,14 +244,16 @@ let activeEventSource = null;
 
 // startPowerboxEvents subscribes to the SSE offer stream and fetches the
 // pending offers on load. EventSource is injectable for tests; a browser
-// without EventSource still gets the pending-offers catch-up.
+// without EventSource still gets the pending-offers catch-up. The SSE
+// subscription is created before the pending fetch (matching the wasm shell)
+// so an offer registered between the two cannot fall through the gap.
 export function startPowerboxEvents(options = {}) {
-  void loadPendingOffers();
   const Impl =
     options.EventSource !== undefined
       ? options.EventSource
       : globalThis.EventSource;
   if (typeof Impl !== "function") {
+    void loadPendingOffers();
     return null;
   }
   if (
@@ -287,6 +289,7 @@ export function startPowerboxEvents(options = {}) {
       void loadPendingOffers();
     });
   }
+  void loadPendingOffers();
   return source;
 }
 

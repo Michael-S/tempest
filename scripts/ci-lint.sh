@@ -63,7 +63,11 @@ fi
 
 # 5. GitHub Actions workflows.
 if command -v actionlint >/dev/null 2>&1; then
-    actionlint
+    if compgen -G '.github/workflows/*.yml' >/dev/null || compgen -G '.github/workflows/*.yaml' >/dev/null; then
+        actionlint
+    else
+        echo "ci-lint: no .github/workflows files; skipping actionlint (hosted CI is postponed)" >&2
+    fi
 elif [ -n "${CI:-}" ]; then
     echo "ci-lint: actionlint is required in CI; run scripts/ci-install-tools.sh" >&2
     exit 1
@@ -84,8 +88,13 @@ go run ./internal/browser/intl/cmd/intlgen -root . -check
 ./scripts/check-fixmes.sh
 
 # 8. Workflow supply-chain gate (pinned actions, Dependabot, privileged job
-# gated off pull requests).
-./scripts/check-workflows.sh
+# gated off pull requests). Skipped while hosted CI workflows are postponed and
+# the tree has no workflow files.
+if compgen -G '.github/workflows/*.yml' >/dev/null || compgen -G '.github/workflows/*.yaml' >/dev/null; then
+    ./scripts/check-workflows.sh
+else
+    echo "ci-lint: no .github/workflows files; skipping workflow supply-chain gate (hosted CI is postponed)" >&2
+fi
 
 # 9. Known vulnerabilities (govulncheck queries vuln.go.dev by default; set
 # GOVULNCHECK_OFFLINE=1 to skip locally. CI never skips, even if the variable

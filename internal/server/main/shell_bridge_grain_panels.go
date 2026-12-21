@@ -312,8 +312,5 @@ func (s *server) handleShellRevokeCapability(w http.ResponseWriter, req *http.Re
 		s.writeShellPanelError(w, id, "capability revoke", err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, shellRevokeCapabilityResponse{
-		Ok:      res.Ok,
-		Message: res.Message,
-	})
+	s.writeJSON(w, http.StatusOK, shellRevokeCapabilityResponse(res))
 }

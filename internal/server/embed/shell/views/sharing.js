@@ -13,6 +13,7 @@ import {
   replaceChildren,
   setAttr,
   setText,
+  syncChildren,
 } from "../dom.js";
 import { registerRoute } from "../state.js";
 import { formatUnixDate } from "./format.js";
@@ -49,32 +50,6 @@ function isChecked(input) {
     return input.hasAttribute("checked");
   }
   return false;
-}
-
-// syncChildren reconciles a container's children to the desired list without
-// recreating nodes that are already in place, so stable inputs keep focus and
-// caret across renders.
-function syncChildren(node, nodes) {
-  const current = node.children.slice();
-  if (
-    current.length === nodes.length &&
-    nodes.every((child, i) => current[i] === child)
-  ) {
-    return;
-  }
-  for (const child of current) {
-    if (!nodes.includes(child)) {
-      node.removeChild(child);
-    }
-  }
-  for (let i = 0; i < nodes.length; i++) {
-    const child = nodes[i];
-    const at = node.children[i] || null;
-    if (at === child) {
-      continue;
-    }
-    node.insertBefore(child, at);
-  }
 }
 
 const EXPIRY_OPTIONS = [

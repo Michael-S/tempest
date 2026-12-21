@@ -155,12 +155,12 @@ func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.
 			SealedToken: sealed,
 		})
 		if err == nil {
-			if cerr := tx.Commit(); cerr == nil {
+			cerr := tx.Commit()
+			if cerr == nil {
 				return objectID, []byte(token), nil
-			} else {
-				lastErr = cerr
-				tx.Rollback()
 			}
+			lastErr = cerr
+			tx.Rollback()
 		} else {
 			lastErr = err
 			tx.Rollback()

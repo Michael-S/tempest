@@ -180,6 +180,7 @@ func extractKeys(root string) (map[string]bool, error) {
 			if !strings.HasSuffix(entry.Name(), ".js") {
 				return nil
 			}
+			// #nosec G122 -- scans only .js files under the repository root passed by the caller; this is a source-tree linter, not a service handling untrusted paths.
 			src, err := os.ReadFile(path)
 			if err != nil {
 				return err

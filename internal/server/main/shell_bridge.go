@@ -18,13 +18,6 @@ import (
 // a live session and every mutation carries the per-session CSRF token in the
 // X-Tempest-CSRF header.
 
-// shellSession is the caller identity every bridge endpoint works with: the
-// sealed session cookie payload plus the account id behind its credential.
-type shellSession struct {
-	sess      session.UserSession
-	accountID types.AccountID
-}
-
 // shellSessionForRequest is the shared session decision for /_capnp-api and
 // the shell bridge: a live session wins, a rejected cookie is cleared, and
 // when mintGuest is set a missing or dead session gets a guest identity. It

@@ -313,6 +313,25 @@ test("login email failure appends an error and keeps the address form", async ()
   resetAPI();
 });
 
+test("grain-settings keeps the default document title", () => {
+  const { document, root } = setup();
+  const view = createShellView(root, { dispatch, actions: {} });
+  setRenderer((st) => view.update(st));
+  state.session = {
+    hasUser: true,
+    isAdmin: false,
+    isAnonymous: false,
+    locale: "en",
+  };
+  state.grains = {
+    g1: { id: "g1", title: "My Grain" },
+  };
+  state.focus = { name: "grain-settings", params: { id: "g1" } };
+  state.focusedGrain = "g1";
+  view.update(state);
+  assert.equal(document.title, "Tempest");
+});
+
 test("dispatch catches handler errors and never throws", () => {
   setup();
   registerMessage("Boom", () => {

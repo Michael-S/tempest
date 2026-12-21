@@ -88,7 +88,7 @@ func lex(src string) []token {
 		}
 		if c == '/' && i+1 < n && src[i+1] == '*' {
 			i += 2
-			for i+1 < n && !(src[i] == '*' && src[i+1] == '/') {
+			for i+1 < n && (src[i] != '*' || src[i+1] != '/') {
 				if src[i] == '\n' {
 					line++
 				}
@@ -377,7 +377,7 @@ func skipTemplateExpr(src string, i, line int) (int, int) {
 			}
 		case c == '/' && i+1 < n && src[i+1] == '*':
 			i += 2
-			for i+1 < n && !(src[i] == '*' && src[i+1] == '/') {
+			for i+1 < n && (src[i] != '*' || src[i+1] != '/') {
 				if src[i] == '\n' {
 					line++
 				}

@@ -1700,11 +1700,11 @@ export async function createGrain(pkgId, actionIndex) {
       throw new Error("invalid grain response");
     }
     dispatch({ type: "GrainCreated", grain });
-    if (getRouteView("grain")) {
-      const hash = "#/grain/" + grain.id;
-      navigate(hash);
-      dispatch({ type: "Navigate", hash });
-    }
+    // The grain route is handled directly by the shell view (it is not a
+    // registered route view), so always open the new grain after it exists.
+    const hash = "#/grain/" + grain.id;
+    navigate(hash);
+    dispatch({ type: "Navigate", hash });
     return grain;
   } catch (err) {
     dispatch({ type: "AddError", error: err });

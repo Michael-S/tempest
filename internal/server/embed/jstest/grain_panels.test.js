@@ -688,7 +688,7 @@ test("debug log opens from sinceSeq 0, polls with captured seq, discards stale e
   }
 });
 
-test("debug log panel renders lines/empty state, scrolls only on new lines and copies text", () => {
+test("debug log panel renders lines/empty state, scrolls every render and copies text", () => {
   const dom = installDOM();
   resetState();
   state.l10n = makeL10N(enCatalog);
@@ -726,8 +726,9 @@ test("debug log panel renders lines/empty state, scrolls only on new lines and c
   scheduled[0]();
   assert.equal(output.scrollTop, 432);
 
-  // A panel with a known lines array renders them and only scrolls when the
-  // lines array reference changes (a new batch arrived).
+  // A panel with a known lines array renders them and scrolls to the newest
+  // line on every render, including a poll that arrived with no new lines
+  // (the wasm shell also scrolls every render of an open panel).
   const panel2 = createDebugLogPanel();
   const lines = [
     { seq: 0, stream: "stdout", time: localMs, text: "hello" },
@@ -748,7 +749,7 @@ test("debug log panel renders lines/empty state, scrolls only on new lines and c
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }
-  assert.equal(scrolls.length, 1, "no scroll when no new lines arrived");
+  assert.equal(scrolls.length, 2, "every render scrolls the open panel");
   const rows = panel2.node.querySelectorAll(".debug-log-line");
   assert.equal(rows.length, 2);
   assert.ok(rows[0].classList.contains("debug-log-line--stdout"));
@@ -756,7 +757,7 @@ test("debug log panel renders lines/empty state, scrolls only on new lines and c
   assert.equal(rows[0].textContent, "03:04:05 stdout: hello");
   assert.equal(rows[1].textContent, "stderr: boom");
 
-  // New array reference (a new batch) schedules another scroll.
+  // A new batch (new array reference) schedules another scroll.
   log.debugLog = lines.concat([
     { seq: 2, stream: "stdout", time: 0, text: "more" },
   ]);

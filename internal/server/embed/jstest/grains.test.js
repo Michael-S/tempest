@@ -475,6 +475,10 @@ test("createGrain merges the returned DTO into the grain map", async () => {
   assert.ok(state.grains.newgrain);
   assert.equal(state.grains.newgrain.title, "New Grain");
   assert.equal(state.grains.newgrain.renameInput, "");
+  // The new grain is opened immediately: the grain route is handled by the
+  // shell view itself, not a registered route view.
+  assert.equal(state.focus.name, "grain");
+  assert.deepEqual(state.focus.params, { id: "newgrain", path: "" });
 
   const post = server.calls.find(
     (c) => c.method === "POST" && c.path === "/shell/api/grains"

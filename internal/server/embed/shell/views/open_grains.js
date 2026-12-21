@@ -7,7 +7,7 @@
 // for as long as its slot holds the same grain, and only an explicit close
 // replaces it with a div.dummy-node. Never splice or reorder the slot list.
 
-import { closeButton, el, replaceChildren, setAttr, setText } from "../dom.js";
+import { closeButton, el, syncChildren, replaceChildren, setAttr, setText } from "../dom.js";
 import {
   closeGrain,
   registerMessage,
@@ -165,31 +165,6 @@ function makeOpenGrainRow(id, options, closeLabel) {
   return row;
 }
 
-function ensureChildren(node, nodes) {
-  const current = node.children.slice();
-  if (
-    current.length === nodes.length &&
-    nodes.every((child, i) => current[i] === child)
-  ) {
-    return;
-  }
-  // Reconcile in place: existing nodes (the rename input, an open panel) keep
-  // their DOM identity and focus while a sibling panel is added or removed.
-  for (const child of current) {
-    if (!nodes.includes(child)) {
-      node.removeChild(child);
-    }
-  }
-  for (let i = 0; i < nodes.length; i++) {
-    const child = nodes[i];
-    const at = node.children[i] || null;
-    if (at === child) {
-      continue;
-    }
-    node.insertBefore(child, at);
-  }
-}
-
 function updateOpenGrainRow(row, grain, st, ctx, options) {
   const t = ctx.t;
   const id = row.id;
@@ -210,7 +185,7 @@ function updateOpenGrainRow(row, grain, st, ctx, options) {
   }
 
   if (!focused) {
-    ensureChildren(row.li, [row.titleRow]);
+    syncChildren(row.li, [row.titleRow]);
     return;
   }
 
@@ -295,7 +270,7 @@ function updateOpenGrainRow(row, grain, st, ctx, options) {
     row.debugLogPanel.update(og, ctx);
     children.push(row.debugLogPanel.node);
   }
-  ensureChildren(row.li, children);
+  syncChildren(row.li, children);
 }
 
 // createOpenGrainSidebar renders the open-grain tabs into the sidebar's
@@ -339,26 +314,7 @@ export function createOpenGrainSidebar(listNode, options = {}) {
       }
     }
     // Reconcile the list without touching nodes that are already in place.
-    const current = listNode.children.slice();
-    if (
-      current.length === desired.length &&
-      desired.every((node, i) => current[i] === node)
-    ) {
-      return;
-    }
-    for (const node of current) {
-      if (!desired.includes(node)) {
-        listNode.removeChild(node);
-      }
-    }
-    for (let i = 0; i < desired.length; i++) {
-      const node = desired[i];
-      const at = listNode.children[i] || null;
-      if (at === node) {
-        continue;
-      }
-      listNode.insertBefore(node, at);
-    }
+    syncChildren(listNode, desired);
   }
 
   return { update };

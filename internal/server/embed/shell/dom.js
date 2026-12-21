@@ -148,3 +148,49 @@ export function replaceChildren(node, children) {
   }
   return node;
 }
+
+// childrenOf returns the node's child nodes (elements and text nodes) as a
+// plain array. In a real browser both childNodes and children are collections
+// (indexed and iterable, but no Array.prototype methods such as slice), and
+// children omits Text nodes; the test DOM stub exposes arrays. Prefer
+// childNodes so text placeholders are reconciled too, falling back to children
+// for minimal test doubles.
+export function childrenOf(node) {
+  if (!node) {
+    return [];
+  }
+  if (node.childNodes) {
+    return Array.from(node.childNodes);
+  }
+  if (node.children) {
+    return Array.from(node.children);
+  }
+  return [];
+}
+
+// syncChildren reconciles a container's children to the desired list without
+// recreating nodes that are already in place, so stable inputs keep focus and
+// caret across renders. It works with both real DOM collections and the test
+// stub's arrays.
+export function syncChildren(node, nodes) {
+  const current = childrenOf(node);
+  if (
+    current.length === nodes.length &&
+    nodes.every((child, i) => current[i] === child)
+  ) {
+    return;
+  }
+  for (const child of current) {
+    if (!nodes.includes(child)) {
+      node.removeChild(child);
+    }
+  }
+  for (let i = 0; i < nodes.length; i++) {
+    const child = nodes[i];
+    const at = childrenOf(node)[i] || null;
+    if (at === child) {
+      continue;
+    }
+    node.insertBefore(child, at);
+  }
+}

@@ -415,6 +415,23 @@ test("pending offers and pushed offers race without duplicating the dialog", asy
   assert.equal(root.querySelectorAll(".offer-dialog").length, 1);
 });
 
+test("startPowerboxEvents subscribes to SSE before fetching pending offers", async () => {
+  let pendingAtConstruct = -1;
+  const bridge = makeBridge();
+  bridge.setImpl("pendingOffers", () => response(200, { offers: [] }));
+  setup({ bridge });
+  class RecordingEventSource extends FakeEventSource {
+    constructor(url) {
+      super(url);
+      pendingAtConstruct = bridge.callsFor("pendingOffers").length;
+    }
+  }
+  startPowerboxEvents({ EventSource: RecordingEventSource });
+  assert.equal(pendingAtConstruct, 0, "SSE is created before the pending fetch");
+  await settle();
+  assert.equal(bridge.callsFor("pendingOffers").length, 1);
+});
+
 test("offer dialog shows the oldest offer, actions, fallbacks and close button", async () => {
   const bridge = makeBridge();
   const { root, render } = setup({ bridge });
