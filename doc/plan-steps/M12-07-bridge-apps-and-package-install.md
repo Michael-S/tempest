@@ -221,7 +221,7 @@ No schema change, so no legacy-import parity mapping.
   `removePackageDir`, and mapping invalid-package errors to 500; each failed
   the expected test and was restored. `make build` and
   `./scripts/doc-check.sh` pass. `./scripts/run-tests.sh -count=1` passes all
-  packages except the pre-existing `TestConnectProxiesBytes` `TempDir
+  packages except the since-fixed `TestConnectProxiesBytes` `TempDir
   RemoveAll cleanup: directory not empty` flake in `internal/server/main`
   (it passes standalone, reproduced three times, unrelated to this change).
   The manual browser check was not run; the bridge endpoints are covered by

@@ -210,7 +210,7 @@ Behavior:
    host); the host-serving, bearer, revocation, expiry, permission, cookie,
    CORS, rate-limit, audit, capnp-block, account-wide and tied-cap paths are
    covered by tests. A baseline `./scripts/run-tests.sh` run failed only on the
-   pre-existing `TestConnectProxiesBytes` TempDir-cleanup flake; the final run
+   since-fixed `TestConnectProxiesBytes` TempDir-cleanup flake; the final run
    passed.
 
 ### Tests

@@ -229,7 +229,7 @@ flag cleared; `requireAdmin` refusal made non-returning; `HasSamples` forced
 true; admin-home link removed). `make build`, `./scripts/run-tests.sh
 -count=1`, `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and
 `scripts/ci-lint.sh` pass on the committed tree (the baseline run's only
-failure was the pre-existing `TestConnectProxiesBytes` flake, which passed on
+failure was the since-fixed `TestConnectProxiesBytes` flake, which passed on
 the final run). The manual browser DoD was not run; the page is covered by
 the httptest tests and the shell has no admin resource surface to verify by
 reading.

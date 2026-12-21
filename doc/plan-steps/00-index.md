@@ -1625,8 +1625,8 @@ Notes on ordering that differ from the plan's numbering:
   `scripts/doc-check.sh`, `scripts/check-fixmes.sh` pass; RED spot-checked on
   restart and uninstall. Real-app tests were not run here (no spks, host
   unprivileged with unwritable installed state dirs); `TestConnectProxiesBytes`
-  in `internal/server/main` is a pre-existing intermittent TempDir-cleanup
-  flake. No database schema change, so no importer mapping.
+  in `internal/server/main` was a pre-existing intermittent TempDir-cleanup
+  flake (since fixed). No database schema change, so no importer mapping.
   **`M7-02` has since been implemented (below); `M7-03b` and `M7-04` have
   since been implemented too** (`Depends on: M7-03a, M2-01, M1-10` and
   `M1-10`, `M4-01`, `M4-04c`; all merged); `M7-05a` and `M7-05b` followed and
@@ -1699,7 +1699,7 @@ Notes on ordering that differ from the plan's numbering:
   `doc/index.md`). No database schema change, so the importer and `M7-05a`
   parity table are unchanged. `make build`, `go generate` (no diff),
   `intlgen -check`, `scripts/ci-lint.sh` and `scripts/doc-check.sh` pass; the
-  full suite had only the pre-existing `TestConnectProxiesBytes` TempDir flake
+  full suite had only the since-fixed `TestConnectProxiesBytes` TempDir flake
   (passes standalone). Browser manual check was not run. **`M7-03b`,
   `M7-04` and `M7-05a` have since been implemented (below); `M7-05b` followed
   and closed the plan** (`Depends on: M5-03, M1-02a, M1-06, M1-07, M2-04,
@@ -1775,7 +1775,7 @@ Notes on ordering that differ from the plan's numbering:
   `spk verify` to an unknown subcommand (doc-check fails), `c/filter.s` to a
   missing path, `make test-app` to an unknown target, and the walkthrough's
   `spk verify hello.spk` to a missing file (TestDocsPackagingWalkthrough fails).
-  `make build`, `./scripts/run-tests.sh -count=1` (only the pre-existing
+  `make build`, `./scripts/run-tests.sh -count=1` (only the since-fixed
   `TestConnectProxiesBytes` TempDir flake, passes standalone),
   `./scripts/run-e2e.sh -count=1`, `scripts/doc-check.sh`,
   `scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass. No database schema
@@ -2014,7 +2014,7 @@ Notes on ordering that differ from the plan's numbering:
   `TestReadUsageStatsParserSkipsMalformed` (cgroup) and the extended
   `TestGetUsage`/`TestNoCgroupV2Degrades`; RED proven by six compiling
   mutations. `make build`, `./scripts/run-tests.sh -count=1` (after the
-  pre-existing `TestConnectProxiesBytes` flake passed standalone),
+  since-fixed `TestConnectProxiesBytes` flake passed standalone),
   `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
   pass; the manual browser check was not run (panel verified by reading).
   **`M9-03` was next in plan order and has since been implemented (below).**
@@ -2061,7 +2061,7 @@ Notes on ordering that differ from the plan's numbering:
   `TestAdminResourcesPageRequiresAdmin`; RED proven by six compiling
   mutations. `make build`, `./scripts/run-tests.sh -count=1`,
   `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
-  pass (the baseline's only failure was the pre-existing
+  pass (the baseline's only failure was the since-fixed
   `TestConnectProxiesBytes` flake, green on the final run); the manual
   browser DoD was not run and the page is test-covered. **`M9-05` has since
   been implemented (below); `M9-06` has since been implemented too (below),
@@ -2142,7 +2142,7 @@ Notes on ordering that differ from the plan's numbering:
   `TestInterfaceMetricsSnapshotAndPrometheus`, `TestInterfacePprofLabels`,
   `TestAdminResourcesShowsInterfaceCosts`, `TestWebsocketCodecStats`, plus the
   CLI stats assertions; RED proven by nine compiling mutations. `make build`,
-  `./scripts/run-tests.sh -count=1` (after the pre-existing
+  `./scripts/run-tests.sh -count=1` (after the since-fixed
   `TestConnectProxiesBytes` flake passed standalone),
   `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
   pass; the manual browser/installed-launcher DoD was not run. Deviations

@@ -358,8 +358,8 @@ Implemented in `internal/server/market/market.go`,
   `./scripts/run-tests.sh -count=1` passes except the pre-existing
   `cmd/tempest` `TestBackupAndRestoreCommands`/`TestBackupRestoreUsage`
   failures (this host has the `tempest` systemd unit active, same as the
-  M11-01 baseline) and the documented intermittent
-  `TestConnectProxiesBytes` TempDir-cleanup flake, which passed standalone and
+  M11-01 baseline) and the documented, since-fixed `TestConnectProxiesBytes`
+  TempDir-cleanup flake, which passed standalone and
   on the final full run. The manual browser check was not run (no browser or
   installed launcher); the Market rendering path was verified by reading the
   wasm shell code and the pure action helper is tested. `M11-02b` and `M11-02c`

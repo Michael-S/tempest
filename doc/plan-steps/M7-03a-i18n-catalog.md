@@ -162,9 +162,9 @@ The extraction tool parses Go ASTs for `intl.T("...")` and template files for
 - **Verification.** `make build`, `go generate ./internal/browser/intl/...`
   (no diff after commit), `go run ./internal/browser/intl/cmd/intlgen -root .
   -check`, `./scripts/ci-lint.sh` and `./scripts/doc-check.sh` pass. The full
-  `./scripts/run-tests.sh -count=1` run failed only on the pre-existing
-  intermittent `TestConnectProxiesBytes` TempDir-cleanup flake (documented in
-  `M7-01b`); it passes standalone. A browser/keyboard check was not run (this
+  `./scripts/run-tests.sh -count=1` run failed only on the since-fixed
+  `TestConnectProxiesBytes` TempDir-cleanup flake (documented in `M7-01b`); it
+  now passes reliably. A browser/keyboard check was not run (this
   host has no browser); only `en.json` ships, and drop-in locale behavior was
   tested by temporarily adding fake `fr`/`de` catalogues in
   `TestLocaleNegotiation`. `M7-03b` followed it (accessibility and responsive

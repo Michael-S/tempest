@@ -145,8 +145,8 @@ The journeys above are the tests. Additionally:
   Sandstorm App Market; `doc/develop/api-compat.md` notes the opt-in smoke
   tests (not run here).
 - **Verification.** `make build`, `./scripts/run-tests.sh -count=1` (all
-  packages pass except the pre-existing intermittent `TestConnectProxiesBytes`
-  TempDir-cleanup flake in `internal/server/main`, unrelated to these files),
+  packages pass except the since-fixed `TestConnectProxiesBytes` TempDir-cleanup
+  flake in `internal/server/main`, unrelated to these files),
   `./scripts/run-e2e.sh` (66 s, no leaked processes), `scripts/doc-check.sh`
   and `scripts/check-fixmes.sh` pass. RED spot-checks: making
   `uiViewControllerImpl.Restart` a no-op failed `TestJourneyRestartNewPid`

@@ -384,7 +384,7 @@ admin data wiring).
 Checks: `make build`, `./scripts/run-tests.sh -count=1`, `scripts/doc-check.sh`,
 `scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass (shellcheck not
 installed on this host; ci-lint run after the code commit). The first full
-test run hit the pre-existing `TestConnectProxiesBytes` TempDir-cleanup flake,
+test run hit the since-fixed `TestConnectProxiesBytes` TempDir-cleanup flake,
 which passed standalone (`-count=3`) and on the rerun. The manual DoD (load the
 shell and an app, check `tempest stats --format prometheus` and the admin page)
 was not run — no installed launcher or browser on this host; it is covered by

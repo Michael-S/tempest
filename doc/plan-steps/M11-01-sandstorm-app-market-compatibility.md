@@ -278,7 +278,7 @@ Implemented in `internal/server/market/market.go`,
   signed.
 - Verification: `make build`, `go vet` on the touched packages, the targeted
   packages via `./scripts/run-tests.sh -count=1` (the only failures were the
-  pre-existing `TestConnectProxiesBytes` temp-dir cleanup flake and
+  since-fixed `TestConnectProxiesBytes` temp-dir cleanup flake and
   `cmd/tempest` backup tests failing because this host has the `tempest`
   systemd unit active; both pass/fail independently of this change), and
   `./scripts/doc-check.sh` (the new `APP_INDEX_FORMAT` row is found; the only

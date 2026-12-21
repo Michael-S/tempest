@@ -219,7 +219,7 @@ Implemented on `main` (`21bc767` plus this docs commit).
   without header, guest session accepted) and `TestShellBridgeErrorShape`.
   RED was not separately mutation-proven for this step.
 - DoD: the named tests, `./scripts/run-tests.sh -count=1`, `make build` and
-  `./scripts/doc-check.sh` pass. One full-suite run hit the pre-existing
+  `./scripts/doc-check.sh` pass. One full-suite run hit the since-fixed
   `TestConnectProxiesBytes` `TempDir` cleanup flake; it passed on rerun and the
   full suite then passed green.
 - No schema/capnp change, so no legacy-import parity mapping is required.

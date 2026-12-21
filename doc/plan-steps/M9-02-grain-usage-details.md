@@ -252,7 +252,7 @@ path (`TestNoCgroupV2Degrades` still passes). RED proven by six compiling
 mutations (drop `MemoryAnon` assignment, ignore `memory.peak`, make missing
 optional files an error, fail the parser on a non-numeric line, drop
 `SetMemoryPeak`, disable `SetSampledAtMillis`). `make build`,
-`./scripts/run-tests.sh -count=1` (after the pre-existing
+`./scripts/run-tests.sh -count=1` (after the since-fixed
 `TestConnectProxiesBytes` TempDir flake, which passed standalone and on the
 rerun), `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and
 `scripts/ci-lint.sh` pass. The manual browser check was not run (no browser);

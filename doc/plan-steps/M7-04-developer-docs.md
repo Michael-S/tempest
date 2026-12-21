@@ -137,12 +137,13 @@ R6. `CONTRIBUTING.md`: build, test, the step-file workflow (this directory), and
   install, grain creation and HTTP routing are real. (3) `api-compat.md` is
   measured at the parent commit `6d2775f`; the four real-app smoke tests remain
   unrun here (no installed launcher or app packages). (4) The
-  `TestConnectProxiesBytes` TempDir-cleanup failure seen in the full unit run is
-  the documented pre-existing intermittent flake; it passed on three standalone
-  reruns. (5) No database schema change: `legacy/import.go` and the `M7-05a`
+  `TestConnectProxiesBytes` TempDir-cleanup failure seen in the full unit run
+  was the documented intermittent flake (since fixed); it passed on three
+  standalone reruns. (5) No database schema change: `legacy/import.go` and the
+  `M7-05a`
   parity table are unchanged.
 - **Verification.** `make build`, `./scripts/run-tests.sh -count=1` (only the
-  pre-existing `TestConnectProxiesBytes` flake, passes standalone),
+  since-fixed `TestConnectProxiesBytes` flake, passed standalone),
   `./scripts/run-e2e.sh -count=1` (102 s, includes the new 27 s doc test),
   `scripts/doc-check.sh` (48 tempest commands, 181 spk/make/path references),
   `scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass. RED proved by

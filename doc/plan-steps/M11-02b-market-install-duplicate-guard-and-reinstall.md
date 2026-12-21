@@ -405,8 +405,9 @@ Implemented on branch `step/M11-02b-market-install-duplicate-guard-and-reinstall
   response (when the entry matched by package ID but a newer visible package
   exists, the response names the newest installed row rather than the index
   package ID). The admin form keeps its existing audit row/redirect. The
-  pre-existing `cmd/tempest` backup test failures and intermittent
-  `TestConnectProxiesBytes` TempDir flake remain on this host at baseline; the
+  pre-existing `cmd/tempest` backup test failures remain on this host at
+  baseline (the `TestConnectProxiesBytes` TempDir flake has since been fixed);
+  the
   wasm suite passes, but `./scripts/run-wasm-tests.sh` itself needs newer Go
   `-exec` quoting than this host's Go accepts (the same test command with
   unquoted `env -i ...` arguments passed both packages).

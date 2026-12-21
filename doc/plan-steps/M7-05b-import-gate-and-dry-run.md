@@ -195,8 +195,8 @@ the importer dropped something silently.
   `./scripts/run-tests.sh ./internal/server/database/legacy/`,
   `make build`, `scripts/doc-check.sh`, `scripts/check-fixmes.sh` and
   `scripts/ci-lint.sh` pass (shellcheck skipped: not installed on this host;
-  the full suite's pre-existing intermittent `TestConnectProxiesBytes`
-  TempDir flake did not recur on the final runs). Fixture dry-run prints the
+  the full suite's since-fixed `TestConnectProxiesBytes` TempDir flake did not
+  recur on the final runs). Fixture dry-run prints the
   expected summary (`users: 3 (1 admin, 2 users)`, `credentials: 5 (dev 1,
   email 2, github 1, google 1)`, `packages: 2`, `grains: 3 (grants: 2)`,
   `invites: 1`, `apiTokens: 1`, `orgs: 0`, `publishedSites: 1`, `warnings: 0`,

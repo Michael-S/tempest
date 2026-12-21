@@ -309,7 +309,7 @@ legacy-import parity mapping.
   installed launcher/browser); the bridge seams are test-covered.
 - **Verification.** Named DoD tests pass, `make build` passes,
   `./scripts/doc-check.sh` passes (67 commands, 301 references). The full
-  `./scripts/run-tests.sh -count=1` run hit the pre-existing
+  `./scripts/run-tests.sh -count=1` run hit the since-fixed
   `TestConnectProxiesBytes` `TempDir RemoveAll cleanup: directory not empty`
   flake (documented in M5-05b/M6-01b/M7-04/M10-03/M10-09/M12-02/M12-03), which
   passes standalone; no other test failed.

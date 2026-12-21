@@ -226,7 +226,7 @@ Named in R3: `TestShellSharingTokens`, `TestShellSharedLinks`,
   disable the keyring `AttachGrain` in `redeemShareLink`; each failed its
   expected test and was restored. `./scripts/run-tests.sh -count=1 -timeout 30m`
   passed (all packages; `internal/server/main` 675s), `make build` passed, and
-  `./scripts/doc-check.sh` printed OK on a rerun after the known
+  `./scripts/doc-check.sh` printed OK on a rerun after the since-fixed
   `is_valid_make_target`/`spk` pipefail flake. The manual browser check was not
   run because this is a bridge-only step with no JS surface; the handlers are
   covered by the Go tests.

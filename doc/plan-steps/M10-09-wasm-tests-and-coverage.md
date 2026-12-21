@@ -266,8 +266,11 @@ Implemented on `step/M10-09-wasm-tests-coverage`:
   _build/ci-coverage.out`, `./scripts/run-wasm-tests.sh`, `scripts/doc-check.sh`,
   `scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass (`shellcheck` is not
   installed on this host; govulncheck run with `GOVULNCHECK_OFFLINE=1`). The
-  pre-existing flaky `TestSaveConcurrent` (`database is locked`) and
+  then-flaky `TestSaveConcurrent` (`database is locked`) and
   `TestConnectProxiesBytes` (`TempDir` cleanup) each failed once during full
-  runs, passed standalone, and passed on rerun; no production code was changed
-  for them. Manual browser/DOM checks were not run (no browser harness); the
+  runs, passed standalone, and passed on rerun; both have since been fixed
+  (`TestSaveConcurrent`'s save path avoids SQLite's read-to-write upgrade and
+  retries lock contention, and the network audit row is written before the
+  connection leaves the server's open set). Manual browser/DOM checks were not
+  run (no browser harness); the
   wasm tests avoid the DOM by design.

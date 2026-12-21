@@ -204,7 +204,7 @@ Tests added:
 RED was proven by seven temporary mutations: removing signature verification,
 the offline gate, mirror precedence, `If-None-Match`, the size limit, the icon
 cache read, and the `index.key` audit branch each made the corresponding test
-fail. `./scripts/run-tests.sh -count=1` and `make build` pass. Two
-pre-existing full-suite flakes were observed intermittently under load
-(`TestConnectProxiesBytes` TempDir cleanup race and `TestSaveConcurrent`
-database-locked); both pass alone and the suite passed on retry.
+fail. `./scripts/run-tests.sh -count=1` and `make build` pass. Two full-suite
+flakes were observed intermittently under load (`TestConnectProxiesBytes`
+TempDir cleanup race and `TestSaveConcurrent` database-locked); both pass alone,
+and both have since been fixed so the suite passes reliably.

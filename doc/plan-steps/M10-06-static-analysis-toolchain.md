@@ -291,9 +291,11 @@ CI installs `bison` via apt); `./scripts/ci-lint.sh` passes; negative checks
 confirmed a deliberate gosec finding fails golangci-lint and a malformed
 workflow fails actionlint; `make build`, `doc-check.sh` and
 `check-fixmes.sh` pass. `./scripts/run-tests.sh -count=1` passes on a final
-run; one earlier run failed only on the pre-existing `TestConnectProxiesBytes`
-`t.TempDir` cleanup flake (`directory not empty`: a `test.sqlite3-journal`
-from the still-open network connection's audit write), which reproduces on a
-clean worktree of `HEAD` (before this step) and passes standalone. The manual
+run; one earlier run failed only on the `TestConnectProxiesBytes` `t.TempDir`
+cleanup flake (`directory not empty`: a `test.sqlite3-journal` from the
+still-open network connection's audit write), which reproduced on a clean
+worktree of `HEAD` (before this step) and passed standalone; since fixed by
+writing the audit row before removing the connection from the open set. The
+manual
 DoD's "clean CI run" was not run here (no CI dispatch); next step in plan
 order is `M10-09` (`M10-08` has since been implemented).

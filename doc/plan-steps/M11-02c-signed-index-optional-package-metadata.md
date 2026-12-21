@@ -304,9 +304,9 @@ Implemented on branch `step/M11-02c-signed-index-optional-package-metadata`.
   `./scripts/doc-check.sh` and `git diff --check` pass. On this host
   `./scripts/run-tests.sh -count=1` passes except the pre-existing
   `cmd/tempest` `TestBackupAndRestoreCommands`/`TestBackupRestoreUsage`
-  failures (the `tempest` systemd unit is active) and the pre-existing
-  intermittent `TestConnectProxiesBytes` TempDir-cleanup flake (passed
-  standalone); the wasm suite needed a newer `node` ahead of the sandstorm
+  failures (the `tempest` systemd unit is active) and the since-fixed
+  `TestConnectProxiesBytes` TempDir-cleanup flake (passed standalone); the wasm
+  suite needed a newer `node` ahead of the sandstorm
   checkout's Node 14 on PATH. The manual browser check was not run; the
   listing and install paths are covered by the tests above. This was the
   last planned step in the M11 series.

@@ -172,7 +172,7 @@ JS: `redeem.test.js`.
   was restored.
 - DoD: `./scripts/run-js-tests.sh` passes (86 tests), `make build` passes,
   `./scripts/doc-check.sh` passes (67 commands, 299 references). `./scripts/run-tests.sh
-  -count=1 -timeout 30m` passed all packages except the pre-existing
+  -count=1 -timeout 30m` passed all packages except the since-fixed
   `TestConnectProxiesBytes` `TempDir RemoveAll cleanup: directory not empty`
   flake in `internal/server/main` (passes standalone, 3/3; unrelated to this
   JS-only change). The manual browser check was not run (no dev

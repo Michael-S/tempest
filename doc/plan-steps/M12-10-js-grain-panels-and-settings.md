@@ -271,7 +271,7 @@ JS: `grain_panels.test.js`.
 - DoD: `./scripts/run-js-tests.sh` passes (65 tests), `./scripts/run-tests.sh
   -count=1 -timeout 30m` passes (all packages), `make build` passes,
   `./scripts/doc-check.sh` passes (67 commands, 298 references; one initial
-  run hit the known `is_valid_make_target` pipefail flake on `test-app` and
+  run hit the since-fixed `is_valid_make_target` pipefail flake on `test-app` and
   passed on rerun). The manual browser check was not run (no dev
   server/browser); the panels, settings page and modal are covered by the JS
   tests. No database schema change, no legacy-import parity mapping.

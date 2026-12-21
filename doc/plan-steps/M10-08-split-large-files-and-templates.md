@@ -303,7 +303,7 @@ Implemented on `step/M10-08-split-files-templates`:
 - **Legacy import parity:** no schema or query semantics changed; `import.go`
   and the `M7-05a` parity table are untouched.
 - **Verification:** `make build`, `./scripts/run-tests.sh -count=1` (one run
-  hit the pre-existing `TestConnectProxiesBytes` temp-dir cleanup flake, it
+  hit the since-fixed `TestConnectProxiesBytes` temp-dir cleanup flake, it
   passed standalone and on the next full run), `doc-check.sh`,
   `check-fixmes.sh`, `ci-lint.sh` and
   `GOOS=js GOARCH=wasm go vet ./internal/browser/... ./cmd/webui/` pass;

@@ -300,7 +300,7 @@ Named: `TestShellLocaleEndpoint`, `TestShellLoginEmailSendsToken`,
   JS; all restored green afterwards.
 - DoD: the named Go tests, `go test ./internal/browser/intl`,
   `./scripts/run-js-tests.sh`, `make build` and `./scripts/doc-check.sh` pass.
-  `./scripts/run-tests.sh -count=1` fails only on the pre-existing
+  `./scripts/run-tests.sh -count=1` failed only on the since-fixed
   `TestConnectProxiesBytes` `TempDir` cleanup flake (also recorded in M12-02);
   that test passes standalone and every other package passes. The manual
   browser check was not run (no running dev server/installed launcher); it is

@@ -261,10 +261,11 @@ in-memory pool to 2 failed the memory connection test, and replacing
 
 Verification: `make build`, `./scripts/run-tests.sh -count=1`,
 `scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass. Baseline
-`./scripts/run-tests.sh -count=1` failed on a pre-existing flake in
-`TestConnectProxiesBytes` (`t.TempDir` `directory not empty` cleanup; that
-test opens a raw `sql.Open` file DSN without `OpenSQL`, so it does not exercise
-the WAL change and fails intermittently on the pre-change tree too). The final
+`./scripts/run-tests.sh -count=1` failed on a flake in `TestConnectProxiesBytes`
+(`t.TempDir` `directory not empty` cleanup; that test opens a raw `sql.Open`
+file DSN without `OpenSQL`, so it did not exercise the WAL change and reproduced
+intermittently on the pre-change tree too; the audit-write/DB-close race was
+fixed later). The final
 full run passed. The manual WAL side-file check is covered by
 `TestOpenPathUsesWALAndBoundedPool`, and the backup suite's exact archive entry
 list confirms no `-wal`/`-shm` file enters a backup archive.

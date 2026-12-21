@@ -259,7 +259,7 @@ role checks (`TestInstallByURLRoleChecks`), all offline gates
 failed the corresponding test.
 
 `make build` passes; `./scripts/run-tests.sh -count=1` passes (the baseline run
-failed only the pre-existing `TestConnectProxiesBytes` TempDir-cleanup flake
+failed only the since-fixed `TestConnectProxiesBytes` TempDir-cleanup flake
 documented in M6-01a; it passed in the final run). The manual browser DoD
 (local signed index, browse/install/update from the Market tab and by URL) was
 not run here (no browser/installed launcher); the shell path was verified by
