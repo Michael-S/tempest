@@ -283,4 +283,5 @@ No schema change, so no legacy-import parity mapping.
   `M12-11` have since been implemented, and `M12-12` followed them; `M12-13`
   has since been implemented, and `M12-14` followed; `M12-15` has since been
   implemented, and `M12-16` has since been implemented; `M12-17` has since been
-  implemented, and `M12-18` is next in plan order.
+  implemented, `M12-18` has since been implemented, and `M12-19a` is next in
+  plan order.

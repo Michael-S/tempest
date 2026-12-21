@@ -5,7 +5,7 @@ Plan item: M12.18
 Depends on: M12-03, M12-07
 Blocks: M12-20
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -169,3 +169,65 @@ JS: `market.test.js`.
 - Icon URLs are proxied and session-gated; do not bypass them or construct the
   remote host URL in JS.
 - Market cards are app-provided text; use `textContent`, never `innerHTML`.
+
+## Implementation notes
+
+Implemented on `step/M12-18-js-market`. No database schema change and no new
+catalog keys (all `market.*` keys already existed), so no legacy-import parity
+mapping.
+
+- **Files.** `internal/server/embed/shell/views/market.js` holds the pure
+  helpers (`marketCategories`, `filterMarketEntries`, `marketInstallAction`,
+  `marketInstallPayload`), the async actions (`loadMarket`, `refreshMarket`,
+  `installMarket`), the message handlers (`MarketLoaded`, `MarketFailed`,
+  `MarketInstallStarted`, `MarketInstallDone`, `MarketInstall`,
+  `RefreshMarket`, `EditMarketQuery`, `EditMarketCategory`, plus `Navigate`
+  and `BootstrapLoaded` route-enter loads) and the cached `market` route view
+  with its card builder. `internal/server/embed/shell/state.js` gains the
+  `market: {apps, loaded, error, query, category, installing}` state;
+  `main.js` side-effect-imports the module.
+  `internal/server/embed/jstest/market.test.js` has the tests.
+- **Behaviour.** Entering `#/market` (via `Navigate` or a deep link arriving
+  with `BootstrapLoaded`) fetches `GET /account/apps/index` only for a user
+  session; visitors get `.visitor-notice` and make no request. Load/refresh
+  failures keep any cached list (`MarketFailed` only sets `market.error`);
+  malformed index payloads report `errors.market_index_read`. Refresh posts to
+  `/account/apps/index/refresh`. Installs post `{url, global, appId, force}`
+  to `/account/apps/install-url` with the CSRF header; `installing` is a map
+  keyed by appId so different apps install concurrently and a duplicate click
+  is ignored. Success clears the marker and awaits `loadApps()` then
+  `loadMarket()`; failure clears the marker and shows the server message in
+  `.market-error` without reloading. `global` is sent only when the shared
+  `state.installGlobal` checkbox is on and the session is admin; the checkbox
+  is rendered only for admins outside offline mode. Offline mode shows
+  `.offline-notice.market-offline`, omits the URL-install actions and the admin
+  checkbox while keeping installed-version and card text. Cards use only
+  `textContent`/`createElement`; icon errors add `app-icon--missing` and
+  remove `src` via a listener, not an inline handler. The view is cached per
+  document and keeps the search input, category select and admin checkbox
+  nodes stable across renders, recomputing category options from
+  `marketCategories` while preserving the selection.
+- **Interpretation.** R1's Context calls the bootstrap flag "state `offline`";
+  the bootstrap DTO field is `offline` and M12-03 stores the DTO as
+  `state.session`, so the view reads `session.offline` (accepting
+  `session.offlineMode` and a top-level `state.offline` as defensive
+  fallbacks). No user-facing deviation from the Goal.
+- **Tests.** `internal/server/embed/jstest/market.test.js` has twelve tests
+  covering the pure helper tables, route-enter load and card markup/icon
+  fallback, client-side search/category filtering without requests, refresh
+  success and failure keeping the cached list, initial load failure, visitor
+  no-request notice, offline notice and hidden actions/admin checkbox, admin
+  global checkbox gating, Install/Update/Reinstall rendering and payloads,
+  concurrent per-app installs with duplicate suppression and success reloads,
+  and install-failure error/clear behaviour. RED was proven by eleven
+  compiling mutations (query filter, category filter, installing action state,
+  duplicate guard, admin global gate, offline install render, visitor load
+  guard, reinstall force flag, refresh-failure list preservation, post-install
+  `loadApps`, and skip-reload-on-failure), each failing the expected test and
+  restored afterwards.
+- **Verification.** `./scripts/run-js-tests.sh` passes (129 tests; baseline
+  117), `./scripts/run-tests.sh -count=1 -timeout 30m` passes, `make build`
+  passes and `./scripts/doc-check.sh` passes (67 commands, 301 references).
+  The manual browser/index-mirror smoke check was not run (no dev server or
+  configured app index on this host); the page and action flow are covered by
+  the JS tests. `M12-19a` is next in plan order.

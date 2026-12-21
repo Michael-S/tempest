@@ -212,4 +212,4 @@ JS: `activity.test.js`.
   300 references). The manual browser check was not run (covered by the JS
   tests). No schema change, no legacy-import parity mapping.
 - `M12-16` has since been implemented; `M12-17` has since been implemented;
-  `M12-18` is next in plan order.
+  `M12-18` has since been implemented; `M12-19a` is next in plan order.
