@@ -72,6 +72,15 @@ function initialState() {
     installGlobal: false,
     installing: false,
     appsUploadReset: 0,
+    // Market page (M12-18).
+    market: {
+      apps: [],
+      loaded: false,
+      error: "",
+      query: "",
+      category: "",
+      installing: {},
+    },
     sidebarCollapsed: false,
     locale: "en",
     catalog: {},

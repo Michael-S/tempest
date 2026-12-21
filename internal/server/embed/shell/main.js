@@ -21,6 +21,7 @@ import { startPowerboxEvents } from "./powerbox.js";
 // Feature modules register their routes and message handlers on import.
 import "./views/activity.js";
 import "./views/apps.js";
+import "./views/market.js";
 import "./views/grain_panels.js";
 import "./views/grains.js";
 import "./views/open_grains.js";
