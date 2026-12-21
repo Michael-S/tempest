@@ -211,4 +211,4 @@ JS: `activity.test.js`.
   passes, `make build` passes and `./scripts/doc-check.sh` passes (67 commands,
   300 references). The manual browser check was not run (covered by the JS
   tests). No schema change, no legacy-import parity mapping.
-- `M12-16` is next in plan order.
+- `M12-16` has since been implemented; `M12-17` is next in plan order.

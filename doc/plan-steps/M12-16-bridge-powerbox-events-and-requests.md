@@ -5,7 +5,7 @@ Plan item: M12.16
 Depends on: M12-02, M12-04
 Blocks: M12-17
 Size: two days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -218,3 +218,99 @@ Named in R3: `TestShellPendingOffers`, `TestShellAcceptOffer`,
   empty field.
 - `AddRequest` takes ownership of the capability only on success; release the
   view/ip network client on an error path or it leaks.
+
+## Implementation notes
+
+Implemented on `step/M12-16-bridge-powerbox`. No database schema change, so no
+legacy-import parity mapping.
+
+- **Files.** New `internal/server/main/shell_bridge_powerbox.go` (all six
+  endpoints and the SSE sink) and
+  `internal/server/main/shell_bridge_powerbox_test.go`; routes registered in
+  `shell_bridge.go`'s `registerShellBridge`; shared helpers extracted in
+  `powerbox.go`: `resolveShellOffer` (used by `ExternalApi.acceptOffer` and
+  the accept endpoint), `beginPowerboxRequestForGrain` (used by
+  `ExternalApi.beginPowerboxRequest` and `/requests/begin`),
+  `beginNetworkCapabilityRequestForGrain` (used by
+  `ExternalApi.beginNetworkCapabilityRequest` and `/requests/network`).
+- **DTOs and matching.** `offerDTO` is `{token,grainId,title,verbPhrase,
+  description,tags}` with tags formatted `fmt.Sprintf("0x%016x", id)` and an
+  empty tags array (never null). Pending offers are built from the registry's
+  `offerSnapshot` (the SSE sink converts the pushed `OfferInfo` with
+  `powerbox.OfferFromInfo`); both go through one DTO conversion. `/requests/
+  match` decodes query entries with `powerbox.DecodeQuery`, re-encodes the
+  grain's cached `matchRequests` with `powerbox.EncodeDescriptor`, calls
+  `powerbox.MatchQuery` per query entry, adds at most one network candidate,
+  and sorts by title then grainId (`sort.Slice`, network candidate's empty
+  title first). A grain with no cached ViewInfo matches nothing; a malformed
+  cached descriptor (or one that fails to re-encode) is skipped. A malformed
+  query entry is 400 `{"error":"malformed query"}`; an empty query is
+  `{"candidates":[]}`.
+- **Accept.** `resolveShellOffer` validates the action before consuming the
+  token, then calls `takeOfferForShell`, defers `entry.release()`, runs
+  `AppPersistent.save` and `attachView` (for add/open/save) and returns the
+  view id only for `add`/`open`. The bridge response is
+  `{"viewId":"<unpadded base64url>"}` or `{}`. Wrong account/session and
+  unknown tokens both answer 404 with `ErrPowerboxTokenInvalid`'s message and
+  leave the registration in place; malformed body or unknown action is 400;
+  an unexpected error is logged generically and 500.
+- **Begin and network.** `/requests/begin` validates `queryIndex` before
+  indexing (`400 queryIndex is out of range`), decodes the picked descriptor
+  with `powerbox.DecodeDescriptor`, and calls the shared helper, which checks
+  live access to both grains with `lookupPermissions` (403 with the capnp
+  path's messages), starts the picked grain lazily with
+  `s.currentGrainView`, and registers it with `addRequest` (releasing the
+  view on error). `/requests/network` calls the shared network helper, which
+  validates hosts with `newIPHostAllowlist` and `checkWithPolicy` inside
+  `powerboxValidationError` (400 with the reason), checks the requesting
+  grain's access (403), builds `ipNetworkImpl` and registers it with
+  `addRequest` (releasing the client on error). Capnp validation/policy errors
+  and bridge validation errors share the same messages (the capnp path throws
+  them, the bridge maps them to statuses).
+- **SSE.** `handleShellEvents` sets `Content-Type: text/event-stream`,
+  `Cache-Control: no-cache`, `X-Accel-Buffering: no`, subscribes a
+  `shellPowerboxEventSink` (an `external.ServerEvents` server) through
+  `s.powerbox.subscribe(accountID, session.IDKey(sess.SessionID), events)`,
+  defers `unsubscribe` (which releases the sink), flushes headers and every
+  frame, writes `event: offer\ndata: <json>\n\n` on offers and
+  `: keepalive\n\n` every 25 s, and returns on `req.Context().Done()` or a
+  write error. The sink's `Offer` method converts with
+  `powerbox.OfferFromInfo` and does a non-blocking channel send to a
+  32-entry buffer; a full buffer drops the push (the reconnect catch-up is
+  `GET /shell/api/powerbox/offers`). The response body is written only by the
+  handler goroutine.
+- **Token redaction.** `requireShellSession`'s debug logs previously logged
+  `req.URL` (the path names the offer token for `/offers/{token}/accept`);
+  they now log `shellBridgeLogPath(req.URL.Path)`, which replaces the token
+  segment with `{token}`. Neither the handlers nor the helpers log a token.
+- **Deviations / choices.**
+  1. The shared accept helper validates `action` before `takeOfferForShell`,
+     so the capnp `acceptOffer` path now also leaves the offer in place for an
+     unknown action instead of consuming it (the step's own "release the offer
+     on every outcome" still holds for every valid action).
+  2. `/requests/begin` verifies the picked grain with `lookupPermissions`
+     (the same predicate the capnp path uses, which resolves owners, keyring
+     entries and named grants), not a keyring-only query; `/requests/match`
+     lists the same visibility through `AllUiViews`, so the UI's candidate
+     set and the begin check agree.
+  3. Bridge status mapping: validation and IP-policy refusals are 400,
+     access refusals 403, unknown/expired/wrong-session offer tokens 404,
+     malformed query 400. The policy refusal message is echoed (it names the
+     host the user typed); unexpected errors are logged and reported
+     generically.
+- **Tests.** `shell_bridge_powerbox_test.go` has `TestShellPendingOffers`,
+  `TestShellAcceptOffer`, `TestShellEventStream` (real `httptest.Server` SSE
+  read), `TestShellPowerboxMatch`, `TestShellPowerboxBegin` (claim through
+  `newClaimSession`/`callClaimRequest`) and `TestShellPowerboxNetwork`.
+  RED proven by six compiling mutations (pending session filter, offer
+  `release` removal, SSE send disabled, candidate sort reversed,
+  `queryIndex` guard disabled, network policy check disabled), each failing
+  the expected named test. The manual browser/world checks were not run (no
+  installed launcher/browser); the bridge seams are test-covered.
+- **Verification.** Named DoD tests pass, `make build` passes,
+  `./scripts/doc-check.sh` passes (67 commands, 301 references). The full
+  `./scripts/run-tests.sh -count=1` run hit the pre-existing
+  `TestConnectProxiesBytes` `TempDir RemoveAll cleanup: directory not empty`
+  flake (documented in M5-05b/M6-01b/M7-04/M10-03/M10-09/M12-02/M12-03), which
+  passes standalone; no other test failed.
+- `M12-17` is next in plan order.
