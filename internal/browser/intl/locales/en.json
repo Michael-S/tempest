@@ -288,7 +288,7 @@
   "errors.unknown": "unknown error",
   "errors.update_failed": "update failed",
   "errors.visitor_role": "your account is a visitor; ask an admin to grant the user role",
-  "grain.cgroup_unavailable": "cgroup v2 is unavailable; showing configured limits, no live usage.",
+  "grain.cgroup_unavailable": "Live cgroup usage is unavailable (cgroup v2 is unavailable or not delegated, or the grain is not running); showing configured limits.",
   "grain.close": "Close Grain",
   "grain.cpu_usage": "CPU: {0} used / {1}",
   "grain.debug_log": "Debug log",

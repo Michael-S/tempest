@@ -428,7 +428,7 @@ test("usage panel renders MiB/KiB, CPU, disk, unavailable and nonzero detail row
   assert.ok(panel.node.querySelector(".grain-usage__unavailable"));
   assert.equal(
     panel.node.querySelector(".grain-usage__unavailable").textContent,
-    "cgroup v2 is unavailable; showing configured limits, no live usage."
+    "Live cgroup usage is unavailable (cgroup v2 is unavailable or not delegated, or the grain is not running); showing configured limits."
   );
   assert.match(panel.node.textContent, /Memory: 512 KiB \/ 2048\.0 MiB/);
   assert.match(panel.node.textContent, /CPU: 0\.0s used \/ unlimited/);

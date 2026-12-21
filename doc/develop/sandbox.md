@@ -204,11 +204,11 @@ in order:
    `+ep`), creates the `sandstorm/mnt`
    mount point, and installs `tempest-grain-agent` in the same directory.
 2. Make the state directories writable by the server user
-   (`<localstatedir>/sandstorm`, `<localstatedir>/tmp/tempest`) and ensure the
-   unified cgroup v2 hierarchy is delegated: `/sys/fs/cgroup/tempest` exists and
-   is writable by that user, with `+cpu +memory +pids` in
-   `cgroup.subtree_control` (see `doc/develop/ci.md` for the exact commands the
-   planned CI runner uses).
+   (`<localstatedir>/sandstorm`, `<localstatedir>/tmp/tempest`). `make install`
+   creates and delegates `/sys/fs/cgroup/tempest` to that user with
+   `+cpu +memory +pids` in `cgroup.subtree_control`; verify it exists and is
+   writable by the server user (see `doc/develop/ci.md` for the runner
+   requirements).
 3. Run the tests as the server user from the checkout with the env var set:
 
 ```sh

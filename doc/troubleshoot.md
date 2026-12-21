@@ -190,6 +190,14 @@ sysvsem/fs/file namespaces and needs `CAP_SYS_ADMIN`, `CAP_NET_ADMIN`, and
   reinstalled with `sudo env PATH="$PATH" HOME="$HOME" make install ARGS=--force`.
 - The server must run as the unprivileged `sandstorm` user; file capabilities
   apply to that user. Never run the server as root.
+- Live resource usage shows "Live cgroup usage is unavailable ... showing
+  configured limits" and the grain's debug log has a launcher warning about
+  `cgroup v2 setup failed` when `/sys/fs/cgroup/tempest` is missing or not
+  writable by the service user. Check with `ls -ld /sys/fs/cgroup/tempest`
+  (owner should be `sandstorm:sandstorm`, mode 0755) and re-run
+  `sudo env PATH="$PATH" HOME="$HOME" make install`, which creates the
+  directory and delegates the `cpu`, `memory`, and `pids` controllers.
+  Existing running grains keep running without limits until restarted.
 
 Diagnose with the privileged suite (installed layout required):
 

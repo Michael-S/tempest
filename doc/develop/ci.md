@@ -145,15 +145,16 @@ the self-hosted VM runner, where the toolchain is installed under
    remove any leftover `/sys/fs/cgroup/tempest/*` directories.
 2. `make build` and `make test-app`.
 3. `sudo env PATH="$PATH" HOME="$HOME" make install` (installs the launcher with its
-   `cap_sys_admin,cap_net_admin,cap_mknod` file capabilities and creates
-   `sandstorm/mnt`). `PATH` and `HOME` are passed explicitly because `make install`
-   runs `go run ./internal/make`: sudo's `secure_path` does not include
-   `/usr/local/go/bin`, and Go needs `HOME` to find the module cache.
+   `cap_sys_admin,cap_net_admin,cap_mknod` file capabilities, creates
+   `sandstorm/mnt`, and creates/delegates `/sys/fs/cgroup/tempest` to
+   `sandstorm` with `cpu`, `memory`, and `pids` enabled in
+   `cgroup.subtree_control`). `PATH` and `HOME` are passed explicitly because
+   `make install` runs `go run ./internal/make`: sudo's `secure_path` does not
+   include `/usr/local/go/bin`, and Go needs `HOME` to find the module cache.
 4. Prepare state for the `sandstorm` user: create
-   `/usr/local/var/lib/sandstorm`, `/usr/local/var/lib/tmp/tempest`,
-   `/sys/fs/cgroup/tempest` and the Go cache directories owned by `sandstorm`,
-   chown `/usr/local/var/lib/sandstorm` recursively, and make the checkout
-   world-readable so `sudo -u sandstorm` can read it.
+   `/usr/local/var/lib/sandstorm` and the Go cache directories owned by
+   `sandstorm`, chown `/usr/local/var/lib/sandstorm` recursively, and make the
+   checkout world-readable so `sudo -u sandstorm` can read it.
 5. `sudo -u sandstorm env TEMPEST_PRIVILEGED_TESTS=1
    ./scripts/run-privileged-tests.sh -race`. The wrapper requires
    `TEMPEST_PRIVILEGED_TESTS=1`, runs the verbose suite to a log, and fails if
@@ -161,8 +162,10 @@ the self-hosted VM runner, where the toolchain is installed under
 6. `sudo -u sandstorm env TEMPEST_PRIVILEGED_TESTS=1 ./scripts/run-e2e.sh`:
    the end-to-end journey suite from [Testing](testing.md).
 
-`make install` deliberately does not create or chown data directories (see
-[Install](../install.md)), so step 4 performs the same setup an operator does.
+`make install` deliberately does not create or chown the main
+`<localstatedir>/sandstorm` data directory (see [Install](../install.md)), so
+step 4 performs that setup. It does create the temp directories and
+`/sys/fs/cgroup/tempest` delegation.
 
 ### `real-apps` (nightly)
 
@@ -285,9 +288,9 @@ delegation is not available).
   test -f /sys/fs/cgroup/cgroup.controllers && cat /sys/fs/cgroup/cgroup.controllers
   ```
 
-  The job creates `/sys/fs/cgroup/tempest` owned by `sandstorm` and enables
-  the `cpu`, `memory`, and `pids` controllers there. Without cgroup v2 the
-  cgroup tests fail (the skip gate turns the missing prerequisite into a
+  `make install` creates `/sys/fs/cgroup/tempest` owned by `sandstorm` and
+  enables the `cpu`, `memory`, and `pids` controllers there. Without cgroup v2
+  the cgroup tests fail (the skip gate turns the missing prerequisite into a
   failure).
 - Unprivileged user namespaces are **not** needed. The launcher uses its file
   capabilities (`cap_sys_admin,cap_net_admin,cap_mknod+ep`) for namespaces,

@@ -78,7 +78,13 @@ as root, so pass both through: without `PATH` it cannot find `go`, and without
 - an example environment file `/etc/tempest/env.example`;
 - an empty `<localstatedir>/sandstorm/mnt` mount point;
 - `<localstatedir>/tmp` (mode 0755, so the service user can traverse it) and
-  `<localstatedir>/tmp/tempest` (mode 0700, owned by the service user).
+  `<localstatedir>/tmp/tempest` (mode 0700, owned by the service user);
+- `/sys/fs/cgroup/tempest` (mode 0755, owned by the service user) with the
+  `cpu`, `memory`, and `pids` controllers delegated in `cgroup.subtree_control`,
+  so the sandbox launcher can create per-grain cgroups and the shell can show
+  live resource usage. On a host without cgroup v2 (or when `DESTDIR` stages the
+  install elsewhere) this step is skipped; without cgroup v2 grains run without
+  resource limits and install logs a warning.
 
 It does **not** create the `sandstorm` user, create `/etc/tempest/env`, or chown
 your sandstorm data directory. Do the latter two now (substitute your
@@ -96,7 +102,8 @@ sudo install -m 0640 -o root -g sandstorm /etc/tempest/env.example /etc/tempest/
 Creating `<localstatedir>/tmp` explicitly with mode 0755 matters if it already
 exists with restrictive permissions: the server cannot start if any parent of
 its temp directory denies the service user traversal. Re-running
-`sudo env PATH="$PATH" HOME="$HOME" make install` repairs both directories too.
+`sudo env PATH="$PATH" HOME="$HOME" make install` repairs both directories and
+the `/sys/fs/cgroup/tempest` delegation too.
 
 App installs unpack the package under `<localstatedir>/tmp/tempest` and then
 move the extracted tree into `<localstatedir>/sandstorm/apps/<pkgID>`. If those

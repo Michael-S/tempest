@@ -218,9 +218,11 @@ Other accepted risks from the same audit (no marker in code):
   this change keeps the old line until reinstalled with
   `sudo env PATH="$PATH" HOME="$HOME" make install ARGS=--force`.
 - Ensure the unified cgroup v2 hierarchy is mounted read-write at
-  `/sys/fs/cgroup` (and that the launcher's user/capabilities can create
-  `tempest/<grain-id>` there); otherwise grains start without resource limits
-  and a warning is logged.
+  `/sys/fs/cgroup`. `make install` creates `/sys/fs/cgroup/tempest` owned by
+  the service user and enables `+cpu +memory +pids` in the root and `tempest`
+  `cgroup.subtree_control` files so the launcher can create
+  `tempest/<grain-id>`; otherwise grains start without resource limits and a
+  warning is logged, and the shell shows no live usage.
 - Put the grains directory (`<localstatedir>/sandstorm/grains`) on a
   filesystem mounted with project quota support (`prjquota` on ext4 or
   `pquota` on XFS) so each grain gets a hard disk quota

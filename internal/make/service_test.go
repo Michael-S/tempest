@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -405,6 +406,131 @@ func TestInstallStateDirsRepairsTmpParentPermissions(t *testing.T) {
 	if fi.Mode().Perm() != 0755 {
 		t.Errorf("%s mode = %o, want 0755", mntDir, fi.Mode().Perm())
 	}
+}
+
+// TestInstallCgroupV2DelegatesToServiceUser covers the install step that makes
+// /sys/fs/cgroup/tempest writable by the service user and enables the
+// controllers the sandbox launcher needs. The root is a temporary directory
+// standing in for /sys/fs/cgroup.
+func TestInstallCgroupV2DelegatesToServiceUser(t *testing.T) {
+	t.Setenv("DESTDIR", "")
+	old := cgroupV2Root
+	root := t.TempDir()
+	cgroupV2Root = root
+	t.Cleanup(func() { cgroupV2Root = old })
+
+	if err := os.WriteFile(filepath.Join(root, "cgroup.controllers"), []byte("cpu memory pids\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a base directory left with the wrong mode and ownership by an
+	// earlier manual setup; install must repair it.
+	base := filepath.Join(root, tempestCgroupName)
+	if err := os.Mkdir(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "cgroup.subtree_control"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	uid, gid := os.Getuid(), os.Getgid()
+	if err := installCgroupV2(uid, gid); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0755 {
+		t.Errorf("%s mode = %o, want 0755", base, fi.Mode().Perm())
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("%s: no syscall.Stat_t", base)
+	}
+	if int(st.Uid) != uid || int(st.Gid) != gid {
+		t.Errorf("%s owner = %d:%d, want %d:%d", base, st.Uid, st.Gid, uid, gid)
+	}
+	for _, path := range []string{
+		filepath.Join(root, "cgroup.subtree_control"),
+		filepath.Join(base, "cgroup.subtree_control"),
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(data); got != "+cpu +memory +pids\n" {
+			t.Errorf("%s = %q, want %q", path, got, "+cpu +memory +pids\n")
+		}
+	}
+}
+
+// TestInstallCgroupV2SkipsExistingControllersAndStagedInstalls: a host whose
+// subtree_control already lists the controllers is left alone, a host without
+// cgroup v2 is a warning not an install failure, and a DESTDIR staged install
+// never touches the host cgroup tree.
+func TestInstallCgroupV2SkipsExistingControllersAndStagedInstalls(t *testing.T) {
+	old := cgroupV2Root
+	t.Cleanup(func() { cgroupV2Root = old })
+
+	t.Run("existing controllers", func(t *testing.T) {
+		t.Setenv("DESTDIR", "")
+		root := t.TempDir()
+		cgroupV2Root = root
+		if err := os.WriteFile(filepath.Join(root, "cgroup.controllers"), []byte("cpu memory pids\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		const existing = "cpuset cpu memory pids\n"
+		if err := os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), []byte(existing), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := installCgroupV2(os.Getuid(), os.Getgid()); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(root, "cgroup.subtree_control"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != existing {
+			t.Errorf("root subtree_control changed to %q, want %q", data, existing)
+		}
+		baseData, err := os.ReadFile(filepath.Join(root, tempestCgroupName, "cgroup.subtree_control"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(baseData) != "+cpu +memory +pids\n" {
+			t.Errorf("tempest subtree_control = %q, want %q", baseData, "+cpu +memory +pids\n")
+		}
+	})
+
+	t.Run("no cgroup v2", func(t *testing.T) {
+		t.Setenv("DESTDIR", "")
+		root := t.TempDir()
+		cgroupV2Root = root
+		if err := installCgroupV2(os.Getuid(), os.Getgid()); err != nil {
+			t.Fatalf("installCgroupV2 on a host without cgroup v2: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(root, tempestCgroupName)); !os.IsNotExist(err) {
+			t.Errorf("created %s without cgroup v2: %v", tempestCgroupName, err)
+		}
+	})
+
+	t.Run("DESTDIR skips", func(t *testing.T) {
+		t.Setenv("DESTDIR", t.TempDir())
+		root := t.TempDir()
+		cgroupV2Root = root
+		if err := os.WriteFile(filepath.Join(root, "cgroup.controllers"), []byte("cpu memory pids\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := installCgroupV2(os.Getuid(), os.Getgid()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(root, tempestCgroupName)); !os.IsNotExist(err) {
+			t.Errorf("staged install created %s: %v", tempestCgroupName, err)
+		}
+	})
 }
 
 // TestInstallSymlinkReplacesExisting: installSymlink replaces a regular file
