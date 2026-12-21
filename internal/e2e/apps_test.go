@@ -128,7 +128,7 @@ func requireRealSandbox(t *testing.T) {
 	if os.Getenv("TEMPEST_PRIVILEGED_TESTS") != "1" {
 		unmet("real-app tests start the real sandbox: set TEMPEST_PRIVILEGED_TESTS=1 and run `make install` first")
 	}
-	launcher := filepath.Join(config.Libexecdir, "tempest", "tempest-sandbox-launcher")
+	launcher := config.Prefix + "/latest/tempest-sandbox-launcher"
 	fi, err := os.Stat(launcher)
 	if err != nil {
 		unmet("sandbox launcher is not installed at %s (%v); run `make install`", launcher, err)

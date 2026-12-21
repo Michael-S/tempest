@@ -55,67 +55,71 @@ var InstallBinaries = []BinaryInstall{
 	{Name: "tempest-grain-agent"},
 }
 
-// Layout is the versioned install layout (M5-05b R1):
+// Layout is the Sandstorm-like flat release layout:
 //
-//	<prefix>/lib/tempest/current -> 1.2.3
-//	<prefix>/lib/tempest/1.2.3/{tempest,tempest-sandbox-launcher,tempest-grain-agent}
-//	<prefix>/lib/tempest/1.1.0.old/
-//	<prefix>/lib/tempest/staging/1.2.4/
-//	<prefix>/bin/tempest -> ../lib/tempest/current/tempest
+//	<prefix>/tempest-1.2.3/{tempest,tempest-sandbox-launcher,tempest-grain-agent}
+//	<prefix>/latest -> tempest-1.2.3
+//	<prefix>/tempest-1.1.0.old/
+//	<prefix>/staging/                       (download/extract workspace)
+//	<prefix>/bin/tempest -> ../latest/tempest
 type Layout struct {
-	// LibDir is <prefix>/lib/tempest.
-	LibDir string
+	// Root is <prefix>.
+	Root string
 	// BinLink is the stable <prefix>/bin/tempest symlink. It points through
-	// "current", so the updater only has to move the "current" symlink.
+	// "latest", so the updater only has to move the "latest" symlink.
 	BinLink string
 }
 
 // DefaultLayout returns the layout under prefix.
 func DefaultLayout(prefix string) Layout {
 	return Layout{
-		LibDir:  filepath.Join(prefix, "lib", "tempest"),
+		Root:    prefix,
 		BinLink: filepath.Join(prefix, "bin", "tempest"),
 	}
 }
 
+// VersionName returns the directory/symlink-target name for a release.
+func VersionName(version string) string {
+	return "tempest-" + version
+}
+
 // VersionDir is the directory of an installed version.
 func (l Layout) VersionDir(version string) string {
-	return filepath.Join(l.LibDir, version)
+	return filepath.Join(l.Root, VersionName(version))
 }
 
 // CurrentLink is the stable symlink to the active version directory.
 func (l Layout) CurrentLink() string {
-	return filepath.Join(l.LibDir, "current")
+	return filepath.Join(l.Root, "latest")
 }
 
-// CurrentDir is the active version directory through the current symlink.
+// CurrentDir is the active version directory through the latest symlink.
 func (l Layout) CurrentDir() string {
 	return l.CurrentLink()
 }
 
 // StagingRoot holds in-progress downloads and extractions.
 func (l Layout) StagingRoot() string {
-	return filepath.Join(l.LibDir, "staging")
-}
-
-// StagingDir is where one version is staged before the swap.
-func (l Layout) StagingDir(version string) string {
-	return filepath.Join(l.StagingRoot(), version)
+	return filepath.Join(l.Root, "staging")
 }
 
 // OldDir is the name the previous version directory gets after a successful
-// swap (R2: rename the current dir to <version>.old).
+// swap (R2: rename the current dir to tempest-<version>.old).
 func (l Layout) OldDir(version string) string {
-	return filepath.Join(l.LibDir, version+".old")
+	return filepath.Join(l.Root, VersionName(version)+".old")
 }
 
-// currentVersion reads the version the current symlink points at.
+// currentVersion reads the version the latest symlink points at.
 func (l Layout) currentVersion() (string, error) {
 	target, err := os.Readlink(l.CurrentLink())
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", l.CurrentLink(), err)
 	}
-	return filepath.Base(filepath.Clean(target)), nil
+	name := filepath.Base(filepath.Clean(target))
+	if !strings.HasPrefix(name, "tempest-") {
+		return "", fmt.Errorf("reading %s: target %q is not tempest-<version>", l.CurrentLink(), target)
+	}
+	return strings.TrimPrefix(name, "tempest-"), nil
 }
 
 // ServiceManager controls the tempest service during an update. The updater
@@ -214,7 +218,7 @@ func Apply(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 		return res, fmt.Errorf("update refused: major update needs --allow-major (%s -> %s)",
 			opts.CurrentVersion, m.Version)
 	}
-	if layout.LibDir == "" {
+	if layout.Root == "" {
 		return res, errors.New("no install layout configured")
 	}
 	if opts.Service == nil {
@@ -255,9 +259,17 @@ func Apply(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 		client = &http.Client{Timeout: archiveFetchTimeout}
 	}
 
+	newDir := layout.VersionDir(m.Version)
+	oldDir := layout.OldDir(opts.CurrentVersion)
+	if _, err := os.Lstat(newDir); err == nil {
+		return res, fmt.Errorf("target version directory %s already exists", newDir)
+	} else if !os.IsNotExist(err) {
+		return res, fmt.Errorf("checking target version directory %s: %w", newDir, err)
+	}
+
 	// 1. Download, extract and verify in staging, all on the same
-	// filesystem as LibDir so the swap is a rename (Pitfalls).
-	staging := layout.StagingDir(m.Version)
+	// filesystem as Root so the move into place is a rename (Pitfalls).
+	staging := filepath.Join(layout.StagingRoot(), m.Version)
 	if err := os.MkdirAll(layout.StagingRoot(), 0755); err != nil {
 		return res, fmt.Errorf("creating staging directory: %w", err)
 	}
@@ -286,6 +298,12 @@ func Apply(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 	if err := prepareStagedFiles(layout, staging, m.Files, opts.SetCap, log); err != nil {
 		return res, err
 	}
+	// Publish the verified release beside the running one before stopping
+	// the service. Only the symlink swap and restart need the service down.
+	if err := os.Rename(staging, newDir); err != nil {
+		return res, fmt.Errorf("moving the new version into place: %w", err)
+	}
+	staged = false
 
 	// 2. Back up the database before anything is stopped or swapped. A
 	// failed backup aborts the update (Pitfalls).
@@ -295,57 +313,32 @@ func Apply(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 	backupDest := filepath.Join(opts.BackupDir,
 		fmt.Sprintf("pre-update-%s-%s.tar.zst", opts.CurrentVersion, now().UTC().Format("20060102T150405Z")))
 	if err := opts.Backup(backupDest); err != nil {
+		_ = os.RemoveAll(newDir)
 		return res, fmt.Errorf("pre-update database backup failed; update aborted: %w", err)
 	}
 	res.BackupPath = backupDest
 	log.Info("pre-update backup written", "path", backupDest)
 
-	// 3. Stop, rename the old version aside, move staging into place and
-	// swap the current symlink.
-	newDir := layout.VersionDir(m.Version)
-	oldDir := layout.OldDir(opts.CurrentVersion)
+	// 3. Stop, swap the latest symlink and start the new version.
 	if err := opts.Service.Stop(); err != nil {
+		_ = os.RemoveAll(newDir)
 		return res, fmt.Errorf("stopping the tempest service: %w", err)
 	}
 	restartOld := func(cause error) (ApplyResult, error) {
-		// The swap did not complete: put the old directory back under its
-		// own name and start the service again.
-		if err := os.Rename(oldDir, layout.VersionDir(opts.CurrentVersion)); err != nil {
-			log.Error("update rollback: restoring the old version directory failed",
-				"path", oldDir, "error", err)
+		if err := os.RemoveAll(newDir); err != nil {
+			log.Warn("update rollback: removing the new version directory failed", "path", newDir, "error", err)
 		}
 		if startErr := opts.Service.Start(); startErr != nil {
 			return res, fmt.Errorf("%w; restarting the old version also failed: %w", cause, startErr)
 		}
 		return res, cause
 	}
-	if err := os.RemoveAll(oldDir); err != nil {
-		return restartOld(fmt.Errorf("removing stale %s: %w", oldDir, err))
-	}
-	if err := os.Rename(layout.VersionDir(opts.CurrentVersion), oldDir); err != nil {
-		return restartOld(fmt.Errorf("moving the current version aside: %w", err))
-	}
-	if _, err := os.Lstat(newDir); err == nil {
-		return restartOld(fmt.Errorf("target version directory %s already exists", newDir))
-	}
-	if err := os.Rename(staging, newDir); err != nil {
-		return restartOld(fmt.Errorf("moving the new version into place: %w", err))
-	}
-	staged = false
-	if err := swapSymlink(layout.CurrentLink(), m.Version); err != nil {
-		if rollbackErr := os.Rename(newDir, staging); rollbackErr != nil {
-			log.Error("update: returning the new version directory to staging failed",
-				"path", newDir, "error", rollbackErr)
-		}
-		staged = true
-		return restartOld(fmt.Errorf("swapping the current symlink: %w", err))
-	}
-	if err := os.Chtimes(oldDir, now(), now()); err != nil {
-		log.Warn("could not update the old version directory's timestamp", "path", oldDir, "error", err)
+	if err := swapSymlink(layout.CurrentLink(), VersionName(m.Version)); err != nil {
+		return restartOld(fmt.Errorf("swapping the latest symlink: %w", err))
 	}
 
 	// 4. Start the new version and wait for its health check. The old
-	// version is only deleted after the check passes (R6).
+	// version directory stays in place until the check passes (R6).
 	startErr := opts.Service.Start()
 	var healthErr error
 	if startErr == nil {
@@ -367,8 +360,16 @@ func Apply(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 		return res, fmt.Errorf("%s; rolled back to %s", reason, opts.CurrentVersion)
 	}
 
-	// 5. Health passed: prune old versions, keeping the two most recent
-	// plus (never) the current target.
+	// Health passed. Move the old release aside for rollback retention and
+	// prune older ones, keeping the two most recent.
+	oldVersionDir := layout.VersionDir(opts.CurrentVersion)
+	if err := os.RemoveAll(oldDir); err != nil {
+		log.Warn("could not remove a stale old version directory", "path", oldDir, "error", err)
+	} else if err := os.Rename(oldVersionDir, oldDir); err != nil {
+		log.Warn("could not move the old version aside", "path", oldVersionDir, "error", err)
+	} else if err := os.Chtimes(oldDir, now(), now()); err != nil {
+		log.Warn("could not update the old version directory's timestamp", "path", oldDir, "error", err)
+	}
 	if err := pruneOldVersions(layout, keepOldVersions, log); err != nil {
 		// The update itself succeeded; a pruning failure is a warning, not
 		// a rollback trigger.
@@ -378,38 +379,29 @@ func Apply(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 }
 
 // rollback restores oldVersion after newVersion failed to come up. The failed
-// directory is moved aside, the old directory renamed back and the current
-// symlink switched back before the old service is started.
+// directory is removed, the latest symlink switched back and the old service
+// started.
 func rollback(layout Layout, svc ServiceManager, oldVersion, newVersion string, log *slog.Logger) error {
 	// Stop whatever is left of the failed attempt; ignore errors because it
 	// may never have started.
 	if err := svc.Stop(); err != nil {
 		log.Debug("rollback: stopping the failed update", "error", err)
 	}
-	failedDir := layout.VersionDir(newVersion) + ".failed"
+	failedDir := layout.VersionDir(newVersion)
 	if err := os.RemoveAll(failedDir); err != nil {
-		log.Warn("rollback: removing a stale failed directory failed", "path", failedDir, "error", err)
+		log.Warn("rollback: removing the failed version directory failed", "path", failedDir, "error", err)
 	}
-	if err := os.Rename(layout.VersionDir(newVersion), failedDir); err != nil {
-		return fmt.Errorf("moving the failed version aside: %w", err)
-	}
-	if err := os.Rename(layout.OldDir(oldVersion), layout.VersionDir(oldVersion)); err != nil {
-		return fmt.Errorf("restoring the old version directory: %w", err)
-	}
-	if err := swapSymlink(layout.CurrentLink(), oldVersion); err != nil {
-		return fmt.Errorf("switching the current symlink back: %w", err)
+	if err := swapSymlink(layout.CurrentLink(), VersionName(oldVersion)); err != nil {
+		return fmt.Errorf("switching the latest symlink back: %w", err)
 	}
 	if err := svc.Start(); err != nil {
 		return fmt.Errorf("starting the old version: %w", err)
-	}
-	if err := os.RemoveAll(failedDir); err != nil {
-		log.Warn("rollback: removing the failed version directory failed", "path", failedDir, "error", err)
 	}
 	return nil
 }
 
 // pruneOldVersions removes all but keep most recently replaced ".old"
-// version directories. It never removes the directory current points at.
+// version directories. It never removes the directory latest points at.
 func pruneOldVersions(layout Layout, keep int, log *slog.Logger) error {
 	current, err := layout.currentVersion()
 	if err != nil {
@@ -417,7 +409,7 @@ func pruneOldVersions(layout Layout, keep int, log *slog.Logger) error {
 		// running version; do nothing.
 		return nil
 	}
-	entries, err := os.ReadDir(layout.LibDir)
+	entries, err := os.ReadDir(layout.Root)
 	if err != nil {
 		return err
 	}
@@ -427,10 +419,10 @@ func pruneOldVersions(layout Layout, keep int, log *slog.Logger) error {
 	}
 	var olds []oldVersion
 	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".old") || !e.IsDir() {
+		if !e.IsDir() || !strings.HasSuffix(e.Name(), ".old") || !strings.HasPrefix(e.Name(), "tempest-") {
 			continue
 		}
-		if e.Name() == current+".old" {
+		if e.Name() == VersionName(current)+".old" {
 			continue
 		}
 		info, err := e.Info()
@@ -449,7 +441,7 @@ func pruneOldVersions(layout Layout, keep int, log *slog.Logger) error {
 		return olds[i].name > olds[j].name
 	})
 	for _, old := range olds[keep:] {
-		p := filepath.Join(layout.LibDir, old.name)
+		p := filepath.Join(layout.Root, old.name)
 		if err := os.RemoveAll(p); err != nil {
 			return fmt.Errorf("removing old version %s: %w", p, err)
 		}

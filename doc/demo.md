@@ -6,7 +6,7 @@ be enabled explicitly.
 
 ## Enable it
 
-Put these in `/etc/tempest/env` and restart the service (the CLI's
+Put these in `/opt/tempest/tempest.conf` and restart the service (the CLI's
 `/admin/settings` page can edit the live-editable ones):
 
 ```sh

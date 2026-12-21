@@ -33,7 +33,7 @@ const ManifestPath = "tempest-backup.json"
 // consumed by the systemd unit (and by the operator's shell). A backup copies
 // it when it is readable, and a restore only writes it back when the target
 // already has one.
-const DefaultEnvFile = "/etc/tempest/env"
+var DefaultEnvFile = config.EnvFile
 
 // Manifest is the small JSON document at the root of every archive.
 type Manifest struct {

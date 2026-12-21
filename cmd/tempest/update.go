@@ -97,7 +97,7 @@ func runUpdate(stdout, stderr io.Writer, args []string, deps updateDeps) int {
 	checkOnly := fs.Bool("check-only", false, "same as check-update: report only and write nothing")
 	yes := fs.Bool("yes", false, "apply without prompting (required when stdin is not a TTY)")
 	allowMajor := fs.Bool("allow-major", false, "allow a major-version jump")
-	prefix := fs.String("prefix", config.Prefix, "installation prefix (versioned binaries live in <prefix>/lib/tempest)")
+	prefix := fs.String("prefix", config.Prefix, "installation prefix (releases live in <prefix>/tempest-<version>)")
 	sandstormDir := fs.String("sandstorm-dir", config.Localstatedir+"/sandstorm", "the server's data directory")
 	envFile := fs.String("env-file", backup.DefaultEnvFile, "the service environment file read for the health-check address")
 	healthURL := fs.String("health-url", "", "override the health-check URL (default: probe the server locally from its settings)")

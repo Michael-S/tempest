@@ -2,7 +2,7 @@
 
 Tempest reads system-wide settings from three layers, highest precedence first:
 
-1. the process environment (under systemd, the keys in `/etc/tempest/env`);
+1. the process environment (under systemd, the keys in `/opt/tempest/tempest.conf`);
 2. the `settings` table in the database, written by the admin settings page at
    `/admin/settings`;
 3. the schema default in `capnp/settings.capnp`.
@@ -10,7 +10,7 @@ Tempest reads system-wide settings from three layers, highest precedence first:
 The admin page shows each setting's effective value, type, default, and source
 (`env`, `db`, or `default`). Because the environment wins, editing a setting in
 the admin page appears to do nothing when the same name is set in
-`/etc/tempest/env`.
+`/opt/tempest/tempest.conf`.
 
 Secret settings are write-only in the admin page: their displayed value is
 `<set>` or empty, and log output redacts values whose names end in `_SECRET`,
@@ -18,18 +18,18 @@ Secret settings are write-only in the admin page: their displayed value is
 
 ## Changing settings
 
-- **Environment:** edit `/etc/tempest/env`, then restart with
+- **Environment:** edit `/opt/tempest/tempest.conf`, then restart with
   `sudo tempest restart`. The file is read only by the systemd unit
-  (`EnvironmentFile=-/etc/tempest/env`); it is optional.
+  (`EnvironmentFile=-/opt/tempest/tempest.conf`); it is optional.
 - **Database:** use `/admin/settings`. Changes to live-editable settings apply
   on the next request or check. The server **rejects** a change to a
   restart-required setting in this page (HTTP 400). To change a
-  restart-required setting, set it in `/etc/tempest/env` and restart.
+  restart-required setting, set it in `/opt/tempest/tempest.conf` and restart.
 
 The `tempest` CLI reads the environment, the env file (where supported), the
 stored database setting, and defaults in that order for its own checks;
 `tempest cert` reads the process environment, database, and defaults (it does
-not read `/etc/tempest/env`, so pass `BASE_URL` inline when needed).
+not read `/opt/tempest/tempest.conf`, so pass `BASE_URL` inline when needed).
 
 ## All settings
 
@@ -99,28 +99,28 @@ project quota and falls back to a periodic size check:
 
 A hard quota needs a filesystem that supports project quotas. For a fresh
 filesystem dedicated to grain data (the example uses the default
-`--localstatedir`, `/usr/local/var/lib`; substitute your own path if you
+`--localstatedir`, `/opt/tempest/var`; substitute your own path if you
 changed it):
 
 ```sh
 # ext4: create with the project feature and mount with prjquota
 mkfs.ext4 -O project /dev/yourvg/grains
 # /etc/fstab:
-# /dev/yourvg/grains  /usr/local/var/lib/sandstorm/grains  ext4  defaults,prjquota  0 2
-mount -o prjquota /usr/local/var/lib/sandstorm/grains
+# /dev/yourvg/grains  /opt/tempest/var/sandstorm/grains  ext4  defaults,prjquota  0 2
+mount -o prjquota /opt/tempest/var/sandstorm/grains
 
 # XFS: create and mount with pquota
 mkfs.xfs -f /dev/yourvg/grains
 # /etc/fstab:
-# /dev/yourvg/grains  /usr/local/var/lib/sandstorm/grains  xfs  defaults,pquota  0 2
-mount -o pquota /usr/local/var/lib/sandstorm/grains
+# /dev/yourvg/grains  /opt/tempest/var/sandstorm/grains  xfs  defaults,pquota  0 2
+mount -o pquota /opt/tempest/var/sandstorm/grains
 ```
 
 Then restart Tempest. Project quota accounting is not retroactive for data
 written before the option was enabled, so enable it before creating grains (or
 expect the size-check fallback until the grains are re-tagged). Check the
 mount options with
-`findmnt -no OPTIONS /usr/local/var/lib/sandstorm/grains`; Tempest
+`findmnt -no OPTIONS /opt/tempest/var/sandstorm/grains`; Tempest
 reads `/proc/self/mountinfo` and looks for `prjquota` (ext4) or `pquota`
 (XFS).
 
@@ -132,7 +132,7 @@ quota is enforcing it.
 
 ## Environment file format
 
-`/etc/tempest/env` is a systemd `EnvironmentFile`, not a shell script. Use one
+`/opt/tempest/tempest.conf` is a systemd `EnvironmentFile`, not a shell script. Use one
 `KEY=VALUE` per line, without `export`; `$VAR` is not expanded. The installed
-`/etc/tempest/env.example` documents the common keys and the ACME/provider
+`/opt/tempest/tempest.conf.example` documents the common keys and the ACME/provider
 environment variables.

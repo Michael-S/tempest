@@ -136,11 +136,11 @@
 #include <sys/quota.h>
 
 #define SANDSTORM_STATE   LOCALSTATEDIR "/sandstorm"
-#define TEMPEST_LIBEXEC LIBEXECDIR    "/tempest"
+#define TEMPEST_LATEST    PREFIX       "/latest"
 
 #define IMAGE_DIR     SANDSTORM_STATE   "/apps"
 #define SANDBOX_DIR   SANDSTORM_STATE   "/grains"
-#define AGENT_PATH    TEMPEST_LIBEXEC "/tempest-grain-agent"
+#define AGENT_PATH    TEMPEST_LATEST    "/tempest-grain-agent"
 #define CHROOT_MNT    SANDSTORM_STATE   "/mnt"
 
 #define PKG_ID_SIZE 32
@@ -351,10 +351,10 @@ static struct sock_fprog seccomp_fprog = (struct sock_fprog) {
 	.filter = &seccomp_filter[0],
 };
 
-/* Open the grain agent executable (M5-05b). Since the versioned layout
- * keeps the launcher and the agent in the same directory
- * (<prefix>/lib/tempest/<version>/), prefer the sibling of our own
- * executable; fall back to the compiled-in legacy libexec path. */
+/* Open the grain agent executable (M5-05b). The flat release layout keeps the
+ * launcher and the agent in the same directory (<prefix>/tempest-<version>/),
+ * so prefer the sibling of our own executable; fall back to the latest release
+ * symlink. */
 static int open_agent(void) {
 	char path[PATH_MAX];
 	ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - 1);

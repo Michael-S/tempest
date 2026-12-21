@@ -7,7 +7,6 @@ package config
 // from a caller-supplied root. Production code never calls it, so the
 // compiled-in paths are unchanged.
 var (
-	TempDir     = Localstatedir + "/tmp/tempest"
 	PackagesDir = Localstatedir + "/sandstorm/apps"
 	GrainsDir   = Localstatedir + "/sandstorm/grains"
 
@@ -56,7 +55,7 @@ var (
 // parallel tests never mutate package globals. Production never calls it.
 func SetLocalstatedir(dir string) {
 	Localstatedir = dir
-	TempDir = dir + "/tmp/tempest"
+	TempDir = dir + "/tmp"
 	PackagesDir = dir + "/sandstorm/apps"
 	GrainsDir = dir + "/sandstorm/grains"
 	BackupsDir = dir + "/sandstorm/backups"

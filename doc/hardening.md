@@ -249,7 +249,7 @@ Other accepted risks from the same audit (no marker in code):
 - Use HTTPS with a trusted wildcard certificate, set `TRUST_PROXY=true` only
   when a proxy is the sole route, and keep the host validated.
 - Keep SMTP, OAuth, ACME provider credentials, and other secrets in the
-  mode-0640 `/etc/tempest/env` (owned root:sandstorm) rather than world-readable
+  mode-0640 `/opt/tempest/tempest.conf` (owned root:sandstorm) rather than world-readable
   files or the database UI.
 - Apply OS and kernel updates; run only signed `spk` packages you trust; apps
   in a grain can still serve arbitrary HTTP content to their own viewers.

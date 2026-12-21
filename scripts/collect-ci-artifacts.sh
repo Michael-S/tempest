@@ -14,7 +14,7 @@
 #
 # Usage: scripts/collect-ci-artifacts.sh OUTDIR
 # Environment:
-#   TEMPEST_LOCALSTATEDIR  default /usr/local/var/lib
+#   TEMPEST_LOCALSTATEDIR  default /opt/tempest/var
 #   CI_TEST_LOG            path to the privileged run log (optional)
 #   CI_E2E_LOG             path to the e2e run log (optional)
 #   JOURNAL_UNIT           systemd unit name, default tempest
@@ -31,7 +31,7 @@ if [ $# -ne 1 ]; then
     exit 2
 fi
 out=$1
-localstatedir=${TEMPEST_LOCALSTATEDIR:-/usr/local/var/lib}
+localstatedir=${TEMPEST_LOCALSTATEDIR:-/opt/tempest/var}
 sandstorm_dir="$localstatedir/sandstorm"
 unit=${JOURNAL_UNIT:-tempest}
 mkdir -p "$out"

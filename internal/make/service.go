@@ -19,8 +19,8 @@ func stagedPath(path string) string {
 // kept deliberately permissive where the grain sandbox requires it:
 // ProtectControlGroups=yes breaks unshare(CLONE_NEWCGROUP) and PrivateTmp=yes
 // breaks the pivot_root mount layout (M0-08). ReadWritePaths covers both the
-// sandbox data under <localstatedir>/sandstorm and the package-unpacking temp
-// directory under <localstatedir>/tmp/tempest.
+// sandbox data under <localstatedir>/sandstorm and the runtime temp directory
+// <tempdir>.
 //
 // NoNewPrivileges is intentionally not set: the sandbox launcher relies on its
 // file capabilities (cap_sys_admin,cap_net_admin,cap_mknod+ep) for namespace,
@@ -28,9 +28,9 @@ func stagedPath(path string) string {
 // the kernel ignores file capabilities on exec when that directive is enabled.
 // The launcher itself sets PR_SET_NO_NEW_PRIVS inside the grain sandbox.
 //
-// ExecStart is <bindir>/tempest, which since M5-05b is the stable symlink
-// ../lib/tempest/current/tempest; the updater swaps the "current" symlink and
-// the unit needs no change.
+// ExecStart is <bindir>/tempest, which is the stable symlink
+// ../latest/tempest; the updater swaps the "latest" symlink and the unit needs
+// no change.
 func systemdUnit(c Config) string {
 	return fmt.Sprintf(`[Unit]
 Description=Tempest
@@ -41,7 +41,7 @@ Wants=network-online.target
 Type=simple
 User=%s
 Group=%s
-EnvironmentFile=-%s/env
+EnvironmentFile=-%s
 ExecStart=%s/tempest
 Restart=on-failure
 RestartSec=2
@@ -55,7 +55,7 @@ LimitNOFILE=65536
 # PR_SET_NO_NEW_PRIVS itself inside the grain sandbox.
 PrivateTmp=no
 ProtectSystem=strict
-ReadWritePaths=%s/sandstorm %s/tmp/tempest
+ReadWritePaths=%s/sandstorm %s
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
@@ -64,7 +64,7 @@ RestrictSUIDSGID=yes
 
 [Install]
 WantedBy=multi-user.target
-`, c.User, c.Group, c.EnvDir, c.Bindir, c.Localstatedir, c.Localstatedir)
+`, c.User, c.Group, c.EnvFile, c.Bindir, c.Localstatedir, c.TempDir)
 }
 
 // sysvinitScript renders an LSB init script that starts the server with
@@ -86,7 +86,7 @@ DAEMON=%s/tempest
 USER=%s
 GROUP=%s
 PIDFILE=/run/tempest.pid
-ENVFILE=%s/env
+ENVFILE=%s
 
 . /lib/lsb/init-functions
 
@@ -134,21 +134,21 @@ case "$1" in
 esac
 
 exit 0
-`, c.Bindir, c.User, c.Group, c.EnvDir)
+`, c.Bindir, c.User, c.Group, c.EnvFile)
 }
 
 // systemdEnvExample converts a shell env file (env.sh.example) into a
 // systemd EnvironmentFile example. systemd's parser is not a shell: it takes
 // KEY=VALUE lines, does not accept "export", and does not interpolate.
-func systemdEnvExample(envDir, src string) string {
+func systemdEnvExample(envFile, src string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `# Tempest environment file for systemd's EnvironmentFile=.
 # This is NOT a shell script: write one KEY=VALUE per line, do not use
 # "export", and do not rely on shell interpolation ($VAR is not expanded).
 # systemd treats double-quoted values specially; single quotes are literal.
-# Copy this file to %s/env and edit it. It is optional (the unit uses
-# EnvironmentFile=-%s/env).
-`, envDir, envDir)
+# Copy this file to %s and edit it. It is optional (the unit uses
+# EnvironmentFile=-%s).
+`, envFile, envFile)
 	for _, line := range strings.Split(src, "\n") {
 		trimmed := strings.TrimLeft(line, " \t")
 		if strings.HasPrefix(trimmed, "export ") {
@@ -213,11 +213,11 @@ func installSysvinit(c Config, force bool) (bool, error) {
 	return writeFileIfAbsent(path, content, 0755)
 }
 
-// installEnvExample writes <envdir>/env.example. It never creates or touches
-// <envdir>/env: that file belongs to the operator and may contain secrets.
+// installEnvExample writes <envfile>.example. It never creates or touches
+// <envfile> itself: that file belongs to the operator and may contain secrets.
 func installEnvExample(c Config, envSrc []byte) error {
-	path := stagedPath(c.EnvDir + "/env.example")
-	return writeFileForce(path, []byte(systemdEnvExample(c.EnvDir, string(envSrc))), 0644)
+	path := stagedPath(c.EnvFile + ".example")
+	return writeFileForce(path, []byte(systemdEnvExample(c.EnvFile, string(envSrc))), 0644)
 }
 
 // protectHomeWarning returns a warning when the configured data directory
@@ -234,11 +234,22 @@ func protectHomeWarning(c Config) string {
 		c.Localstatedir, c.SystemdDir)
 }
 
-// tempestLibDir returns the versioned program directory (M5-05b R1):
-// <libdir>/tempest/<version>/ holds the executables and "current" is a symlink
-// to the active version.
-func (c Config) tempestLibDir() string {
-	return c.Libdir + "/tempest"
+// Release layout helpers. The same naming is used by the updater in
+// internal/server/update:
+//
+//	<prefix>/tempest-<version>/
+//	<prefix>/latest -> tempest-<version>
+//	<prefix>/bin/tempest -> ../latest/tempest
+func releaseName(version string) string {
+	return "tempest-" + version
+}
+
+func (c Config) versionDir(version string) string {
+	return filepath.Join(c.Prefix, releaseName(version))
+}
+
+func (c Config) latestLink() string {
+	return filepath.Join(c.Prefix, "latest")
 }
 
 // sanitizeVersionDir maps a version string to a safe path component for the
@@ -277,10 +288,9 @@ func tempestVersionFromJSON(data []byte) (string, error) {
 }
 
 // tempestBinLinkTarget returns the relative target for the stable
-// <bindir>/tempest symlink: for the default prefix,
-// ../lib/tempest/current/tempest (M5-05b R1).
+// <bindir>/tempest symlink: ../latest/tempest for the default prefix.
 func tempestBinLinkTarget(c Config) (string, error) {
-	return filepath.Rel(c.Bindir, c.tempestLibDir()+"/current/tempest")
+	return filepath.Rel(c.Bindir, c.latestLink()+"/tempest")
 }
 
 // installSymlink atomically points path at target, creating parent
@@ -314,13 +324,9 @@ func installSymlink(path, target string) error {
 func uninstall(c Config, purge bool, out io.Writer) error {
 	files := []string{
 		c.Bindir + "/tempest",
-		// Legacy M5-02 layout (before M5-05b versioned the binaries); kept
-		// so uninstalling an older install cleans them up too.
-		c.Libexecdir + "/tempest/tempest-sandbox-launcher",
-		c.Libexecdir + "/tempest/tempest-grain-agent",
 		c.SystemdDir + "/tempest.service",
 		c.SysvinitDir + "/tempest",
-		c.EnvDir + "/env.example",
+		c.EnvFile + ".example",
 	}
 	for _, f := range files {
 		path := stagedPath(f)
@@ -328,13 +334,24 @@ func uninstall(c Config, purge bool, out io.Writer) error {
 			return fmt.Errorf("removing %s: %w", f, err)
 		}
 	}
-	// The versioned directory tree: every version, "current", staging/.
-	if err := os.RemoveAll(stagedPath(c.tempestLibDir())); err != nil {
-		return fmt.Errorf("removing %s: %w", c.tempestLibDir(), err)
+	// Every release directory, the latest symlink and update staging.
+	root := stagedPath(c.Prefix)
+	entries, err := os.ReadDir(root)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("reading %s: %w", c.Prefix, err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if name == "latest" || name == "staging" || strings.HasPrefix(name, "tempest-") {
+			p := filepath.Join(root, name)
+			if err := os.RemoveAll(p); err != nil {
+				return fmt.Errorf("removing %s: %w", filepath.Join(c.Prefix, name), err)
+			}
+		}
 	}
 
 	dataDir := c.Localstatedir + "/sandstorm"
-	tempDir := c.Localstatedir + "/tmp/tempest"
+	tempDir := c.TempDir
 	if purge {
 		for _, d := range []string{dataDir, tempDir} {
 			if err := os.RemoveAll(stagedPath(d)); err != nil {
@@ -354,6 +371,6 @@ type installFlags struct {
 	force        bool
 	systemdDir   string
 	sysvinitDir  string
-	envDir       string
+	envFile      string
 	withSysvinit *bool
 }

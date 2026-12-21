@@ -19,7 +19,7 @@ visitor accounts with no login credential (see [Sharing](sharing.md)).
 - **Dev login** at `/login/dev`: enter a dev name. Useful for testing; the name
   is the credential. Dev accounts have no password. This feature is disabled
   by default (`DEV_LOGIN_ENABLED=false`); set `DEV_LOGIN_ENABLED=true` in
-  `/etc/tempest/env` or `/admin/settings` to enable it. With it off, `/login/dev`
+  `/opt/tempest/tempest.conf` or `/admin/settings` to enable it. With it off, `/login/dev`
   returns 404 and the shell hides the dev login form.
 - **Email** when SMTP is configured: enter an email address on the login page
   and click the emailed login link (`/login/email/<token>`). The link is

@@ -23,7 +23,7 @@ below.
 
 ## Automatic certificates with ACME (DNS-01)
 
-Set these in `/etc/tempest/env` and restart:
+Set these in `/opt/tempest/tempest.conf` and restart:
 
 ```sh
 BASE_URL=https://tempest.example.com
@@ -45,7 +45,7 @@ ACME_DIRECTORY_URL=https://acme-staging-v02.api.letsencrypt.org/directory
 
 **Provider credentials are environment-only.** lego reads its provider's
 credentials (for example `AWS_ACCESS_KEY_ID` for Route 53, or a provider-specific
-token) from the `tempest` process environment. Put them in `/etc/tempest/env`;
+token) from the `tempest` process environment. Put them in `/opt/tempest/tempest.conf`;
 putting them in `/admin/settings` or the database does not work.
 
 With ACME configured:
@@ -71,7 +71,7 @@ points at a local directory (`localhost`, `.local`, loopback or RFC 1918); see
 
 ## Explicit certificate files
 
-Set both `HTTPS_CERT_FILE` and `HTTPS_KEY_FILE` in `/etc/tempest/env` to use a
+Set both `HTTPS_CERT_FILE` and `HTTPS_KEY_FILE` in `/opt/tempest/tempest.conf` to use a
 certificate you manage yourself (for example from `certbot` with a DNS-01 hook
 or your own CA). The key file must be readable only by its owner: Tempest
 refuses to start when group or other permission bits are set. An explicit pair
@@ -107,7 +107,7 @@ For testing, generate a local CA and a 90-day ECDSA P-256 server certificate
 for the root host and its wildcard:
 
 ```sh
-sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempest cert self-signed
+sudo -u sandstorm env BASE_URL=https://tempest.example.com /opt/tempest/bin/tempest cert self-signed
 ```
 
 The command creates a local root CA (`ca.pem` / `ca-key.pem`, 10 years) and a
@@ -123,11 +123,11 @@ Pass `--hosts host1,host2` to override the SAN list, and `--sandstorm-dir DIR`
 to target a non-default data directory:
 
 ```sh
-sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempest cert self-signed --hosts tempest.example.com,*.tempest.example.com
+sudo -u sandstorm env BASE_URL=https://tempest.example.com /opt/tempest/bin/tempest cert self-signed --hosts tempest.example.com,*.tempest.example.com
 ```
 
 `tempest cert` reads `BASE_URL` from its process environment and the database
-(if one exists); it does not read `/etc/tempest/env`, hence the inline `env`.
+(if one exists); it does not read `/opt/tempest/tempest.conf`, hence the inline `env`.
 The store directory is derived from the `BASE_URL` host, so set it even when
 passing `--hosts`.
 
@@ -156,7 +156,7 @@ Trust the CA (not `cert.pem`) on the clients that will connect to Tempest:
 Inspect the stored certificate:
 
 ```sh
-sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempest cert show
+sudo -u sandstorm env BASE_URL=https://tempest.example.com /opt/tempest/bin/tempest cert show
 ```
 
 It prints subject, SANs, expiry, issuer, and fingerprint of the served leaf;

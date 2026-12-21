@@ -48,8 +48,9 @@ import (
 
 const privilegedEnvVar = "TEMPEST_PRIVILEGED_TESTS"
 
-// launcherPath is where `make install` puts the launcher.
-var launcherPath = config.Libexecdir + "/tempest/tempest-sandbox-launcher"
+// launcherPath is where `make install` puts the launcher: through the latest
+// release symlink.
+var launcherPath = config.Prefix + "/latest/tempest-sandbox-launcher"
 
 // manifestEnv mirrors the environ of the test app's start command in
 // cmd/test-app/sandstorm-pkgdef.capnp. The grain agent execs the app with

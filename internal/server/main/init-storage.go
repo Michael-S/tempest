@@ -12,9 +12,9 @@ import (
 func initStorage() {
 	// MkdirAll applies the same mode to every directory it creates. Create
 	// the shared parents separately with 0755 so the unprivileged server
-	// user can traverse them; otherwise creating <localstatedir>/tmp with
-	// 0700 (as part of TempDir) can lock the service out of its own temp
-	// directory if the server was ever run as root.
+	// user can traverse them; otherwise creating <tempdir> with 0700 (as
+	// part of TempDir) can lock the service out of its data directory if
+	// the server was ever run as root before make install created them.
 	util.Chkfatal(os.MkdirAll(filepath.Dir(config.TempDir), 0755))
 	util.Chkfatal(os.MkdirAll(filepath.Dir(config.PackagesDir), 0755))
 	util.Chkfatal(os.MkdirAll(config.TempDir, 0700))
@@ -31,9 +31,9 @@ func initStorage() {
 //
 // The installed service runs with ProtectSystem=strict, so the root filesystem
 // — including /tmp and /var/tmp — is read-only, and ReadWritePaths makes only
-// <localstatedir>/sandstorm and <localstatedir>/tmp/tempest writable. SQLite's
-// default temp-directory search therefore finds no writable location, and any
-// query large enough to spill (e.g. sorting package rows that include their
+// <localstatedir>/sandstorm and <tempdir> writable. SQLite's default
+// temp-directory search therefore finds no writable location, and any query
+// large enough to spill (e.g. sorting package rows that include their
 // manifests) fails with "disk I/O error: permission denied". SQLite checks
 // SQLITE_TMPDIR and then TMPDIR before its built-in defaults, so setting both
 // here keeps spill files inside the writable temp directory.

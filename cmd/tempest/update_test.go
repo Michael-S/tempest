@@ -118,7 +118,7 @@ func releaseServer(t *testing.T, version string) (manifestURL, pubHex string) {
 func setupInstalledLayout(t *testing.T, version string) (prefix, sandstormDir string) {
 	t.Helper()
 	root := t.TempDir()
-	prefix = filepath.Join(root, "usr", "local")
+	prefix = filepath.Join(root, "opt", "tempest")
 	layout := update.DefaultLayout(prefix)
 	versionDir := layout.VersionDir(version)
 	if err := os.MkdirAll(versionDir, 0755); err != nil {
@@ -132,16 +132,16 @@ func setupInstalledLayout(t *testing.T, version string) (prefix, sandstormDir st
 	if err := os.MkdirAll(layout.StagingRoot(), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(version, layout.CurrentLink()); err != nil {
+	if err := os.Symlink(update.VersionName(version), layout.CurrentLink()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(layout.BinLink), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("../lib/tempest/current/tempest", layout.BinLink); err != nil {
+	if err := os.Symlink("../latest/tempest", layout.BinLink); err != nil {
 		t.Fatal(err)
 	}
-	sandstormDir = filepath.Join(root, "var", "lib", "sandstorm")
+	sandstormDir = filepath.Join(prefix, "var", "sandstorm")
 	if err := os.MkdirAll(sandstormDir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -225,8 +225,8 @@ func TestUpdateInteractivePromptDeclines(t *testing.T) {
 	if len(svc.calls) != 0 {
 		t.Errorf("service calls = %v, want none", svc.calls)
 	}
-	if fi, err := os.Readlink(update.DefaultLayout(prefix).CurrentLink()); err != nil || fi != "1.0.0" {
-		t.Errorf("current symlink = %q, %v; want unchanged 1.0.0", fi, err)
+	if fi, err := os.Readlink(update.DefaultLayout(prefix).CurrentLink()); err != nil || fi != update.VersionName("1.0.0") {
+		t.Errorf("latest symlink = %q, %v; want unchanged %s", fi, err, update.VersionName("1.0.0"))
 	}
 }
 
@@ -284,8 +284,8 @@ func TestUpdateAppliesWithYes(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr.String())
 	}
 	layout := update.DefaultLayout(prefix)
-	if target, err := os.Readlink(layout.CurrentLink()); err != nil || target != "1.2.4" {
-		t.Errorf("current -> %q, %v; want 1.2.4", target, err)
+	if target, err := os.Readlink(layout.CurrentLink()); err != nil || target != update.VersionName("1.2.4") {
+		t.Errorf("latest -> %q, %v; want %s", target, err, update.VersionName("1.2.4"))
 	}
 	if clean := strings.Join(svc.calls, ","); clean != "stop,start" {
 		t.Errorf("service calls = %v, want stop,start", svc.calls)

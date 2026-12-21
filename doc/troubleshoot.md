@@ -130,7 +130,7 @@ HTTP-01 cannot issue one. Check:
 
 - `tempest cert show` to see the stored certificate's SANs and expiry;
 - `ACME_DNS_PROVIDER` is set, the provider is valid, and its credentials are in
-  the process environment (`/etc/tempest/env`), never only in the database;
+  the process environment (`/opt/tempest/tempest.conf`), never only in the database;
 - `ACME_DIRECTORY_URL` is the intended directory (staging vs production) and is
   not disabled by `OFFLINE_MODE`;
 - the journal for `ACME configuration is invalid` or renewal errors; the
@@ -172,7 +172,7 @@ sysvsem/fs/file namespaces and needs `CAP_SYS_ADMIN`, `CAP_NET_ADMIN`, and
   or installed on a filesystem mounted `nosuid`). Check:
 
   ```sh
-  getcap /usr/local/lib/tempest/current/tempest-sandbox-launcher
+  getcap /opt/tempest/latest/tempest-sandbox-launcher
   ```
 
   It should report `cap_sys_admin,cap_net_admin,cap_mknod=ep`. Re-run
@@ -238,21 +238,21 @@ source install.
   database schema (`ErrDatabaseNewer`). Upgrade the binary; do not edit the
   schema version. Restore a pre-upgrade backup if you must go back.
 - **Read-only file problems after `make install`:** the `sandstorm` user must
-  own `<localstatedir>/sandstorm` and write to `<localstatedir>/tmp/tempest`
+  own `<localstatedir>/sandstorm` and write to `<tempdir>`
   (and the service's `ProtectSystem=strict` `ReadWritePaths` must include both).
-  The parent `<localstatedir>/tmp` must also be traversable (mode 0755); with
-  mode 0700 the service panics at startup with a permission denied error while
-  creating `<localstatedir>/tmp/tempest`. Fix both with
-  `sudo install -d -m 0755 <localstatedir>/tmp` and
-  `sudo install -d -m 0700 -o sandstorm -g sandstorm <localstatedir>/tmp/tempest`,
-  or re-run `make install`.
+  Both directories must be owned by the service user (or traversable/writable
+  as appropriate). Fix with
+  `sudo install -d -m 0755 -o sandstorm -g sandstorm <localstatedir>/sandstorm` and
+  `sudo install -d -m 0700 -o sandstorm -g sandstorm <tempdir>`,
+  or re-run `make install` (which repairs `<tempdir>` and `/sys/fs/cgroup/tempest`
+  but deliberately leaves the data directory alone).
 - **Market says "could not read installed apps" (or `listPackages` /
   `AccountPackages: disk I/O error: permission denied`):** SQLite spilled a
   query to a temporary file. Under `ProtectSystem=strict` the root filesystem,
   including `/tmp` and `/var/tmp`, is read-only; only the unit's
   `ReadWritePaths` are writable. The server points `TMPDIR` and
-  `SQLITE_TMPDIR` at `<localstatedir>/tmp/tempest` for this reason, so make
-  sure `<localstatedir>/tmp/tempest` exists, is owned by the service user,
+  `SQLITE_TMPDIR` at `<tempdir>` for this reason, so make
+  sure `<tempdir>` exists, is owned by the service user,
   and is listed in `ReadWritePaths` (the unit installed by `make install`
   already does this), then reinstall and restart the service.
 - **Demo mode data disappearing:** that is the configured reset; check

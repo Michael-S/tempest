@@ -52,7 +52,7 @@ running version that is not semver (for example a `dev` build) is reported as
 not comparable and exits 0 for check-only.
 
 `check-update` accepts `--channel`, `--manifest-url`, `--sandstorm-dir` and
-`--env-file` (the last two only locate the stored/`env` `OFFLINE_MODE`
+`--env-file` (the last two only locate the stored env `OFFLINE_MODE`
 setting). Offline mode refuses the check before any network request; see
 [Offline](offline.md).
 
@@ -79,22 +79,23 @@ The update sequence:
    the running version must be semver; `minFromVersion` (refuses with the
    required intermediate version); a major-version jump requires `--allow-major`;
    every required binary must be listed in `files`.
-2. Download the `.tar.zst` to `<prefix>/lib/tempest/staging/<version>/` and
-   verify the archive's `sha256`. Extract only the regular files listed in
-   `files` (extra entries, symlinks, hardlinks, devices, path escapes, and
-   unexpected files are refused), then verify each file's `sha256`.
-3. Write a database-and-packages-only backup to
+2. Download the `.tar.zst` to `<prefix>/staging/<version>/` and verify the
+   archive's `sha256`. Extract only the regular files listed in `files` (extra
+   entries, symlinks, hardlinks, devices, path escapes, and unexpected files
+   are refused), then verify each file's `sha256`.
+3. Move the verified release into `<prefix>/tempest-<version>/` beside the
+   running release.
+4. Write a database-and-packages-only backup to
    `<sandstormDir>/backups/pre-update-<oldVersion>-<UTC>.tar.zst`. A failed
-   backup aborts the update.
-4. Stop the `tempest` systemd unit, rename the current version directory to
-   `<version>.old`, rename staging into place, and atomically swap the
-   `<prefix>/lib/tempest/current` symlink.
-5. Start the unit and poll `GET /health` for up to 60 seconds.
-6. If start or the health check fails, move the failed directory to
-   `<version>.failed`, restore the old directory and `current` symlink, and
-   start the old version again. The command exits non-zero.
-7. On success, prune `.old` directories keeping the two most recent. The old
-   version is never deleted before the health check passes.
+   backup aborts the update and removes the new release directory.
+5. Stop the `tempest` systemd unit, atomically swap the `<prefix>/latest`
+   symlink to `tempest-<version>`, and start the unit.
+6. Poll `GET /health` for up to 60 seconds. If start or the health check fails,
+   remove the new release directory, switch `latest` back, and start the old
+   version again. The command exits non-zero.
+7. On success, rename the old release directory to `tempest-<version>.old` and
+   prune `.old` directories keeping the two most recent. The old version is
+   never moved or deleted before the health check passes.
 
 The updater requires systemd: if `/run/systemd/system` is absent or `systemctl`
 is missing it refuses rather than killing a process tree it does not manage.
@@ -102,13 +103,17 @@ is missing it refuses rather than killing a process tree it does not manage.
 The installed layout is:
 
 ```
-<prefix>/bin/tempest -> ../lib/tempest/current/tempest
-<prefix>/lib/tempest/current -> <version>
-<prefix>/lib/tempest/<version>/{tempest,tempest-sandbox-launcher,tempest-grain-agent}
+<prefix>/bin/tempest -> ../latest/tempest
+<prefix>/latest -> tempest-<version>
+<prefix>/tempest-<version>/{tempest,tempest-sandbox-launcher,tempest-grain-agent}
+<prefix>/tempest-<older-version>.old/
 ```
 
-The `tempest-sandbox-launcher` and `tempest-grain-agent` resolve each other
-from the same versioned directory, so an update swaps all three together.
+State lives separately under `<prefix>/var` (`<localstatedir>`) and scratch
+under `<prefix>/tmp` (`<tempdir>`), so swapping releases never touches grain or
+account data. The `tempest-sandbox-launcher` and `tempest-grain-agent` resolve
+each other from the same release directory, so an update swaps all three
+together.
 
 ## Database migrations
 
@@ -138,7 +143,7 @@ intermediate release first; migrations and manifest rules are forward-only.
 
 ## Source upgrade
 
-Building and installing from source also uses the versioned layout:
+Building and installing from source also uses the release-directory layout:
 
 ```sh
 git pull
@@ -151,10 +156,10 @@ sudo tempest restart
 `PATH` and `HOME` are passed through `sudo` because `make install` invokes Go
 and needs your module cache; see [Install](install.md#build-and-install).
 
-`make install` creates the new `<version>` directory and swaps `current`, leaving
-existing `.old` directories for rollback. It preserves an existing systemd unit
-unless `--force` is passed (`sudo env PATH="$PATH" HOME="$HOME" make install
-ARGS=--force`); pass `--force`
+`make install` creates the new `<prefix>/tempest-<version>` directory and swaps
+`latest`, leaving existing `.old` directories for rollback. It preserves an
+existing systemd unit unless `--force` is passed (`sudo env PATH="$PATH"
+HOME="$HOME" make install ARGS=--force`); pass `--force`
 when the generated unit template changed, such as the removal of
 `NoNewPrivileges=yes` so the sandbox launcher's file capabilities apply. After
 a `--force` rewrite of the unit, run `sudo systemctl daemon-reload` before

@@ -20,20 +20,25 @@ import (
 )
 
 type Config struct {
-	User, Group   string
-	Prefix        string
-	ExecPrefix    string
-	Bindir        string
-	Libdir        string
-	Libexecdir    string
-	Localstatedir string
+	User, Group string
 
-	// Install locations for service integration and environment
-	// configuration. SystemdDir defaults to ${PREFIX}/lib/systemd/system;
-	// SysvinitDir and EnvDir default to /etc/init.d and /etc/tempest.
+	// The flat, Sandstorm-like install layout:
+	//   <prefix>/tempest-<version>/   release binaries
+	//   <prefix>/latest -> tempest-<version>
+	//   <prefix>/bin/tempest -> ../latest/tempest
+	//   <prefix>/var/...              state (localstatedir)
+	//   <prefix>/tmp/...              runtime scratch (tempdir)
+	//   <prefix>/tempest.conf         environment file (envfile)
+	Prefix        string
+	Bindir        string
+	Localstatedir string
+	TempDir       string
+	EnvFile       string
+
+	// Install locations for service integration. SystemdDir defaults to
+	// /etc/systemd/system and SysvinitDir to /etc/init.d.
 	SystemdDir   string
 	SysvinitDir  string
-	EnvDir       string
 	WithSysvinit bool
 
 	WithGoCapnp string
@@ -65,27 +70,27 @@ func (c *Config) ParseFlags(args []string, name string, errorHandling flag.Error
 	fs.StringVar(&c.User, "user", "sandstorm", "the user to run as")
 	fs.StringVar(&c.Group, "group", "sandstorm", "the group to run as")
 
-	fs.StringVar(&c.Prefix, "prefix", "/usr/local", "install prefix")
-	fs.StringVar(&c.ExecPrefix, "exec-prefix", "", "executable prefix (default ${PREFIX})")
-	fs.StringVar(&c.Bindir, "bindir", "", "path for executables (default ${EXEC_PREFIX}/bin)")
-	fs.StringVar(&c.Libdir, "libdir", "",
-		`path for versioned program files (default "${PREFIX}/lib")`)
-	fs.StringVar(&c.Libexecdir, "libexecdir", "",
-		`path for legacy helper commands (default "${PREFIX}/libexec")`)
+	fs.StringVar(&c.Prefix, "prefix", "/opt/tempest", "install prefix")
+	fs.StringVar(&c.Bindir, "bindir", "", "path for executables (default ${PREFIX}/bin)")
 	fs.StringVar(&c.Localstatedir, "localstatedir", "",
-		`path to store run-time data (default "${PREFIX}/var/lib")`)
+		`path to store run-time data (default "${PREFIX}/var")`)
+	fs.StringVar(&c.TempDir, "tempdir", "",
+		`path for runtime temporary files (default "${PREFIX}/tmp")`)
+	fs.StringVar(&c.EnvFile, "env-file", "",
+		`path for the environment file and its example (default "${PREFIX}/tempest.conf")`)
 	fs.StringVar(&c.SystemdDir, "systemd-dir", "",
-		`path for the systemd unit (default "${PREFIX}/lib/systemd/system")`)
+		`path for the systemd unit (default "/etc/systemd/system")`)
 	fs.StringVar(&c.SysvinitDir, "sysvinit-dir", "",
 		`path for the sysvinit script (default "/etc/init.d")`)
-	fs.StringVar(&c.EnvDir, "env-dir", "",
-		`path for the environment file and example (default "/etc/tempest")`)
 	fs.BoolVar(&c.WithSysvinit, "with-sysvinit", false,
 		"also install a sysvinit script")
 
 	fs.StringVar(&c.WithGoCapnp, "with-go-capnp", "", "path to go-capnp source")
 
 	// currently unused, but permitted, for compatibility with gnu coding guidelines/autoconf.
+	fs.String("exec-prefix", "", "unused (binaries go to ${PREFIX}/bin)")
+	fs.String("libdir", "", "unused (releases live in ${PREFIX}/tempest-<version>)")
+	fs.String("libexecdir", "", "unused")
 	fs.String("sbindir", "", "unused")
 	fs.String("sysconfdir", "", "unused")
 	fs.String("sharedstatedir", "", "unused")
@@ -109,29 +114,26 @@ func (c *Config) ParseFlags(args []string, name string, errorHandling flag.Error
 // Normalize fills in the derived install paths. It is also applied when
 // reading config.json so a config written before a field existed still works.
 func (c *Config) Normalize() {
-	if c.ExecPrefix == "" {
-		c.ExecPrefix = c.Prefix
+	if c.Prefix == "" {
+		c.Prefix = "/opt/tempest"
 	}
 	if c.Bindir == "" {
-		c.Bindir = c.ExecPrefix + "/bin"
-	}
-	if c.Libdir == "" {
-		c.Libdir = c.Prefix + "/lib"
-	}
-	if c.Libexecdir == "" {
-		c.Libexecdir = c.Prefix + "/libexec"
+		c.Bindir = c.Prefix + "/bin"
 	}
 	if c.Localstatedir == "" {
-		c.Localstatedir = c.Prefix + "/var/lib"
+		c.Localstatedir = c.Prefix + "/var"
+	}
+	if c.TempDir == "" {
+		c.TempDir = c.Prefix + "/tmp"
+	}
+	if c.EnvFile == "" {
+		c.EnvFile = c.Prefix + "/tempest.conf"
 	}
 	if c.SystemdDir == "" {
-		c.SystemdDir = c.Prefix + "/lib/systemd/system"
+		c.SystemdDir = "/etc/systemd/system"
 	}
 	if c.SysvinitDir == "" {
 		c.SysvinitDir = "/etc/init.d"
-	}
-	if c.EnvDir == "" {
-		c.EnvDir = "/etc/tempest"
 	}
 }
 
@@ -143,25 +145,24 @@ func (c Config) GoSrc() string {
 // configured install paths.
 var (
 	Prefix = %q
-	Libexecdir = %q
 	Localstatedir = %q
+	TempDir = %q
+	EnvFile = %q
 )
 `,
 		c.Prefix,
-		c.Libexecdir,
 		c.Localstatedir,
+		c.TempDir,
+		c.EnvFile,
 	)
 }
 
 func (c Config) CSrc() string {
-	return fmt.Sprintf(`
-#pragma once
+	return fmt.Sprintf(`#pragma once
 #define PREFIX %q
-#define LIBEXECDIR %q
 #define LOCALSTATEDIR %q
 `,
 		c.Prefix,
-		c.Libexecdir,
 		c.Localstatedir,
 	)
 }
@@ -203,15 +204,20 @@ func ensureInstallDir(path string, mode os.FileMode, uid, gid int) error {
 	return nil
 }
 
-// installStateDirs creates/repairs the localstatedir directories the service
-// user needs. <localstatedir>/tmp must be traversable by the unprivileged
-// service user, while <localstatedir>/tmp/tempest belongs to that user.
+// installStateDirs creates/repairs the state and temp directories the service
+// user needs. <tempdir> belongs to the service user (0700) and its parent must
+// be traversable; <localstatedir>/sandstorm/mnt is the sandbox mount point.
 func installStateDirs(c Config, uid, gid int) error {
-	tmpParent := stagedPath(c.Localstatedir + "/tmp")
-	tempDir := stagedPath(c.Localstatedir + "/tmp/tempest")
+	rootDir := stagedPath(c.Prefix)
+	tempDir := stagedPath(c.TempDir)
 	mntDir := stagedPath(c.Localstatedir + "/sandstorm/mnt")
-	if err := ensureInstallDir(tmpParent, 0755, -1, -1); err != nil {
+	if err := ensureInstallDir(rootDir, 0755, -1, -1); err != nil {
 		return err
+	}
+	if parent := stagedPath(filepath.Dir(c.TempDir)); parent != tempDir {
+		if err := ensureInstallDir(parent, 0755, -1, -1); err != nil {
+			return err
+		}
 	}
 	if err := ensureInstallDir(tempDir, 0700, uid, gid); err != nil {
 		return err
@@ -636,7 +642,7 @@ func run(args ...string) {
 		fs.BoolVar(&opts.force, "force", false, "overwrite an existing unit or init script")
 		fs.StringVar(&opts.systemdDir, "systemd-dir", "", "override the systemd unit directory")
 		fs.StringVar(&opts.sysvinitDir, "sysvinit-dir", "", "override the sysvinit script directory")
-		fs.StringVar(&opts.envDir, "env-dir", "", "override the environment directory")
+		fs.StringVar(&opts.envFile, "env-file", "", "override the environment file path")
 		var withSysvinit bool
 		fs.BoolVar(&withSysvinit, "with-sysvinit", false, "also install a sysvinit script")
 		chkfatal(fs.Parse(args[1:]))
@@ -654,25 +660,25 @@ func run(args ...string) {
 		if opts.sysvinitDir != "" {
 			c.SysvinitDir = opts.sysvinitDir
 		}
-		if opts.envDir != "" {
-			c.EnvDir = opts.envDir
+		if opts.envFile != "" {
+			c.EnvFile = opts.envFile
 		}
 		if opts.withSysvinit != nil {
 			c.WithSysvinit = *opts.withSysvinit
 		}
-		// M5-05b R1: all three binaries live in the versioned directory
-		// <libdir>/tempest/<version>/; <bindir>/tempest is a stable symlink
-		// through <libdir>/tempest/current, which the updater swaps.
+		// Sandstorm-like flat release layout: all three binaries live in
+		// <prefix>/tempest-<version>/; <prefix>/latest is a symlink to the
+		// active release and <bindir>/tempest points through it.
 		versionJSON, err := exec.Command("./_build/tempest", "version", "--json").Output()
 		chkfatal(err)
 		version, err := tempestVersionFromJSON(versionJSON)
 		chkfatal(err)
-		versionDir := c.tempestLibDir() + "/" + version
+		versionDir := c.versionDir(version)
 		installExe(c, "tempest", versionDir, "cap_net_bind_service+ep")
 		installExe(c, "tempest-sandbox-launcher", versionDir,
 			"cap_sys_admin,cap_net_admin,cap_mknod+ep")
 		installExe(c, "tempest-grain-agent", versionDir, "")
-		chkfatal(installSymlink(stagedPath(c.tempestLibDir()+"/current"), version))
+		chkfatal(installSymlink(stagedPath(c.latestLink()), releaseName(version)))
 		binTarget, err := tempestBinLinkTarget(c)
 		chkfatal(err)
 		chkfatal(installSymlink(stagedPath(c.Bindir+"/tempest"), binTarget))

@@ -2,7 +2,7 @@
 
 This page installs Tempest on a Debian or Ubuntu host from a source checkout,
 using the systemd service, and creates the first administrator. Commands assume
-a checkout at the current directory and the default prefix `/usr/local`.
+a checkout at the current directory and the default prefix `/opt/tempest`.
 
 ## Prerequisites
 
@@ -50,7 +50,7 @@ The server's systemd unit runs as the unprivileged user `sandstorm` in group
 
 ```sh
 sudo groupadd --system sandstorm
-sudo useradd --system --gid sandstorm --home-dir /usr/local/var/lib/sandstorm --no-create-home --shell /usr/sbin/nologin sandstorm
+sudo useradd --system --gid sandstorm --home-dir /opt/tempest/var/sandstorm --no-create-home --shell /usr/sbin/nologin sandstorm
 ```
 
 If you choose different names, pass `--user NAME --group GROUP` to
@@ -72,13 +72,13 @@ as root, so pass both through: without `PATH` it cannot find `go`, and without
 `make install` builds and installs:
 
 - the three server binaries (`tempest`, `tempest-sandbox-launcher`,
-  `tempest-grain-agent`) into `<prefix>/lib/tempest/<version>/`, with a
-  `current` symlink and a stable `<prefix>/bin/tempest` symlink;
-- the systemd unit `<prefix>/lib/systemd/system/tempest.service`;
-- an example environment file `/etc/tempest/env.example`;
+  `tempest-grain-agent`) into `<prefix>/tempest-<version>/`, with a
+  `<prefix>/latest` symlink to the active release and a stable
+  `<prefix>/bin/tempest` symlink pointing through it;
+- the systemd unit `/etc/systemd/system/tempest.service`;
+- an example configuration file `<prefix>/tempest.conf.example`;
 - an empty `<localstatedir>/sandstorm/mnt` mount point;
-- `<localstatedir>/tmp` (mode 0755, so the service user can traverse it) and
-  `<localstatedir>/tmp/tempest` (mode 0700, owned by the service user);
+- `<tempdir>` (mode 0700, owned by the service user);
 - `/sys/fs/cgroup/tempest` (mode 0755, owned by the service user) with the
   `cpu`, `memory`, and `pids` controllers delegated in `cgroup.subtree_control`,
   so the sandbox launcher can create per-grain cgroups and the shell can show
@@ -86,32 +86,29 @@ as root, so pass both through: without `PATH` it cannot find `go`, and without
   install elsewhere) this step is skipped; without cgroup v2 grains run without
   resource limits and install logs a warning.
 
-It does **not** create the `sandstorm` user, create `/etc/tempest/env`, or chown
+It does **not** create the `sandstorm` user, create `<prefix>/tempest.conf`, or chown
 your sandstorm data directory. Do the latter two now (substitute your
-`--prefix` and `--localstatedir` if you changed them; defaults are `/usr/local`
-and `/usr/local/var/lib`):
+`--prefix` and `--localstatedir` if you changed them; defaults are
+`/opt/tempest` and `/opt/tempest/var`):
 
 ```sh
-sudo install -d -m 0755 /usr/local/var/lib/tmp
-sudo install -d -m 0755 -o sandstorm -g sandstorm /usr/local/var/lib/sandstorm
-sudo install -d -m 0700 -o sandstorm -g sandstorm /usr/local/var/lib/tmp/tempest
-sudo chown -R sandstorm:sandstorm /usr/local/var/lib/sandstorm
-sudo install -m 0640 -o root -g sandstorm /etc/tempest/env.example /etc/tempest/env
+sudo install -d -m 0755 -o sandstorm -g sandstorm /opt/tempest/var/sandstorm
+sudo chown -R sandstorm:sandstorm /opt/tempest/var/sandstorm
+sudo install -m 0640 -o root -g sandstorm /opt/tempest/tempest.conf.example /opt/tempest/tempest.conf
 ```
 
-Creating `<localstatedir>/tmp` explicitly with mode 0755 matters if it already
-exists with restrictive permissions: the server cannot start if any parent of
-its temp directory denies the service user traversal. Re-running
-`sudo env PATH="$PATH" HOME="$HOME" make install` repairs both directories and
-the `/sys/fs/cgroup/tempest` delegation too.
+`make install` creates `<tempdir>` with mode 0700 owned by the service user;
+its parent must be traversable. Re-running
+`sudo env PATH="$PATH" HOME="$HOME" make install` repairs the directory modes
+and the `/sys/fs/cgroup/tempest` delegation too.
 
-App installs unpack the package under `<localstatedir>/tmp/tempest` and then
+App installs unpack the package under `<tempdir>` and then
 move the extracted tree into `<localstatedir>/sandstorm/apps/<pkgID>`. If those
-two paths are on different filesystems (for example, `/usr/local/var/lib/tmp`
-on a tmpfs mount), the cross-device rename fails and Tempest falls back to
-copying the tree into the apps directory and deleting the unpacked copy. No
-extra configuration is needed; keep enough free space under the apps directory
-for the copy.
+two paths are on different filesystems (for example, `/opt/tempest/tmp` on a
+tmpfs mount), the cross-device rename fails and Tempest falls back to copying
+the tree into the apps directory and deleting the unpacked copy. No extra
+configuration is needed; keep enough free space under the apps directory for
+the copy.
 
 The launcher carries the file capabilities
 `cap_sys_admin,cap_net_admin,cap_mknod+ep`; the `tempest` binary carries
@@ -120,7 +117,7 @@ server as the unprivileged `sandstorm` user, never as root.
 
 ## Configure the essentials
 
-Edit `/etc/tempest/env`. systemd's environment file format is one `KEY=VALUE`
+Edit `/opt/tempest/tempest.conf`. systemd's environment file format is one `KEY=VALUE`
 per line: no `export`, and no shell variable expansion. At minimum set:
 
 ```sh
@@ -133,7 +130,7 @@ setting and [TLS](tls.md) for ACME and reverse-proxy details.
 
 Command-line tools such as `tempest cert` and `tempest-make-invite` read
 `BASE_URL` from the process environment or the stored database setting, not
-from `/etc/tempest/env`. Passing it inline with `env` is the simplest way to
+from `/opt/tempest/tempest.conf`. Passing it inline with `env` is the simplest way to
 target the right host before the server has stored settings.
 
 ## DNS
@@ -160,11 +157,11 @@ the generated `ca.pem` to client trust stores to avoid browser warnings; see
 [TLS](tls.md)):
 
 ```sh
-sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempest cert self-signed
+sudo -u sandstorm env BASE_URL=https://tempest.example.com /opt/tempest/bin/tempest cert self-signed
 ```
 
 For a trusted wildcard certificate using ACME DNS-01, follow [TLS](tls.md). You
-can also supply `HTTPS_CERT_FILE` and `HTTPS_KEY_FILE` in `/etc/tempest/env`
+can also supply `HTTPS_CERT_FILE` and `HTTPS_KEY_FILE` in `/opt/tempest/tempest.conf`
 (the key must be owned by the server user and have mode 0600).
 
 ## Start the service
@@ -215,7 +212,7 @@ sudo env PATH="$PATH" HOME="$HOME" make uninstall
 ```
 
 Pass `ARGS=--purge` to also delete `<localstatedir>/sandstorm` and
-`<localstatedir>/tmp/tempest`:
+`<tempdir>`:
 
 ```sh
 sudo env PATH="$PATH" HOME="$HOME" make uninstall ARGS=--purge

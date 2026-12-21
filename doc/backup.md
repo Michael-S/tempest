@@ -39,7 +39,7 @@ data, so treat it as a secret.
 tempest-backup.json         manifest: formatVersion, tempestVersion, created, hostname
 sandstorm.sqlite3           consistent SQLite snapshot (VACUUM INTO, not a live copy)
 session-key                 seals cookies; required for users to stay logged in
-env                         copy of the env file if it was readable (e.g. /etc/tempest/env)
+env                         copy of the env file if it was readable (e.g. /opt/tempest/tempest.conf)
 apps/<pkgID>/...            installed package images
 grains/<grainID>/sandbox/... grain data (the sandbox /var tree)
 acme/...                    ACME account key/registration/attempts, when present
@@ -52,7 +52,7 @@ Not included:
 - `mnt/` (the sandbox bind-mount point; restore recreates it),
 - sockets (including `control.sock`) and other special files,
 - `backup.lock`,
-- package-unpack scratch under `<localstatedir>/tmp/tempest`,
+- package-unpack scratch under `<tempdir>`,
 - runtime container state (containers are restarted lazily).
 
 The archive is only a Tempest backup: it is not a Sandstorm backup and does not
@@ -83,7 +83,7 @@ Restore behaviour:
 - Runs pending database migrations on the restored database, so a backup from an
   older release is upgraded.
 - **Env-file rule:** the archive's `env` is written back to `--env-file`
-  (default `/etc/tempest/env`) only when that target file already exists.
+  (default `/opt/tempest/tempest.conf`) only when that target file already exists.
   Otherwise it remains at `<sandstormDir>/env`; the summary prints the path and
   the operator decides whether to install it.
 - `--sandstorm-dir DIR`, `--env-file PATH`, `--owner user:group` override

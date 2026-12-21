@@ -140,8 +140,9 @@ the self-hosted VM runner, where the toolchain is installed under
 `/usr/local` (see [Self-hosted runner VM](#self-hosted-runner-vm)). Steps:
 
 1. Clean state from the previous run: lazily unmount
-   `/usr/local/var/lib/sandstorm/mnt`, remove
-   `/usr/local/var/lib/sandstorm` and `/usr/local/var/lib/tmp/tempest`, and
+   `/opt/tempest/var/sandstorm/mnt`, remove
+   `/opt/tempest/var/sandstorm`, `/opt/tempest/tmp`, any
+   `/opt/tempest/tempest-*` releases and `/opt/tempest/latest`, and
    remove any leftover `/sys/fs/cgroup/tempest/*` directories.
 2. `make build` and `make test-app`.
 3. `sudo env PATH="$PATH" HOME="$HOME" make install` (installs the launcher with its
@@ -152,8 +153,8 @@ the self-hosted VM runner, where the toolchain is installed under
    `make install` runs `go run ./internal/make`: sudo's `secure_path` does not
    include `/usr/local/go/bin`, and Go needs `HOME` to find the module cache.
 4. Prepare state for the `sandstorm` user: create
-   `/usr/local/var/lib/sandstorm` and the Go cache directories owned by
-   `sandstorm`, chown `/usr/local/var/lib/sandstorm` recursively, and make the
+   `/opt/tempest/var/sandstorm` and the Go cache directories owned by
+   `sandstorm`, chown `/opt/tempest/var/sandstorm` recursively, and make the
    checkout world-readable so `sudo -u sandstorm` can read it.
 5. `sudo -u sandstorm env TEMPEST_PRIVILEGED_TESTS=1
    ./scripts/run-privileged-tests.sh -race`. The wrapper requires
@@ -257,7 +258,7 @@ runs on failure and writes:
 - `test-output.log` / `e2e-output.log` — the captured verbose test and e2e
   runs (the grain debug log is an in-memory ring, so the app's output appears
   in these logs when a test or the launcher printed it);
-- `app-logs/` — any `*.log` files under `/usr/local/var/lib/sandstorm/grains`;
+- `app-logs/` — any `*.log` files under `/opt/tempest/var/sandstorm/grains`;
 - `sandstorm.sqlite3` — a consistent copy of the database made with SQLite's
   backup API, then scrubbed: secret settings are replaced with `[REDACTED]`
   (the same `_SECRET`/`_PASSWORD`/`_KEY` rule as `settings.IsSecret`,
@@ -265,7 +266,7 @@ runs on failure and writes:
   vacuumed so replaced values do not survive in free pages;
 - `README.txt` — what was collected and what was skipped.
 
-The session key (`/usr/local/var/lib/sandstorm/session-key`) is never copied:
+The session key (`/opt/tempest/var/sandstorm/session-key`) is never copied:
 without it the database cannot mint or decrypt session cookies. Artifacts are
 kept for 14 days.
 
@@ -316,7 +317,7 @@ Create the server user and group (same as [Install](../install.md)):
 
 ```sh
 sudo groupadd --system sandstorm
-sudo useradd --system --gid sandstorm --home-dir /usr/local/var/lib/sandstorm \
+sudo useradd --system --gid sandstorm --home-dir /opt/tempest/var/sandstorm \
   --no-create-home --shell /usr/sbin/nologin sandstorm
 ```
 

@@ -11,10 +11,10 @@ on your local network.
 OFFLINE_MODE=true
 ```
 
-You can set it in `/etc/tempest/env` and restart, or in `/admin/settings` (the
+You can set it in `/opt/tempest/tempest.conf` and restart, or in `/admin/settings` (the
 server reads it per check; ACME is configured at startup, so changing it for
 ACME requires a restart). The `tempest` CLI reads `OFFLINE_MODE` from the
-process environment, then `/etc/tempest/env`, then the database setting.
+process environment, then `/opt/tempest/tempest.conf`, then the database setting.
 
 ## What it gates
 
@@ -69,7 +69,7 @@ Additional flags for an uninstalled or test layout:
 - `--db PATH` — database path (default `<sandstorm-dir>/sandstorm.sqlite3`);
 - `--packages-dir DIR` — apps directory (default `<sandstorm-dir>/apps`);
 - `--temp-dir DIR` — unpack scratch directory (default
-  `<localstatedir>/tmp/tempest`).
+  `<tempdir>`).
 
 The command verifies the package with `spk.Unpack` and checks the manifest's
 declared app API range against the server's supported version (see

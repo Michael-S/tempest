@@ -32,8 +32,8 @@ The launcher's paths are compile-time constants from the installed layout
 (`config.h`): package images under `<localstatedir>/sandstorm/apps/<pkg-id>/`,
 grain storage under `<localstatedir>/sandstorm/grains/<grain-id>/sandbox/`, the
 new root's mount point at `<localstatedir>/sandstorm/mnt`, and the grain agent
-beside the launcher in the versioned directory (falling back to
-`<libexecdir>/tempest/tempest-grain-agent`).
+beside the launcher in the release directory (falling back to
+`<prefix>/latest/tempest-grain-agent`).
 
 Exit statuses are part of its contract:
 
@@ -197,14 +197,14 @@ in order:
 
 1. `make build` and `sudo env PATH="$PATH" HOME="$HOME" make install` (see
    [Install](../install.md#build-and-install)). Installation puts
-   `tempest-sandbox-launcher` beside the versioned
-   binaries with its file capabilities
-   (`getcap /usr/local/lib/tempest/current/tempest-sandbox-launcher` should show
+   `tempest-sandbox-launcher` in the active release directory with its file
+   capabilities
+   (`getcap /opt/tempest/latest/tempest-sandbox-launcher` should show
    the three `cap_sys_admin,cap_net_admin,cap_mknod` file capabilities with
    `+ep`), creates the `sandstorm/mnt`
    mount point, and installs `tempest-grain-agent` in the same directory.
 2. Make the state directories writable by the server user
-   (`<localstatedir>/sandstorm`, `<localstatedir>/tmp/tempest`). `make install`
+   (`<localstatedir>/sandstorm`, `<tempdir>`). `make install`
    creates and delegates `/sys/fs/cgroup/tempest` to that user with
    `+cpu +memory +pids` in `cgroup.subtree_control`; verify it exists and is
    writable by the server user (see `doc/develop/ci.md` for the runner

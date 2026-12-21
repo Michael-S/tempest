@@ -16,14 +16,52 @@ func testConfig(t *testing.T) Config {
 	c := Config{
 		User:   "sandstorm",
 		Group:  "sandstorm",
-		Prefix: filepath.Join(root, "usr/local"),
+		Prefix: filepath.Join(root, "opt", "tempest"),
 	}
 	c.Normalize()
 	// Keep every install path inside the test's temp tree.
 	c.SystemdDir = filepath.Join(root, "etc/systemd/system")
 	c.SysvinitDir = filepath.Join(root, "etc/init.d")
-	c.EnvDir = filepath.Join(root, "etc/tempest")
 	return c
+}
+
+// TestConfigDefaults pins the Sandstorm-like flat layout defaults.
+func TestConfigDefaults(t *testing.T) {
+	var c Config
+	c.Normalize()
+	want := map[string]string{
+		"Prefix":        "/opt/tempest",
+		"Bindir":        "/opt/tempest/bin",
+		"Localstatedir": "/opt/tempest/var",
+		"TempDir":       "/opt/tempest/tmp",
+		"EnvFile":       "/opt/tempest/tempest.conf",
+		"SystemdDir":    "/etc/systemd/system",
+		"SysvinitDir":   "/etc/init.d",
+	}
+	got := map[string]string{
+		"Prefix":        c.Prefix,
+		"Bindir":        c.Bindir,
+		"Localstatedir": c.Localstatedir,
+		"TempDir":       c.TempDir,
+		"EnvFile":       c.EnvFile,
+		"SystemdDir":    c.SystemdDir,
+		"SysvinitDir":   c.SysvinitDir,
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+	target, err := tempestBinLinkTarget(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target != "../latest/tempest" {
+		t.Errorf("tempestBinLinkTarget = %q, want ../latest/tempest", target)
+	}
+	if got := c.versionDir("1.2.3"); got != "/opt/tempest/tempest-1.2.3" {
+		t.Errorf("versionDir = %q", got)
+	}
 }
 
 // TestUnitFileContainsUserAndExecStart generates the unit into a temp dir and
@@ -68,7 +106,7 @@ func TestUnitFileContainsUserAndExecStart(t *testing.T) {
 		"Group":                "sandstorm",
 		"Type":                 "simple",
 		"ExecStart":            c.Bindir + "/tempest",
-		"EnvironmentFile":      "-" + c.EnvDir + "/env",
+		"EnvironmentFile":      "-" + c.EnvFile,
 		"ProtectHome":          "yes",
 		"ProtectSystem":        "strict",
 		"PrivateTmp":           "no", // sandbox pivot_root mounts need this off
@@ -89,8 +127,8 @@ func TestUnitFileContainsUserAndExecStart(t *testing.T) {
 	if !strings.Contains(rw, c.Localstatedir+"/sandstorm") {
 		t.Errorf("ReadWritePaths %q does not include the sandstorm data dir", rw)
 	}
-	if !strings.Contains(rw, c.Localstatedir+"/tmp/tempest") {
-		t.Errorf("ReadWritePaths %q does not include the server temp dir", rw)
+	if !strings.Contains(rw, c.TempDir) {
+		t.Errorf("ReadWritePaths %q does not include the runtime temp dir", rw)
 	}
 	if !strings.Contains(string(data), "WantedBy=multi-user.target") {
 		t.Errorf("unit missing [Install] WantedBy")
@@ -184,13 +222,13 @@ func TestUninstallKeepsDataByDefault(t *testing.T) {
 
 	touched := []string{
 		filepath.Join(c.Bindir, "tempest"),
-		filepath.Join(c.Libdir, "tempest/1.0.0/tempest"),
-		filepath.Join(c.Libdir, "tempest/current"),
-		filepath.Join(c.Libexecdir, "tempest/tempest-sandbox-launcher"),
-		filepath.Join(c.Libexecdir, "tempest/tempest-grain-agent"),
+		filepath.Join(c.versionDir("1.0.0"), "tempest"),
+		c.latestLink(),
+		filepath.Join(c.Prefix, "staging", "1.2.3"),
+		filepath.Join(c.Prefix, "tempest-1.0.0.old"),
 		filepath.Join(c.SystemdDir, "tempest.service"),
 		filepath.Join(c.SysvinitDir, "tempest"),
-		filepath.Join(c.EnvDir, "env.example"),
+		c.EnvFile + ".example",
 	}
 	for _, p := range touched {
 		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
@@ -231,10 +269,10 @@ func TestUninstallKeepsDataByDefault(t *testing.T) {
 // file is never overwritten.
 func TestEnvExampleIsSystemdSyntaxAndEnvIsPreserved(t *testing.T) {
 	c := testConfig(t)
-	if err := os.MkdirAll(c.EnvDir, 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(c.EnvFile), 0755); err != nil {
 		t.Fatal(err)
 	}
-	envPath := filepath.Join(c.EnvDir, "env")
+	envPath := c.EnvFile
 	if err := os.WriteFile(envPath, []byte("SMTP_PASSWORD=keep-me\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -243,40 +281,44 @@ func TestEnvExampleIsSystemdSyntaxAndEnvIsPreserved(t *testing.T) {
 	if err := installEnvExample(c, []byte(src)); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(c.EnvDir, "env.example"))
+	examplePath := c.EnvFile + ".example"
+	data, err := os.ReadFile(examplePath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := string(data)
 	if strings.Contains(got, "export ") {
-		t.Errorf("env.example still contains shell 'export':\n%s", got)
+		t.Errorf("tempest.conf.example still contains shell 'export':\n%s", got)
 	}
 	if !strings.Contains(got, "ACME_DIRECTORY_URL='https://example.test/dir'") {
-		t.Errorf("env.example lost a setting:\n%s", got)
+		t.Errorf("tempest.conf.example lost a setting:\n%s", got)
 	}
 	if !strings.Contains(got, "EnvironmentFile") || !strings.Contains(got, "NOT a shell script") {
-		t.Errorf("env.example does not document systemd syntax:\n%s", got)
+		t.Errorf("tempest.conf.example does not document systemd syntax:\n%s", got)
+	}
+	if !strings.Contains(got, c.EnvFile) {
+		t.Errorf("tempest.conf.example does not name the config path %q:\n%s", c.EnvFile, got)
 	}
 	env, err := os.ReadFile(envPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(env) != "SMTP_PASSWORD=keep-me\n" {
-		t.Errorf("existing env file was modified: %q", env)
+		t.Errorf("existing config file was modified: %q", env)
 	}
 }
 
 func TestProtectHomeWarning(t *testing.T) {
 	c := testConfig(t)
-	c.Localstatedir = "/opt/tempest/var/lib"
+	c.Localstatedir = "/opt/tempest/var"
 	if w := protectHomeWarning(c); w != "" {
 		t.Errorf("unexpected warning for /opt path: %s", w)
 	}
-	c.Localstatedir = "/home/operator/var/lib"
+	c.Localstatedir = "/home/operator/var"
 	if w := protectHomeWarning(c); !strings.Contains(w, "ProtectHome") {
 		t.Errorf("expected ProtectHome warning, got %q", w)
 	}
-	c.Localstatedir = "/root/var/lib"
+	c.Localstatedir = "/root/var"
 	if w := protectHomeWarning(c); w == "" {
 		t.Errorf("expected warning for /root localstatedir")
 	}
@@ -293,7 +335,7 @@ func TestSysvinitScript(t *testing.T) {
 		"USER=sandstorm",
 		"GROUP=sandstorm",
 		"DAEMON=" + c.Bindir + "/tempest",
-		"ENVFILE=" + c.EnvDir + "/env",
+		"ENVFILE=" + c.EnvFile,
 		"serve",
 	} {
 		if !strings.Contains(script, want) {
@@ -315,7 +357,7 @@ func TestSysvinitScript(t *testing.T) {
 }
 
 // TestSanitizeVersionDir: the installed version becomes a safe directory name
-// under <libdir>/tempest/ (M5-05b R1).
+// under <prefix>/tempest-<version>/ (M5-05b R1).
 func TestSanitizeVersionDir(t *testing.T) {
 	for in, want := range map[string]string{
 		"1.2.3":                 "1.2.3",
@@ -349,62 +391,41 @@ func TestTempestVersionFromJSON(t *testing.T) {
 }
 
 // TestTempestBinLinkTarget: for the default layout the stable bin symlink is
-// ../lib/tempest/current/tempest, as R1 specifies.
+// ../latest/tempest.
 func TestTempestBinLinkTarget(t *testing.T) {
-	c := Config{Prefix: "/usr/local"}
+	c := Config{Prefix: "/opt/tempest"}
 	c.Normalize()
 	got, err := tempestBinLinkTarget(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "../lib/tempest/current/tempest" {
-		t.Errorf("tempestBinLinkTarget = %q, want ../lib/tempest/current/tempest", got)
+	if got != "../latest/tempest" {
+		t.Errorf("tempestBinLinkTarget = %q, want ../latest/tempest", got)
 	}
 }
 
-// TestInstallStateDirsRepairsTmpParentPermissions covers the startup failure
-// where <localstatedir>/tmp was left 0700 (for example because an earlier
-// six-digit-mode MkdirAll of TempDir created it): installStateDirs must make
-// the parent traversable, give the service user its temp directory, and set
-// the expected modes.
-func TestInstallStateDirsRepairsTmpParentPermissions(t *testing.T) {
+// TestInstallStateDirsPreparesRootTempAndMnt covers the install step that
+// creates the install root (0755), the service user's temp directory (0700),
+// and the sandbox mount point (0755).
+func TestInstallStateDirsPreparesRootTempAndMnt(t *testing.T) {
 	c := testConfig(t)
-	tmpParent := filepath.Join(c.Localstatedir, "tmp")
-	if err := os.MkdirAll(tmpParent, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(tmpParent, 0700); err != nil {
-		t.Fatal(err)
-	}
 
 	if err := installStateDirs(c, os.Getuid(), os.Getgid()); err != nil {
 		t.Fatal(err)
 	}
 
-	fi, err := os.Stat(tmpParent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0755 {
-		t.Errorf("%s mode = %o, want 0755", tmpParent, fi.Mode().Perm())
-	}
-
-	tempDir := filepath.Join(tmpParent, "tempest")
-	fi, err = os.Stat(tempDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0700 {
-		t.Errorf("%s mode = %o, want 0700", tempDir, fi.Mode().Perm())
-	}
-
-	mntDir := filepath.Join(c.Localstatedir, "sandstorm", "mnt")
-	fi, err = os.Stat(mntDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0755 {
-		t.Errorf("%s mode = %o, want 0755", mntDir, fi.Mode().Perm())
+	for path, want := range map[string]os.FileMode{
+		c.Prefix:  0755,
+		c.TempDir: 0700,
+		filepath.Join(c.Localstatedir, "sandstorm", "mnt"): 0755,
+	} {
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != want {
+			t.Errorf("%s mode = %o, want %o", path, fi.Mode().Perm(), want)
+		}
 	}
 }
 
@@ -544,7 +565,7 @@ func TestInstallSymlinkReplacesExisting(t *testing.T) {
 	if err := os.WriteFile(path, []byte("old binary"), 0750); err != nil {
 		t.Fatal(err)
 	}
-	target := "../lib/tempest/current/tempest"
+	target := "../latest/tempest"
 	if err := installSymlink(path, target); err != nil {
 		t.Fatalf("installSymlink: %v", err)
 	}

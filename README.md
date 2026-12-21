@@ -20,7 +20,7 @@ parity with the original Sandstorm. Additional goals, in any order:
 make
 sudo env PATH="$PATH" HOME="$HOME" make install
 sudo systemctl daemon-reload
-sudo -u sandstorm env BASE_URL=https://tempest.example.com /usr/local/bin/tempest cert self-signed
+sudo -u sandstorm env BASE_URL=https://tempest.example.com /opt/tempest/bin/tempest cert self-signed
 sudo systemctl enable --now tempest
 ```
 

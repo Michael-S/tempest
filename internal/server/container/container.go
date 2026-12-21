@@ -28,11 +28,11 @@ import (
 	"zenhack.net/go/util/exn"
 )
 
-// sandboxLauncherPath returns the tempest-sandbox-launcher executable. Since
-// M5-05b the binaries live together in the versioned directory
-// (<prefix>/lib/tempest/<version>/), so the launcher is a sibling of the
-// running tempest binary. The old <libexecdir>/tempest location is kept as a
-// fallback for a binary run outside that layout (tests, _build).
+// sandboxLauncherPath returns the tempest-sandbox-launcher executable. The
+// binaries live together in the versioned release directory
+// (<prefix>/tempest-<version>/), so the launcher is a sibling of the running
+// tempest binary. The <prefix>/latest fallback covers a binary run outside that
+// layout (tests, _build).
 func sandboxLauncherPath() string {
 	if exe, err := os.Executable(); err == nil {
 		p := filepath.Join(filepath.Dir(exe), "tempest-sandbox-launcher")
@@ -40,7 +40,7 @@ func sandboxLauncherPath() string {
 			return p
 		}
 	}
-	return config.Libexecdir + "/tempest/tempest-sandbox-launcher"
+	return config.Prefix + "/latest/tempest-sandbox-launcher"
 }
 
 // ApplyProjectQuota assigns a filesystem project quota id and hard quota

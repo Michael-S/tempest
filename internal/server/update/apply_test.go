@@ -70,13 +70,13 @@ func writeVersionDir(t *testing.T, dir, contentPrefix string) {
 func newApplyFixture(t *testing.T, currentVersion string) *applyFixture {
 	t.Helper()
 	root := t.TempDir()
-	prefix := filepath.Join(root, "usr", "local")
+	prefix := filepath.Join(root, "opt", "tempest")
 	layout := DefaultLayout(prefix)
 	writeVersionDir(t, layout.VersionDir(currentVersion), "old-")
 	if err := os.MkdirAll(layout.StagingRoot(), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := swapSymlink(layout.CurrentLink(), currentVersion); err != nil {
+	if err := swapSymlink(layout.CurrentLink(), VersionName(currentVersion)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(layout.BinLink), 0755); err != nil {
@@ -128,7 +128,10 @@ func (f *applyFixture) currentTarget() string {
 	f.t.Helper()
 	target, err := os.Readlink(f.layout.CurrentLink())
 	if err != nil {
-		f.t.Fatalf("readlink current: %v", err)
+		f.t.Fatalf("readlink latest: %v", err)
+	}
+	if strings.HasPrefix(target, "tempest-") {
+		return strings.TrimPrefix(target, "tempest-")
 	}
 	return target
 }
@@ -244,7 +247,7 @@ func TestAtomicSwap(t *testing.T) {
 	}
 	f.assertExists(f.layout.VersionDir("1.0.0"), false)
 	f.assertExists(f.layout.OldDir("1.0.0"), true)
-	f.assertExists(f.layout.StagingDir("1.2.0"), false)
+	f.assertExists(filepath.Join(f.layout.StagingRoot(), "1.2.0"), false)
 	for _, bin := range InstallBinaries {
 		p := f.layout.VersionDir("1.2.0") + "/" + bin.Name
 		data, err := os.ReadFile(p)
@@ -323,7 +326,7 @@ func assertRefused(t *testing.T, f *applyFixture, newVersion string) {
 		t.Errorf("current -> %q, want it unchanged at %q", got, f.current)
 	}
 	f.assertExists(f.layout.VersionDir(newVersion), false)
-	f.assertExists(f.layout.StagingDir(newVersion), false)
+	f.assertExists(filepath.Join(f.layout.StagingRoot(), newVersion), false)
 	if len(f.svc.calls) != 0 {
 		t.Errorf("service calls = %v, want none", f.svc.calls)
 	}
