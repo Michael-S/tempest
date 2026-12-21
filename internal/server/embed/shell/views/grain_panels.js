@@ -7,6 +7,7 @@
 // innerHTML. Importing this module registers the grain-settings route.
 
 import {
+  closeButton,
   el,
   replaceChildren,
   setAttr,
@@ -607,15 +608,8 @@ function buildRevokeModal(confirm, grainId, t, dispatch) {
       ),
     ]),
   ]);
-  const closeButton = el(
-    "button",
-    {
-      type: "button",
-      class: "close-button",
-      "aria-label": t("common.cancel"),
-      onclick: () => dispatch({ type: "CancelRevokeCapability" }),
-    },
-    t("common.cancel")
+  const closeBtn = closeButton(t("common.cancel"), () =>
+    dispatch({ type: "CancelRevokeCapability" })
   );
   return el(
     "div",
@@ -628,7 +622,7 @@ function buildRevokeModal(confirm, grainId, t, dispatch) {
     [
       el("div", { class: "modal-dialog__popup", tabindex: "-1" }, [
         el("div", { class: "modal-dialog__content" }, content),
-        el("div", { class: "modal-dialog__close" }, closeButton),
+        el("div", { class: "modal-dialog__close" }, closeBtn),
       ]),
     ]
   );

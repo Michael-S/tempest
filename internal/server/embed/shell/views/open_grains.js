@@ -7,7 +7,7 @@
 // for as long as its slot holds the same grain, and only an explicit close
 // replaces it with a div.dummy-node. Never splice or reorder the slot list.
 
-import { el, replaceChildren, setAttr, setText } from "../dom.js";
+import { closeButton, el, replaceChildren, setAttr, setText } from "../dom.js";
 import {
   closeGrain,
   registerMessage,
@@ -37,15 +37,12 @@ function confirmMessage(text) {
   return false;
 }
 
-function makeOpenGrainRow(id, options) {
+function makeOpenGrainRow(id, options, closeLabel) {
   const link = el("a", { class: "open-grain-tab__title" });
-  const closeButton = el("button", {
-    type: "button",
-    class: "close-button",
-  });
+  const closeBtn = closeButton(closeLabel);
   const titleRow = el("div", { class: "open-grain-tab__title-row" }, [
     link,
-    closeButton,
+    closeBtn,
   ]);
 
   const shareLink = el("a", {
@@ -93,7 +90,7 @@ function makeOpenGrainRow(id, options) {
     li,
     titleRow,
     link,
-    closeButton,
+    closeButton: closeBtn,
     menuNav,
     menuList,
     shareLink,
@@ -111,7 +108,7 @@ function makeOpenGrainRow(id, options) {
     ctx: null,
   };
 
-  closeButton.addEventListener("click", () => {
+  closeBtn.addEventListener("click", () => {
     const dispatch = (row.ctx && row.ctx.dispatch) || options.dispatch;
     if (dispatch) {
       dispatch({ type: "CloseGrain", id: row.id });
@@ -326,7 +323,7 @@ export function createOpenGrainSidebar(listNode, options = {}) {
       seen.add(id);
       let row = rows.get(id);
       if (!row) {
-        row = makeOpenGrainRow(id, options);
+        row = makeOpenGrainRow(id, options, ctx.t("grain.close"));
         rows.set(id, row);
       }
       updateOpenGrainRow(row, grains[id] || { id }, st, ctx, options);

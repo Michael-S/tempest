@@ -128,21 +128,21 @@ function isOffline(st = state) {
   );
 }
 
-function localText(key, fallback) {
+function localText(key) {
   if (state.l10n && typeof state.l10n.t === "function") {
     const text = state.l10n.t(key);
-    if (text !== "" && text !== key) {
+    if (text !== "") {
       return text;
     }
   }
-  return fallback;
+  return key;
 }
 
-function errorMessage(err, fallbackKey, fallback) {
+function errorMessage(err, fallbackKey) {
   if (err && typeof err.message === "string" && err.message !== "") {
     return err.message;
   }
-  return localText(fallbackKey, fallback);
+  return localText(fallbackKey);
 }
 
 async function fetchMarket(method, path) {
@@ -157,7 +157,7 @@ async function fetchMarket(method, path) {
     ) {
       dispatch({
         type: "MarketFailed",
-        error: localText("errors.market_index_read", "could not read the app index"),
+        error: localText("errors.market_index_read"),
       });
       return false;
     }
@@ -169,7 +169,7 @@ async function fetchMarket(method, path) {
   } catch (err) {
     dispatch({
       type: "MarketFailed",
-      error: errorMessage(err, "errors.request_failed", "request failed"),
+      error: errorMessage(err, "errors.request_failed"),
     });
     return false;
   }
@@ -206,7 +206,7 @@ export async function installMarket(appId, pkgUrl, force = false) {
   if (url === "") {
     dispatch({
       type: "MarketFailed",
-      error: localText("errors.market_no_url", "this app has no package URL"),
+      error: localText("errors.market_no_url"),
     });
     return false;
   }
@@ -228,7 +228,7 @@ export async function installMarket(appId, pkgUrl, force = false) {
     dispatch({
       type: "MarketInstallDone",
       appId: id,
-      error: errorMessage(err, "errors.market_install", "could not install the app"),
+      error: errorMessage(err, "errors.market_install"),
     });
     return false;
   }

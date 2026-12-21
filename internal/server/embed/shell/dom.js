@@ -60,6 +60,26 @@ export function el(tag, attrs, children) {
 // h is the concise alias for el used by view modules.
 export const h = el;
 
+// closeButton creates an icon-only modal close button. label is the translated
+// label (used as both visible text and aria-label); an empty label throws so an
+// unlabeled icon button cannot be rendered. onClick is optional.
+export function closeButton(label, onClick) {
+  const text = label === null || label === undefined ? "" : String(label);
+  if (text.trim() === "") {
+    throw new Error("closeButton requires a non-empty aria-label");
+  }
+  return el(
+    "button",
+    {
+      type: "button",
+      class: "close-button",
+      "aria-label": text,
+      onclick: onClick,
+    },
+    text
+  );
+}
+
 // setText replaces a node's text content.
 export function setText(node, text) {
   node.textContent = text === null || text === undefined ? "" : String(text);

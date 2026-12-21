@@ -134,3 +134,60 @@ func TestUnnormalizedCatalogFailsCheck(t *testing.T) {
 		t.Fatalf("expected normalization failure, got:\n%s", errOut.String())
 	}
 }
+
+func writeJSFile(t *testing.T, root, rel, src string) {
+	t.Helper()
+	path := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIntlGenScansJSShell(t *testing.T) {
+	root := makeTree(t, "package main\n", "package main\n",
+		"{\n  \"js.double\": \"Double\",\n  \"js.single\": \"Single\"\n}\n")
+	writeJSFile(t, root, "internal/server/embed/shell/views/x.js",
+		"const a = t(\"js.double\", 1);\nconst b = ctx.t('js.single');\n")
+	var out, errOut bytes.Buffer
+	if code := run(root, true, &out, &errOut); code != 0 {
+		t.Fatalf("check exit = %d; stderr:\n%s", code, errOut.String())
+	}
+
+	// A key used only in JS but missing from the catalog is reported.
+	missingRoot := makeTree(t, "package main\n", "package main\n",
+		"{\n  \"js.present\": \"Present\"\n}\n")
+	writeJSFile(t, missingRoot, "internal/server/embed/shell/sub/y.js",
+		"const a = t('js.present');\nconst b = t(\"js.missing\");\n")
+	errOut.Reset()
+	if code := run(missingRoot, true, &out, &errOut); code != 1 {
+		t.Fatalf("missing check exit = %d, want 1; stderr:\n%s", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "missing key: js.missing") {
+		t.Fatalf("missing JS key not reported:\n%s", errOut.String())
+	}
+	if strings.Contains(errOut.String(), "unused key: js.present") {
+		t.Fatalf("JS-used key reported unused:\n%s", errOut.String())
+	}
+
+	// t("key") inside a comment, string literal, template literal or regex
+	// literal does not count as a use.
+	commentRoot := makeTree(t, "package main\n", "package main\n",
+		"{\n  \"js.commented\": \"Commented\"\n}\n")
+	writeJSFile(t, commentRoot, "internal/server/embed/shell/x.js",
+		"// t(\"js.commented\")\n"+
+			"/* ctx.t(\"js.commented\") */\n"+
+			"const s = \"t(\\\"js.commented\\\")\";\n"+
+			"const p = 't(\"js.commented\")';\n"+
+			"const q = `t(\"js.commented\")`;\n"+
+			"const r = /t\\(\"js.commented\"\\)/;\n")
+	errOut.Reset()
+	if code := run(commentRoot, true, &out, &errOut); code != 1 {
+		t.Fatalf("commented check exit = %d, want 1; stderr:\n%s", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "unused key: js.commented") {
+		t.Fatalf("key in comment/string/template/regex counted as used:\n%s", errOut.String())
+	}
+}

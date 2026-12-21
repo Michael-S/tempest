@@ -233,7 +233,7 @@ export function appendError(err) {
   if (err && typeof err.message === "string" && err.message !== "") {
     text = err.message;
   } else if (err === undefined || err === null) {
-    text = "unknown error";
+    text = state.l10n.t("errors.unknown");
   } else {
     text = String(err);
   }
@@ -297,7 +297,7 @@ export function dispatch(message) {
     typeof message !== "object" ||
     typeof message.type !== "string"
   ) {
-    appendError("invalid message");
+    appendError(state.l10n.t("errors.invalid_message"));
     scheduleRender();
     return;
   }
@@ -1837,7 +1837,7 @@ export async function updateGrainApp(id) {
       const message =
         res && typeof res.message === "string" && res.message !== ""
           ? res.message
-          : "update failed";
+          : state.l10n.t("errors.update_failed");
       dispatch({ type: "AddError", error: message });
       return false;
     }
@@ -2089,7 +2089,7 @@ export async function uninstallPackage(id) {
       const reason =
         res && typeof res.reason === "string" && res.reason !== ""
           ? res.reason
-          : "uninstall failed";
+          : state.l10n.t("errors.uninstall_failed");
       dispatch({ type: "UninstallPackageFailed", id, reason });
       return false;
     }

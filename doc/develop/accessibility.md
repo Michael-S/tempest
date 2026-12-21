@@ -1,8 +1,8 @@
 # Accessibility and responsive layout
 
-The wasm shell aims to be usable without a mouse, readable by screen readers,
-and legible at 360x640. This page records the implementation, the automated
-gates, and the manual audit checklist (M7-03b).
+The wasm and JavaScript shells aim to be usable without a mouse, readable by
+screen readers, and legible at 360x640. This page records the implementation,
+the automated gates, and the manual audit checklist (M7-03b).
 
 ## Automated checks
 
@@ -12,8 +12,10 @@ The repository runs these checks in `./scripts/run-tests.sh`:
 |---|---|---|
 | Palette contrast | `TestContrastRatios` (`internal/server/embed`) | Parses the light and dark theme variables out of `internal/server/embed/style.css`, resolves `var()` indirection, and asserts WCAG contrast >= 4.5:1 for every text/background pairing the shell renders. |
 | Modal focus trap | `TestModalFocusTrapReleases` (`internal/common/a11y`) | The pure focus-trap state machine: Tab/Shift+Tab wrap inside the dialog, `Close` releases the trap and returns the trigger exactly once, and an inactive trap never consumes Tab. |
-| Icon-only labels | `TestIconsHaveAriaLabels` (`internal/browser/intl`) | AST gate over `internal/browser/main`: every `.close-button` control must carry an `aria-label`. |
-| Catalog strings | `TestNoHardcodedStringsInShell` and `intlgen -check` | New labels go through `internal/browser/intl/locales/en.json`; no hard-coded UI text. |
+| Icon-only labels (wasm) | `TestIconsHaveAriaLabels` (`internal/browser/intl`) | AST gate over `internal/browser/main`: every `.close-button` control must carry an `aria-label`. |
+| Close-button helper (JS) | `a11y_gate.test.js` (`internal/server/embed/jstest`) | Asserts `closeButton()` in `shell/dom.js` sets `class="close-button"`, `type="button"` and a non-empty `aria-label`, rejects an empty label, and scans the shell JS sources so no module creates a `.close-button` literal outside the helper. |
+| Modal focus trap (JS) | `a11y.test.js` and `a11y_gate.test.js` (`internal/server/embed/jstest`) | DOM-stub coverage: Tab/Shift+Tab wrap inside the topmost `.modal-dialog`, Escape dispatches `EscapeKey`, and closing releases the trap and restores focus to the trigger. |
+| Catalog strings | `TestNoHardcodedStringsInShell`, `TestJSNoHardcodedStrings` and `intlgen -check` | New labels go through `internal/browser/intl/locales/en.json`; no hard-coded UI text in either shell. |
 
 ## What the shell does
 
@@ -24,8 +26,10 @@ The repository runs these checks in `./scripts/run-tests.sh`:
   focusable control and traps Tab/Shift+Tab inside the dialog.
 - **Screen readers (R2, R3):** `viewModal` renders `role="dialog"`,
   `aria-modal="true"` and an `aria-label` naming the dialog. Icon-only
-  `.close-button` controls have an `aria-label`. The grain `<iframe>` has a
-  `title` naming the grain (`grain.iframe_title`).
+  `.close-button` controls have an `aria-label`; JS views create them through
+  the shared `closeButton(label)` helper in `shell/dom.js`, which refuses an
+  empty label. The grain `<iframe>` has a `title` naming the grain
+  (`grain.iframe_title`).
 - **Escape and focus restore (R2):** the shell listens for `Escape` while a
   modal is present and sends `EscapeKey`, which closes the dialog the same way
   its close button does (dismisses the offer, cancels the powerbox picker, or

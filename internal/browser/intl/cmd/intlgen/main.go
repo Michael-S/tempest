@@ -21,12 +21,15 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"zenhack.net/go/tempest/internal/browser/intl/jsscan"
 )
 
 const catalogPath = "internal/browser/intl/locales/en.json"
@@ -35,6 +38,13 @@ const catalogPath = "internal/browser/intl/locales/en.json"
 var scanDirs = []string{
 	"internal/browser/main",
 	"internal/server/main",
+}
+
+// scanJSDirs hold the JavaScript shell sources; extractKeys walks their .js
+// files recursively and collects t("key") calls (M12-20). The Go shell scan
+// above stays until M12-22 removes internal/browser/main.
+var scanJSDirs = []string{
+	"internal/server/embed/shell",
 }
 
 // templateDirs hold extracted server HTML templates. They contain no .go files,
@@ -147,6 +157,40 @@ func extractKeys(root string) (map[string]bool, error) {
 			if err := extractFile(filepath.Join(dir, name), used); err != nil {
 				return nil, err
 			}
+		}
+	}
+	for _, rel := range scanJSDirs {
+		dir := filepath.Join(root, rel)
+		if _, err := os.Stat(dir); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, err
+		}
+		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				if entry.Name() == "jstest" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(entry.Name(), ".js") {
+				return nil
+			}
+			src, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			for _, key := range jsscan.TKeys(string(src)) {
+				used[key] = true
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
 	for _, rel := range templateDirs {

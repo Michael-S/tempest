@@ -43,6 +43,7 @@ make test-app
 ./scripts/run-tests.sh -race -coverprofile=_build/coverage.out -covermode=atomic
 ./scripts/coverage.sh --check-file _build/coverage.out
 ./scripts/run-wasm-tests.sh
+./scripts/run-js-tests.sh
 ```
 
 The unit step wraps the test command in `set -o pipefail` before `tee` so a
@@ -50,9 +51,13 @@ failing `go test` cannot be masked by the log tee. The coverage gate compares
 the profile total with `scripts/coverage-baseline.txt` and fails when it drops
 more than 1.0 percentage point; the profile is uploaded as the `coverage`
 artifact (on success and failure, 14-day retention). The wasm shell tests use
-the Node preinstalled on `ubuntu-latest`; `run-wasm-tests.sh` exits 1 under CI
-when `node` or the wasm exec wrapper is missing, so the suite cannot silently
-skip.
+the Node preinstalled on `ubuntu-latest`, and `run-js-tests.sh` runs the
+JavaScript shell's `node --test` suite with the same preinstalled Node (no npm
+install or bundler). `run-wasm-tests.sh` exits 1 under CI when `node` or the
+wasm exec wrapper is missing, and `run-js-tests.sh` exits 1 under CI when
+`node` is missing, so neither suite can silently skip. The Go unit suite also
+runs the hardcoded-string gates (`TestNoHardcodedStringsInShell` and
+`TestJSNoHardcodedStrings`).
 
 The toolchain is cached: Go modules and the user-local toolchain
 (`~/.local/go`, `~/.local/bin`, `~/.local/tinygo`,
@@ -107,6 +112,11 @@ generates the schema code with `./configure --use-tinygo=false` and
 - `shellcheck scripts/*.sh`;
 - `actionlint` at the repository root (reads `.github/actionlint.yaml` for
   the `tempest-privileged` label);
+- the `intl` gates: `go generate ./internal/browser/intl/...` must leave
+  `internal/browser/intl/locales/en.json` unchanged, and
+  `go run ./internal/browser/intl/cmd/intlgen -root . -check` fails on a
+  missing, unused or unnormalized key across both the Go/JS shell scans and
+  the server templates;
 - `scripts/check-fixmes.sh`;
 - `scripts/check-workflows.sh` (workflow supply-chain gate, see below);
 - `govulncheck` over the host and wasm package groups. It queries the

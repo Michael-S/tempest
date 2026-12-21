@@ -4,21 +4,8 @@
 // here autofocuses; the dialogs use the shared .modal-dialog markup so
 // a11y.js's focus trap and Escape handler find them.
 
-import { el, setAttr, setText } from "../dom.js";
+import { closeButton, el, setAttr, setText } from "../dom.js";
 import { parseHostList } from "../powerbox.js";
-
-function closeButton(label, onClick) {
-  return el(
-    "button",
-    {
-      type: "button",
-      class: "close-button",
-      "aria-label": label,
-      onclick: onClick,
-    },
-    label
-  );
-}
 
 function modal(title, content, close) {
   return el(

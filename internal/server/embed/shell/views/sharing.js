@@ -7,7 +7,13 @@
 // textContent/el, never innerHTML. Importing this module registers the
 // share-grain and sharing routes.
 
-import { el, replaceChildren, setAttr, setText } from "../dom.js";
+import {
+  closeButton,
+  el,
+  replaceChildren,
+  setAttr,
+  setText,
+} from "../dom.js";
 import { registerRoute } from "../state.js";
 import { formatUnixDate } from "./format.js";
 import { copyTextToClipboard } from "./grain_panels.js";
@@ -449,8 +455,7 @@ export function createShareDialogView() {
   const popup = el("div", { class: "modal-dialog__popup", tabindex: "-1" });
   const content = el("div", { class: "modal-dialog__content" });
   const closeWrapper = el("div", { class: "modal-dialog__close" });
-  const closeButton = el("button", { type: "button", class: "close-button" });
-  closeWrapper.appendChild(closeButton);
+  let closeBtn = null;
   popup.appendChild(content);
   popup.appendChild(closeWrapper);
   modal.appendChild(popup);
@@ -481,8 +486,20 @@ export function createShareDialogView() {
 
       const modalTitle = t("share.title", title);
       setAttr(modal, "aria-label", modalTitle);
-      setText(closeButton, t("share.close"));
-      setAttr(closeButton, "aria-label", t("share.close"));
+      const closeLabel = t("share.close");
+      if (!closeBtn) {
+        closeBtn = closeButton(closeLabel);
+        closeBtn.addEventListener("click", () => {
+          const ctx = view.currentCtx;
+          if (ctx && typeof ctx.dispatch === "function" && view.currentId !== "") {
+            ctx.dispatch({ type: "CloseShareDialog", id: view.currentId });
+          }
+        });
+        closeWrapper.appendChild(closeBtn);
+      } else {
+        setText(closeBtn, closeLabel);
+        setAttr(closeBtn, "aria-label", closeLabel);
+      }
 
       let modeNode;
       if (dialog.link) {
@@ -559,13 +576,6 @@ export function createShareDialogView() {
       }
     },
   };
-
-  closeButton.addEventListener("click", () => {
-    const ctx = view.currentCtx;
-    if (ctx && typeof ctx.dispatch === "function" && view.currentId !== "") {
-      ctx.dispatch({ type: "CloseShareDialog", id: view.currentId });
-    }
-  });
 
   return view;
 }
