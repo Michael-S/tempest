@@ -190,4 +190,5 @@ Named in R3: `TestShellActivity`, `TestShellMarkActivityRead`,
   parity mapping. `M12-15` has since been implemented, and `M12-16` has since
   been implemented; `M12-17` has since been implemented, `M12-18` has since
   been implemented, `M12-19a` has since been implemented, and `M12-19b` has
-  since been implemented; `M12-21` is next in plan order.
+  since been implemented; `M12-21` and `M12-22` followed and closed the M12
+  plan.

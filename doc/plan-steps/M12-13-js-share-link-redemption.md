@@ -82,8 +82,8 @@ the token is a bearer secret carried in the URL fragment, which never reaches
 the server in the HTTP request line (the fragment stays client-side). The JS
 sends it in the JSON body with the CSRF header. The server-side helper is the
 same code as `ExternalApi.Restore`, so an old link continues to work for both
-shells during migration; the old wasm shell's `#/shared/<token>` path is
-unchanged until M12-22.
+shells during migration; the old wasm shell's `#/shared/<token>` path was
+unchanged until M12-22 removed the old shell.
 
 ## Steps
 
@@ -181,4 +181,5 @@ JS: `redeem.test.js`.
   `M12-14` and `M12-15` have since been implemented, and `M12-16` has since
   been implemented; `M12-17` has since been implemented, `M12-18` has since
   been implemented, `M12-19a` has since been implemented, and `M12-19b` has
-  since been implemented; `M12-21` is next in plan order.
+  since been implemented; `M12-21` and `M12-22` followed and closed the M12
+  plan.

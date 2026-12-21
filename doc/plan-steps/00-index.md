@@ -168,7 +168,7 @@ name; look the table up in the migration that creates it.
 | `M12-19b` | implemented |
 | `M12-20` | implemented |
 | `M12-21` | implemented |
-| `M12-22` | planned |
+| `M12-22` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -2520,8 +2520,9 @@ Decisions locked in with the user (2026-12-19):
   (state + message dispatch + render scheduling), `router.js` (hash route
   parsing), `dom.js` (element/attribute/text/event helpers and stable node
   reuse), `i18n.js`, `a11y.js`, `tabs.js`, `powerbox.js`, `views/*.js`.
-  `internal/server/embed/index-js.html` loads
-  `<script type="module" src="shell/main.js"></script>` and `style.css`.
+  `internal/server/embed/index.html` loads
+  `<script type="module" src="shell/main.js"></script>` and `style.css`
+  (M12-22 made this the only shell document; `index-js.html` is gone).
   Keep all existing CSS class names, element structure, ARIA attributes,
   strings/keys and route hashes (`#/apps`, `#/market`, `#/grains`, `#/trash`,
   `#/sharing`, `#/published`, `#/api-tokens`, `#/account/sessions`,
@@ -2532,19 +2533,23 @@ Decisions locked in with the user (2026-12-19):
   delegation. Grain iframes must keep DOM node identity and stable order
   (dummy slots, hidden with the same classes) exactly like `GrainDomOrder`:
   never remove/recreate an open iframe except on explicit close.
-- **Selector:** `HTTPConfig.Shell` read from env `WEBUI_SHELL` (`wasm`
-  default, `js`); `GET /` and `GET /index.html` serve `index.html` for wasm or
-  `index-js.html` for js; all other embedded assets keep the existing
-  `http.FileServer`. An invalid value logs a warning and falls back to wasm.
-  The final step removes the selector and serves JS only.
-- **Tests:** `scripts/run-js-tests.sh` mirrors `scripts/run-wasm-tests.sh`:
-  requires `node` (exit 2 locally, exit 1 under `CI` when missing), runs
-  `node --test internal/server/embed/jstest`. `internal/server/embed/jstest/dom_stub.js`
+- **Selector (removed by M12-22):** during the migration `HTTPConfig.Shell`
+  read from env `WEBUI_SHELL` (`wasm` default, `js`), `GET /` and `GET
+  /index.html` served `index.html` for wasm or `index-js.html` for js, and an
+  invalid value logged a warning and fell back to wasm. The final step removed
+  the selector, `WEBUI_SHELL`, `index-js.html` and the Go/WASM shell;
+  `/` and `/index.html` now unconditionally serve the embedded `index.html`
+  (the JS loader) with `Cache-Control: no-cache`.
+- **Tests:** `scripts/run-js-tests.sh` (introduced alongside the deleted
+  wasm test runner) requires `node` (exit 2 locally, exit 1 under `CI` when
+  missing), runs `node --test internal/server/embed/jstest`, and is the
+  client suite now that M12-22 removed the Go/WASM shell.
+  `internal/server/embed/jstest/dom_stub.js`
   is a minimal in-repo DOM stub (createElement, textContent, attributes,
   classList, appendChild, addEventListener, querySelector/All,
   localStorage/sessionStorage, confirm) with no external packages.
   `internal/server/embed/package.json` contains only `{"type":"module"}`.
-  `make check` runs the JS tests while the shell exists.
+  `make check` runs the JS tests (and no longer needs TinyGo, M12-22).
 - **i18n:** catalog stays in `internal/browser/intl/locales/en.json`; JS calls
   `t("key", ...args)` and loads the catalog from `GET /shell/api/locale/{locale}`
   (added in `M12-03`); `t` reproduces `intl.L10N.T` semantics: `{0}`/`{1}`
@@ -2581,7 +2586,13 @@ Decisions locked in with the user (2026-12-19):
 | `M12-19b` | `M12-19b-js-published-sites-and-api-tokens.md` | implemented | M12-03, M12-19a |
 | `M12-20` | `M12-20-js-i18n-and-accessibility-gates.md` | implemented | M12-03, M12-05, M12-06, M12-08, M12-10, M12-12, M12-13, M12-15, M12-17, M12-18, M12-19a, M12-19b |
 | `M12-21` | `M12-21-browser-parity-verification.md` | implemented | M12-20 (and all JS feature steps above) |
-| `M12-22` | `M12-22-remove-go-wasm-shell-and-tinygo.md` | planned | M12-21 |
+| `M12-22` | `M12-22-remove-go-wasm-shell-and-tinygo.md` | implemented | M12-21 |
+
+All M12 steps are implemented. `M12-22` removed the `WEBUI_SHELL` selector,
+`index-js.html`, `cmd/webui`, `internal/browser/main`, the TinyGo/wasm build
+and test tooling and the unused Go shell dependencies; `/` and `/index.html`
+now always serve the single JavaScript shell, and `make check` runs the JS
+tests without TinyGo.
 
 The existing HTTP routes the JS shell reuses unchanged (do not duplicate them
 under `/shell/api/`): `/logout`, `/account/sessions*`, `/account/profile`,

@@ -259,4 +259,5 @@ legacy-import parity mapping.
   references). `./scripts/run-tests.sh -count=1 -timeout 30m` passes. The manual
   browser smoke check (publish/unpublish and create/revoke a token) was not run
   (no dev server or installed launcher on this host); the page and action flow
-  are covered by the JS tests. `M12-21` is next in plan order.
+  are covered by the JS tests. `M12-21` and `M12-22` followed and closed the
+  M12 plan.

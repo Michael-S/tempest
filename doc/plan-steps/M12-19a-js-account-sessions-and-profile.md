@@ -252,4 +252,5 @@ no new catalog keys (every `sessions.*`, `profile.*`, `nav.*`, `common.*` and
   The manual browser smoke check (revoke a second session, edit/save profile,
   upload avatar) was not run (no dev server or installed launcher on this
   host); the page and action flow are covered by the JS tests. `M12-19b` has
-  since been implemented; `M12-21` is next in plan order.
+  since been implemented; `M12-21` and `M12-22` followed and closed the M12
+  plan.

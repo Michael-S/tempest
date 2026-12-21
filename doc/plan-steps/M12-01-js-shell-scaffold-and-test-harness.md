@@ -113,7 +113,7 @@ R7. Add the shell selector:
 R8. Add `./scripts/run-js-tests.sh` to the `check` target of `Makefile` (next
    to `run-wasm-tests.sh`). Document the command in `doc/develop/testing.md`
    in one short paragraph (Node built-in test runner, no npm dependencies; the
-   wasm suite still exists until M12-22).
+   wasm shell suite existed until M12-22 removed it).
 
 ## Design
 

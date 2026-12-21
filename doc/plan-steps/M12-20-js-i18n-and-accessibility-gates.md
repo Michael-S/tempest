@@ -244,4 +244,5 @@ Named in R5.
   browser accessibility check was not run (no dev server/browser); covered by
   the DOM-stub and source-scan tests. Developer docs updated in
   `doc/develop/{i18n,accessibility,ci}.md`. No schema change, so no
-  legacy-import parity mapping. `M12-21` has since been implemented; **`M12-22` is next in plan order.**
+  legacy-import parity mapping. `M12-21` and `M12-22` followed and closed the
+  M12 plan.

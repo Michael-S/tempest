@@ -5,7 +5,7 @@ Plan item: M12.22
 Depends on: M12-21
 Blocks: nothing
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -193,3 +193,73 @@ API. No new server behavior is introduced in this step.
   `git check-ignore` the paths to know whether they were tracked.
 - Do not leave the selector env var in code/config docs; the final shell is
   unconditional. `WEBUI_SHELL` in historical plan-step files is fine.
+
+## Implementation notes
+
+- **R1 (single JS shell).** `internal/server/embed/index.html` is now the JS
+  loader (copied from the deleted `index-js.html`); `index-js.html`,
+  `wasm_exec.js`, `webui.wasm` and `embed/.gitignore` are gone, and
+  `embed.go` no longer embeds `*.wasm`/`*.js` (only `*.html`, `*.css`,
+  `shell`, `_dev/*`, `icons/*`). `HTTPConfig.Shell` and the `WEBUI_SHELL`
+  parsing in `config.go` were removed. `server.go`'s `handleShellIndex` serves
+  the embedded `index.html` unconditionally at `/` and `/index.html` with
+  `text/html; charset=utf-8` and `Cache-Control: no-cache`. The selector tests
+  (`shell_selector_test.go`: `TestShellSelector`,
+  `TestHTTPConfigShellFromEnv`) were replaced by
+  `internal/server/main/shell_index_test.go`'s `TestShellIndexServesJSDocument`
+  (same HTML/header assertions plus the asset file-server checks).
+- **R2 (deleted shell/tooling).** Deleted `cmd/webui/`, `internal/browser/main/`,
+  `internal/browser/intl/shell_strings_test.go`,
+  `internal/browser/intl/string-allowlist.txt` (used only by the deleted Go
+  gate), and `scripts/run-wasm-tests.sh`. `internal/browser/intl` and
+  `intlgen` stay; `intlgen.scanDirs` is now only `internal/server/main` while
+  `scanJSDirs` still scans `internal/server/embed/shell`, and
+  `intlgen/main_test.go` moved its fixture Go source to `internal/server/main`.
+  `internal/make/make.go` lost `buildWebui`, `findWasmExecJs`, `copyFile`, the
+  `TinyGo`/`WithWasmExecJs` fields and flags, and `buildGo` no longer builds
+  the web UI; `Makefile` `check` no longer calls the deleted script, `clean`
+  no longer removes `webui.wasm`, and `update-deps` no longer fetches the
+  removed shell dependencies. `scripts/ci-install-tools.sh` no longer installs
+  TinyGo (`--minimal` still skips `spk`), `scripts/ci-lint.sh` dropped the
+  wasm vet/lint/govulncheck groups and comments, and `.golangci.yml`/
+  `coverage.sh` comments were updated. `go mod tidy` dropped
+  `zenhack.net/go/tea`, `zenhack.net/go/jsapi` and
+  `zenhack.net/go/websocket-capnp`; `zenhack.net/go/util` and the server
+  capnp/sqlite stack remain.
+  - **Deviation: the JS scan needed to account for helper wrappers.** With the
+    Go shell gone, `intlgen -check` reported ~49 live JS-shell keys as unused
+    because they are passed through local wrappers (`l10nText`, `localText`,
+    `currentT`, `translate`, `errorMessage`), ternaries in the key argument, or
+    a lookup table. `jsscan.TKeys` now scans the first key-bearing argument of
+    those helpers, collects `?`/`:` ternary branch literals (ignoring strings
+    in the condition), and skips nested expressions; `TestIntlGenScansJSHelperKeys`
+    covers wrappers/ternaries/missing keys. The remaining lookup-table call
+    sites were rewritten to call `t("key")` directly (`account.js` pronoun
+    labels, `sharing.js` expiry labels, `apps.js` installed-version label) so
+    the catalog has no invisible dynamic key.
+  - Seven keys used only by the removed Go shell (`apps.unreadable_manifest`,
+    `errors.apitokens_create`, `errors.no_login_install`,
+    `errors.no_login_shared_links`, `errors.no_login_uninstall`,
+    `errors.published_publish`, `powerbox.prepare_failed`) were removed from
+    `en.json`; `go generate` leaves the catalog normalized and
+    `intlgen -check` passes.
+- **R3 (docs and hygiene).** Updated `doc/develop/{testing,ci,i18n,accessibility,debugging,shell-bridge}.md`,
+  `doc/hardening.md`, `doc/install.md`, `doc/roadmap.md`,
+  `doc/frontend-client-resource-options.md` (option 8 marked implemented by
+  M12, option 2 obsolete, baseline rewritten for the JS shell),
+  `doc/resource-monitoring-options.md`, `CONTRIBUTING.md`, `Vagrantfile`, and
+  code comments referencing the deleted package. `scripts/fixme-allowlist.txt`
+  is empty and the `doc/hardening.md` accepted-risk list now records that the
+  two wasm-shell markers were removed with the shell.
+- **Tests / verification.** `go mod tidy` is stable; `make build` passed with
+  TinyGo absent from `PATH` (log shows only the C build, capnp generation and
+  Go executables). `./scripts/run-tests.sh -count=1 -timeout 30m`,
+  `./scripts/run-js-tests.sh` (156 tests), `./scripts/doc-check.sh`,
+  `./scripts/check-fixmes.sh`, `./scripts/ci-lint.sh` (gofmt, vet,
+  golangci-lint, intlgen gates, fixme/workflow gates, govulncheck) all pass.
+  Repository grep for `webui.wasm|cmd/webui|internal/browser/main|run-wasm-tests|TinyGo|tinygo|WEBUI_SHELL|index-js`
+  outside `doc/plan-steps/` returns no matches. The manual browser DoD was not
+  run (no browser/dev server here); the root-document serving is covered by
+  `TestShellIndexServesJSDocument` and the JS shell suite. No database schema
+  change, so no legacy-import parity mapping. This was the last planned step;
+  no planned steps remain.

@@ -311,4 +311,4 @@ catalog keys, so there is no legacy-import parity mapping.
   references). The manual browser/real-app offer and request check was not run
   (no dev server/installed launcher); the flows are covered by the JS tests.
 - `M12-18` has since been implemented, and `M12-19a` and `M12-19b` have since
-  been implemented; `M12-21` is next in plan order.
+  been implemented; `M12-21` and `M12-22` followed and closed the M12 plan.
