@@ -166,8 +166,8 @@ func bindListener(ctx context.Context, spec listenerSpec) (net.Listener, error) 
 // slowloris and streaming bounds of R4: request headers must arrive within 10s,
 // an idle keep-alive connection is dropped after 120s, and reads and writes are
 // unbounded because uploads and downloads stream for as long as the app needs.
-func newHTTPServer(handler http.Handler) *http.Server {
-	return &http.Server{
+func newHTTPServer(handler http.Handler, onShutdown ...func()) *http.Server {
+	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -175,6 +175,10 @@ func newHTTPServer(handler http.Handler) *http.Server {
 		WriteTimeout:      0,
 		MaxHeaderBytes:    1 << 20,
 	}
+	for _, fn := range onShutdown {
+		srv.RegisterOnShutdown(fn)
+	}
+	return srv
 }
 
 // tlsConfig builds the HTTPS configuration shared by every TLS listener, or

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -421,6 +422,48 @@ func TestShellEventStream(t *testing.T) {
 	assert.Equal(t, "can edit", got.VerbPhrase)
 	assert.Equal(t, "a shared document", got.Description)
 	assert.Equal(t, []string{"0x0020000000000001"}, got.Tags)
+}
+
+// TestShellEventStreamEndsOnShutdown covers the shutdown path: an open SSE
+// stream is an in-flight HTTP request, so without the shutdown hook
+// http.Server.Shutdown would wait out its whole grace period for it.
+func TestShellEventStreamEndsOnShutdown(t *testing.T) {
+	f := newShellPowerboxFixture(t)
+
+	ts := httptest.NewUnstartedServer(f.srv.Handler())
+	ts.Config.RegisterOnShutdown(f.srv.closeEventStreams)
+	ts.Start()
+	defer ts.Close()
+
+	reqCtx, reqCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer reqCancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, ts.URL+"/shell/api/events", nil)
+	require.NoError(t, err)
+	req.Host = "example.com"
+	req.AddCookie(f.aliceCookie)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer shutdownCancel()
+	start := time.Now()
+	require.NoError(t, ts.Config.Shutdown(shutdownCtx))
+	assert.Less(t, time.Since(start), 2*time.Second,
+		"shutdown must not wait out the grace period for an SSE stream")
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, resp.Body)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("SSE response did not end after shutdown")
+	}
 }
 
 // TestShellPowerboxMatch covers M12-16 R1/R3: network candidate detection,

@@ -262,6 +262,8 @@ func (s *server) handleShellEvents(w http.ResponseWriter, req *http.Request) {
 		select {
 		case <-req.Context().Done():
 			return
+		case <-s.eventStreamsClosed:
+			return
 		case offer := <-sink.ch:
 			data, err := json.Marshal(offer)
 			if err != nil {

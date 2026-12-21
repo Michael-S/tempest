@@ -107,7 +107,7 @@ func Main() {
 	for _, spec := range specs {
 		l, err := bindListener(ctx, spec)
 		util.Chkfatal(err)
-		httpSrv := newHTTPServer(handler)
+		httpSrv := newHTTPServer(handler, srv.closeEventStreams)
 		httpSrv.ConnState = hijacked.connState
 		servers = append(servers, httpSrv)
 		lg.Info("Listening",

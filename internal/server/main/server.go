@@ -226,6 +226,13 @@ type server struct {
 	// It is a value field with lazy map initialization so a minimal server
 	// value in a unit test is safe.
 	interfaceMetrics interfaceMetrics
+
+	// eventStreamsClosed is closed when the HTTP server begins shutting down,
+	// so long-lived shell streams (GET /shell/api/events) return instead of
+	// holding http.Server.Shutdown open until its grace period expires.
+	// eventsCloseOnce makes closing idempotent across listeners.
+	eventStreamsClosed chan struct{}
+	eventsCloseOnce    sync.Once
 }
 
 // Server state that requires synchronization when accessed by multiple goroutines;
@@ -299,6 +306,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 		resources:              newResourceSampler(),
 		grainResourcesDone:     make(chan struct{}),
 		grainResourcesInterval: grainResourceSampleInterval,
+		eventStreamsClosed:     make(chan struct{}),
 	}
 	// M9-03: capture each grain's final cgroup usage just before the exit
 	// path removes its cgroup directory, so a stopped container keeps its
@@ -1399,6 +1407,16 @@ func validTabID(tab string) bool {
 	}
 	_, err := base64.RawURLEncoding.DecodeString(tab)
 	return err == nil
+}
+
+// closeEventStreams ends every long-lived SSE stream (handleShellEvents) so a
+// graceful HTTP shutdown does not wait out its whole deadline for them.
+// Safe to call more than once and from any listener's shutdown hook.
+func (s *server) closeEventStreams() {
+	if s.eventStreamsClosed == nil {
+		return
+	}
+	s.eventsCloseOnce.Do(func() { close(s.eventStreamsClosed) })
 }
 
 func (s *server) Release() {
