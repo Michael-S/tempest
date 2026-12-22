@@ -179,7 +179,7 @@ name; look the table up in the migration that creates it.
 | `M13-08` | implemented |
 | `M13-09` | implemented |
 | `M14-01` | implemented |
-| `M14-02` | planned |
+| `M14-02` | implemented |
 | `M14-03` | planned |
 | `M14-04` | planned |
 | `M14-05` | planned |
@@ -2806,8 +2806,35 @@ Ordering and coordination notes:
   `open_grains.test.js` download test spies on the URL functions and captures
   the long timer to assert no synchronous revoke and cleanup afterwards (RED
   proven against the pre-step `state.js`). `make check` passes; no schema
-  change, so the importer and `M7-05a` parity table are untouched. **`M14-02`
-  is next in plan order** (it depends on `M13-02` and `M14-01`, both merged).
+  change, so the importer and `M7-05a` parity table are untouched.
+  `M14-02` followed it (below).
+- `M14-02` (streaming backup download) is implemented and was next in plan
+  order once `M14-01` merged. `internal/server/main/backup.go` gains
+  `requireBackupCSRF`, called from `handleGrainBackup` in place of
+  `requireShellCSRF`: it accepts the `X-Tempest-CSRF` header first without
+  reading the body, or (when the header is absent) a `csrf` field in an
+  `application/x-www-form-urlencoded` body capped at 4096 bytes with
+  `http.MaxBytesReader`; anything missing, wrong or oversize gets the same 403
+  JSON error and never stops the grain. `requireShellCSRF` is unchanged for
+  every other endpoint. The shell's `downloadBackup` in
+  `internal/server/embed/shell/state.js` no longer fetches the zip into a JS
+  Blob: it posts a hidden form (`method=post`, `action=/grain/<id>/backup`,
+  hidden `csrf` input, target a hidden iframe) appended to `document.body`,
+  removes the form right after `submit()`, and removes the hidden iframe after
+  a 60 s timer, so the browser streams the zip straight to disk. A missing
+  DOM part or empty CSRF token records `errors.backup_failed`. `dom_stub.js`
+  gained a `submit()` that sets `submitted` and dispatches `submit`; the
+  `open_grains.test.js` focused-tab test now asserts form/iframe/CSRF/no-fetch
+  and missing-token error instead of URL spies, and the fake server's unused
+  backup route was removed. Tests: `TestBackupAcceptsFormCSRF` and
+  `TestBackupRejectsFormCSRF` (five refusal cases) in `backup_test.go`; RED
+  proven by two Go mutations and one JS mutation. The new form literals were
+  added to `internal/server/embed/jstest/string-allowlist.txt` for
+  `TestJSNoHardcodedStrings`. `doc/backup.md` and
+  `doc/develop/shell-bridge.md` were updated in the code commit. No database
+  schema change, so the importer and `M7-05a` parity table are untouched.
+  **`M14-03` is next in plan order** (`Depends on: M13-08`, merged). See
+  `M14-02`'s Implementation notes.
 
 ## M14 security audit follow-ups
 
@@ -2835,10 +2862,11 @@ changes the database schema and none touches the legacy importer or the
 
 Ordering and coordination notes:
 
-- `M14-01` should land before `M14-02`: both edit `downloadBackup` in
-  `internal/server/embed/shell/state.js` and its `open_grains.test.js` test.
-  `M14-01` is the small deferred-revoke correctness fix; `M14-02` replaces the
-  blob fetch with a streaming form POST (header or `csrf` form field).
+- `M14-01` landed before `M14-02` (both implemented): both edited
+  `downloadBackup` in `internal/server/embed/shell/state.js` and its
+  `open_grains.test.js` test. `M14-01` was the small deferred-revoke
+  correctness fix; `M14-02` replaced the blob fetch with a streaming form
+  POST (header or `csrf` form field).
 - `M14-03` should land before `M14-05`: both edit `bodytimeout.go` and the
   `server` struct in `server.go`; `M14-03` generalizes the body-deadline
   override and `M14-05` replaces the restore slot channel with a per-account

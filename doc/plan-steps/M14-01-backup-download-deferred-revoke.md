@@ -62,7 +62,7 @@ A backup download started from the shell opens correctly in browsers that
 fetch blob URLs asynchronously: the object URL and anchor are cleaned up after
 a delay, never synchronously in the click handler. Existing fetch/CSRF/error
 behavior is unchanged until `M14-02` replaces the blob path with a streaming
-form POST.
+form POST (`M14-02` has since done so).
 
 ## Requirements
 
@@ -177,7 +177,7 @@ untouched.
   where `setTimeout` is absent; the existing DOM/URL guards are what keep the
   Node test stub working.
 - `M14-02` will remove the blob path; do not entangle this small fix with
-  server or form-POST changes.
+  server or form-POST changes (done after this step landed).
 
 ## Implementation notes
 
@@ -204,3 +204,7 @@ untouched.
   schema change; importer and `M7-05a` parity table untouched. The manual
   browser DoD was not run; the deferred-revoke timing contract is covered by
   the JS test (the Firefox 1282407 behaviour itself is browser-side).
+- Follow-up: `M14-02` (implemented) has since replaced this fetch/blob path
+  with the hidden form/iframe POST. `BACKUP_DOWNLOAD_REVOKE_DELAY_MS`, the URL
+  spies and the object-URL cleanup are gone; the cleanup delay constant is
+  now `BACKUP_DOWNLOAD_CLEANUP_DELAY_MS` for removing the hidden iframe.

@@ -243,5 +243,5 @@ this step's JS download path: `downloadBackup` revokes the blob object URL
 synchronously after `link.click()`, which cancels the download in
 Firefox/Safari, and `response.blob()` buffers the whole zip in tab memory.
 `M14-01` (implemented) defers the object-URL revocation by 60 s, and `M14-02`
-still plans to replace the blob path with a streaming form POST download
-(header or `csrf` form field).
+(implemented) then replaced the fetch/blob path with a streaming hidden
+form/iframe POST carrying the `csrf` field.

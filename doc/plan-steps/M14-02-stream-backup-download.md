@@ -5,7 +5,7 @@ Plan item: M14.2 (follow-up audit finding 2)
 Depends on: M13-02, M14-01
 Blocks: nothing
 Size: half a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -261,3 +261,70 @@ untouched.
 - `doc-check.sh` does not check `doc/plan-steps/`, but it does validate
   documented routes/commands elsewhere; update operator docs in the same
   commit as the code change.
+
+## Implementation notes
+
+- Server: `requireBackupCSRF` was added in `internal/server/main/backup.go`
+  just above `handleGrainBackup` and replaces the `requireShellCSRF` call at
+  the same point (after the live-session check, before `authorizeGrainBackup`
+  and `dropGrainRuntime`). It checks `X-Tempest-CSRF` first without touching
+  the body; when the header is empty it accepts only
+  `application/x-www-form-urlencoded` (via `mime.ParseMediaType`, so a
+  `; charset=utf-8` parameter passes), wraps the body in
+  `http.MaxBytesReader(w, req.Body, 4096)`, parses it and compares
+  `req.PostForm.Get("csrf")` in constant time. Wrong/missing/oversize token
+  returns the same 403 JSON `{"error":"invalid or missing CSRF token"}` as
+  `requireShellCSRF`; `requireShellCSRF` itself is unchanged.
+- Tests `TestBackupAcceptsFormCSRF` and `TestBackupRejectsFormCSRF` live in
+  `internal/server/main/backup_test.go`, built on the new
+  `backupFormRequest` helper. The reject test covers five cases: missing
+  field, wrong field, wrong content type (`text/plain`), missing content type
+  and an oversize body (> 4096 bytes with a valid token in it); each asserts
+  403, the JSON error message, no zip content type and that the grain
+  container is still present (not stopped). RED proven by two mutations:
+  restoring `requireShellCSRF` makes `TestBackupAcceptsFormCSRF` fail (403),
+  and `got = want` makes `TestBackupRejectsFormCSRF` fail.
+- JS shell: `downloadBackup` in `internal/server/embed/shell/state.js` is now
+  a hidden form/iframe navigation POST. It requires `document`,
+  `document.createElement`, `document.body.appendChild` and a non-empty
+  `getCSRFToken()`, else dispatches `errors.backup_failed` and returns
+  `false` (never touching fetch). It creates a hidden iframe named
+  `tempest-backup-download-<counter>` (`aria-hidden="true"`, `display:none`),
+  a hidden form (`method=post`, `action=/grain/<encoded id>/backup`,
+  `target=<iframe name>`) with a hidden `csrf` input, appends both to
+  `document.body`, submits the form, removes the form immediately and removes
+  the iframe after `BACKUP_DOWNLOAD_CLEANUP_DELAY_MS` (60000) via `setTimeout`
+  when available. No `fetch`/`rawFetch`, `response.blob`,
+  `URL.createObjectURL`, `innerHTML` or `window.open`. The function stays
+  `async` and exported so `open_grains.js`'s `void downloadBackup(row.id)`
+  call site is unchanged. No `onload` error heuristic (accepted limitation:
+  a rejected response is invisible in the hidden iframe; the missing-token
+  path is the only user-visible error).
+- `internal/server/embed/jstest/dom_stub.js`: `Node.submit()` sets
+  `submitted = true` and dispatches a `submit` event.
+- `internal/server/embed/jstest/open_grains.test.js`: the focused-tab test's
+  backup assertions were replaced with DOM-level ones (wraps
+  `document.createElement` to capture the form and iframe, asserts method,
+  action, target/name match, hidden `csrf` input value `csrf-token`,
+  `submitted === true`, form detached, iframe hidden and attached until the
+  captured 60000 ms timer fires, and that no fetch hits `/backup`). A
+  missing-CSRF check uses `configureAPI({csrf: ""})` and asserts
+  `backup download failed`, then restores the token. The fake server's
+  now-unused `/grain/<id>/backup` route and its `backupResponse`/`backupThrow`
+  options were removed (as R3 permits).
+- RED proven for the JS test by commenting out `form.submit()`: the test
+  fails on `form.submitted`. The header-path Go tests, `TestBackupRequiresPost`
+  and the e2e `TestJourneyBackupRestoreDataIntact` (which still sends
+  `X-Tempest-CSRF`) pass unchanged.
+- Operator docs updated in the code commit: `doc/backup.md` describes the
+  header-or-form CSRF contract and the streaming form button; the
+  `doc/develop/shell-bridge.md` backup sentence now mentions the `csrf` form
+  field path.
+- `internal/server/embed/jstest/string-allowlist.txt` gained the non-UI
+  literals the new form code needs (`action`, `csrf`, `method`, `target`,
+  `type`, `tempest-backup-download-`) in the existing DOM-attribute and
+  name-prefix groups, so `TestJSNoHardcodedStrings` passes.
+- `make check` passes (doc-check, Go suites, JS 158/158, e2e). No database
+  schema change; importer and the `M7-05a` parity table untouched. The manual
+  browser check was not run; the form/iframe contract is covered by the JS
+  test and the server form-CSRF path by the Go tests.
