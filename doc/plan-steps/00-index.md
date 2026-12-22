@@ -181,7 +181,7 @@ name; look the table up in the migration that creates it.
 | `M14-01` | implemented |
 | `M14-02` | implemented |
 | `M14-03` | implemented |
-| `M14-04` | planned |
+| `M14-04` | implemented |
 | `M14-05` | planned |
 
 Update this table in the same commit as the step.
@@ -2833,9 +2833,9 @@ Ordering and coordination notes:
   `TestJSNoHardcodedStrings`. `doc/backup.md` and
   `doc/develop/shell-bridge.md` were updated in the code commit. No database
   schema change, so the importer and `M7-05a` parity table are untouched.
-  **`M14-04` is next in plan order** (`Depends on: M13-07`, merged; `M14-05`
-  also has its dependencies merged after this step). See `M14-03`'s
-  Implementation notes below.
+  `M14-03` followed it (below) and `M14-04` is implemented (below);
+  **`M14-05` is next in plan order** (its dependencies `M13-08`, `M14-03` are
+  merged). See `M14-03`'s Implementation notes below.
 - `M14-03` (longer package-upload body budget) is implemented and was next in
   plan order once `M14-02` merged. `internal/server/main/bodytimeout.go` gains
   `packageUploadBodyReadTimeout = 15 * time.Minute` (matching the 200 MiB
@@ -2859,7 +2859,38 @@ Ordering and coordination notes:
   pass unchanged. `doc/hardening.md`'s stalled-body bullet was updated in the
   code commit. Full `internal/server/main` package and `make check` pass. No
   database schema change, so importer and `M7-05a` parity table untouched.
+  `M14-04` followed it (below); **`M14-05` is next in plan order**.
   See `M14-03`'s Implementation notes.
+- `M14-04` (install-by-URL private-network opt-in) is implemented.
+  `capnp/settings.capnp` appends `INSTALL_URL_ALLOW_PRIVATE_NETWORK` (bool,
+  default false) after `ALLOW_PRIVATE_NETWORK`. `networkPolicy` gains an
+  optional `privateSetting` key (`privateSettingName()` falls back to
+  `ALLOW_PRIVATE_NETWORK`), read live by `allowPrivate()` and named in the
+  private-address refusal message; a nil settings source stays closed. The
+  package-level `installURLPolicy`/`installURLDefaultOnce`/
+  `installURLDefaultTransport` globals in `internal/server/main/install_fetch.go`
+  are replaced by per-server `installURLPolicy()` /
+  `defaultInstallURLTransport()` methods backed by `server.installURLHTTPOnce`
+  and `server.installURLHTTP` in `server.go`; `fetchInstallPackage` keeps the
+  `installURLTransport` test seam and otherwise uses the server policy for
+  both the transport and `installRedirectCheck`, so toggling the setting
+  applies to the next resolution/connection without a restart (and
+  `ALLOW_PRIVATE_NETWORK` still has no effect on install-by-URL). Admin
+  caveat: turning the setting off does not close already-idle pooled
+  connections to a previously allowed private host until the transport's
+  `IdleConnTimeout` expires (30 s). Tests:
+  `TestInstallURLPolicyPrivateNetworkOptIn` (ipnet_test.go: private ranges
+  allowed when on, refused off with the install setting named,
+  `ALLOW_PRIVATE_NETWORK` alone ineffective, always-refused addresses and
+  server self-address still refused with no dial, live toggle on the same
+  policy/dialer) and `TestServerInstallURLPolicyUsesOwnSetting`
+  (install_fetch_test.go: server policy uses the install key and live
+  settings, transport cached per server); RED proven by making
+  `privateSettingName()` return `ALLOW_PRIVATE_NETWORK`. `TestGetBool` asserts
+  the new default; `doc/configure.md`, `doc/hardening.md` and
+  `env.sh.example` were updated in the code commit. No database schema change,
+  so the importer and `M7-05a` parity table are untouched. See `M14-04`'s
+  Implementation notes.
 
 ## M14 security audit follow-ups
 
@@ -2896,8 +2927,8 @@ Ordering and coordination notes:
   builds on `M14-03`'s generalised `setBodyReadDeadline` and keeps
   `packageUploadBodyReadTimeout`): the `server` struct in `server.go`
   and the restore slot channel are `M14-05`'s; the restore tests and
-  `doc/hardening.md` bullets overlap, so sequence them. `M14-03` is
-  implemented; `M14-05` is next after `M14-04` in plan order.
+  `doc/hardening.md` bullets overlap, so sequence them. `M14-03` and `M14-04`
+  are implemented; `M14-05` is next in plan order.
 - `M14-04` is independent of the others and can run in parallel; it is the
   only step that edits `capnp/settings.capnp`, `doc/configure.md` and
   `env.sh.example` (regenerate `*.capnp.go` with `make build`; the generated
