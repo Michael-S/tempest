@@ -5,7 +5,7 @@ Plan item: M13.8 (audit finding 6)
 Depends on: nothing
 Blocks: nothing
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -212,3 +212,42 @@ untouched.
   intentional.
 - Keep the 429 body shape consistent with `restoreErr` / `respondRestoreError`
   so the shell shows a useful message instead of a raw HTML error.
+
+## Implementation notes
+
+Implemented as written. `internal/server/main/bodytimeout.go` holds
+`requestBodyReadTimeout` (60 s), `restoreBodyReadTimeout` (15 min),
+`restoreMaxConcurrent` (2), the `bodyReadDeadline` middleware and the
+`setRestoreBodyDeadline` helper; `server.restoreSlots` is added to `server`
+and initialised in `newServer`. The middleware is wired in `server.go`'s
+`Handler()` inside `checkExternalHost`, between `checkExternalHost` and
+`rootOriginGate`. `handleGrainRestore` acquires the slot non-blockingly after
+the session/role check (429 via `respondRestoreError`; no body read, temp
+file or grain) and `receiveRestoreUpload(w, req)` sets and clears the longer
+deadline around the copy. `http.Server.ReadTimeout`/`WriteTimeout` remain 0 and
+the restore size limits and zip checks are unchanged.
+
+Tests added: `TestBodyReadDeadlineAbortsSlowBody`,
+`TestBodyReadDeadlineAllowsNormalBody`,
+`TestBodyReadDeadlineClearsAfterHandler`, `TestHandlerAppliesBodyReadDeadline`,
+`TestRestoreOverridesBodyDeadline`, `TestRestoreConcurrencyLimit` and
+`TestRestoreSlotReleasedOnError` (plus the `countAccountGrains` helper in
+`restore_test.go`, which closes its transaction so an in-memory test DB does
+not hand the next request an empty connection). RED was proven by six
+compiling mutations: a far-future deadline value (slow-body test fails),
+removing the middleware's clear `defer` (clear test fails), removing the
+restore override (slow restore fails), removing the slot acquire (429 test
+fails), removing the slot release (released-on-error test fails) and unwiring
+the middleware from `Handler()` (wiring test fails).
+
+Notes on two extra tests beyond the step's list: a keep-alive timing test could
+not prove the clear-after-handler requirement because Go's HTTP server resets
+the read deadline before reading the next request header, so
+`TestBodyReadDeadlineClearsAfterHandler` uses a recording `ResponseWriter`
+that captures the `SetReadDeadline` calls; and `TestHandlerAppliesBodyReadDeadline`
+drives a real root-host JSON POST (stalled mid-body through
+`/shell/api/login/email`) to prove the middleware is actually wired. The
+manual DoD is covered by these in-process tests. `doc/hardening.md` gained a
+bullet under "What the sandbox protects against". No database schema change,
+so the legacy importer and `M7-05a` parity table are untouched. `make check`
+passes.

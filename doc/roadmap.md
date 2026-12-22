@@ -12,8 +12,11 @@ migration shipped the no-dependency JavaScript shell under
 `internal/server/embed/shell/` and removed the Go/WASM shell and its build
 tooling. The M13 security audit hardening series is in progress: `M13-01`
 (root-host Origin gate), `M13-02` (CSRF-protected POST grain backup),
-`M13-03` (sandboxed SVG app/market icons) and `M13-04` (login-email rate
-limits) are implemented; the remaining M13 steps are planned. The sections
+`M13-03` (sandboxed SVG app/market icons), `M13-04` (login-email rate
+limits), `M13-05` (`?lang=` open redirect), `M13-06` (email-login CSRF
+confirmation), `M13-07` (install-by-URL SSRF policy) and `M13-08` (request
+body read deadlines and bounded restore uploads) are implemented; `M13-09` is
+planned. The sections
 below summarize the areas rather than tracking individual checkboxes.
 
 # App platform/APIs

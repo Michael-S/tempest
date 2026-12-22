@@ -176,7 +176,7 @@ name; look the table up in the migration that creates it.
 | `M13-05` | implemented |
 | `M13-06` | implemented |
 | `M13-07` | implemented |
-| `M13-08` | planned |
+| `M13-08` | implemented |
 | `M13-09` | planned |
 
 Update this table in the same commit as the step.
@@ -2696,8 +2696,8 @@ Ordering and coordination notes:
   `TestShellLoginEmailSendsToken` and `TestShellLoginEmailDemoRefused` pass
   unchanged. RED proven by four mutations; no schema change, importer and
   `M7-05a` parity table untouched. `M13-06`'s dependency is satisfied.
-  `M13-05` and `M13-06` have since been implemented (below), and `M13-07`
-  too (below); **`M13-08` is next in plan order** (all remaining M13 steps are
+  `M13-05`, `M13-06`, `M13-07` and `M13-08` have since been implemented
+  (below); **`M13-09` is next in plan order** (the remaining M13 step is
   independent and dependency-satisfied).
 - `M13-05` is implemented: `languageOverride` in `internal/server/main/i18n.go`
   normalizes `req.URL.Path` before building the redirect target — empty becomes
@@ -2746,6 +2746,32 @@ Ordering and coordination notes:
   mutations. `doc/hardening.md` gained an SSRF bullet under "What the sandbox
   protects against"; no schema change, importer and `M7-05a` parity table
   untouched. `make check` passes.
+- `M13-08` is implemented: new `internal/server/main/bodytimeout.go` holds
+  `requestBodyReadTimeout` (60 s), `restoreBodyReadTimeout` (15 min),
+  `restoreMaxConcurrent` (2), the `bodyReadDeadline` middleware (only
+  GET/HEAD/OPTIONS and absent/zero-length bodies are skipped; `ContentLength
+  == -1` still gets a deadline; `ErrNotSupported` from
+  `httptest.ResponseRecorder` is ignored) and `setRestoreBodyDeadline`. The
+  middleware is wired inside `checkExternalHost` in `server.go`'s `Handler()`
+  next to `rootOriginGate`; `server.restoreSlots` is a channel semaphore
+  initialised in `newServer`, acquired non-blockingly in `handleGrainRestore`
+  after the session/role check (429 via `respondRestoreError` before the body
+  is read, released by `defer` on every path), and
+  `receiveRestoreUpload(w, req)` overrides the deadline for the upload and
+  clears it afterwards. `http.Server` timeouts, the restore size limits and
+  the zip checks are unchanged. Tests:
+  `TestBodyReadDeadlineAbortsSlowBody`,
+  `TestBodyReadDeadlineAllowsNormalBody`,
+  `TestBodyReadDeadlineClearsAfterHandler`,
+  `TestHandlerAppliesBodyReadDeadline`, `TestRestoreOverridesBodyDeadline`,
+  `TestRestoreConcurrencyLimit`, `TestRestoreSlotReleasedOnError`; RED proven
+  by six compiling mutations (deadline value, missing clear, missing restore
+  override, missing slot acquire, missing slot release, middleware not wired).
+  The clear-after-handler test uses a recording `ResponseWriter`, because
+  net/http resets the read deadline before reading the next request on a
+  keep-alive connection and masks a missing clear. `doc/hardening.md` gained a
+  bullet under "What the sandbox protects against"; no schema change, importer
+  and `M7-05a` parity table untouched. `make check` passes.
 
 ## Step file template
 
