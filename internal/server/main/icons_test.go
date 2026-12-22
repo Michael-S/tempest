@@ -93,6 +93,70 @@ func TestAppIconServesManifestAsset(t *testing.T) {
 	assert.Equal(t, "image/svg+xml; charset=utf-8", rec.Header().Get("Content-Type"))
 	assert.Equal(t, "public, max-age=86400", rec.Header().Get("Cache-Control"))
 	assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+	csp := rec.Header().Get("Content-Security-Policy")
+	assert.Contains(t, csp, "default-src 'none'", "an SVG icon must forbid script/fetch loads")
+	assert.Contains(t, csp, "sandbox", "an SVG icon must be served in an opaque origin")
+}
+
+// iconTestPNGManifest builds a manifest with an appGrid PNG icon.
+func iconTestPNGManifest(t *testing.T, version uint32, title string, pngData []byte) spk.Manifest {
+	t.Helper()
+	_, seg := capnp.NewSingleSegmentMessage(nil)
+	m, err := spk.NewRootManifest(seg)
+	require.NoError(t, err)
+	m.SetAppVersion(version)
+	lt, err := m.NewAppTitle()
+	require.NoError(t, err)
+	require.NoError(t, lt.SetDefaultText(title))
+	md, err := m.NewMetadata()
+	require.NoError(t, err)
+	icon, err := md.Icons().NewAppGrid()
+	require.NoError(t, err)
+	icon.SetPng()
+	require.NoError(t, icon.Png().SetDpi1x(pngData))
+	return m
+}
+
+// addIconTestPNGPackage inserts and readies a package with a PNG appGrid icon.
+func addIconTestPNGPackage(
+	t *testing.T,
+	tx database.Tx,
+	pkgID, appID string,
+	version uint32,
+	owner types.AccountID,
+	pngData []byte,
+) {
+	t.Helper()
+	require.NoError(t, tx.AddPackage(database.Package{
+		ID:       types.ID[database.Package](pkgID),
+		AppID:    appID,
+		Owner:    owner,
+		Manifest: iconTestPNGManifest(t, version, "Test App", pngData),
+	}))
+	require.NoError(t, tx.ReadyPackage(types.ID[database.Package](pkgID)))
+}
+
+// TestAppIconPNGHasNoSVGCSP covers M13-03 R3: a PNG icon keeps its media type
+// and does not get the SVG sandbox CSP.
+func TestAppIconPNGHasNoSVGCSP(t *testing.T) {
+	db := openTestDB(t)
+	tx := beginTestTx(t, db)
+	addTestAccount(t, tx, "id_alice")
+	cred := addTestCredential(t, tx, "id_alice")
+	pngData := []byte("\x89PNG\r\n\x1a\nicon")
+	addIconTestPNGPackage(t, tx, "pkg1", "app1", 1, "id_alice", pngData)
+	require.NoError(t, tx.Commit())
+
+	srv, store := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	rec := iconRequest(t, srv, store, cred, "app1/"+appinfo.IconAppGrid)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, pngData, rec.Body.Bytes())
+	assert.Equal(t, "image/png", rec.Header().Get("Content-Type"))
+	assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+	assert.NotContains(t, rec.Header().Get("Content-Security-Policy"), "sandbox",
+		"a PNG icon must not receive the SVG sandbox CSP")
 }
 
 func TestAppIconUsesNewestVersion(t *testing.T) {

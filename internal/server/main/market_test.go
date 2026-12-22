@@ -1215,6 +1215,51 @@ func TestAppIndexIconSVGContentType(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 	assert.Equal(t, "image/svg+xml", rec.Header().Get("Content-Type"))
 	assert.Equal(t, svg, rec.Body.Bytes())
+	assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+	csp := rec.Header().Get("Content-Security-Policy")
+	assert.Contains(t, csp, "default-src 'none'", "an SVG icon must forbid script/fetch loads")
+	assert.Contains(t, csp, "sandbox", "an SVG icon must be served in an opaque origin")
+}
+
+// TestAppIndexIconPNGHasNoSVGCSP covers M13-03 R3: a proxied PNG icon keeps
+// image/png and does not get the SVG sandbox CSP.
+func TestAppIndexIconPNGHasNoSVGCSP(t *testing.T) {
+	mirror := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(mirror, market.IconsDirName), 0700))
+	legacy := map[string]any{
+		"apps": []map[string]any{{
+			"appId":            "app1",
+			"name":             "App One",
+			"version":          "1.0",
+			"packageId":        "pkg1",
+			"imageId":          "img1.png",
+			"shortDescription": "A short tagline",
+			"categories":       []string{"Tools"},
+		}},
+	}
+	body, err := json.Marshal(legacy)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(mirror, market.IndexFileName), body, 0600))
+	pngData := []byte("\x89PNG\r\n\x1a\nicon")
+	require.NoError(t, os.WriteFile(filepath.Join(mirror, market.IconsDirName, "app1.png"), pngData, 0600))
+
+	t.Setenv("OFFLINE_MODE", "true")
+	t.Setenv("APP_INDEX_URL", "https://market.example.test/apps/index.json")
+	t.Setenv("APP_INDEX_FORMAT", "sandstorm-market")
+	t.Setenv("APP_INDEX_MIRROR_DIR", mirror)
+	t.Setenv("APP_INDEX_PUBLIC_KEY", "")
+
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	cookie, _ := loginDev(t, srv, "alice", "")
+
+	rec := withCookie(t, srv, "GET", "/account/apps/index/icon/app1", cookie)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	assert.Equal(t, "image/png", rec.Header().Get("Content-Type"))
+	assert.Equal(t, pngData, rec.Body.Bytes())
+	assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+	assert.NotContains(t, rec.Header().Get("Content-Security-Policy"), "sandbox",
+		"a PNG icon must not receive the SVG sandbox CSP")
 }
 
 // TestAppIndexSignedMetadataMarksUpToDate covers M11-02c R3/R4: a signed

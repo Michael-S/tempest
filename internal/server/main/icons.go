@@ -2,7 +2,9 @@ package servermain
 
 import (
 	"errors"
+	"mime"
 	"net/http"
+	"strings"
 
 	"github.com/gorilla/mux"
 	"zenhack.net/go/tempest/internal/common/appinfo"
@@ -24,15 +26,40 @@ func (s *server) handleAppIcon(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	// The bytes are attacker-supplied (an app author controls the manifest)
-	// but the content type is chosen by us from the manifest union, never
-	// from a filename. nosniff stops a browser from second-guessing it.
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if _, err := w.Write(data); err != nil {
-		s.log.Debug("writing response body", "error", err)
+	writeIconBytes(w, data, contentType)
+}
+
+// iconSVGCSP sandboxes an SVG icon served on the root origin. A standalone
+// SVG document executes its scripts in the document's origin (the Tempest
+// root host), so default-src 'none' blocks script/fetch/frame loads and
+// sandbox forces a unique opaque origin, even though the icon bytes are
+// attacker-supplied (an app author or the app index controls them).
+// style-src 'unsafe-inline' keeps icon styling working.
+const iconSVGCSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+
+// isSVGIconType reports whether contentType is the image/svg+xml media type,
+// ignoring parameters such as "; charset=utf-8" and case.
+func isSVGIconType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "image/svg+xml")
 	}
+	return strings.EqualFold(mediaType, "image/svg+xml")
+}
+
+// writeIconBytes writes icon bytes with nosniff and, for SVG icons, a
+// script-forbidding sandboxed CSP. All headers are set before the body is
+// written.
+func writeIconBytes(w http.ResponseWriter, data []byte, contentType string) {
+	// The content type is chosen by the platform from the manifest union or
+	// the index; nosniff stops a browser from second-guessing it.
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if isSVGIconType(contentType) {
+		w.Header().Set("Content-Security-Policy", iconSVGCSP)
+	}
+	_, _ = w.Write(data)
 }
 
 // appIcon resolves key to a package the caller may see and returns its icon.

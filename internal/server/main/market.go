@@ -178,11 +178,9 @@ func (s *server) handleAppIndexIcon(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "could not load the app icon", http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	writeIconBytes(w, data, contentType)
 }
 
 // writeAppIndexError maps market errors to clear JSON responses. A bad or
