@@ -171,7 +171,7 @@ name; look the table up in the migration that creates it.
 | `M12-22` | implemented |
 | `M13-01` | implemented |
 | `M13-02` | implemented |
-| `M13-03` | planned |
+| `M13-03` | implemented |
 | `M13-04` | planned |
 | `M13-05` | planned |
 | `M13-06` | planned |
@@ -2671,9 +2671,18 @@ Ordering and coordination notes:
   in `open_grains.test.js`, and the updated e2e journey. `doc/backup.md` and
   `doc/develop/shell-bridge.md` state POST + `X-Tempest-CSRF`; no schema change.
   A package `TestMain` in `internal/server/main` sets `DEV_LOGIN_ENABLED=true`
-  for the suite so parallel tests no longer panic on `t.Setenv`. `M13-03` is
-  next in plan order (all remaining M13 steps other than `M13-06` are
-  independent and dependency-satisfied).
+  for the suite so parallel tests no longer panic on `t.Setenv`.
+- `M13-03` is implemented: `writeIconBytes`/`isSVGIconType`/`iconSVGCSP` in
+  `internal/server/main/icons.go` add a script-forbidding, sandboxed CSP
+  (`default-src 'none'; style-src 'unsafe-inline'; sandbox`) plus nosniff to
+  SVG responses from `/app-icon/{appId}/{size}` and
+  `/account/apps/index/icon/{appId}`; `isSVGIconType` parses the media type
+  so `; charset=utf-8` does not bypass it. PNG/JPEG/WebP responses keep their
+  content type and get no CSP. Tests: `TestAppIconServesManifestAsset` and
+  `TestAppIndexIconSVGContentType` extended, `TestAppIconPNGHasNoSVGCSP` and
+  `TestAppIndexIconPNGHasNoSVGCSP` added; no schema change.
+  `M13-04` is next in plan order (all remaining M13 steps other than
+  `M13-06` are independent and dependency-satisfied).
 
 ## Step file template
 

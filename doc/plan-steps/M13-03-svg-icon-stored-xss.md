@@ -5,7 +5,7 @@ Plan item: M13.3 (audit finding 2)
 Depends on: nothing
 Blocks: nothing
 Size: half a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -148,3 +148,39 @@ untouched.
   normalizing it in the handler.
 - The CSP is a defense-in-depth response header, not a replacement for
   `M13-01`; keep the origin gate for the API surface.
+
+## Implementation notes
+
+Implemented as specified; the only callers of `appinfo.Icon` and
+`market.Service.Icon` are the two handlers below, and no other
+root-host handler writes `image/svg+xml` (`orgs.go` branding and
+`avatar.go` are always `image/png`; public sites in `publish.go` carry
+their own CSP). No schema change, so the importer and `M7-05a` parity
+table are untouched.
+
+- `internal/server/main/icons.go` adds `iconSVGCSP`
+  (`default-src 'none'; style-src 'unsafe-inline'; sandbox`),
+  `isSVGIconType` (uses `mime.ParseMediaType`, with a case-insensitive
+  prefix fallback, so `image/svg+xml; charset=utf-8` is matched) and
+  `writeIconBytes` (sets `Content-Type`, `X-Content-Type-Options: nosniff`,
+  and the CSP for SVG only, before writing the body).
+- `handleAppIcon` keeps its `Cache-Control: public, max-age=86400` and
+  delegates the body write to `writeIconBytes` (the old debug log on a
+  write error is gone; the helper ignores it as the requirement's snippet
+  does).
+- `handleAppIndexIcon` keeps `Cache-Control: private, max-age=86400` and
+  `Content-Length`, drops its explicit `WriteHeader(http.StatusOK)` and
+  delegates to `writeIconBytes`, which writes the body through `Write`
+  (still 200, no double `WriteHeader`).
+- Tests: `TestAppIconServesManifestAsset` and
+  `TestAppIndexIconSVGContentType` now also assert nosniff and the CSP
+  (`default-src 'none'`, `sandbox`); new `TestAppIconPNGHasNoSVGCSP` and
+  `TestAppIndexIconPNGHasNoSVGCSP` assert a PNG icon keeps `image/png`,
+  has nosniff, and gets no sandbox CSP. PNG fixtures use small
+  manifest/mirror helpers added beside the existing SVG ones. RED proven
+  by disabling the `isSVGIconType` branch in `writeIconBytes`
+  (`if false && ...`): both SVG tests fail, then pass once restored.
+- `gofmt -l` on the four touched files is clean; focused tests,
+  `./scripts/run-tests.sh -count=1 -timeout 30m`, `./scripts/run-js-tests.sh`
+  and `doc-check.sh` pass. No manual browser check was needed: the
+  response headers are asserted on the real router in the tests above.
