@@ -140,6 +140,19 @@ func grainCount(t *testing.T, db database.DB, accountID types.AccountID) int {
 	return len(views)
 }
 
+// countAccountGrains returns how many live grains the account's keyring lists
+// and closes its transaction before returning (unlike grainCount, which keeps
+// it open until the test ends).
+func countAccountGrains(t *testing.T, db database.DB, accountID types.AccountID) int {
+	t.Helper()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	views, err := tx.AccountKeyring(accountID).AllUiViews()
+	require.NoError(t, err)
+	return len(views)
+}
+
 // dirEntries returns the names in dir; a missing dir counts as empty.
 func dirEntries(t *testing.T, dir string) []string {
 	t.Helper()
@@ -560,6 +573,67 @@ func TestRestoreRejectsOversizedFile(t *testing.T) {
 	rec := restoreRequest(t, srv, store, cred, archive)
 	assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 	assert.Empty(t, dirEntries(t, dir), "the partial extraction is removed")
+}
+
+// TestRestoreConcurrencyLimit holds the only restore slot and asserts a valid
+// request is refused with 429 before it can read the body, create a temp file
+// or create a grain; once the slot is released the same request succeeds.
+func TestRestoreConcurrencyLimit(t *testing.T) {
+	db := openTestDB(t)
+	cred := seedRestoreApp(t, db, 1)
+	grainsDir := redirectGrainsDir(t)
+	tempDir := redirectTempDir(t)
+	srv, store := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	require.Equal(t, restoreMaxConcurrent, cap(srv.restoreSlots),
+		"newServer initialises the restore slot semaphore")
+	assert.Len(t, srv.restoreSlots, 0)
+
+	srv.restoreSlots = make(chan struct{}, 1)
+	srv.restoreSlots <- struct{}{}
+	t.Cleanup(func() { srv.restoreSlots = make(chan struct{}, restoreMaxConcurrent) })
+
+	archive := validBackupZip(t, "Busy grain", 1, map[string]string{"data": "x"})
+	rec := restoreRequest(t, srv, store, cred, archive)
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Contains(t, rec.Body.String(), "too many restores", "the 429 uses the restore error shape")
+
+	// Read and close the transaction before the next request: the test DB is
+	// an in-memory SQLite database, so a transaction left open pins a pooled
+	// connection and the next Begin would land on a fresh, empty database.
+	assert.Equal(t, 0, countAccountGrains(t, db, "id_alice"), "a refused restore creates no grain")
+	assert.Empty(t, dirEntries(t, tempDir), "a refused restore creates no temp file")
+	assert.Empty(t, dirEntries(t, grainsDir), "a refused restore creates no grain directory")
+
+	<-srv.restoreSlots
+	rec = restoreRequest(t, srv, store, cred, archive)
+	restoredGrainID(t, rec)
+	assert.Len(t, srv.restoreSlots, 0)
+}
+
+// TestRestoreSlotReleasedOnError acquires the slot, fails validation (a body
+// that is not a zip) and asserts the slot is released so the next valid
+// request succeeds.
+func TestRestoreSlotReleasedOnError(t *testing.T) {
+	db := openTestDB(t)
+	cred := seedRestoreApp(t, db, 1)
+	redirectGrainsDir(t)
+	redirectTempDir(t)
+	srv, store := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	require.Equal(t, restoreMaxConcurrent, cap(srv.restoreSlots))
+	assert.Len(t, srv.restoreSlots, 0)
+
+	rec := restoreRequest(t, srv, store, cred, []byte("this is not a zip archive"))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Len(t, srv.restoreSlots, 0, "the slot is released on a validation error")
+
+	archive := validBackupZip(t, "After error", 1, map[string]string{"data": "x"})
+	rec = restoreRequest(t, srv, store, cred, archive)
+	restoredGrainID(t, rec)
+	assert.Len(t, srv.restoreSlots, 0)
 }
 
 func TestNormalizeZipName(t *testing.T) {

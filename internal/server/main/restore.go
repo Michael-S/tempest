@@ -104,7 +104,21 @@ func (s *server) handleGrainRestore(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	archivePath, err := s.receiveRestoreUpload(req)
+	// Bound concurrent uploads (M13-08): each one can hold up to
+	// maxRestoreArchiveBytes of temp space. The slot is acquired after the
+	// role check so a visitor cannot occupy it, and released on every return
+	// path. A request that finds no slot is refused before its body is read,
+	// so it creates no temp file and no grain.
+	select {
+	case s.restoreSlots <- struct{}{}:
+		defer func() { <-s.restoreSlots }()
+	default:
+		s.respondRestoreError(w, restoreErr(http.StatusTooManyRequests,
+			"too many restores in progress; try again later"))
+		return
+	}
+
+	archivePath, err := s.receiveRestoreUpload(w, req)
 	if err != nil {
 		s.respondRestoreError(w, err)
 		return
@@ -177,8 +191,12 @@ func (s *server) restoreAccountID(sess session.UserSession) (types.AccountID, ty
 
 // receiveRestoreUpload copies the request body to a temp file and returns its
 // path. The caller removes the file. The body is bounded by
-// maxRestoreArchiveBytes before and during the copy.
-func (s *server) receiveRestoreUpload(req *http.Request) (string, error) {
+// maxRestoreArchiveBytes before and during the copy, and by a longer read
+// deadline than the middleware's ordinary budget (M13-08): a real multi-
+// gigabyte restore takes minutes, but a stuck upload is still bounded.
+func (s *server) receiveRestoreUpload(w http.ResponseWriter, req *http.Request) (string, error) {
+	clearDeadline := s.setRestoreBodyDeadline(w)
+	defer clearDeadline()
 	if req.ContentLength > 0 && uint64(req.ContentLength) > maxRestoreArchiveBytes {
 		return "", restoreErr(http.StatusRequestEntityTooLarge,
 			"backup is larger than the %d byte limit", maxRestoreArchiveBytes)

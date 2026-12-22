@@ -87,6 +87,15 @@ HTTP/WebSocket, email, and other platform capabilities.
   the server's own addresses refused; `ALLOW_PRIVATE_NETWORK` is not honoured
   for this platform-initiated fetch), resolves and dials only checked address
   literals, and applies the hostname check to every redirect.
+- Stalled request bodies and restore-upload flooding: every request that can
+  carry a body gets a read deadline (60 s by default; `POST /grain/restore`
+  gets 15 minutes for multi-gigabyte backups) that is cleared when the handler
+  returns, so a client that sends headers and then trickles bytes cannot pin a
+  handler goroutine (`bodyReadDeadline` in
+  `internal/server/main/bodytimeout.go`). At most two
+  `POST /grain/restore` uploads run concurrently; further requests are
+  refused with 429 before their body is read, so they create no temp file and
+  no grain.
 
 ## HTTP response headers
 

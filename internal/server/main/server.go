@@ -232,6 +232,12 @@ type server struct {
 	// value in a unit test is safe.
 	interfaceMetrics interfaceMetrics
 
+	// restoreSlots is the non-blocking semaphore that bounds concurrent
+	// POST /grain/restore uploads (M13-08, bodytimeout.go). A full channel
+	// means another restore is already uploading; the handler answers 429
+	// without reading the body. newServer always initialises it.
+	restoreSlots chan struct{}
+
 	// eventStreamsClosed is closed when the HTTP server begins shutting down,
 	// so long-lived shell streams (GET /shell/api/events) return instead of
 	// holding http.Server.Shutdown open until its grace period expires.
@@ -312,6 +318,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 		grainResourcesDone:     make(chan struct{}),
 		grainResourcesInterval: grainResourceSampleInterval,
 		eventStreamsClosed:     make(chan struct{}),
+		restoreSlots:           make(chan struct{}, restoreMaxConcurrent),
 	}
 	// M9-03: capture each grain's final cgroup usage just before the exit
 	// path removes its cgroup directory, so a stopped container keeps its
@@ -940,7 +947,7 @@ func (s *server) Handler() http.Handler {
 	// router so it cannot be shadowed by a shell route of the same path. The
 	// token host route above is separate; a bearer header on a token host is
 	// not consulted (one delivery form per token).
-	return s.securityHeaders(s.observeInterfaces(s.checkExternalHost(s.rootOriginGate(s.languageOverride(s.dispatchBearerToken(r))))))
+	return s.securityHeaders(s.observeInterfaces(s.checkExternalHost(s.bodyReadDeadline(s.rootOriginGate(s.languageOverride(s.dispatchBearerToken(r)))))))
 }
 
 // handleShellIndex serves the JavaScript shell HTML document at / and
