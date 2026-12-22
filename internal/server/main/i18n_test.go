@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"zenhack.net/go/tempest/capnp/external"
@@ -81,6 +82,38 @@ func TestLanguageOverride(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("subdomain request status = %d, want 204", rec.Code)
+	}
+
+	// A protocol-relative path must never become the Location value
+	// (M13-05): it collapses to a single-slash same-origin path.
+	redirectCases := []struct {
+		name, reqURL, wantLocation string
+		wantCookie                 bool
+	}{
+		{"protocol-relative", "http://example.com//evil.example?lang=en", "/evil.example", true},
+		{"triple-slash-with-query", "http://example.com///evil.example?lang=en&x=1", "/evil.example?x=1", true},
+		{"bare-double-slash", "http://example.com//?lang=en", "/", true},
+		{"ordinary-path", "http://example.com/admin?lang=en", "/admin", true},
+		{"backslash", "http://example.com/\\\\evil.example?lang=en", "/", true},
+	}
+	for _, tc := range redirectCases {
+		req = httptest.NewRequest("GET", tc.reqURL, nil)
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusFound {
+			t.Fatalf("%s: status = %d, want 302", tc.name, rec.Code)
+		}
+		got := rec.Header().Get("Location")
+		if strings.HasPrefix(got, "//") {
+			t.Fatalf("%s: Location %q is protocol-relative", tc.name, got)
+		}
+		if got != tc.wantLocation {
+			t.Fatalf("%s: Location = %q, want %q", tc.name, got, tc.wantLocation)
+		}
+		cookies := rec.Result().Cookies()
+		if tc.wantCookie && (len(cookies) != 1 || cookies[0].Name != langCookieName || cookies[0].Value != "en") {
+			t.Fatalf("%s: cookies = %v, want lang=en", tc.name, cookies)
+		}
 	}
 }
 

@@ -104,7 +104,17 @@ func (s *server) languageOverride(next http.Handler) http.Handler {
 				Secure:   s.cfg.HTTP.isHTTPS(req),
 			})
 		}
-		target := req.URL.Path
+		path := req.URL.Path
+		if path == "" {
+			path = "/"
+		}
+		for strings.HasPrefix(path, "//") {
+			path = "/" + strings.TrimLeft(path, "/")
+		}
+		if !isLocalRedirectPath(path) {
+			path = "/"
+		}
+		target := path
 		if enc := q.Encode(); enc != "" {
 			target += "?" + enc
 		}
