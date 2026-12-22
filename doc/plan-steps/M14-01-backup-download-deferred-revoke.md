@@ -5,7 +5,7 @@ Plan item: M14.1 (follow-up audit finding 1)
 Depends on: M13-02
 Blocks: M14-02
 Size: half a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -178,3 +178,29 @@ untouched.
   Node test stub working.
 - `M14-02` will remove the blob path; do not entangle this small fix with
   server or form-POST changes.
+
+## Implementation notes
+
+- `internal/server/embed/shell/state.js`: `downloadBackup` now schedules one
+  `setTimeout(cleanup, BACKUP_DOWNLOAD_REVOKE_DELAY_MS)` (60 s, module-level
+  constant) after `link.click()`; `cleanup` detaches the anchor and calls
+  `URL.revokeObjectURL(objectURL)`. There is no synchronous remove/revoke and
+  no synchronous fallback when `setTimeout` is absent. The fetch, CSRF header,
+  error handling and `errors.backup_failed` key are unchanged.
+- `internal/server/embed/jstest/open_grains.test.js`: extended the download
+  assertions in `focused open-grain tab renders the menu and rename form and
+  renames it in place` with `URL.createObjectURL`/`revokeObjectURL` spies
+  restored via property descriptors, and a `captureLongTimers()` helper
+  (same pattern as `activity.test.js`) that passes `< 1 s` timers through so
+  `settle()` still runs. It asserts no revoke and an attached anchor right
+  after the click, then fires the captured 60000 ms cleanup and asserts the
+  revoke uses the created URL and the anchor is detached. The 500-response
+  `backup download failed` assertion is kept.
+- The DOM stub sets `href`/`download` as plain element properties rather than
+  attributes, so the test finds the anchor by its `href` property.
+- RED proven by restoring the pre-step `state.js` for one run: the extended
+  test fails on the synchronous-revoke assertion; restored afterwards.
+- `make check` passes (doc-check, fixmes, Go suites, JS 158/158, e2e). No
+  schema change; importer and `M7-05a` parity table untouched. The manual
+  browser DoD was not run; the deferred-revoke timing contract is covered by
+  the JS test (the Firefox 1282407 behaviour itself is browser-side).

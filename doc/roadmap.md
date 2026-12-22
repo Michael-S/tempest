@@ -16,9 +16,10 @@ sandboxed SVG app/market icons, login-email rate limits, `?lang=` open
 redirect fix, email-login CSRF confirmation, install-by-URL SSRF policy,
 request body read deadlines and bounded restore uploads, and rate-limiter
 eviction. The M14 security audit follow-up series (`M14-01` through `M14-05`)
-is planned: deferred backup-download blob cleanup, streaming backup download,
-longer package-upload body budget, documented opt-in for private-network
-install-by-URL, and per-account restore slots. The sections
+is in progress: `M14-01` (deferred backup-download blob cleanup) is
+implemented; streaming backup download, longer package-upload body budget,
+documented opt-in for private-network install-by-URL, and per-account restore
+slots remain planned. The sections
 below summarize the areas rather than tracking individual checkboxes.
 
 # App platform/APIs

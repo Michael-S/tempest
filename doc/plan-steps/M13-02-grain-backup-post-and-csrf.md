@@ -242,5 +242,6 @@ Follow-up (M14): the follow-up audit of the M13 fixes found two regressions in
 this step's JS download path: `downloadBackup` revokes the blob object URL
 synchronously after `link.click()`, which cancels the download in
 Firefox/Safari, and `response.blob()` buffers the whole zip in tab memory.
-`M14-01` defers the object-URL revocation and `M14-02` replaces the blob path
-with a streaming form POST download (header or `csrf` form field).
+`M14-01` (implemented) defers the object-URL revocation by 60 s, and `M14-02`
+still plans to replace the blob path with a streaming form POST download
+(header or `csrf` form field).

@@ -178,7 +178,7 @@ name; look the table up in the migration that creates it.
 | `M13-07` | implemented |
 | `M13-08` | implemented |
 | `M13-09` | implemented |
-| `M14-01` | planned |
+| `M14-01` | implemented |
 | `M14-02` | planned |
 | `M14-03` | planned |
 | `M14-04` | planned |
@@ -2798,6 +2798,16 @@ Ordering and coordination notes:
 - Follow-up regressions found in the M13 steps by the 2026-12-22 re-audit are
   tracked in the M14 milestone section below (`M14-01`..`M14-05`); the M13
   step files whose behavior is affected carry a "Follow-up (M14)" note.
+- `M14-01` (deferred backup-download blob cleanup) is implemented. `downloadBackup`
+  in `internal/server/embed/shell/state.js` schedules the anchor removal and
+  `URL.revokeObjectURL` in one `setTimeout` after a 60 s
+  `BACKUP_DOWNLOAD_REVOKE_DELAY_MS` delay instead of revoking synchronously
+  after `link.click()`. The fetch/CSRF/error path is unchanged. The
+  `open_grains.test.js` download test spies on the URL functions and captures
+  the long timer to assert no synchronous revoke and cleanup afterwards (RED
+  proven against the pre-step `state.js`). `make check` passes; no schema
+  change, so the importer and `M7-05a` parity table are untouched. **`M14-02`
+  is next in plan order** (it depends on `M13-02` and `M14-01`, both merged).
 
 ## M14 security audit follow-ups
 
