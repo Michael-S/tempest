@@ -89,7 +89,9 @@ HTTP/WebSocket, email, and other platform capabilities.
   literals, and applies the hostname check to every redirect.
 - Stalled request bodies and restore-upload flooding: every request that can
   carry a body gets a read deadline (60 s by default; `POST /grain/restore`
-  gets 15 minutes for multi-gigabyte backups) that is cleared when the handler
+  gets 15 minutes for multi-gigabyte backups, and package uploads to
+  `POST /shell/api/packages/install`, up to 200 MiB, also get 15 minutes via
+  `packageUploadBodyReadTimeout`, like restores) that is cleared when the handler
   returns, so a client that sends headers and then trickles bytes cannot pin a
   handler goroutine (`bodyReadDeadline` in
   `internal/server/main/bodytimeout.go`). At most two

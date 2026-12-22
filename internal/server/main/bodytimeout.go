@@ -27,6 +27,12 @@ var (
 	// which streams archives up to maxRestoreArchiveBytes (2 GiB). A slow but
 	// real restore of a multi-gigabyte backup must still be viable.
 	restoreBodyReadTimeout = 15 * time.Minute
+
+	// packageUploadBodyReadTimeout is the longer budget for POST
+	// /shell/api/packages/install, which uploads a .spk up to the 200 MiB
+	// installURLMaxSize cap. Like restore, a slow but real upload over a
+	// self-hosted link must still be viable.
+	packageUploadBodyReadTimeout = 15 * time.Minute
 )
 
 // restoreMaxConcurrent bounds concurrent POST /grain/restore uploads so a
@@ -83,16 +89,22 @@ func requestCanCarryBody(req *http.Request) bool {
 	return true
 }
 
-// setRestoreBodyDeadline overrides the middleware's ordinary body deadline
-// with restoreBodyReadTimeout for the duration of a restore upload, and
-// returns the function that clears it. Like bodyReadDeadline, a writer that
-// does not support deadlines (httptest.ResponseRecorder) is ignored.
-func (s *server) setRestoreBodyDeadline(w http.ResponseWriter) (clear func()) {
+// setBodyReadDeadline overrides the middleware's ordinary body deadline with
+// d for the duration of a long upload (restore, package upload) and returns
+// the function that clears it. Like bodyReadDeadline, a writer that does not
+// support deadlines (httptest.ResponseRecorder) is ignored.
+func (s *server) setBodyReadDeadline(w http.ResponseWriter, d time.Duration) (clear func()) {
 	rc := http.NewResponseController(w)
-	if err := rc.SetReadDeadline(time.Now().Add(restoreBodyReadTimeout)); err == nil {
+	if err := rc.SetReadDeadline(time.Now().Add(d)); err == nil {
 		return func() { _ = rc.SetReadDeadline(time.Time{}) }
 	} else if !errors.Is(err, http.ErrNotSupported) {
-		s.log.Debug("restore body read deadline not supported", "error", err)
+		s.log.Debug("body read deadline not supported", "error", err)
 	}
 	return func() {}
+}
+
+// setRestoreBodyDeadline overrides the middleware's ordinary body deadline
+// with restoreBodyReadTimeout for the duration of a restore upload.
+func (s *server) setRestoreBodyDeadline(w http.ResponseWriter) (clear func()) {
+	return s.setBodyReadDeadline(w, restoreBodyReadTimeout)
 }

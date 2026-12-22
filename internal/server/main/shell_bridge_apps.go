@@ -198,6 +198,11 @@ func (s *server) handleShellInstallPackage(w http.ResponseWriter, req *http.Requ
 		return
 	}
 
+	// The upload can take far longer than the middleware's ordinary body
+	// deadline; grant the package-upload budget once the request is allowed.
+	clearDeadline := s.setBodyReadDeadline(w, packageUploadBodyReadTimeout)
+	defer clearDeadline()
+
 	// Bound the upload to the same 200 MiB cap as install-by-URL.
 	req.Body = http.MaxBytesReader(w, req.Body, installURLMaxSize)
 	res, err := s.installPackageFromReader(req.Context(), sess, req.Body, global, force)

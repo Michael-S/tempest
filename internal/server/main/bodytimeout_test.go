@@ -1,6 +1,9 @@
 package servermain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/server/database"
 )
 
 func testBodyServer() *server {
@@ -276,4 +281,92 @@ func TestRestoreOverridesBodyDeadline(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("restore request did not finish")
 	}
+}
+
+// TestPackageUploadOverridesBodyDeadline runs a package upload over a real
+// connection with the middleware's ordinary deadline shorter than the pause
+// between two halves of the body: only the package-upload override keeps the
+// read alive until the .spk is complete.
+func TestPackageUploadOverridesBodyDeadline(t *testing.T) {
+	assert.Greater(t, packageUploadBodyReadTimeout, requestBodyReadTimeout,
+		"a package upload needs a longer budget than an ordinary JSON body")
+
+	overrideDataDirs(t)
+	db := openTestDB(t)
+	addNamedAccount(t, db, "id_alice", types.RoleUser, "Alice", "alice")
+	srv, store := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	oldShort, oldUpload := requestBodyReadTimeout, packageUploadBodyReadTimeout
+	requestBodyReadTimeout = 100 * time.Millisecond
+	packageUploadBodyReadTimeout = 5 * time.Second
+	t.Cleanup(func() {
+		requestBodyReadTimeout, packageUploadBodyReadTimeout = oldShort, oldUpload
+	})
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	spkBytes, wantAppID := shellTestSPKBytes(t, "Slow Upload App", 1)
+	sum := sha256.Sum256(spkBytes)
+	wantPkgID := hex.EncodeToString(sum[:16])
+
+	cookie := addLiveSession(t, srv, store, devCred("alice"))
+	csrf := csrfFor(t, srv, cookie)
+
+	pr, pw := io.Pipe()
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/shell/api/packages/install", pr)
+	require.NoError(t, err)
+	req.Host = "example.com"
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("X-Tempest-CSRF", csrf)
+	req.AddCookie(cookie)
+	req.ContentLength = int64(len(spkBytes))
+
+	type result struct {
+		status int
+		body   string
+		err    error
+	}
+	resCh := make(chan result, 1)
+	go func() {
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			resCh <- result{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		body, readErr := io.ReadAll(resp.Body)
+		resCh <- result{status: resp.StatusCode, body: string(body), err: readErr}
+	}()
+
+	half := len(spkBytes) / 2
+	_, err = pw.Write(spkBytes[:half])
+	require.NoError(t, err)
+	// Wait well past the middleware's 100ms deadline. The upload handler's
+	// 5s override is what keeps the connection readable.
+	time.Sleep(500 * time.Millisecond)
+	_, err = pw.Write(spkBytes[half:])
+	require.NoError(t, err)
+	require.NoError(t, pw.Close())
+
+	select {
+	case res := <-resCh:
+		require.NoError(t, res.err)
+		require.Equal(t, http.StatusOK, res.status, res.body)
+		var resp shellInstallPackageResponse
+		require.NoError(t, json.Unmarshal([]byte(res.body), &resp))
+		assert.Equal(t, wantPkgID, resp.PackageID)
+		assert.Equal(t, wantAppID, resp.AppID)
+	case <-time.After(10 * time.Second):
+		t.Fatal("package upload request did not finish")
+	}
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	pkg, ready, err := tx.PackageByID(types.ID[database.Package](wantPkgID))
+	require.NoError(t, err)
+	assert.True(t, ready, "the installed package must be ready")
+	assert.Equal(t, types.AccountID("id_alice"), pkg.Owner)
+	require.NoError(t, tx.Rollback())
 }
