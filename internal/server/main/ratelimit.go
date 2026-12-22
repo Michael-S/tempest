@@ -13,19 +13,20 @@ import (
 //     not an accounting system;
 //   - only the timestamps inside the current window are kept, so a quiet key
 //     costs nothing;
-//   - the map is bounded. When it is full, expired entries are dropped; if it
-//     is still full, the call is allowed without being recorded. That favours
-//     availability over the limit when an attacker drives many keys, which is
-//     acceptable because the limit protects account creation, not a
-//     privilege boundary.
+//   - the map is bounded. When it is full, expired entries are dropped first;
+//     if it is still full, the least-recently-active key is evicted to make
+//     room for the new one, and every allowed call is recorded. Deliberately
+//     cycling through many keys can therefore reset another key's window, which
+//     is an accepted tradeoff: this is a speed bump, not an accounting system.
 //
 // M4-07 (email from apps) reuses this type for its send limit.
 type rateLimiter struct {
-	mu     sync.Mutex
-	limit  int
-	window time.Duration
-	now    func() time.Time
-	hits   map[string][]time.Time
+	mu      sync.Mutex
+	limit   int
+	window  time.Duration
+	maxKeys int
+	now     func() time.Time
+	hits    map[string][]time.Time
 }
 
 // maxRateLimiterKeys bounds the number of tracked keys. Real deployments see
@@ -34,10 +35,11 @@ const maxRateLimiterKeys = 10000
 
 func newRateLimiter(limit int, window time.Duration) *rateLimiter {
 	return &rateLimiter{
-		limit:  limit,
-		window: window,
-		now:    time.Now,
-		hits:   make(map[string][]time.Time),
+		limit:   limit,
+		window:  window,
+		maxKeys: maxRateLimiterKeys,
+		now:     time.Now,
+		hits:    make(map[string][]time.Time),
 	}
 }
 
@@ -63,16 +65,40 @@ func (l *rateLimiter) Allow(key string) bool {
 		return false
 	}
 
-	if _, tracked := l.hits[key]; !tracked && len(l.hits) >= maxRateLimiterKeys {
+	maxKeys := l.maxKeys
+	if maxKeys <= 0 {
+		maxKeys = maxRateLimiterKeys
+	}
+	if _, tracked := l.hits[key]; !tracked && len(l.hits) >= maxKeys {
 		l.pruneAll(cutoff)
-		if len(l.hits) >= maxRateLimiterKeys {
-			// Fail open: do not let a flood of distinct keys turn this
-			// into an outage, and do not grow the map.
-			return true
+		if len(l.hits) >= maxKeys {
+			l.evictOldestLocked()
 		}
 	}
 	l.hits[key] = append(kept, now)
 	return true
+}
+
+// evictOldestLocked deletes the key whose last recorded hit is oldest, freeing
+// one slot for a new key. Timestamps are appended chronologically, so each
+// key's last element is its most recent activity. The caller holds l.mu.
+func (l *rateLimiter) evictOldestLocked() {
+	var oldestKey string
+	var oldest time.Time
+	found := false
+	for key, hits := range l.hits {
+		if len(hits) == 0 {
+			delete(l.hits, key)
+			continue
+		}
+		last := hits[len(hits)-1]
+		if !found || last.Before(oldest) {
+			oldestKey, oldest, found = key, last, true
+		}
+	}
+	if found {
+		delete(l.hits, oldestKey)
+	}
 }
 
 // pruneAll drops keys with no timestamps left in the window. The caller holds
