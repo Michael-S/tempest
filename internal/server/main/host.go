@@ -91,6 +91,57 @@ func (c HTTPConfig) allowedCapnpOrigin(req *http.Request) bool {
 	return strings.EqualFold(u.Host, c.RootDomain)
 }
 
+// originMatchesRoot reports whether an unsafe request on the root host was
+// initiated by the root origin itself (M13-01). The Origin header is checked
+// when present; otherwise Referer is checked the same way. A request carrying
+// neither header (curl, the CLI, httptest fixtures) is allowed.
+//
+// A grain app runs at ui-<grainID>.<root> and a published site at
+// <publicId>.<root>, which are same-site with the root host: the browser
+// attaches the root session cookie to a request they initiate, and only an
+// Origin check (not SameSite) keeps them from mutating root-host state.
+func (c HTTPConfig) originMatchesRoot(req *http.Request) bool {
+	if origins := req.Header.Values("Origin"); len(origins) > 0 {
+		for _, origin := range origins {
+			if !c.originValueMatchesRoot(origin) {
+				return false
+			}
+		}
+		return true
+	}
+	if referers := req.Header.Values("Referer"); len(referers) > 0 {
+		for _, referer := range referers {
+			if !c.originValueMatchesRoot(referer) {
+				return false
+			}
+		}
+		return true
+	}
+	return true
+}
+
+// originValueMatchesRoot reports whether one Origin or Referer value names
+// the root host. An opaque ("null") or unparseable value is rejected, and so
+// is any scheme other than http/https. The host is compared including its
+// port, case-insensitively, matching how RootDomain is compared elsewhere.
+func (c HTTPConfig) originValueMatchesRoot(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.EqualFold(value, "null") {
+		return false
+	}
+	u, err := url.Parse(value)
+	if err != nil {
+		return false
+	}
+	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	if u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Host, c.RootDomain)
+}
+
 // isLocalRedirectPath reports whether p is a same-origin absolute path and
 // therefore safe to use as a redirect target. It rejects scheme-relative
 // ("//evil.example"), absolute URLs, and backslashes/line breaks, which
