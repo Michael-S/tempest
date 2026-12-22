@@ -180,7 +180,7 @@ name; look the table up in the migration that creates it.
 | `M13-09` | implemented |
 | `M14-01` | implemented |
 | `M14-02` | implemented |
-| `M14-03` | planned |
+| `M14-03` | implemented |
 | `M14-04` | planned |
 | `M14-05` | planned |
 
@@ -2833,8 +2833,33 @@ Ordering and coordination notes:
   `TestJSNoHardcodedStrings`. `doc/backup.md` and
   `doc/develop/shell-bridge.md` were updated in the code commit. No database
   schema change, so the importer and `M7-05a` parity table are untouched.
-  **`M14-03` is next in plan order** (`Depends on: M13-08`, merged). See
-  `M14-02`'s Implementation notes.
+  **`M14-04` is next in plan order** (`Depends on: M13-07`, merged; `M14-05`
+  also has its dependencies merged after this step). See `M14-03`'s
+  Implementation notes below.
+- `M14-03` (longer package-upload body budget) is implemented and was next in
+  plan order once `M14-02` merged. `internal/server/main/bodytimeout.go` gains
+  `packageUploadBodyReadTimeout = 15 * time.Minute` (matching the 200 MiB
+  `installURLMaxSize` cap) and a generalised
+  `setBodyReadDeadline(w, d) (clear func())`; `setRestoreBodyDeadline` is now
+  a thin wrapper delegating to it, keeping restore behaviour unchanged.
+  `handleShellInstallPackage` in `internal/server/main/shell_bridge_apps.go`
+  calls `setBodyReadDeadline(w, packageUploadBodyReadTimeout)` with
+  `defer clearDeadline()` after the session/CSRF/flag/role/global checks and
+  immediately before `MaxBytesReader`/`installPackageFromReader`, so refused
+  requests (401/403/400) never get the longer budget. The 200 MiB cap and
+  response shapes are unchanged; ordinary requests stay on
+  `requestBodyReadTimeout` (60 s). Tests:
+  `TestPackageUploadOverridesBodyDeadline` in `bodytimeout_test.go` (real
+  `httptest.NewServer`, 100 ms ordinary / 5 s upload budgets restored in
+  `t.Cleanup`, `io.Pipe` two-half slow upload of a `shellTestSPKBytes` `.spk`
+  with a 500 ms pause, asserts 200 and a ready owned package row with its
+  transaction closed before the request); RED proven by making the deadline
+  call a no-op (400 invalid package). `TestRestoreOverridesBodyDeadline`,
+  `TestHandlerAppliesBodyReadDeadline` and `TestShellInstallPackageUpload`
+  pass unchanged. `doc/hardening.md`'s stalled-body bullet was updated in the
+  code commit. Full `internal/server/main` package and `make check` pass. No
+  database schema change, so importer and `M7-05a` parity table untouched.
+  See `M14-03`'s Implementation notes.
 
 ## M14 security audit follow-ups
 
@@ -2867,11 +2892,12 @@ Ordering and coordination notes:
   `open_grains.test.js` test. `M14-01` was the small deferred-revoke
   correctness fix; `M14-02` replaced the blob fetch with a streaming form
   POST (header or `csrf` form field).
-- `M14-03` should land before `M14-05`: both edit `bodytimeout.go` and the
-  `server` struct in `server.go`; `M14-03` generalizes the body-deadline
-  override and `M14-05` replaces the restore slot channel with a per-account
-  limiter. The restore tests and `doc/hardening.md` bullets overlap, so
-  sequence them.
+- `M14-03` landed before `M14-05` (both edit `bodytimeout.go`, and `M14-05`
+  builds on `M14-03`'s generalised `setBodyReadDeadline` and keeps
+  `packageUploadBodyReadTimeout`): the `server` struct in `server.go`
+  and the restore slot channel are `M14-05`'s; the restore tests and
+  `doc/hardening.md` bullets overlap, so sequence them. `M14-03` is
+  implemented; `M14-05` is next after `M14-04` in plan order.
 - `M14-04` is independent of the others and can run in parallel; it is the
   only step that edits `capnp/settings.capnp`, `doc/configure.md` and
   `env.sh.example` (regenerate `*.capnp.go` with `make build`; the generated

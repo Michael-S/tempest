@@ -5,7 +5,7 @@ Plan item: M14.3 (follow-up audit finding 3)
 Depends on: M13-08
 Blocks: M14-05
 Size: half a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -202,3 +202,47 @@ untouched.
   in-memory SQLite and a second pooled connection sees an empty database.
 - This step and `M14-05` both edit `server.go`/`restore.go` area; `M14-05`
   depends on this step to avoid a conflicting parallel change.
+
+## Implementation notes
+
+- `internal/server/main/bodytimeout.go`: package var
+  `packageUploadBodyReadTimeout = 15 * time.Minute` (line 35, comment names
+  the 200 MiB `installURLMaxSize` cap), and the generalised
+  `setBodyReadDeadline(w, d) (clear func())` (line 96) that logs non-
+  `ErrNotSupported` errors at debug and returns a no-op clear when the writer
+  cannot set a read deadline. `setRestoreBodyDeadline` (line 108) is kept as a
+  thin wrapper delegating to it with `restoreBodyReadTimeout`, so the restore
+  caller in `receiveRestoreUpload` and `TestRestoreOverridesBodyDeadline` are
+  unchanged. No deviation from R1.
+- `internal/server/main/shell_bridge_apps.go`: `handleShellInstallPackage`
+  installs the longer deadline at line 203, after the session, CSRF, query
+  flag parsing, transaction/role and `global` admin checks and immediately
+  before `http.MaxBytesReader` / `installPackageFromReader`, with
+  `defer clearDeadline()`. Refused requests never reach it. The 200 MiB cap
+  and response shapes are unchanged.
+- `internal/server/main/bodytimeout_test.go`: `TestPackageUploadOverridesBodyDeadline`
+  (line 290) uses `overrideDataDirs`, `openTestDB`, `addNamedAccount` (user
+  `alice`), `newTestServer` + `t.Cleanup(srv.Release)`, `shellTestSPKBytes`,
+  a real `httptest.NewServer(srv.Handler())`, shrunk `requestBodyReadTimeout`
+  (100 ms) and `packageUploadBodyReadTimeout` (5 s) restored in `t.Cleanup`,
+  a live session cookie + CSRF header, explicit `ContentLength` and an
+  `io.Pipe` body written in two halves with a 500 ms pause. It asserts 200,
+  the response package/app ids and a ready owner row via a short transaction
+  closed before the request completes. RED proven by replacing the deadline
+  call with a no-op: the upload failed 400 `invalid or unreadable package`.
+  `TestRestoreOverridesBodyDeadline`, `TestHandlerAppliesBodyReadDeadline`
+  and `TestShellInstallPackageUpload` pass unchanged.
+- `doc/hardening.md`: the stalled-body bullet now says package uploads to
+  `POST /shell/api/packages/install` (up to 200 MiB) get 15 minutes via
+  `packageUploadBodyReadTimeout`, like restores; ordinary bodies keep 60 s.
+  Updated in the code commit.
+- Post-step line map (as of the M14-03 commit): `bodytimeout.go` var block
+  lines 21-36, `setBodyReadDeadline` 96-104, `setRestoreBodyDeadline` 108-110;
+  `shell_bridge_apps.go` deadline call at 203; `bodytimeout_test.go`
+  `TestPackageUploadOverridesBodyDeadline` starts at 290. Later step
+  `M14-05` should call `s.setBodyReadDeadline` for any new long-upload path
+  and keep `packageUploadBodyReadTimeout`.
+- DoD: `gofmt -l` clean on the four files; focused tests pass; full
+  `internal/server/main` package passes (292 s) and `make check` passes
+  (doc-check, Go suites, JS 158/158, e2e). No schema change, so importer and
+  `M7-05a` parity table untouched. Next in plan order is `M14-04`.

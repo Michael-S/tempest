@@ -215,6 +215,6 @@ untouched.
   `countAccountGrains`), and do not leave a transaction open in a fixture.
 - `restoreAccountID` returns the account ID and role; do not re-resolve the
   account inside the limiter. Keep the session/role logic unchanged.
-- `M14-03` may have just changed `bodytimeout.go`/`server.go`; this step
-  depends on it, so merge `M14-03` first and keep both the
-  `packageUploadBodyReadTimeout` helper and the new limiter.
+- `M14-03` is merged and generalised `bodytimeout.go`
+  (`setBodyReadDeadline(w, d)`, `packageUploadBodyReadTimeout`); keep both
+  the helper and the new limiter, and branch from a tree that contains them.
