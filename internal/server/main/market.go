@@ -231,7 +231,7 @@ func (s *server) marketLoop(ctx context.Context) {
 // httptest TLS server; production never reassigns them.
 var (
 	installURLMaxSize   int64             = 200 << 20 // 200 MiB
-	installURLTransport http.RoundTripper             // nil means http.DefaultTransport
+	installURLTransport http.RoundTripper             // test seam; nil means the policy transport
 )
 
 const installURLMaxRedirects = 3
@@ -489,24 +489,18 @@ func (s *server) fetchInstallPackage(ctx context.Context, rawURL string) (string
 		return "", nil, installURLErr(http.StatusBadRequest, "%s", err.Error())
 	}
 
+	// Production uses the SSRF-policy transport (M13-07); an injected test
+	// transport bypasses the dial policy and the redirect host check so the
+	// existing httptest-based tests keep working.
 	tr := installURLTransport
+	var redirectPolicy *networkPolicy
 	if tr == nil {
-		tr = http.DefaultTransport
+		tr = defaultInstallURLTransport()
+		redirectPolicy = &installURLPolicy
 	}
 	client := &http.Client{
-		Transport: tr,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) > installURLMaxRedirects {
-				return errTooManyInstallRedirects
-			}
-			if !strings.EqualFold(req.URL.Scheme, "https") {
-				return errors.New("redirect to a non-https URL refused")
-			}
-			if req.URL.User != nil {
-				return errors.New("redirect with credentials in the URL refused")
-			}
-			return nil
-		},
+		Transport:     tr,
+		CheckRedirect: installRedirectCheck(redirectPolicy),
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {

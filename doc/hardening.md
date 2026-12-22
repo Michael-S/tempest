@@ -81,6 +81,12 @@ HTTP/WebSocket, email, and other platform capabilities.
   injected by the app-side bridge from the platform's `UserInfo`, and incoming
   requests are filtered by a whitelist that does not include `x-sandstorm-*`
   (only app-defined `x-sandstorm-app-*` headers pass).
+- Server-side request forgery via install-by-URL: the platform's download of a
+  user-supplied package URL uses the same network policy as the app
+  `IpNetwork` capability (loopback, link-local, multicast, private ranges and
+  the server's own addresses refused; `ALLOW_PRIVATE_NETWORK` is not honoured
+  for this platform-initiated fetch), resolves and dials only checked address
+  literals, and applies the hostname check to every redirect.
 
 ## HTTP response headers
 
