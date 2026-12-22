@@ -178,6 +178,11 @@ name; look the table up in the migration that creates it.
 | `M13-07` | implemented |
 | `M13-08` | implemented |
 | `M13-09` | implemented |
+| `M14-01` | planned |
+| `M14-02` | planned |
+| `M14-03` | planned |
+| `M14-04` | planned |
+| `M14-05` | planned |
 
 Update this table in the same commit as the step.
 
@@ -288,6 +293,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | M11 Sandstorm app market | 4 | P2 | Added 2026-12-18: consume the hosted `apps.sandstorm.org` index via an explicit legacy format setting, then follow up with same-version install detection and an explicit reinstall override. See "M11 Sandstorm app market compatibility" below. |
 | M12 JavaScript web client | 23 | P1 | Added 2026-12-19: replace the Go/TinyGo WASM shell with a no-dependency JavaScript shell and a session-authenticated JSON/SSE shell bridge, then remove the Go shell and TinyGo build. See "M12 JavaScript web client migration" below. |
 | M13 security audit hardening | 9 | P1/P2 | Added 2026-12-21 from the Tempest security audit of commit `1efc46f`: root-host CSRF/Origin gate, backup POST/CSRF, SVG icon XSS, login-email rate limits, `?lang=` open redirect, email-login CSRF, install-by-URL SSRF policy, body timeouts/restore budget, rate-limiter eviction. See "M13 security audit hardening" below. |
+| M14 security audit follow-ups | 5 | P2 | Added 2026-12-22 from the follow-up audit of the M13 hardening fixes at commit `53d983d`: deferred backup-download blob cleanup, streaming backup download, longer package-upload body budget, documented opt-in for private-network install-by-URL, per-account restore slots. See "M14 security audit follow-ups" below. |
 
 ## Critical path
 
@@ -2789,6 +2795,57 @@ Ordering and coordination notes:
   capacity tests failed). `make check` passes; no schema change, importer and
   `M7-05a` parity table untouched. This was the last planned step in the M13
   series (all steps are implemented).
+- Follow-up regressions found in the M13 steps by the 2026-12-22 re-audit are
+  tracked in the M14 milestone section below (`M14-01`..`M14-05`); the M13
+  step files whose behavior is affected carry a "Follow-up (M14)" note.
+
+## M14 security audit follow-ups
+
+Added 2026-12-22 from a follow-up security audit of the M13 hardening fixes,
+inspected at commit `53d983d`. This was a session audit with no separate
+report file; each finding's full Context, Requirements, Design, Tests and
+Pitfalls live in its step file. The audit re-checked SQL injection, path
+injection, CSRF, XSS, open redirect, SSRF and DoS on the current tree:
+`M13-01` (root-host Origin gate) and `M13-05` (`?lang` redirect) had no
+regression, and no SQL injection, path traversal or template XSS was found.
+The actionable findings are all regressions or operator-visible side effects
+of the M13 fixes, one step per finding. Only `M14-04` touches a schema — a new
+`capnp/settings.capnp` admin setting, not a database column — so no step
+changes the database schema and none touches the legacy importer or the
+`M7-05a` parity table. Line numbers in the step files are as of commit
+`53d983d`.
+
+| Step | File | Finding | Priority | Depends on |
+|---|---|---|---|---|
+| `M14-01` | `M14-01-backup-download-deferred-revoke.md` | `downloadBackup` revokes the blob object URL synchronously after `link.click()`, cancelling downloads in Firefox/Safari | P2 | M13-02 |
+| `M14-02` | `M14-02-stream-backup-download.md` | Backup download buffers the whole zip in a JS Blob instead of streaming to disk | P2 | M13-02, M14-01 |
+| `M14-03` | `M14-03-package-upload-body-budget.md` | 60 s body read deadline caps the 200 MiB package upload; restore has a 15 min override | P2 | M13-08 |
+| `M14-04` | `M14-04-install-url-private-network-opt-in.md` | Install-by-URL always refuses private hosts with no documented opt-in; add default-off `INSTALL_URL_ALLOW_PRIVATE_NETWORK` and docs | P2 | M13-07 |
+| `M14-05` | `M14-05-per-account-restore-slots.md` | Global 2-slot restore semaphore lets one account hold both slots for 15 minutes | P2 | M13-08, M14-03 |
+
+Ordering and coordination notes:
+
+- `M14-01` should land before `M14-02`: both edit `downloadBackup` in
+  `internal/server/embed/shell/state.js` and its `open_grains.test.js` test.
+  `M14-01` is the small deferred-revoke correctness fix; `M14-02` replaces the
+  blob fetch with a streaming form POST (header or `csrf` form field).
+- `M14-03` should land before `M14-05`: both edit `bodytimeout.go` and the
+  `server` struct in `server.go`; `M14-03` generalizes the body-deadline
+  override and `M14-05` replaces the restore slot channel with a per-account
+  limiter. The restore tests and `doc/hardening.md` bullets overlap, so
+  sequence them.
+- `M14-04` is independent of the others and can run in parallel; it is the
+  only step that edits `capnp/settings.capnp`, `doc/configure.md` and
+  `env.sh.example` (regenerate `*.capnp.go` with `make build`; the generated
+  files are gitignored).
+- Audit observations recorded with no step: the rate-limiter oldest-key
+  eviction tradeoff (`M13-09`) remains documented in `ratelimit.go`; the SVG
+  icon CSP (`M13-03`) intentionally blocks embedded data/external resources if
+  an icon is opened directly (inline styles still work); the email-login
+  confirmation flow (`M13-06`) intentionally adds a click to token login; and
+  `M13-01`/`M13-05` were re-verified clean.
+- Implementing a step sets its `Status:` line to `implemented`, adds an
+  Implementation notes section, and flips its row in the Progress table above.
 
 ## Step file template
 

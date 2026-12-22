@@ -237,3 +237,10 @@ No schema change, so the legacy importer and `M7-05a` parity table are
 untouched. `make check` passes with the login-shell PATH (doc-check, all Go
 suites, JS tests, e2e). The manual browser DoD was not run; the shell path is
 covered by `open_grains.test.js` and the e2e journey.
+
+Follow-up (M14): the follow-up audit of the M13 fixes found two regressions in
+this step's JS download path: `downloadBackup` revokes the blob object URL
+synchronously after `link.click()`, which cancels the download in
+Firefox/Safari, and `response.blob()` buffers the whole zip in tab memory.
+`M14-01` defers the object-URL revocation and `M14-02` replaces the blob path
+with a streaming form POST download (header or `csrf` form field).

@@ -251,3 +251,9 @@ manual DoD is covered by these in-process tests. `doc/hardening.md` gained a
 bullet under "What the sandbox protects against". No database schema change,
 so the legacy importer and `M7-05a` parity table are untouched. `make check`
 passes.
+
+Follow-up (M14): this step's 60 s body deadline also capped the 200 MiB
+`POST /shell/api/packages/install` upload, and its global 2-slot restore
+semaphore let one account occupy both restore slots for up to 15 minutes.
+`M14-03` adds a longer package-upload budget (`packageUploadBodyReadTimeout`)
+and `M14-05` adds a per-account restore cap while keeping the global cap.

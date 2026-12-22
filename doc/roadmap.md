@@ -6,17 +6,19 @@ whenever a plan step lands or is added.
 
 # Current status
 
-All milestones in `doc/plan-steps/` through M12 are implemented except the
+All milestones in `doc/plan-steps/` through M13 are implemented except the
 items listed under "Remaining and deferred" below. The M12 JavaScript web client
 migration shipped the no-dependency JavaScript shell under
 `internal/server/embed/shell/` and removed the Go/WASM shell and its build
-tooling. The M13 security audit hardening series is in progress: `M13-01`
-(root-host Origin gate), `M13-02` (CSRF-protected POST grain backup),
-`M13-03` (sandboxed SVG app/market icons), `M13-04` (login-email rate
-limits), `M13-05` (`?lang=` open redirect), `M13-06` (email-login CSRF
-confirmation), `M13-07` (install-by-URL SSRF policy) and `M13-08` (request
-body read deadlines and bounded restore uploads) are implemented; `M13-09` is
-planned. The sections
+tooling. The M13 security audit hardening series (`M13-01` through `M13-09`) is
+implemented: root-host Origin gate, CSRF-protected POST grain backup,
+sandboxed SVG app/market icons, login-email rate limits, `?lang=` open
+redirect fix, email-login CSRF confirmation, install-by-URL SSRF policy,
+request body read deadlines and bounded restore uploads, and rate-limiter
+eviction. The M14 security audit follow-up series (`M14-01` through `M14-05`)
+is planned: deferred backup-download blob cleanup, streaming backup download,
+longer package-upload body budget, documented opt-in for private-network
+install-by-URL, and per-account restore slots. The sections
 below summarize the areas rather than tracking individual checkboxes.
 
 # App platform/APIs

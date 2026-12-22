@@ -260,7 +260,14 @@ test failed), and dialing the address string directly instead of
 (the file has no SSRF section; no new heading was added).
 
 Future outbound HTTP clients in the server must opt into `networkPolicy`
-explicitly; `installURLTransport` remains a test-only seam. No database or
+explicitly; `installURLTransport` remains a test-only seam.
+
+Follow-up (M14): the permanent refusal of private install-by-URL hosts is an
+operator-visible change with no escape hatch. `M14-04` documents it and adds a
+separate default-off `INSTALL_URL_ALLOW_PRIVATE_NETWORK` admin setting that
+opens RFC 1918 / IPv6 unique-local hosts only; `ALLOW_PRIVATE_NETWORK` stays
+ignored for install-by-URL and loopback/link-local/self addresses stay
+refused. No database or
 capnp schema change, so the legacy importer and `M7-05a` parity table are
 untouched. `gofmt -l` clean; `go test ./internal/server/main/ -run
 'InstallURL|AppIndex' -count=1`, `go test ./internal/server/main/ -count=1`
