@@ -2,6 +2,7 @@ package servermain
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,8 +12,34 @@ import (
 	"capnproto.org/go/capnp/v3"
 	"zenhack.net/go/tempest/internal/capnp/system"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
 )
+
+// Login-email delivery limits (M13-04). A single session can otherwise mail
+// unlimited addresses through the server's SMTP relay, and one address can be
+// flooded from many sessions. Both limiters are in-memory and reset on
+// restart, like the other mail limiters.
+const (
+	loginEmailAddressLimit  = 5
+	loginEmailAddressWindow = 15 * time.Minute
+	loginEmailSourceLimit   = 10
+	loginEmailSourceWindow  = time.Hour
+)
+
+// errLoginEmailRateLimited is returned by sendEmailAuthToken when either the
+// target address or the calling session is over its login-email quota.
+var errLoginEmailRateLimited = errors.New("too many login email requests; try again later")
+
+// sessionRateKey names the session for login-email rate limiting. A
+// connection that never authenticated has no session id; all such callers
+// share the "unknown" bucket rather than indexing a nil slice.
+func sessionRateKey(sess session.UserSession) string {
+	if len(sess.SessionID) == 0 {
+		return "unknown"
+	}
+	return base64.RawURLEncoding.EncodeToString(sess.SessionID)
+}
 
 // shellEmailLoginError carries the HTTP status and user-facing message the
 // shell bridge maps a send-login-email failure to (M12-03 R2). Its Error text
@@ -31,7 +58,7 @@ func (e *shellEmailLoginError) Unwrap() error { return e.err }
 // R2): refuse in demo mode, validate the address, store a single-use login
 // token sturdyRef, and mail the link. The smtpSend seam is honoured so tests
 // can capture the message without a relay.
-func (s *server) sendEmailAuthToken(ctx context.Context, rawAddress string) error {
+func (s *server) sendEmailAuthToken(ctx context.Context, rawAddress, sourceKey string) error {
 	if s.demoModeEnabled() {
 		// R5 (M5-07): demo mode disables all email sending.
 		return &shellEmailLoginError{
@@ -45,6 +72,27 @@ func (s *server) sendEmailAuthToken(ctx context.Context, rawAddress string) erro
 			status:  http.StatusBadRequest,
 			message: err.Error(),
 			err:     err,
+		}
+	}
+
+	// M13-04: check the calling session's quota before the target address's,
+	// so a spamming session cannot burn other addresses' quota. Each limiter
+	// records the attempt it allows; the source attempt is charged first and a
+	// refused source leaves the address quota untouched. The fields are always
+	// set by newServer; the nil guards keep a bare &server{} fixture from
+	// panicking.
+	if s.loginEmailSourceLimiter != nil && !s.loginEmailSourceLimiter.Allow(sourceKey) {
+		return &shellEmailLoginError{
+			status:  http.StatusTooManyRequests,
+			message: errLoginEmailRateLimited.Error(),
+			err:     errLoginEmailRateLimited,
+		}
+	}
+	if s.loginEmailAddressLimiter != nil && !s.loginEmailAddressLimiter.Allow(strings.ToLower(addr)) {
+		return &shellEmailLoginError{
+			status:  http.StatusTooManyRequests,
+			message: errLoginEmailRateLimited.Error(),
+			err:     errLoginEmailRateLimited,
 		}
 	}
 
@@ -155,7 +203,12 @@ func (s *server) handleShellLoginEmail(w http.ResponseWriter, req *http.Request)
 		return
 	}
 
-	if err := s.sendEmailAuthToken(req.Context(), payload.Address); err != nil {
+	if err := s.sendEmailAuthToken(req.Context(), payload.Address, sessionRateKey(sess)); err != nil {
+		if errors.Is(err, errLoginEmailRateLimited) {
+			s.log.Debug("shell login email: rate limited")
+			s.writeJSONError(w, http.StatusTooManyRequests, err.Error())
+			return
+		}
 		var loginErr *shellEmailLoginError
 		if errors.As(err, &loginErr) {
 			if loginErr.status >= http.StatusInternalServerError {

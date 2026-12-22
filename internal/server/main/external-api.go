@@ -327,7 +327,7 @@ func (a authenticatorImpl) SendEmailAuthToken(ctx context.Context, p external.Au
 	return exn.Try0(func(throw exn.Thrower) {
 		addr, err := p.Args().Address()
 		throw(err)
-		if err := a.api.server.sendEmailAuthToken(ctx, addr); err != nil {
+		if err := a.api.server.sendEmailAuthToken(ctx, addr, sessionRateKey(a.api.userSession)); err != nil {
 			throw(exc.New(exc.Failed, "Authenticator.sendEmailAuthToken", err.Error()))
 		}
 	})

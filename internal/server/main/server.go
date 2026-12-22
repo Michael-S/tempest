@@ -108,6 +108,12 @@ type server struct {
 	// boundary, so losing it on restart is fine.
 	smtpLimiter *rateLimiter
 
+	// loginEmailAddressLimiter and loginEmailSourceLimiter bound login-token
+	// email delivery (M13-04): five requests per target address per 15 minutes
+	// and ten per session per hour. In-memory like the other mail limiters.
+	loginEmailAddressLimiter *rateLimiter
+	loginEmailSourceLimiter  *rateLimiter
+
 	// publicSiteLimiter and publicIPLimiter bound the web-publishing host
 	// (M6-02 R8): 1000 requests/minute per public id and 100/minute per
 	// client IP. In-memory for the same reason as the limiters above.
@@ -332,6 +338,8 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	s.sessionValidator = session.NewValidator(sessionValidationTTL, s.lookupSession)
 	s.anonLimiter = newRateLimiter(anonymousAccountLimit, anonymousAccountWindow)
 	s.smtpLimiter = newRateLimiter(adminSMTPTestLimit, adminSMTPTestWindow)
+	s.loginEmailAddressLimiter = newRateLimiter(loginEmailAddressLimit, loginEmailAddressWindow)
+	s.loginEmailSourceLimiter = newRateLimiter(loginEmailSourceLimit, loginEmailSourceWindow)
 	s.emailMinuteLimiter = newRateLimiter(emailPerMinuteLimit, emailMinuteWindow)
 	s.emailHourlyLimiter = newRateLimiter(emailPerHourLimit, emailHourWindow)
 	s.publicSiteLimiter = newRateLimiter(publicSitePerMinuteLimit, publicSiteRateWindow)
