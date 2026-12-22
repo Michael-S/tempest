@@ -2,10 +2,12 @@ package servermain
 
 import (
 	"archive/zip"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +22,36 @@ import (
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
 )
+
+// requireBackupCSRF verifies the session's CSRF token for a backup download.
+// Unlike requireShellCSRF (which only accepts the X-Tempest-CSRF header), a
+// native browser navigation cannot set headers, so the shell posts a hidden
+// form with a "csrf" field instead; the browser then streams the zip response
+// straight to disk. The header is checked first without touching the body.
+func (s *server) requireBackupCSRF(w http.ResponseWriter, req *http.Request, sess session.UserSession) bool {
+	want, err := s.csrfToken(sess)
+	if err != nil {
+		s.log.Error("backup: reading CSRF token", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not verify CSRF token")
+		return false
+	}
+	got := req.Header.Get("X-Tempest-CSRF")
+	if got == "" {
+		mediaType, _, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
+		if err == nil && strings.EqualFold(mediaType, "application/x-www-form-urlencoded") {
+			req.Body = http.MaxBytesReader(w, req.Body, 4096)
+			if err := req.ParseForm(); err == nil {
+				got = req.PostForm.Get("csrf")
+			}
+		}
+	}
+	if got == "" || want == "" || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+		s.log.Debug("backup: rejected a request with a bad CSRF token", "url", req.URL)
+		s.writeJSONError(w, http.StatusForbidden, "invalid or missing CSRF token")
+		return false
+	}
+	return true
+}
 
 // handleGrainBackup streams a grain backup as a zip containing a canonical
 // grain.GrainInfo at "metadata" and the contents of the grain's sandbox under
@@ -50,7 +82,7 @@ func (s *server) handleGrainBackup(w http.ResponseWriter, req *http.Request) {
 	// M13-02: stopping the grain is a side effect, so the request must carry
 	// the session's CSRF token. This runs before authorization and the stop,
 	// and before any response header is written.
-	if !s.requireShellCSRF(w, req, sess) {
+	if !s.requireBackupCSRF(w, req, sess) {
 		return
 	}
 

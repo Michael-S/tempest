@@ -92,8 +92,6 @@ function makeFakeServer(initial = {}) {
   const opts = {
     restoreResponse: null,
     restoreThrow: false,
-    backupResponse: null,
-    backupThrow: false,
   };
 
   async function fetchImpl(path, init) {
@@ -129,19 +127,6 @@ function makeFakeServer(initial = {}) {
         return opts.restoreResponse;
       }
       return textResponse(200, "ok");
-    }
-    if (method === "POST" && /^\/grain\/[^/]+\/backup$/.test(path)) {
-      if (opts.backupThrow) {
-        throw new Error("network down");
-      }
-      if (opts.backupResponse) {
-        return opts.backupResponse;
-      }
-      return {
-        ok: true,
-        status: 200,
-        blob: async () => new Blob([new Uint8Array([80, 75])]),
-      };
     }
     if (method === "GET" && path === "/shell/api/grains") {
       return response(200, snapshot);
@@ -606,72 +591,57 @@ test("focused open-grain tab renders the menu and rename form and renames in pla
   assert.equal(download.textContent, "Download backup");
 
   state.errors = [];
-  const savedCreateObjectURL = Object.getOwnPropertyDescriptor(
-    globalThis.URL,
-    "createObjectURL"
-  );
-  const savedRevokeObjectURL = Object.getOwnPropertyDescriptor(
-    globalThis.URL,
-    "revokeObjectURL"
-  );
-  const createdURLs = [];
-  const revokedURLs = [];
-  globalThis.URL.createObjectURL = (blob) => {
-    const url = "blob:test-backup-" + (createdURLs.length + 1);
-    createdURLs.push({ blob, url });
-    return url;
-  };
-  globalThis.URL.revokeObjectURL = (url) => {
-    revokedURLs.push(url);
+  const created = [];
+  const realCreateElement = document.createElement;
+  document.createElement = (tag) => {
+    const node = realCreateElement(tag);
+    created.push(node);
+    return node;
   };
   const timers = captureLongTimers();
   try {
     download.click();
     await settle();
-    const backupCall = server.calls.find(
-      (c) => c.path === "/grain/" + ID_A + "/backup"
+    assert.equal(
+      server.calls.some((c) => c.path.endsWith("/backup")),
+      false,
+      "the download must not be fetched into a JS Blob"
     );
-    assert.ok(backupCall);
-    assert.equal(backupCall.method, "POST");
-    assert.equal(backupCall.credentials, "same-origin");
-    assert.equal(backupCall.headers["X-Tempest-CSRF"], "csrf-token");
     assert.equal(state.errors.includes("backup download failed"), false);
 
-    // The object URL is not revoked synchronously: the browser fetches the
-    // blob asynchronously after click(), so the anchor stays attached and the
-    // cleanup waits for the deferred timer.
-    assert.equal(createdURLs.length, 1);
-    assert.deepEqual(revokedURLs, []);
-    const anchor = document.body
-      .querySelectorAll("a")
-      .find((node) => node.href === createdURLs[0].url);
-    assert.ok(anchor, "download anchor points at the created object URL");
-    assert.equal(anchor.download, "Old title.zip");
-    assert.ok(anchor.parentNode, "anchor is attached while the download starts");
+    const form = created.find((node) => node.tagName === "FORM");
+    const frame = created.find((node) => node.tagName === "IFRAME");
+    assert.ok(form, "a hidden form is created for the download");
+    assert.ok(frame, "a hidden iframe is created as the form target");
+    assert.equal(form.getAttribute("method"), "post");
+    assert.equal(form.getAttribute("action"), "/grain/" + ID_A + "/backup");
+    const frameName = frame.getAttribute("name");
+    assert.ok(frameName && frameName.length > 0, "iframe has a unique name");
+    assert.equal(form.getAttribute("target"), frameName);
+    assert.equal(frame.getAttribute("aria-hidden"), "true");
+    assert.equal(frame.style.display, "none");
+    assert.equal(form.submitted, true, "the form is submitted");
+    const csrfInput = form.querySelector("input[name='csrf']");
+    assert.ok(csrfInput, "form carries a csrf field");
+    assert.equal(csrfInput.getAttribute("type"), "hidden");
+    assert.equal(csrfInput.getAttribute("value"), "csrf-token");
+    assert.equal(form.parentNode, null, "the form is removed after submit");
+    assert.ok(frame.parentNode, "the iframe stays attached while the download starts");
 
     await timers.fire(60000);
-    assert.deepEqual(revokedURLs, [createdURLs[0].url]);
-    assert.equal(anchor.parentNode, null, "anchor is detached by cleanup");
+    assert.equal(frame.parentNode, null, "the iframe is removed by cleanup");
   } finally {
+    document.createElement = realCreateElement;
     timers.restore();
-    if (savedCreateObjectURL) {
-      Object.defineProperty(globalThis.URL, "createObjectURL", savedCreateObjectURL);
-    } else {
-      delete globalThis.URL.createObjectURL;
-    }
-    if (savedRevokeObjectURL) {
-      Object.defineProperty(globalThis.URL, "revokeObjectURL", savedRevokeObjectURL);
-    } else {
-      delete globalThis.URL.revokeObjectURL;
-    }
   }
 
+  // A missing CSRF token cannot build the form; the user sees the failure.
   state.errors = [];
-  server.opts.backupResponse = textResponse(500, "no");
+  configureAPI({ csrf: "", fetch: server.fetch });
   download.click();
   await settle();
   assert.ok(state.errors.includes("backup download failed"));
-  server.opts.backupResponse = null;
+  configureAPI({ csrf: "csrf-token", fetch: server.fetch });
   assert.ok(tabs[0].querySelector(".open-grain-menu-restart-item"));
   assert.ok(tabs[0].querySelector(".open-grain-menu-debug-log-item"));
   assert.ok(tabs[0].querySelector(".open-grain-menu-trash-item"));

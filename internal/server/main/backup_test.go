@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,6 +75,23 @@ func backupRequestWithCookie(t *testing.T, srv *server, cookie *http.Cookie, csr
 	}
 	if csrf != "" {
 		req.Header.Set("X-Tempest-CSRF", csrf)
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+// backupFormRequest builds a POST backup request carrying no CSRF header; the
+// token must travel as a form field in the given body.
+func backupFormRequest(t *testing.T, srv *server, cookie *http.Cookie, contentType, body, grainID string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/grain/"+grainID+"/backup", strings.NewReader(body))
+	req.Host = "example.com"
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if cookie != nil {
+		req.AddCookie(cookie)
 	}
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -415,6 +433,72 @@ func TestBackupAcceptsCSRF(t *testing.T) {
 		_, ok := st.containers.containersByGrainID["grain123"]
 		assert.False(t, ok, "the grain is stopped once")
 	})
+}
+
+func TestBackupAcceptsFormCSRF(t *testing.T) {
+	db := openTestDB(t)
+	cred := seedBackupGrain(t, db, "")
+	dir := redirectGrainsDir(t)
+	makeGrainDir(t, dir, "grain123")
+	srv, store := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+	srv.state.With(func(st *serverState) {
+		st.containers.containersByGrainID["grain123"] = container.NewTestContainer(capnp.Client{})
+	})
+
+	cookie := addLiveSession(t, srv, store, cred)
+	csrf := csrfFor(t, srv, cookie)
+	body := "csrf=" + url.QueryEscape(csrf)
+	rec := backupFormRequest(t, srv, cookie, "application/x-www-form-urlencoded; charset=utf-8", body, "grain123")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "application/zip", rec.Header().Get("Content-Type"))
+	_, files := readBackupZip(t, rec.Body.Bytes())
+	_, ok := files["metadata"]
+	assert.True(t, ok, "a form-CSRF POST must return a valid zip")
+	srv.state.With(func(st *serverState) {
+		_, ok := st.containers.containersByGrainID["grain123"]
+		assert.False(t, ok, "the grain is stopped once")
+	})
+}
+
+func TestBackupRejectsFormCSRF(t *testing.T) {
+	db := openTestDB(t)
+	cred := seedBackupGrain(t, db, "")
+	dir := redirectGrainsDir(t)
+	makeGrainDir(t, dir, "grain123")
+	srv, store := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+	srv.state.With(func(st *serverState) {
+		st.containers.containersByGrainID["grain123"] = container.NewTestContainer(capnp.Client{})
+	})
+
+	cookie := addLiveSession(t, srv, store, cred)
+	csrf := csrfFor(t, srv, cookie)
+
+	oversize := "csrf=" + url.QueryEscape(csrf) + "&pad=" + strings.Repeat("a", 5000)
+	for _, tc := range []struct {
+		name        string
+		contentType string
+		body        string
+	}{
+		{"missing field", "application/x-www-form-urlencoded", ""},
+		{"wrong field", "application/x-www-form-urlencoded", "csrf=not-the-token"},
+		{"wrong content type", "text/plain", "csrf=" + url.QueryEscape(csrf)},
+		{"missing content type", "", "csrf=" + url.QueryEscape(csrf)},
+		{"oversize body", "application/x-www-form-urlencoded", oversize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := backupFormRequest(t, srv, cookie, tc.contentType, tc.body, "grain123")
+			assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), "invalid or missing CSRF token")
+			assert.NotEqual(t, "application/zip", rec.Header().Get("Content-Type"),
+				"a rejected backup must not start the zip response")
+			srv.state.With(func(st *serverState) {
+				_, ok := st.containers.containersByGrainID["grain123"]
+				assert.True(t, ok, "a rejected backup must not stop the grain")
+			})
+		})
+	}
 }
 
 func TestBackupRequiresSession(t *testing.T) {

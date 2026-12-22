@@ -1829,79 +1829,68 @@ export async function restoreBackup(file) {
   return false;
 }
 
-const BACKUP_DOWNLOAD_REVOKE_DELAY_MS = 60000;
+const BACKUP_DOWNLOAD_CLEANUP_DELAY_MS = 60000;
+let backupDownloadFrameCounter = 0;
 
-// downloadBackup requests POST /grain/{id}/backup with the session's CSRF
-// header (the endpoint stops the grain, so it is not a GET) and hands the
-// returned zip to the browser as a download.
+// downloadBackup asks the server to stream POST /grain/{id}/backup to disk.
+// The endpoint stops the grain, so it is a CSRF-protected POST; a browser
+// navigation cannot send the X-Tempest-CSRF header, so the shell posts a
+// hidden form carrying the session's CSRF token into a hidden iframe and lets
+// the browser's download machinery stream the zip straight to disk instead of
+// buffering it in a JS Blob.
 export async function downloadBackup(id) {
   const backupFailed = () =>
     state.l10n && typeof state.l10n.t === "function"
       ? state.l10n.t("errors.backup_failed")
       : "errors.backup_failed";
-  let response;
-  try {
-    response = await rawFetch("/grain/" + id + "/backup", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "X-Tempest-CSRF": getCSRFToken() },
-    });
-  } catch {
+  const token = getCSRFToken();
+  if (
+    typeof document === "undefined" ||
+    !document ||
+    typeof document.createElement !== "function" ||
+    !document.body ||
+    typeof document.body.appendChild !== "function" ||
+    typeof token !== "string" ||
+    token === ""
+  ) {
     dispatch({ type: "AddError", error: backupFailed() });
     return false;
   }
-  const ok =
-    response && typeof response.ok === "boolean"
-      ? response.ok
-      : response &&
-        typeof response.status === "number" &&
-        response.status >= 200 &&
-        response.status < 300;
-  if (!ok) {
-    dispatch({ type: "AddError", error: backupFailed() });
-    return false;
+
+  backupDownloadFrameCounter += 1;
+  const frameName = "tempest-backup-download-" + backupDownloadFrameCounter;
+  const frame = document.createElement("iframe");
+  frame.setAttribute("name", frameName);
+  frame.setAttribute("aria-hidden", "true");
+  if (frame.style) frame.style.display = "none";
+  document.body.appendChild(frame);
+
+  const form = document.createElement("form");
+  form.setAttribute("method", "post");
+  form.setAttribute("action", "/grain/" + encodeURIComponent(id) + "/backup");
+  form.setAttribute("target", frameName);
+  if (form.style) form.style.display = "none";
+  const input = document.createElement("input");
+  input.setAttribute("type", "hidden");
+  input.setAttribute("name", "csrf");
+  input.setAttribute("value", token);
+  form.appendChild(input);
+  document.body.appendChild(form);
+  form.submit();
+  if (typeof form.remove === "function") {
+    form.remove();
+  } else if (form.parentNode && typeof form.parentNode.removeChild === "function") {
+    form.parentNode.removeChild(form);
   }
-  if (typeof response.blob === "function") {
-    let blob;
-    try {
-      blob = await response.blob();
-    } catch {
-      dispatch({ type: "AddError", error: backupFailed() });
-      return false;
+  const removeFrame = () => {
+    if (typeof frame.remove === "function") {
+      frame.remove();
+    } else if (frame.parentNode && typeof frame.parentNode.removeChild === "function") {
+      frame.parentNode.removeChild(frame);
     }
-    if (
-      typeof document !== "undefined" &&
-      typeof URL !== "undefined" &&
-      typeof URL.createObjectURL === "function"
-    ) {
-      const grain = state.grains && state.grains[id];
-      const title = grain && typeof grain.title === "string" ? grain.title.trim() : "";
-      const objectURL = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = objectURL;
-      link.download = (title !== "" ? title : id) + ".zip";
-      if (document.body && typeof document.body.appendChild === "function") {
-        document.body.appendChild(link);
-      }
-      link.click();
-      // Browsers read the blob: URL asynchronously after a.click(), so
-      // revoking it synchronously races that fetch and can silently cancel
-      // the download (Firefox bug 1282407). Clean up after a generous delay.
-      const cleanup = () => {
-        if (typeof link.remove === "function") {
-          link.remove();
-        } else if (
-          link.parentNode &&
-          typeof link.parentNode.removeChild === "function"
-        ) {
-          link.parentNode.removeChild(link);
-        }
-        URL.revokeObjectURL(objectURL);
-      };
-      if (typeof setTimeout === "function") {
-        setTimeout(cleanup, BACKUP_DOWNLOAD_REVOKE_DELAY_MS);
-      }
-    }
+  };
+  if (typeof setTimeout === "function") {
+    setTimeout(removeFrame, BACKUP_DOWNLOAD_CLEANUP_DELAY_MS);
   }
   return true;
 }

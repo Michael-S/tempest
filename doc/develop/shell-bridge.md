@@ -102,8 +102,10 @@ is a live session for reads, but creating a grain requires the user role.
   the `updated from vN to vM` message after the pre-update backup and package
   switch.
 
-The backup download (`POST /grain/{id}/backup` with the session's
-`X-Tempest-CSRF` header; a GET returns 405) and restore
+The backup download (`POST /grain/{id}/backup`, with either the session's
+`X-Tempest-CSRF` header or a `csrf` field in an
+`application/x-www-form-urlencoded` body so the shell can submit a hidden form
+and let the browser stream the zip to disk; a GET returns 405) and restore
 (`POST /grain/restore`) endpoints predate the bridge and are used as-is.
 
 Errors use the bridge contract `{"error":"message"}` with status 400 for

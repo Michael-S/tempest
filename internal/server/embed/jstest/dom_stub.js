@@ -189,6 +189,10 @@ class Node {
   click() {
     this.dispatchEvent({ type: "click" });
   }
+  submit() {
+    this.submitted = true;
+    this.dispatchEvent({ type: "submit" });
+  }
   querySelector(selector) {
     return this.querySelectorAll(selector)[0] || null;
   }
