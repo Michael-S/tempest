@@ -169,7 +169,7 @@ name; look the table up in the migration that creates it.
 | `M12-20` | implemented |
 | `M12-21` | implemented |
 | `M12-22` | implemented |
-| `M13-01` | planned |
+| `M13-01` | implemented |
 | `M13-02` | planned |
 | `M13-03` | planned |
 | `M13-04` | planned |
@@ -2652,6 +2652,13 @@ Ordering and coordination notes:
   for those unless a later audit finds a counterexample.
 - Implementing a step sets its `Status:` line to `implemented`, adds an
   Implementation notes section, and flips its row in the Progress table above.
+- `M13-01` is implemented: `HTTPConfig.originMatchesRoot` (`host.go:103-145`)
+  and `server.rootOriginGate` (`origin.go:18`), wired inside
+  `checkExternalHost` before `languageOverride` in `server.go:986`. Unsafe
+  root-host requests must have an `Origin` (else `Referer`) naming
+  `RootDomain`; `Origin: null` and multiple/foreign values are rejected 403.
+  Tests are in `origin_test.go`; no schema change. `M13-02` is next in plan
+  order and its tests build on this gate.
 
 ## Step file template
 

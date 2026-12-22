@@ -5,7 +5,7 @@ Plan item: M13.1 (audit finding 1)
 Depends on: nothing
 Blocks: M13-02 (its CSRF tests assume this gate)
 Size: half a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -198,3 +198,31 @@ untouched.
 - `http.Error` writes `text/plain; charset=utf-8` and sets no-stop; do not
   use `renderHTML` here, which would add template/font paths that fail before
   the router.
+
+## Implementation notes
+
+Implemented. `HTTPConfig.originMatchesRoot` / `originValueMatchesRoot` live in
+`internal/server/main/host.go:103-145`, directly below `allowedCapnpOrigin`
+(the pre-step range `host.go:79-92` is unchanged). `server.rootOriginGate` is
+in `internal/server/main/origin.go:18`, and the chain in `server.go:986` is
+`s.checkExternalHost(s.rootOriginGate(s.languageOverride(s.dispatchBearerToken(r))))`.
+
+Behaviour:
+
+- Methods other than POST/PUT/PATCH/DELETE pass through.
+- Non-root hosts (grain `ui-*` hosts and published-site hosts) pass through.
+- On the root host, when any `Origin` header is present every value must
+  parse as an `http`/`https` URL whose `Host` equals `RootDomain`
+  case-insensitively (port included). `Origin: null`, an empty/unparseable
+  value and any foreign host are rejected with 403 and the plain-text body
+  `cross-site request rejected`.
+- When `Origin` is absent, `Referer` values get the same check. When both are
+  absent the request is allowed (curl/CLI and `httptest` fixtures).
+- The existing `allowedCapnpOrigin`, `requireShellCSRF` and `checkCSRF` checks
+  are untouched.
+
+Tests in `internal/server/main/origin_test.go`: the seven named tests plus
+`TestRootOriginGateRejectsAnyForeignOfMultipleOrigins` (R1's "every Origin
+value must be allowed"). No deviations from the step. The manual DoD was not
+run (no installed launcher); the gate is covered through the full
+`Handler()` chain by the tests. No schema change; no importer mapping.
