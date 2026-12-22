@@ -234,6 +234,37 @@ async function settle(ticks = 6) {
   }
 }
 
+// captureLongTimers replaces setTimeout for >= 1 s delays so a test can fire
+// the deferred backup-download cleanup itself; short 0 ms settle timers still
+// run normally.
+function captureLongTimers() {
+  const realSetTimeout = globalThis.setTimeout;
+  const timers = [];
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (typeof ms === "number" && ms >= 1000) {
+      timers.push({ fn, ms, fired: false });
+      return timers.length;
+    }
+    return realSetTimeout(fn, ms, ...args);
+  };
+  return {
+    timers,
+    restore() {
+      globalThis.setTimeout = realSetTimeout;
+    },
+    async fire(ms) {
+      const timer = timers.find(
+        (candidate) => !candidate.fired && candidate.ms === ms
+      );
+      if (!timer) {
+        throw new Error(`no pending ${ms} ms timer`);
+      }
+      timer.fired = true;
+      timer.fn();
+    },
+  };
+}
+
 test("opening a grain creates a slot and closing/reopening reuses it without touching another iframe", async () => {
   const server = makeFakeServer({
     grains: [grain(ID_A, "Alpha"), grain(ID_B, "Beta")],
@@ -548,7 +579,7 @@ test("restore backup upload posts the raw file and maps success and failures", a
 
 test("focused open-grain tab renders the menu and rename form and renames in place", async () => {
   const server = makeFakeServer({ grains: [grain(ID_A, "Old title")] });
-  const { root, view, window } = setup(server);
+  const { root, view, window, document } = setup(server);
   await loadGrains();
   dispatch({ type: "Navigate", hash: "#/grain/" + ID_A });
   render(view);
@@ -575,16 +606,65 @@ test("focused open-grain tab renders the menu and rename form and renames in pla
   assert.equal(download.textContent, "Download backup");
 
   state.errors = [];
-  download.click();
-  await settle();
-  const backupCall = server.calls.find(
-    (c) => c.path === "/grain/" + ID_A + "/backup"
+  const savedCreateObjectURL = Object.getOwnPropertyDescriptor(
+    globalThis.URL,
+    "createObjectURL"
   );
-  assert.ok(backupCall);
-  assert.equal(backupCall.method, "POST");
-  assert.equal(backupCall.credentials, "same-origin");
-  assert.equal(backupCall.headers["X-Tempest-CSRF"], "csrf-token");
-  assert.equal(state.errors.includes("backup download failed"), false);
+  const savedRevokeObjectURL = Object.getOwnPropertyDescriptor(
+    globalThis.URL,
+    "revokeObjectURL"
+  );
+  const createdURLs = [];
+  const revokedURLs = [];
+  globalThis.URL.createObjectURL = (blob) => {
+    const url = "blob:test-backup-" + (createdURLs.length + 1);
+    createdURLs.push({ blob, url });
+    return url;
+  };
+  globalThis.URL.revokeObjectURL = (url) => {
+    revokedURLs.push(url);
+  };
+  const timers = captureLongTimers();
+  try {
+    download.click();
+    await settle();
+    const backupCall = server.calls.find(
+      (c) => c.path === "/grain/" + ID_A + "/backup"
+    );
+    assert.ok(backupCall);
+    assert.equal(backupCall.method, "POST");
+    assert.equal(backupCall.credentials, "same-origin");
+    assert.equal(backupCall.headers["X-Tempest-CSRF"], "csrf-token");
+    assert.equal(state.errors.includes("backup download failed"), false);
+
+    // The object URL is not revoked synchronously: the browser fetches the
+    // blob asynchronously after click(), so the anchor stays attached and the
+    // cleanup waits for the deferred timer.
+    assert.equal(createdURLs.length, 1);
+    assert.deepEqual(revokedURLs, []);
+    const anchor = document.body
+      .querySelectorAll("a")
+      .find((node) => node.href === createdURLs[0].url);
+    assert.ok(anchor, "download anchor points at the created object URL");
+    assert.equal(anchor.download, "Old title.zip");
+    assert.ok(anchor.parentNode, "anchor is attached while the download starts");
+
+    await timers.fire(60000);
+    assert.deepEqual(revokedURLs, [createdURLs[0].url]);
+    assert.equal(anchor.parentNode, null, "anchor is detached by cleanup");
+  } finally {
+    timers.restore();
+    if (savedCreateObjectURL) {
+      Object.defineProperty(globalThis.URL, "createObjectURL", savedCreateObjectURL);
+    } else {
+      delete globalThis.URL.createObjectURL;
+    }
+    if (savedRevokeObjectURL) {
+      Object.defineProperty(globalThis.URL, "revokeObjectURL", savedRevokeObjectURL);
+    } else {
+      delete globalThis.URL.revokeObjectURL;
+    }
+  }
 
   state.errors = [];
   server.opts.backupResponse = textResponse(500, "no");

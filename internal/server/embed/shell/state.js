@@ -1829,6 +1829,8 @@ export async function restoreBackup(file) {
   return false;
 }
 
+const BACKUP_DOWNLOAD_REVOKE_DELAY_MS = 60000;
+
 // downloadBackup requests POST /grain/{id}/backup with the session's CSRF
 // header (the endpoint stops the grain, so it is not a GET) and hands the
 // returned zip to the browser as a download.
@@ -1882,12 +1884,23 @@ export async function downloadBackup(id) {
         document.body.appendChild(link);
       }
       link.click();
-      if (typeof link.remove === "function") {
-        link.remove();
-      } else if (link.parentNode && typeof link.parentNode.removeChild === "function") {
-        link.parentNode.removeChild(link);
+      // Browsers read the blob: URL asynchronously after a.click(), so
+      // revoking it synchronously races that fetch and can silently cancel
+      // the download (Firefox bug 1282407). Clean up after a generous delay.
+      const cleanup = () => {
+        if (typeof link.remove === "function") {
+          link.remove();
+        } else if (
+          link.parentNode &&
+          typeof link.parentNode.removeChild === "function"
+        ) {
+          link.parentNode.removeChild(link);
+        }
+        URL.revokeObjectURL(objectURL);
+      };
+      if (typeof setTimeout === "function") {
+        setTimeout(cleanup, BACKUP_DOWNLOAD_REVOKE_DELAY_MS);
       }
-      URL.revokeObjectURL(objectURL);
     }
   }
   return true;
