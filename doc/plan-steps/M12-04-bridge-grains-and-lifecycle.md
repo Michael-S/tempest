@@ -36,6 +36,8 @@ manifest app title and action noun phrase and starts the container.
 Backup download and restore already use HTTP: `GET /grain/{id}/backup`
 (`internal/server/main/backup.go`) and `POST /grain/restore`
 (`internal/server/main/restore.go`); the bridge must not duplicate them.
+(`M13-02` later changed the backup endpoint to `POST /grain/{id}/backup` with
+`X-Tempest-CSRF`; the bridge still does not duplicate it.)
 
 ## Goal
 

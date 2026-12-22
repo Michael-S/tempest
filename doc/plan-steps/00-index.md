@@ -170,7 +170,7 @@ name; look the table up in the migration that creates it.
 | `M12-21` | implemented |
 | `M12-22` | implemented |
 | `M13-01` | implemented |
-| `M13-02` | planned |
+| `M13-02` | implemented |
 | `M13-03` | planned |
 | `M13-04` | planned |
 | `M13-05` | planned |
@@ -2641,7 +2641,7 @@ Ordering and coordination notes:
 
 - `M13-01` should land first; `M13-02`'s tests assume its root-host Origin
   gate, and both edit `server.go`'s route/middleware area (independent edits
-  otherwise).
+  otherwise). Both are implemented.
 - `M13-04` precedes `M13-06`; both touch the email-login flow, and `M13-06`
   must not move the send rate limit.
 - `M13-03`, `M13-05`, `M13-07`, `M13-08` and `M13-09` are independent and can
@@ -2657,8 +2657,23 @@ Ordering and coordination notes:
   `checkExternalHost` before `languageOverride` in `server.go:986`. Unsafe
   root-host requests must have an `Origin` (else `Referer`) naming
   `RootDomain`; `Origin: null` and multiple/foreign values are rejected 403.
-  Tests are in `origin_test.go`; no schema change. `M13-02` is next in plan
-  order and its tests build on this gate.
+  Tests are in `origin_test.go`; no schema change.
+- `M13-02` is implemented: `POST /grain/{id}/backup` requires
+  `X-Tempest-CSRF` (checked in `handleGrainBackup` before authorization and
+  `dropGrainRuntime`) and `GET` returns 405 with `Allow: POST`. Because the
+  root-host static `http.FileServer` catch-all matches every method, mux's
+  method-mismatch 405 would have become a file-server 404; `server.go` keeps an
+  explicit GET route returning 405 that never reaches the backup handler. The
+  shell's menu item is a `<button>` calling `downloadBackup(id)` from
+  `state.js` (`rawFetch` POST + CSRF, Blob download, `errors.backup_failed`).
+  Tests: `TestBackupRequiresPost`, `TestBackupRequiresCSRF`,
+  `TestBackupAcceptsCSRF`, the updated `backupRequest` helper, the JS menu test
+  in `open_grains.test.js`, and the updated e2e journey. `doc/backup.md` and
+  `doc/develop/shell-bridge.md` state POST + `X-Tempest-CSRF`; no schema change.
+  A package `TestMain` in `internal/server/main` sets `DEV_LOGIN_ENABLED=true`
+  for the suite so parallel tests no longer panic on `t.Setenv`. `M13-03` is
+  next in plan order (all remaining M13 steps other than `M13-06` are
+  independent and dependency-satisfied).
 
 ## Step file template
 

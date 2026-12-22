@@ -10,8 +10,10 @@ All milestones in `doc/plan-steps/` through M12 are implemented except the
 items listed under "Remaining and deferred" below. The M12 JavaScript web client
 migration shipped the no-dependency JavaScript shell under
 `internal/server/embed/shell/` and removed the Go/WASM shell and its build
-tooling. The sections below summarize the areas rather than tracking individual
-checkboxes.
+tooling. The M13 security audit hardening series is in progress: `M13-01`
+(root-host Origin gate) and `M13-02` (CSRF-protected POST grain backup) are
+implemented; the remaining M13 steps are planned. The sections below summarize
+the areas rather than tracking individual checkboxes.
 
 # App platform/APIs
 

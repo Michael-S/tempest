@@ -20,7 +20,9 @@ Journey 5's endpoints exist as of `M1-03b`: `GET /grain/{id}/backup` streams a
 zip (`metadata` + `var/`) and `POST /grain/restore` takes a raw
 `application/zip` body and returns `{"id": "<new grain id>"}` with 201. A
 failure is a 4xx with a plain-text reason, so the harness can assert on the
-status without parsing JSON.
+status without parsing JSON. (`M13-02` later moved backup to
+`POST /grain/{id}/backup` with `X-Tempest-CSRF`; the e2e journey fetches the
+token from `GET /shell/api/bootstrap` first.)
 
 ## Goal
 

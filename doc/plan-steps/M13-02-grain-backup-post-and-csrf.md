@@ -5,7 +5,7 @@ Plan item: M13.2 (audit finding 1, side-effect GET)
 Depends on: M13-01
 Blocks: nothing
 Size: half a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -184,3 +184,56 @@ untouched. The backup zip format itself is unchanged.
 - Do not make the GET route a 404 accidentally by deleting it without
   registering the POST method; mux's method matcher must see POST to return
   405 for GET.
+
+## Implementation notes
+
+Implemented. `server.go:848-857` registers `POST /grain/{id}/backup` (handler
+unchanged, still `handleGrainBackup` at `backup.go:34`) plus an explicit `GET`
+route on the same path that answers 405 with `Allow: POST`.
+`handleGrainBackup` calls `s.requireShellCSRF(w, req, sess)` after the
+live-session check and before `authorizeGrainBackup`/`dropGrainRuntime`; a
+missing/wrong header returns JSON 403 before any response header or container
+stop.
+
+Deviation (1): R1 expected gorilla/mux's method mismatch to yield 405 for a
+GET route that only registers POST. In this tree the root-host static
+`http.FileServer` catch-all (`server.go:989`) matches every method and its
+host/path matcher clears mux's `ErrMethodMismatch` before the router runs, so
+GET fell through to the file server's 404. Registering the GET path explicitly
+keeps the observable contract (`405`, `Allow: POST`) and the backup handler is
+never reached.
+
+JS: `downloadBackup(id)` in `internal/server/embed/shell/state.js` uses
+`rawFetch("/grain/"+id+"/backup", { method:"POST", credentials:"same-origin",
+headers:{"X-Tempest-CSRF": getCSRFToken()} })`, reports non-2xx/transport/blob
+failures via `AddError` with `errors.backup_failed` (added to
+`internal/browser/intl/locales/en.json`; `.zip` added to
+`internal/server/embed/jstest/string-allowlist.txt`), and on success creates
+and clicks an ephemeral anchor with the response Blob when DOM/Blob URL support
+exists. `open_grains.js` renders a `<button type="button">` with the same
+`open-grain-menu-item open-grain-menu-download-item` classes and wires the
+click listener next to restart/debug/trash.
+
+Tests: `TestBackupRequiresPost` (405, `Allow: POST`, runtime untouched),
+`TestBackupRequiresCSRF` (missing and wrong headers 403, no zip/stop, then the
+valid token returns 200 and stops once), and `TestBackupAcceptsCSRF` (valid zip
+and one stop). All existing `backup_test.go` tests run through the updated
+POST+CSRF `backupRequest` helper. `open_grains.test.js` asserts the control is a
+button and clicking it issues `POST /grain/<ID>/backup` with
+`credentials: "same-origin"` and `X-Tempest-CSRF: csrf-token`, plus a 500
+response records `backup download failed`. `internal/e2e/journeys_test.go`
+fetches `GET /shell/api/bootstrap` for the CSRF token and downloads with POST.
+RED was proven by three mutations (removing the CSRF call, removing the
+explicit GET 405 route, and omitting the JS CSRF header).
+
+Also added `internal/server/main/main_test.go` (`TestMain` setting
+`DEV_LOGIN_ENABLED=true` when unset) so parallel tests such as
+`TestShellIndexServesJSDocument` do not panic on `t.Setenv`; this was a
+pre-existing failure unrelated to the backup change. `TestShellNotifications`
+showed the known pre-existing `TempDir RemoveAll cleanup` flake in one full run
+and passes standalone.
+
+No schema change, so the legacy importer and `M7-05a` parity table are
+untouched. `make check` passes with the login-shell PATH (doc-check, all Go
+suites, JS tests, e2e). The manual browser DoD was not run; the shell path is
+covered by `open_grains.test.js` and the e2e journey.
