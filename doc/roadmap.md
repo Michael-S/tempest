@@ -16,10 +16,11 @@ sandboxed SVG app/market icons, login-email rate limits, `?lang=` open
 redirect fix, email-login CSRF confirmation, install-by-URL SSRF policy,
 request body read deadlines and bounded restore uploads, and rate-limiter
 eviction. The M14 security audit follow-up series (`M14-01` through `M14-05`)
-is in progress: `M14-01` (deferred backup-download blob cleanup), `M14-02`
+is implemented: `M14-01` (deferred backup-download blob cleanup), `M14-02`
 (streaming hidden-form backup download), `M14-03` (longer package-upload
-body budget) and `M14-04` (documented default-off opt-in for private-network
-install-by-URL) are implemented; per-account restore slots remain planned.
+body budget), `M14-04` (documented default-off opt-in for private-network
+install-by-URL) and `M14-05` (one concurrent restore upload per account
+alongside the global cap).
 The sections below summarize the areas rather than tracking individual
 checkboxes.
 

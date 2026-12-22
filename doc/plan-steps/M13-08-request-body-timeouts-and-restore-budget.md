@@ -257,5 +257,5 @@ Follow-up (M14): this step's 60 s body deadline also capped the 200 MiB
 semaphore let one account occupy both restore slots for up to 15 minutes.
 `M14-03` (implemented) added a longer package-upload budget via
 `packageUploadBodyReadTimeout` and the generalised `setBodyReadDeadline`
-helper, and `M14-05` adds a per-account restore cap while keeping the global
-cap.
+helper, and `M14-05` (implemented) added a per-account restore cap while
+keeping the global cap.

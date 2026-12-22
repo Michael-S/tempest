@@ -182,7 +182,7 @@ name; look the table up in the migration that creates it.
 | `M14-02` | implemented |
 | `M14-03` | implemented |
 | `M14-04` | implemented |
-| `M14-05` | planned |
+| `M14-05` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -2758,8 +2758,9 @@ Ordering and coordination notes:
   == -1` still gets a deadline; `ErrNotSupported` from
   `httptest.ResponseRecorder` is ignored) and `setRestoreBodyDeadline`. The
   middleware is wired inside `checkExternalHost` in `server.go`'s `Handler()`
-  next to `rootOriginGate`; `server.restoreSlots` is a channel semaphore
-  initialised in `newServer`, acquired non-blockingly in `handleGrainRestore`
+  next to `rootOriginGate`; `server.restoreSlots` was a channel semaphore
+  initialised in `newServer` (replaced by the per-account `restoreSlots`
+  limiter in `M14-05`), acquired non-blockingly in `handleGrainRestore`
   after the session/role check (429 via `respondRestoreError` before the body
   is read, released by `defer` on every path), and
   `receiveRestoreUpload(w, req)` overrides the deadline for the upload and
@@ -2834,8 +2835,8 @@ Ordering and coordination notes:
   `doc/develop/shell-bridge.md` were updated in the code commit. No database
   schema change, so the importer and `M7-05a` parity table are untouched.
   `M14-03` followed it (below) and `M14-04` is implemented (below);
-  **`M14-05` is next in plan order** (its dependencies `M13-08`, `M14-03` are
-  merged). See `M14-03`'s Implementation notes below.
+  `M14-05` has since been implemented (below) and closed the M14 series.
+  See `M14-03`'s Implementation notes below.
 - `M14-03` (longer package-upload body budget) is implemented and was next in
   plan order once `M14-02` merged. `internal/server/main/bodytimeout.go` gains
   `packageUploadBodyReadTimeout = 15 * time.Minute` (matching the 200 MiB
@@ -2859,7 +2860,8 @@ Ordering and coordination notes:
   pass unchanged. `doc/hardening.md`'s stalled-body bullet was updated in the
   code commit. Full `internal/server/main` package and `make check` pass. No
   database schema change, so importer and `M7-05a` parity table untouched.
-  `M14-04` followed it (below); **`M14-05` is next in plan order**.
+  `M14-04` followed it (below), and `M14-05` has since been implemented
+  (below).
   See `M14-03`'s Implementation notes.
 - `M14-04` (install-by-URL private-network opt-in) is implemented.
   `capnp/settings.capnp` appends `INSTALL_URL_ALLOW_PRIVATE_NETWORK` (bool,
@@ -2891,6 +2893,28 @@ Ordering and coordination notes:
   `env.sh.example` were updated in the code commit. No database schema change,
   so the importer and `M7-05a` parity table are untouched. See `M14-04`'s
   Implementation notes.
+- `M14-05` (cap restore uploads per account) is implemented and was the last
+  step of the M14 series. `internal/server/main/bodytimeout.go` replaces the
+  `chan struct{}` semaphore with `restoreSlots` (`sync.Mutex`, `active int`,
+  `perAccount map[types.AccountID]int`), `restoreMaxConcurrent = 2` and
+  `restoreMaxConcurrentPerAccount = 1`, and an atomic
+  `Acquire(account) (release func(), ok bool)` that returns an idempotent
+  release closure deleting the map entry at zero; the zero value is usable.
+  `server.restoreSlots` (`server.go`) is now that value type, so `newServer`
+  no longer initialises a channel. `handleGrainRestore` acquires after
+  `restoreAccountID` and before `receiveRestoreUpload`, keeps the same 429
+  message/JSON shape, and `defer release()`. Tests in
+  `restore_test.go`: `TestRestoreConcurrencyLimit` and
+  `TestRestoreSlotReleasedOnError` rewritten for the limiter API;
+  `TestRestorePerAccountLimit` (alice's second restore 429 with no temp
+  file/grain, bob succeeds on the remaining global slot) and
+  `TestRestoreGlobalConcurrencyLimit` (two accounts hold the two slots, a
+  third gets 429, releasing one lets it succeed); a helper asserts the
+  limiter returns to zero active and no map entry after success and errors.
+  RED proven by three mutations (no per-account cap, no global cap, no map
+  cleanup). `doc/hardening.md`'s restore-flooding bullet was updated in the
+  code commit. No database schema change, so the importer and `M7-05a` parity
+  table are untouched. See `M14-05`'s Implementation notes.
 
 ## M14 security audit follow-ups
 
@@ -2927,8 +2951,8 @@ Ordering and coordination notes:
   builds on `M14-03`'s generalised `setBodyReadDeadline` and keeps
   `packageUploadBodyReadTimeout`): the `server` struct in `server.go`
   and the restore slot channel are `M14-05`'s; the restore tests and
-  `doc/hardening.md` bullets overlap, so sequence them. `M14-03` and `M14-04`
-  are implemented; `M14-05` is next in plan order.
+  `doc/hardening.md` bullets overlap, so sequence them. `M14-03`, `M14-04`
+  and `M14-05` are implemented; the M14 series is complete.
 - `M14-04` is independent of the others and can run in parallel; it is the
   only step that edits `capnp/settings.capnp`, `doc/configure.md` and
   `env.sh.example` (regenerate `*.capnp.go` with `make build`; the generated

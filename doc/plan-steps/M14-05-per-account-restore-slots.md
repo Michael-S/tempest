@@ -5,7 +5,7 @@ Plan item: M14.5 (follow-up audit finding 5)
 Depends on: M13-08, M14-03
 Blocks: nothing
 Size: half a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -218,3 +218,34 @@ untouched.
 - `M14-03` is merged and generalised `bodytimeout.go`
   (`setBodyReadDeadline(w, d)`, `packageUploadBodyReadTimeout`); keep both
   the helper and the new limiter, and branch from a tree that contains them.
+
+## Implementation notes
+
+Implemented as written; no deviations.
+
+Post-step line map:
+- `internal/server/main/bodytimeout.go:47-50` — `restoreMaxConcurrent` /
+  `restoreMaxConcurrentPerAccount`; `:55-58` — `restoreSlots` struct (imports
+  `sync` and `internal/common/types`); `:65-91` — `Acquire`.
+- `internal/server/main/server.go:241-245` — `restoreSlots restoreSlots`
+  value field (comment updated); the `newServer` channel initialisation was
+  removed (the zero value is usable).
+- `internal/server/main/restore.go:107-119` — acquire/release around
+  `receiveRestoreUpload`, keeping the 429 message and `respondRestoreError`.
+- `internal/server/main/restore_test.go:580-590` — `seedRestoreAccount`;
+  `:592-602` — `requireRestoreSlotCounts`; `:604-644` —
+  `TestRestoreConcurrencyLimit` (two holder accounts fill the global cap);
+  `:646-667` — `TestRestoreSlotReleasedOnError`; `:669-703` —
+  `TestRestorePerAccountLimit`; `:705-733` — `TestRestoreGlobalConcurrencyLimit`.
+
+Tests as named in the step; `requireRestoreSlotCounts` asserts the limiter's
+`active` and `perAccount` map length, including an idempotent double-release
+and zero map entries after success and errors. RED proven with three
+compiling mutations of `bodytimeout.go`: dropping the per-account cap,
+dropping the global cap (`restoreMaxConcurrent` replaced by 1000), and
+leaving the zero entry in `perAccount`.
+
+`doc/hardening.md`'s stalled-body/restore-flooding bullet was updated in the
+code commit to say at most two restore uploads run globally and at most one
+per account. No database schema change, so the legacy importer and the
+`M7-05a` parity table are untouched.
