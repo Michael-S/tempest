@@ -575,9 +575,32 @@ func TestRestoreRejectsOversizedFile(t *testing.T) {
 	assert.Empty(t, dirEntries(t, dir), "the partial extraction is removed")
 }
 
-// TestRestoreConcurrencyLimit holds the only restore slot and asserts a valid
-// request is refused with 429 before it can read the body, create a temp file
-// or create a grain; once the slot is released the same request succeeds.
+// seedRestoreAccount adds a user account and login credential to an existing
+// test database (for tests that need more than seedRestoreApp's alice).
+func seedRestoreAccount(t *testing.T, db database.DB, id types.AccountID) types.Credential {
+	t.Helper()
+	tx := beginTestTx(t, db)
+	addTestAccount(t, tx, id)
+	cred := addTestCredential(t, tx, id)
+	require.NoError(t, tx.Commit())
+	return cred
+}
+
+// requireRestoreSlotCounts asserts the limiter's active global count and
+// per-account map size. The map must be empty when no slot is held, so churn
+// across accounts cannot leak entries.
+func requireRestoreSlotCounts(t *testing.T, srv *server, wantActive, wantAccounts int) {
+	t.Helper()
+	srv.restoreSlots.mu.Lock()
+	defer srv.restoreSlots.mu.Unlock()
+	assert.Equal(t, wantActive, srv.restoreSlots.active, "active restore slots")
+	assert.Len(t, srv.restoreSlots.perAccount, wantAccounts, "per-account restore slots")
+}
+
+// TestRestoreConcurrencyLimit holds both global restore slots and asserts a
+// valid request is refused with 429 before it can read the body, create a
+// temp file or create a grain; once a slot is released the same request
+// succeeds.
 func TestRestoreConcurrencyLimit(t *testing.T) {
 	db := openTestDB(t)
 	cred := seedRestoreApp(t, db, 1)
@@ -586,13 +609,14 @@ func TestRestoreConcurrencyLimit(t *testing.T) {
 	srv, store := newTestServer(t, db)
 	t.Cleanup(srv.Release)
 
-	require.Equal(t, restoreMaxConcurrent, cap(srv.restoreSlots),
-		"newServer initialises the restore slot semaphore")
-	assert.Len(t, srv.restoreSlots, 0)
+	requireRestoreSlotCounts(t, srv, 0, 0)
 
-	srv.restoreSlots = make(chan struct{}, 1)
-	srv.restoreSlots <- struct{}{}
-	t.Cleanup(func() { srv.restoreSlots = make(chan struct{}, restoreMaxConcurrent) })
+	releaseA, ok := srv.restoreSlots.Acquire("id_holder_a")
+	require.True(t, ok)
+	releaseB, ok := srv.restoreSlots.Acquire("id_holder_b")
+	require.True(t, ok)
+	t.Cleanup(func() { releaseA(); releaseB() })
+	requireRestoreSlotCounts(t, srv, restoreMaxConcurrent, 2)
 
 	archive := validBackupZip(t, "Busy grain", 1, map[string]string{"data": "x"})
 	rec := restoreRequest(t, srv, store, cred, archive)
@@ -606,10 +630,14 @@ func TestRestoreConcurrencyLimit(t *testing.T) {
 	assert.Empty(t, dirEntries(t, tempDir), "a refused restore creates no temp file")
 	assert.Empty(t, dirEntries(t, grainsDir), "a refused restore creates no grain directory")
 
-	<-srv.restoreSlots
+	releaseB()
 	rec = restoreRequest(t, srv, store, cred, archive)
 	restoredGrainID(t, rec)
-	assert.Len(t, srv.restoreSlots, 0)
+	requireRestoreSlotCounts(t, srv, 1, 1) // only holder A remains
+
+	releaseA()
+	releaseA() // the release closure is idempotent
+	requireRestoreSlotCounts(t, srv, 0, 0)
 }
 
 // TestRestoreSlotReleasedOnError acquires the slot, fails validation (a body
@@ -623,17 +651,88 @@ func TestRestoreSlotReleasedOnError(t *testing.T) {
 	srv, store := newTestServer(t, db)
 	t.Cleanup(srv.Release)
 
-	require.Equal(t, restoreMaxConcurrent, cap(srv.restoreSlots))
-	assert.Len(t, srv.restoreSlots, 0)
+	requireRestoreSlotCounts(t, srv, 0, 0)
 
 	rec := restoreRequest(t, srv, store, cred, []byte("this is not a zip archive"))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
-	assert.Len(t, srv.restoreSlots, 0, "the slot is released on a validation error")
+	requireRestoreSlotCounts(t, srv, 0, 0) // "the slot is released on a validation error"
 
 	archive := validBackupZip(t, "After error", 1, map[string]string{"data": "x"})
 	rec = restoreRequest(t, srv, store, cred, archive)
 	restoredGrainID(t, rec)
-	assert.Len(t, srv.restoreSlots, 0)
+	requireRestoreSlotCounts(t, srv, 0, 0)
+}
+
+// TestRestorePerAccountLimit holds alice's restore slot and asserts a second
+// restore from alice is refused with 429 (no temp file, no grain) while bob's
+// restore still succeeds using the remaining global slot.
+func TestRestorePerAccountLimit(t *testing.T) {
+	db := openTestDB(t)
+	aliceCred := seedRestoreApp(t, db, 1)
+	bobCred := seedRestoreAccount(t, db, "id_bob")
+	grainsDir := redirectGrainsDir(t)
+	tempDir := redirectTempDir(t)
+	srv, store := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	releaseAlice, ok := srv.restoreSlots.Acquire("id_alice")
+	require.True(t, ok)
+	t.Cleanup(releaseAlice)
+	requireRestoreSlotCounts(t, srv, 1, 1)
+
+	archive := validBackupZip(t, "Alice grain", 1, map[string]string{"data": "x"})
+	rec := restoreRequest(t, srv, store, aliceCred, archive)
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Contains(t, rec.Body.String(), "too many restores")
+	assert.Equal(t, 0, countAccountGrains(t, db, "id_alice"), "a refused restore creates no grain")
+	assert.Empty(t, dirEntries(t, tempDir), "a refused restore creates no temp file")
+	assert.Empty(t, dirEntries(t, grainsDir), "a refused restore creates no grain directory")
+
+	// Bob's restore still uses the second global slot.
+	rec = restoreRequest(t, srv, store, bobCred, archive)
+	restoredGrainID(t, rec)
+	assert.Equal(t, 1, countAccountGrains(t, db, "id_bob"))
+	requireRestoreSlotCounts(t, srv, 1, 1) // only alice's held slot remains
+
+	releaseAlice()
+	releaseAlice()
+	requireRestoreSlotCounts(t, srv, 0, 0)
+}
+
+// TestRestoreGlobalConcurrencyLimit has two accounts each holding one global
+// slot, asserts a third account's restore is refused with 429, and then
+// asserts releasing one slot lets that third account succeed.
+func TestRestoreGlobalConcurrencyLimit(t *testing.T) {
+	db := openTestDB(t)
+	seedRestoreApp(t, db, 1)
+	seedRestoreAccount(t, db, "id_bob")
+	charlieCred := seedRestoreAccount(t, db, "id_charlie")
+	redirectGrainsDir(t)
+	tempDir := redirectTempDir(t)
+	srv, store := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	releaseAlice, ok := srv.restoreSlots.Acquire("id_alice")
+	require.True(t, ok)
+	releaseBob, ok := srv.restoreSlots.Acquire("id_bob")
+	require.True(t, ok)
+	t.Cleanup(func() { releaseAlice(); releaseBob() })
+	requireRestoreSlotCounts(t, srv, restoreMaxConcurrent, 2)
+
+	archive := validBackupZip(t, "Charlie grain", 1, map[string]string{"data": "x"})
+	rec := restoreRequest(t, srv, store, charlieCred, archive)
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Contains(t, rec.Body.String(), "too many restores")
+	assert.Equal(t, 0, countAccountGrains(t, db, "id_charlie"))
+	assert.Empty(t, dirEntries(t, tempDir))
+
+	releaseBob()
+	rec = restoreRequest(t, srv, store, charlieCred, archive)
+	restoredGrainID(t, rec)
+	assert.Equal(t, 1, countAccountGrains(t, db, "id_charlie"))
+
+	releaseAlice()
+	requireRestoreSlotCounts(t, srv, 0, 0)
 }
 
 func TestNormalizeZipName(t *testing.T) {

@@ -98,9 +98,9 @@ HTTP/WebSocket, email, and other platform capabilities.
   returns, so a client that sends headers and then trickles bytes cannot pin a
   handler goroutine (`bodyReadDeadline` in
   `internal/server/main/bodytimeout.go`). At most two
-  `POST /grain/restore` uploads run concurrently; further requests are
-  refused with 429 before their body is read, so they create no temp file and
-  no grain.
+  `POST /grain/restore` uploads run concurrently globally, and at most one per
+  account; further requests are refused with 429 before their body is read, so
+  they create no temp file and no grain.
 
 ## HTTP response headers
 

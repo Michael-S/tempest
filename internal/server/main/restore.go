@@ -104,19 +104,19 @@ func (s *server) handleGrainRestore(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// Bound concurrent uploads (M13-08): each one can hold up to
-	// maxRestoreArchiveBytes of temp space. The slot is acquired after the
-	// role check so a visitor cannot occupy it, and released on every return
-	// path. A request that finds no slot is refused before its body is read,
-	// so it creates no temp file and no grain.
-	select {
-	case s.restoreSlots <- struct{}{}:
-		defer func() { <-s.restoreSlots }()
-	default:
+	// Bound concurrent uploads (M13-08, M14-05): each one can hold up to
+	// maxRestoreArchiveBytes of temp space, and at most one upload per account
+	// may run at a time. The slot is acquired after the role check so a
+	// visitor cannot occupy it, and released on every return path. A request
+	// that finds no slot is refused before its body is read, so it creates no
+	// temp file and no grain.
+	release, ok := s.restoreSlots.Acquire(accountID)
+	if !ok {
 		s.respondRestoreError(w, restoreErr(http.StatusTooManyRequests,
 			"too many restores in progress; try again later"))
 		return
 	}
+	defer release()
 
 	archivePath, err := s.receiveRestoreUpload(w, req)
 	if err != nil {

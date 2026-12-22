@@ -3,7 +3,10 @@ package servermain
 import (
 	"errors"
 	"net/http"
+	"sync"
 	"time"
+
+	"zenhack.net/go/tempest/internal/common/types"
 )
 
 // Read deadlines for request bodies (M13-08).
@@ -37,9 +40,55 @@ var (
 
 // restoreMaxConcurrent bounds concurrent POST /grain/restore uploads so a
 // small number of requests cannot fill the temp filesystem with
-// maxRestoreArchiveBytes files. A request over the limit is refused with 429
-// before its body is read, so it creates no temp file and no grain.
-const restoreMaxConcurrent = 2
+// maxRestoreArchiveBytes files. restoreMaxConcurrentPerAccount keeps one
+// account from occupying every global slot for the 15-minute restore body
+// budget (M14-05). A request over either limit is refused with 429 before its
+// body is read, so it creates no temp file and no grain.
+const (
+	restoreMaxConcurrent           = 2
+	restoreMaxConcurrentPerAccount = 1
+)
+
+// restoreSlots is the concurrency limiter for POST /grain/restore uploads: at
+// most restoreMaxConcurrent active uploads globally and at most
+// restoreMaxConcurrentPerAccount per account. The zero value is usable.
+type restoreSlots struct {
+	mu         sync.Mutex
+	active     int
+	perAccount map[types.AccountID]int
+}
+
+// Acquire reserves a restore slot for account. It reports false when the
+// global or per-account cap is already reached, in which case the caller must
+// refuse the request. The returned release closure is idempotent and must be
+// called on every return path once a slot was acquired.
+func (r *restoreSlots) Acquire(account types.AccountID) (func(), bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.perAccount == nil {
+		r.perAccount = make(map[types.AccountID]int)
+	}
+	if r.active >= restoreMaxConcurrent ||
+		r.perAccount[account] >= restoreMaxConcurrentPerAccount {
+		return nil, false
+	}
+	r.active++
+	r.perAccount[account]++
+	released := false
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if released {
+			return
+		}
+		released = true
+		r.active--
+		r.perAccount[account]--
+		if r.perAccount[account] == 0 {
+			delete(r.perAccount, account)
+		}
+	}, true
+}
 
 // bodyReadDeadline sets a read deadline on the connection for requests that
 // carry a body. It is wired inside checkExternalHost in Handler() so rejected

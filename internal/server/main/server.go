@@ -238,11 +238,11 @@ type server struct {
 	// value in a unit test is safe.
 	interfaceMetrics interfaceMetrics
 
-	// restoreSlots is the non-blocking semaphore that bounds concurrent
-	// POST /grain/restore uploads (M13-08, bodytimeout.go). A full channel
-	// means another restore is already uploading; the handler answers 429
-	// without reading the body. newServer always initialises it.
-	restoreSlots chan struct{}
+	// restoreSlots bounds concurrent POST /grain/restore uploads globally and
+	// per account (M13-08, M14-05, bodytimeout.go). A refused Acquire means
+	// the request is answered 429 without reading the body. The zero value is
+	// usable, so no constructor wiring is needed.
+	restoreSlots restoreSlots
 
 	// eventStreamsClosed is closed when the HTTP server begins shutting down,
 	// so long-lived shell streams (GET /shell/api/events) return instead of
@@ -324,7 +324,6 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 		grainResourcesDone:     make(chan struct{}),
 		grainResourcesInterval: grainResourceSampleInterval,
 		eventStreamsClosed:     make(chan struct{}),
-		restoreSlots:           make(chan struct{}, restoreMaxConcurrent),
 	}
 	// M9-03: capture each grain's final cgroup usage just before the exit
 	// path removes its cgroup directory, so a stopped container keeps its
