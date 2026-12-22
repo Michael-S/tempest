@@ -177,7 +177,7 @@ name; look the table up in the migration that creates it.
 | `M13-06` | implemented |
 | `M13-07` | implemented |
 | `M13-08` | implemented |
-| `M13-09` | planned |
+| `M13-09` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -2696,9 +2696,8 @@ Ordering and coordination notes:
   `TestShellLoginEmailSendsToken` and `TestShellLoginEmailDemoRefused` pass
   unchanged. RED proven by four mutations; no schema change, importer and
   `M7-05a` parity table untouched. `M13-06`'s dependency is satisfied.
-  `M13-05`, `M13-06`, `M13-07` and `M13-08` have since been implemented
-  (below); **`M13-09` is next in plan order** (the remaining M13 step is
-  independent and dependency-satisfied).
+  `M13-05`, `M13-06`, `M13-07`, `M13-08` and `M13-09` have since been
+  implemented (below); all M13 steps are done.
 - `M13-05` is implemented: `languageOverride` in `internal/server/main/i18n.go`
   normalizes `req.URL.Path` before building the redirect target — empty becomes
   `/`, any run of leading slashes collapses to one `/`, and
@@ -2772,6 +2771,24 @@ Ordering and coordination notes:
   keep-alive connection and masks a missing clear. `doc/hardening.md` gained a
   bullet under "What the sandbox protects against"; no schema change, importer
   and `M7-05a` parity table untouched. `make check` passes.
+- `M13-09` is implemented: `rateLimiter` (`internal/server/main/ratelimit.go`)
+  gained `maxKeys int` (default `maxRateLimiterKeys`, `<= 0` falls back to the
+  constant), and the full-map branch in `Allow` now prunes expired entries and
+  then calls `evictOldestLocked`, which drops the key with the oldest last hit
+  from `l.hits` under `l.mu`. Every allowed request is recorded — there is no
+  fail-open return — and the `limit` check stays ahead of capacity handling.
+  The type doc comment now documents oldest-key eviction, the key-cardinality
+  reset tradeoff and the speed-bump contract. Tests added in a new
+  `internal/server/main/ratelimit_test.go`:
+  `TestRateLimiterEvictsOldestKeyWhenFull`,
+  `TestRateLimiterFullMapDoesNotBypassLimit`,
+  `TestRateLimiterPrunesExpiredBeforeEviction`,
+  `TestRateLimiterExistingKeyAtLimitStillDenied`; `TestRateLimiterPrunesExpiredKeys`,
+  `TestPublicHostRateLimit` and the anonymous/guest limit tests pass
+  unchanged. RED proven by restoring the old fail-open `return true` (both
+  capacity tests failed). `make check` passes; no schema change, importer and
+  `M7-05a` parity table untouched. This was the last planned step in the M13
+  series (all steps are implemented).
 
 ## Step file template
 

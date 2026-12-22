@@ -130,7 +130,8 @@ if !s.loginEmailSourceLimiter.Allow(sourceKey) {
 ```
 
 Both limiters are in-memory and keyed maps are bounded by `rateLimiter`
-(`M13-09` changes its full-map behaviour; do not duplicate that logic here).
+(`M13-09` changed its full-map behaviour to evicting the oldest key; do not
+duplicate that logic here).
 If the address limiter allows a request and the source limiter refuses it,
 that is a refusal for that request; document whether the address attempt
 should be counted on a source-refused call (recommended: check the source

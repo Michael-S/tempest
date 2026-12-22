@@ -5,7 +5,7 @@ Plan item: M13.9 (audit finding 8)
 Depends on: nothing
 Blocks: nothing
 Size: quarter of a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -196,3 +196,34 @@ untouched.
 - `maxRateLimiterKeys` is also mentioned in comments/other docs; update
   wording in `ratelimit.go` and grep the plan/docs for "fail open" to avoid
   leaving a stale invariant.
+
+## Implementation notes
+
+- `rateLimiter` gained `maxKeys int`, set to `maxRateLimiterKeys` by
+  `newRateLimiter`; `Allow` treats `maxKeys <= 0` as `maxRateLimiterKeys`.
+  The capacity branch after `pruneAll` now calls `evictOldestLocked`, which
+  scans `l.hits` under `l.mu`, deletes any empty slices defensively, and drops
+  the key with the earliest last timestamp. The new key is then appended and
+  recorded exactly like any other request, so no path returns `true` without
+  recording the hit. The limit check (`len(kept) >= l.limit`) is still first.
+- The type doc comment now states oldest-key eviction, the key-cardinality
+  reset tradeoff, and that the limiter is a speed bump; the "fail open"
+  wording is gone (the `grep` for "fail open" in `internal/server/main` and in
+  the plan/docs finds it only in this step's historical Context/Design prose).
+- Tests added in a new `internal/server/main/ratelimit_test.go`:
+  `TestRateLimiterEvictsOldestKeyWhenFull`,
+  `TestRateLimiterFullMapDoesNotBypassLimit`,
+  `TestRateLimiterPrunesExpiredBeforeEviction`,
+  `TestRateLimiterExistingKeyAtLimitStillDenied`. Existing
+  `TestRateLimiterPrunesExpiredKeys`, `TestPublicHostRateLimit` and the
+  anonymous/guest limit tests pass unchanged.
+- RED proven by replacing the eviction call with the old fail-open
+  `return true`: both capacity tests failed (no eviction, new key unrecorded);
+  the file was restored byte-for-byte from a backup afterwards.
+- DoD: `gofmt -l` clean, the targeted run and
+  `go test ./internal/server/main/ -count=1 -timeout 30m` pass, and
+  `make check` passes (Go suite, JS tests, e2e, doc-check, check-fixmes).
+- Post-step line numbers in `internal/server/main/ratelimit.go`:
+  `newRateLimiter` 36-48, `Allow` 49-84, `evictOldestLocked` 85-105,
+  `pruneAll` 106-123, `SetClock` 124-128. No schema change, so the legacy
+  importer and the `M7-05a` parity table are untouched.
