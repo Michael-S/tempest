@@ -22,7 +22,8 @@ visitor accounts with no login credential (see [Sharing](sharing.md)).
   `/opt/tempest/tempest.conf` or `/admin/settings` to enable it. With it off, `/login/dev`
   returns 404 and the shell hides the dev login form.
 - **Email** when SMTP is configured: enter an email address on the login page
-  and click the emailed login link (`/login/email/<token>`). The link is
+  and open the emailed login link (`/login/email/<token>`). The link opens a
+  confirmation page; clicking the button there logs you in. The link is
   single-use and expires.
 - **Google / GitHub OAuth** when the client id and secret are configured:
   buttons appear on the signup/login pages. Callback URLs are

@@ -21,7 +21,6 @@ import (
 	hacksession "zenhack.net/go/tempest/capnp/hack-session"
 	"zenhack.net/go/tempest/capnp/identity"
 	websession "zenhack.net/go/tempest/capnp/web-session"
-	"zenhack.net/go/tempest/internal/capnp/system"
 	"zenhack.net/go/tempest/internal/common/capnplimit"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/auth"
@@ -658,69 +657,10 @@ func (s *server) Handler() http.Handler {
 			// for a credential it has not seen (M0-05/M3-01).
 		})
 
-	r.Host(s.cfg.HTTP.RootDomain).Path("/login/email/{token}").
-		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			token := mux.Vars(req)["token"]
-			tx, err := s.db.BeginTx(req.Context())
-			if err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				s.log.Error("failed to open database transaction",
-					"error", err)
-				return
-			}
-			defer tx.Rollback()
-			key := database.SturdyRefKey{
-				Token:     []byte(token),
-				OwnerType: "external",
-				Owner:     "",
-			}
-			ref, err := tx.RestoreSturdyRef(key)
-			if err != nil {
-				w.WriteHeader(http.StatusBadRequest)
-				if _, err := w.Write([]byte("No such token (maybe expired?)")); err != nil {
-					s.log.Debug("writing response body", "error", err)
-				}
-				s.log.Debug("failed to restore token",
-					"error", err,
-				)
-				return
-			}
-			if err = tx.DeleteSturdyRef(key); err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				s.log.Error("deleting sturdyref",
-					"error", err)
-				return
-			}
-			if err = tx.Commit(); err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				s.log.Error("restoring email token: commit",
-					"error", err)
-				return
-			}
-			oid := system.SystemObjectId(ref.ObjectID)
-			if oid.Which() != system.SystemObjectId_Which_emailLoginToken {
-				w.WriteHeader(http.StatusBadRequest)
-				if _, err := w.Write([]byte("token has the wrong type")); err != nil {
-					s.log.Debug("writing response body", "error", err)
-				}
-				return
-			}
-			addr, err := oid.EmailLoginToken()
-			if err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				s.log.Error("reading email address from token",
-					"error", err)
-				return
-			}
-
-			if !s.loginWithCredential(w, req, types.Credential{
-				Type:     types.EmailCredential,
-				ScopedID: addr,
-			}) {
-				return
-			}
-			http.Redirect(w, req, "/", http.StatusSeeOther)
-		})
+	r.Host(s.cfg.HTTP.RootDomain).Path("/login/email/{token}").Methods(http.MethodGet).
+		HandlerFunc(s.handleEmailLoginGet)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/login/email/{token}").Methods(http.MethodPost).
+		HandlerFunc(s.handleEmailLoginPost)
 
 	installAuthRoutes(r, s.cfg.HTTP.RootDomain, s.authRegistry, s)
 

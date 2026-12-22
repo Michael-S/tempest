@@ -306,14 +306,10 @@ func TestCallbackProviderErrorRendersPage(t *testing.T) {
 	assert.Nil(t, findResponseCookie(rec, (session.UserSession{}).CookieName()))
 }
 
-// TestEmailLinkStillWorks is the regression test for R5: the magic-link flow
-// keeps its own two-phase routes and still records a real session.
-func TestEmailLinkStillWorks(t *testing.T) {
-	db := openTestDB(t)
-	srv, _ := newTestServer(t, db)
-	t.Cleanup(srv.Release)
-
-	const addr = "person@example.com"
+// seedEmailLoginToken stores a sturdy ref for addr and returns its plaintext
+// token, the same shape sendEmailAuthToken writes.
+func seedEmailLoginToken(t *testing.T, db database.DB, addr string) string {
+	t.Helper()
 	_, seg := capnp.NewSingleSegmentMessage(nil)
 	oid, err := system.NewRootSystemObjectId(seg)
 	require.NoError(t, err)
@@ -335,14 +331,73 @@ func TestEmailLinkStillWorks(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit())
+	return token
+}
 
-	rec := withCookie(t, srv, "GET", "/login/email/"+token, nil)
-	require.Equal(t, http.StatusSeeOther, rec.Code, "body: %s", rec.Body.String())
-	require.NotNil(t, sessionCookie(t, rec))
-
-	tx, err = db.Begin()
+func emailLoginTokenPresent(t *testing.T, db database.DB, token string) bool {
+	t.Helper()
+	tx, err := db.Begin()
 	require.NoError(t, err)
 	defer tx.Rollback()
+	_, err = tx.RestoreSturdyRef(database.SturdyRefKey{
+		Token:     []byte(token),
+		OwnerType: "external",
+		Owner:     "",
+	})
+	return err == nil
+}
+
+func emailLoginPost(t *testing.T, srv *server, token string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("POST", "http://example.com/login/email/"+url.PathEscape(token), nil)
+	req.Host = "example.com"
+	for _, c := range cookies {
+		if c != nil {
+			req.AddCookie(c)
+		}
+	}
+	return serveHTTP(t, srv, req)
+}
+
+// TestEmailLinkStillWorks is the regression test for M13-06: the magic link
+// GET renders a confirmation page (no session, token intact), and only a
+// POST carrying the intent cookie consumes the token and logs in.
+func TestEmailLinkStillWorks(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	const addr = "person@example.com"
+	token := seedEmailLoginToken(t, db, addr)
+
+	rec := withCookie(t, srv, "GET", "/login/email/"+url.PathEscape(token), nil)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	assert.Contains(t, rec.Header().Get("Content-Type"), "text/html")
+	assert.Contains(t, rec.Header().Get("Cache-Control"), "no-store")
+	assert.Nil(t, findResponseCookie(rec, (session.UserSession{}).CookieName()),
+		"a GET confirmation page must not set a session cookie")
+	intent := findResponseCookie(rec, emailLoginIntentCookie)
+	require.NotNil(t, intent, "a valid GET must set the intent cookie")
+	assert.Equal(t, "/login/email", intent.Path)
+	assert.Equal(t, 600, intent.MaxAge)
+	assert.True(t, intent.HttpOnly)
+	assert.Equal(t, http.SameSiteLaxMode, intent.SameSite)
+	assert.Contains(t, rec.Body.String(), `action="/login/email/`+token+`"`)
+	assert.True(t, emailLoginTokenPresent(t, db, token), "GET must not consume the token")
+
+	// A second GET still renders the page and leaves the token intact.
+	rec = withCookie(t, srv, "GET", "/login/email/"+url.PathEscape(token), nil)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	assert.True(t, emailLoginTokenPresent(t, db, token))
+
+	rec = emailLoginPost(t, srv, token, intent)
+	require.Equal(t, http.StatusSeeOther, rec.Code, "body: %s", rec.Body.String())
+	require.NotNil(t, sessionCookie(t, rec))
+	assert.Equal(t, "/", rec.Header().Get("Location"))
+	assert.False(t, emailLoginTokenPresent(t, db, token), "POST must consume the token")
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
 	accountID, err := tx.CredentialAccountID(types.Credential{
 		Type:     types.EmailCredential,
 		ScopedID: addr,
@@ -352,10 +407,109 @@ func TestEmailLinkStillWorks(t *testing.T) {
 	role, err := tx.AccountRole(accountID)
 	require.NoError(t, err)
 	assert.Equal(t, types.RoleVisitor, role)
+	require.NoError(t, tx.Rollback())
 
-	// The token is single use, as before.
-	rec = withCookie(t, srv, "GET", "/login/email/"+token, nil)
+	// The token is single use: a reuse POST is refused.
+	rec = emailLoginPost(t, srv, token, intent)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Nil(t, findResponseCookie(rec, (session.UserSession{}).CookieName()))
+}
+
+// TestEmailLinkPostWithoutIntentRejected covers login CSRF: a POST with no
+// intent cookie, a foreign cookie, or a cookie sealed for a different token
+// is refused, sets no session and leaves the sturdy ref restorable.
+func TestEmailLinkPostWithoutIntentRejected(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	const addr = "person@example.com"
+	token := seedEmailLoginToken(t, db, addr)
+
+	otherValue, err := srv.encodeEmailLoginIntent("some-other-token")
+	require.NoError(t, err)
+	otherCookie := &http.Cookie{Name: emailLoginIntentCookie, Value: otherValue, Path: "/login/email"}
+	foreignCookie := &http.Cookie{Name: emailLoginIntentCookie, Value: "not-a-sealed-token", Path: "/login/email"}
+
+	for _, tc := range []struct {
+		name    string
+		cookies []*http.Cookie
+	}{
+		{"no cookie", nil},
+		{"foreign cookie", []*http.Cookie{foreignCookie}},
+		{"cookie for another token", []*http.Cookie{otherCookie}},
+	} {
+		rec := emailLoginPost(t, srv, token, tc.cookies...)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, tc.name)
+		assert.Nil(t, findResponseCookie(rec, (session.UserSession{}).CookieName()),
+			"%s must not set a session cookie", tc.name)
+		assert.True(t, emailLoginTokenPresent(t, db, token),
+			"%s must leave the token restorable", tc.name)
+	}
+
+	// The legitimate user can still complete the flow afterwards.
+	getRec := withCookie(t, srv, "GET", "/login/email/"+url.PathEscape(token), nil)
+	require.Equal(t, http.StatusOK, getRec.Code)
+	intent := findResponseCookie(getRec, emailLoginIntentCookie)
+	require.NotNil(t, intent)
+	rec := emailLoginPost(t, srv, token, intent)
+	assert.Equal(t, http.StatusSeeOther, rec.Code, "body: %s", rec.Body.String())
+	assert.NotNil(t, findResponseCookie(rec, (session.UserSession{}).CookieName()))
+}
+
+// TestEmailLinkCrossOriginPostRejected: a cross-origin POST never reaches the
+// handler (M13-01 origin gate), even when it carries a valid intent cookie.
+func TestEmailLinkCrossOriginPostRejected(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	token := seedEmailLoginToken(t, db, "person@example.com")
+	getRec := withCookie(t, srv, "GET", "/login/email/"+url.PathEscape(token), nil)
+	require.Equal(t, http.StatusOK, getRec.Code)
+	intent := findResponseCookie(getRec, emailLoginIntentCookie)
+	require.NotNil(t, intent)
+
+	req := httptest.NewRequest("POST", "http://example.com/login/email/"+url.PathEscape(token), nil)
+	req.Host = "example.com"
+	req.Header.Set("Origin", "http://evil.example")
+	req.AddCookie(intent)
+	rec := serveHTTP(t, srv, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Nil(t, findResponseCookie(rec, (session.UserSession{}).CookieName()))
+	assert.True(t, emailLoginTokenPresent(t, db, token))
+}
+
+// TestEmailLinkInvalidTokenConfirmedPage: an unknown token GET keeps the
+// generic 400 and sets no intent or session cookie.
+func TestEmailLinkInvalidTokenConfirmedPage(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	rec := withCookie(t, srv, "GET", "/login/email/"+tokenutil.Gen128Base64(), nil)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "No such token (maybe expired?)")
+	assert.Nil(t, findResponseCookie(rec, emailLoginIntentCookie))
+	assert.Nil(t, findResponseCookie(rec, (session.UserSession{}).CookieName()))
+}
+
+// TestEmailLinkPostSetsNoSessionOnFailure: a rejected POST writes no session
+// cookie and clears the intent cookie.
+func TestEmailLinkPostSetsNoSessionOnFailure(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	token := seedEmailLoginToken(t, db, "person@example.com")
+	rec := emailLoginPost(t, srv, token)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Nil(t, findResponseCookie(rec, (session.UserSession{}).CookieName()))
+	cleared := findResponseCookie(rec, emailLoginIntentCookie)
+	require.NotNil(t, cleared)
+	assert.Equal(t, "/login/email", cleared.Path)
+	assert.Less(t, cleared.MaxAge, 0)
+	assert.True(t, emailLoginTokenPresent(t, db, token))
 }
 
 // TestEmailLoginAddressValidation covers the M6-06 triage on
