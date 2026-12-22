@@ -169,6 +169,15 @@ name; look the table up in the migration that creates it.
 | `M12-20` | implemented |
 | `M12-21` | implemented |
 | `M12-22` | implemented |
+| `M13-01` | planned |
+| `M13-02` | planned |
+| `M13-03` | planned |
+| `M13-04` | planned |
+| `M13-05` | planned |
+| `M13-06` | planned |
+| `M13-07` | planned |
+| `M13-08` | planned |
+| `M13-09` | planned |
 
 Update this table in the same commit as the step.
 
@@ -278,6 +287,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | M10 best-practices review | 13 | P2/P3 | Added 2026-12-16 from the Tempest best-practices review (`~/Documents/projects/tempest-best-practices-review.md`, commit `a39ffae`). One-step-per-finding hardening and maintainability work; `M10-01` is the only code defect. See "M10 best-practices review" below. |
 | M11 Sandstorm app market | 4 | P2 | Added 2026-12-18: consume the hosted `apps.sandstorm.org` index via an explicit legacy format setting, then follow up with same-version install detection and an explicit reinstall override. See "M11 Sandstorm app market compatibility" below. |
 | M12 JavaScript web client | 23 | P1 | Added 2026-12-19: replace the Go/TinyGo WASM shell with a no-dependency JavaScript shell and a session-authenticated JSON/SSE shell bridge, then remove the Go shell and TinyGo build. See "M12 JavaScript web client migration" below. |
+| M13 security audit hardening | 9 | P1/P2 | Added 2026-12-21 from the Tempest security audit of commit `1efc46f`: root-host CSRF/Origin gate, backup POST/CSRF, SVG icon XSS, login-email rate limits, `?lang=` open redirect, email-login CSRF, install-by-URL SSRF policy, body timeouts/restore budget, rate-limiter eviction. See "M13 security audit hardening" below. |
 
 ## Critical path
 
@@ -2602,6 +2612,46 @@ under `/shell/api/`): `/logout`, `/account/sessions*`, `/account/profile`,
 `/login/dev`, `/login/email/{token}`, `/admin*`. These routes have their own
 session checks; they are reached with the same session cookie and
 `credentials: "same-origin"`.
+
+## M13 security audit hardening
+
+Added 2026-12-21 from a security audit of commit `1efc46f`. The audit
+covered SQL injection, CSRF, XSS, DoS, path traversal, open redirect, SSRF
+and related HTTP hardening. No SQL injection, path traversal or template XSS
+was found; the steps below address the actionable findings. Each finding's
+full Context, Requirements, Design, Tests and Pitfalls live in its step file;
+there is no separate audit report file in the repo. None of these steps
+changes the database or capnp schema, so none touches the legacy importer or
+the `M7-05a` parity table. Line numbers in the step files are as of commit
+`1efc46f`.
+
+| Step | File | Finding | Priority | Depends on |
+|---|---|---|---|---|
+| `M13-01` | `M13-01-root-host-origin-csrf-gate.md` | Root-host mutating routes lack Origin/Referer CSRF protection (same-site subdomains) | P1 | — |
+| `M13-02` | `M13-02-grain-backup-post-and-csrf.md` | `GET /grain/{id}/backup` has a stop-grain side effect; move to CSRF-protected POST | P1 | M13-01 |
+| `M13-03` | `M13-03-svg-icon-stored-xss.md` | SVG app/market icons served unsandboxed on the root origin (stored XSS) | P1 | — |
+| `M13-04` | `M13-04-email-login-token-rate-limits.md` | Login-email endpoint has no per-address/per-session rate limit (mail abuse/DoS) | P2 | — |
+| `M13-05` | `M13-05-language-redirect-open-redirect.md` | `?lang=` redirects to protocol-relative `//host` paths (open redirect) | P2 | — |
+| `M13-06` | `M13-06-email-login-csrf-confirmation.md` | Magic-link GET logs the browser in automatically (login CSRF) | P2 | M13-04 |
+| `M13-07` | `M13-07-install-url-ssrf-policy.md` | Install-by-URL fetches arbitrary hosts without the SSRF network policy | P2 | — |
+| `M13-08` | `M13-08-request-body-timeouts-and-restore-budget.md` | No body read deadlines; unbounded concurrent 2 GiB restore uploads | P2 | — |
+| `M13-09` | `M13-09-rate-limiter-eviction.md` | Rate limiter fails open when the key map is full | P3 | — |
+
+Ordering and coordination notes:
+
+- `M13-01` should land first; `M13-02`'s tests assume its root-host Origin
+  gate, and both edit `server.go`'s route/middleware area (independent edits
+  otherwise).
+- `M13-04` precedes `M13-06`; both touch the email-login flow, and `M13-06`
+  must not move the send rate limit.
+- `M13-03`, `M13-05`, `M13-07`, `M13-08` and `M13-09` are independent and can
+  run in parallel once their own dependencies are satisfied.
+- The audit's remaining note (no SQL injection in the parameterized database
+  layer, no path traversal in publish/restore/orgs/backup paths, html/template
+  escaping in server-rendered pages) needed no code change; do not add a step
+  for those unless a later audit finds a counterexample.
+- Implementing a step sets its `Status:` line to `implemented`, adds an
+  Implementation notes section, and flips its row in the Progress table above.
 
 ## Step file template
 
