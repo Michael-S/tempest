@@ -92,6 +92,12 @@ type server struct {
 	settings settingsSource
 	state    mutex.Mutex[serverState]
 
+	// installURLHTTP is the server's cached SSRF-policy transport for
+	// install-by-URL (M13-07, M14-04). The policy reads the live setting on
+	// every check, so the transport itself is built only once.
+	installURLHTTPOnce sync.Once
+	installURLHTTP     *http.Transport
+
 	// sessionValidator caches "this session is live" answers so that static
 	// assets and the shell's polling do not query the sessions table on every
 	// request. Its database fallback is lookupSession (sessions.go).

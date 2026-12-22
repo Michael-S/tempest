@@ -9,8 +9,9 @@ package servermain
 //
 //   - networkPolicy.Check / CheckAddr reject SSRF targets: loopback,
 //     link-local, multicast, unspecified, limited broadcast, the server's own
-//     addresses, and (unless ALLOW_PRIVATE_NETWORK is on) RFC 1918 and IPv6
-//     unique-local ranges.
+//     addresses, and (unless the policy's private setting is on) RFC 1918 and
+//     IPv6 unique-local ranges. The private setting defaults to
+//     ALLOW_PRIVATE_NETWORK; install-by-URL uses its own opt-in key.
 //   - networkPolicy.resolve turns a hostname into policy-checked addresses,
 //     IPv6 first.
 //   - policyDialer connects only to an address resolve checked, never to a
@@ -53,12 +54,15 @@ type addrResolver interface {
 // hostnames to addresses that have passed that decision.
 //
 // allowPrivate is read from the settings source on each check rather than
-// captured at construction, so an admin flipping ALLOW_PRIVATE_NETWORK takes
-// effect for the next connection without a restart.
+// captured at construction, so an admin flipping the private-network setting
+// takes effect for the next connection without a restart.
 type networkPolicy struct {
-	settings  settings.Source
-	resolver  addrResolver
-	selfAddrs []netip.Addr
+	settings settings.Source
+	// privateSetting names the boolean setting that opens private ranges;
+	// empty means "ALLOW_PRIVATE_NETWORK".
+	privateSetting string
+	resolver       addrResolver
+	selfAddrs      []netip.Addr
 }
 
 // newNetworkPolicy builds the policy from the live settings source and
@@ -96,6 +100,14 @@ func localAddresses() []netip.Addr {
 	return ret
 }
 
+// privateSettingName is the settings key that controls private destinations.
+func (p networkPolicy) privateSettingName() string {
+	if p.privateSetting != "" {
+		return p.privateSetting
+	}
+	return "ALLOW_PRIVATE_NETWORK"
+}
+
 // allowPrivate reports whether private destinations are currently permitted.
 // A policy built without a settings source (tests, or a zero value) is
 // closed.
@@ -103,7 +115,7 @@ func (p networkPolicy) allowPrivate() bool {
 	if p.settings == nil {
 		return false
 	}
-	return p.settings.GetBool("ALLOW_PRIVATE_NETWORK")
+	return p.settings.GetBool(p.privateSettingName())
 }
 
 // Check reports whether host may be contacted. host is either an IP literal
@@ -144,7 +156,7 @@ func (p networkPolicy) checkAddr(addr netip.Addr, allowPrivate bool) error {
 	case addr == netip.AddrFrom4([4]byte{255, 255, 255, 255}):
 		return fmt.Errorf("%w: %s is the limited broadcast address", errAddressDenied, addr)
 	case addr.IsPrivate() && !allowPrivate:
-		return fmt.Errorf("%w: %s is a private address (set ALLOW_PRIVATE_NETWORK to allow these)", errAddressDenied, addr)
+		return fmt.Errorf("%w: %s is a private address (set %s to allow these)", errAddressDenied, addr, p.privateSettingName())
 	}
 	for _, self := range p.selfAddrs {
 		if self == addr {

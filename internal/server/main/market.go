@@ -495,8 +495,9 @@ func (s *server) fetchInstallPackage(ctx context.Context, rawURL string) (string
 	tr := installURLTransport
 	var redirectPolicy *networkPolicy
 	if tr == nil {
-		tr = defaultInstallURLTransport()
-		redirectPolicy = &installURLPolicy
+		tr = s.defaultInstallURLTransport()
+		policy := s.installURLPolicy()
+		redirectPolicy = &policy
 	}
 	client := &http.Client{
 		Transport:     tr,

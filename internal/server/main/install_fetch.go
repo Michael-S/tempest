@@ -7,8 +7,8 @@ package servermain
 // authenticated user from making the server fetch loopback, RFC 1918,
 // link-local metadata or the server's own HTTPS endpoints. The transport built
 // here applies the same networkPolicy the app IpNetwork capability uses
-// (ipnet.go), with a policy that never consults ALLOW_PRIVATE_NETWORK: an
-// install is a platform action, not an app network request.
+// (ipnet.go), with its own default-off INSTALL_URL_ALLOW_PRIVATE_NETWORK
+// opt-in: ALLOW_PRIVATE_NETWORK is never honoured for this platform action.
 
 import (
 	"context"
@@ -18,31 +18,42 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"zenhack.net/go/tempest/internal/server/settings"
 )
 
-// installURLPolicy is the fixed policy for platform-initiated install-by-URL
-// fetches. A nil settings source leaves private ranges denied; selfAddrs is
-// snapshotted at package init.
-var installURLPolicy = networkPolicy{
-	resolver:  net.DefaultResolver,
-	selfAddrs: localAddresses(),
+// installURLAllowPrivateSetting is the opt-in setting for private hosts in
+// install-by-URL; it is separate from ALLOW_PRIVATE_NETWORK (app network
+// capabilities) on purpose.
+const installURLAllowPrivateSetting = "INSTALL_URL_ALLOW_PRIVATE_NETWORK"
+
+// installURLPolicy returns the policy for platform-initiated install-by-URL
+// fetches. s.settings is the live layered source and the key is the install
+// opt-in, so private ranges stay denied unless
+// INSTALL_URL_ALLOW_PRIVATE_NETWORK is on; ALLOW_PRIVATE_NETWORK is never
+// consulted. selfAddrs is snapshotted once per server.
+func (s *server) installURLPolicy() networkPolicy {
+	var src settings.Source
+	if s != nil {
+		src = s.settings
+	}
+	return networkPolicy{
+		settings:       src,
+		privateSetting: installURLAllowPrivateSetting,
+		resolver:       net.DefaultResolver,
+		selfAddrs:      localAddresses(),
+	}
 }
 
-var (
-	installURLDefaultOnce      sync.Once
-	installURLDefaultTransport *http.Transport
-)
-
-// defaultInstallURLTransport returns the process-wide policy transport used
-// when no test transport is injected, so connections are reused instead of
-// leaking a transport per request.
-func defaultInstallURLTransport() *http.Transport {
-	installURLDefaultOnce.Do(func() {
-		installURLDefaultTransport = newInstallURLTransport(installURLPolicy)
+// defaultInstallURLTransport returns the server's cached policy transport
+// used when no test transport is injected, so connections are reused instead
+// of leaking a transport per request.
+func (s *server) defaultInstallURLTransport() *http.Transport {
+	s.installURLHTTPOnce.Do(func() {
+		s.installURLHTTP = newInstallURLTransport(s.installURLPolicy())
 	})
-	return installURLDefaultTransport
+	return s.installURLHTTP
 }
 
 // newInstallURLTransport builds the policy-backed transport for install-by-URL

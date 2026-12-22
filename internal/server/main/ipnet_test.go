@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,6 +147,104 @@ func TestAllowPrivateWhenConfigured(t *testing.T) {
 	src["ALLOW_PRIVATE_NETWORK"] = "false"
 	if err := p.Check("10.0.0.1"); err == nil {
 		t.Error("Check(10.0.0.1) after clearing ALLOW_PRIVATE_NETWORK = nil, want a refusal")
+	}
+}
+
+func TestInstallURLPolicyPrivateNetworkOptIn(t *testing.T) {
+	t.Parallel()
+	src := fakeSource{}
+	own, err := netip.ParseAddr("93.184.216.34")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPolicy := func() networkPolicy {
+		return networkPolicy{
+			settings:       src,
+			privateSetting: installURLAllowPrivateSetting,
+			selfAddrs:      []netip.Addr{own},
+		}
+	}
+	p := newPolicy()
+
+	// Off by default: private ranges are refused and the message names the
+	// install opt-in, not the app-only setting.
+	for _, host := range []string{"10.0.0.1", "172.16.5.4", "192.168.1.1", "fc00::1", "fd12::1", "::ffff:10.0.0.1"} {
+		err := p.Check(host)
+		if !errors.Is(err, errAddressDenied) {
+			t.Errorf("Check(%q) with install opt-in off = %v, want errAddressDenied", host, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), installURLAllowPrivateSetting) {
+			t.Errorf("Check(%q) refusal %q does not name %s", host, err, installURLAllowPrivateSetting)
+		}
+	}
+
+	// ALLOW_PRIVATE_NETWORK alone must not open the install policy.
+	src["ALLOW_PRIVATE_NETWORK"] = "true"
+	if err := p.Check("10.0.0.1"); !errors.Is(err, errAddressDenied) {
+		t.Errorf("Check(10.0.0.1) with only ALLOW_PRIVATE_NETWORK on = %v, want errAddressDenied", err)
+	}
+
+	// Turning the install opt-in on applies to the next check on the same
+	// policy (no rebuild), and opens RFC 1918 / ULA only.
+	src[installURLAllowPrivateSetting] = "true"
+	for _, host := range []string{"10.0.0.1", "172.16.5.4", "192.168.1.1", "fc00::1", "fd12::1", "::ffff:10.0.0.1"} {
+		if err := p.Check(host); err != nil {
+			t.Errorf("Check(%q) with install opt-in on = %v, want nil", host, err)
+		}
+	}
+	for _, host := range []string{
+		"127.0.0.1", "::1", "::ffff:127.0.0.1",
+		"169.254.169.254", "fe80::1",
+		"224.0.0.1", "ff02::1",
+		"0.0.0.0", "::", "255.255.255.255",
+		"93.184.216.34",
+	} {
+		if err := p.Check(host); !errors.Is(err, errAddressDenied) {
+			t.Errorf("Check(%q) with install opt-in on = %v, want errAddressDenied", host, err)
+		}
+	}
+
+	// The dial path honors the same live setting: private succeeds only when
+	// on, and the always-refused addresses never reach the dialer.
+	r := &fakeResolver{answers: map[string][]string{
+		"mirror.example": {"10.0.0.5"},
+		"meta.example":   {"169.254.169.254"},
+	}}
+	d := &recordingDialer{conn: newPipeConn(t)}
+	pd := &policyDialer{
+		policy: networkPolicy{
+			settings:       src,
+			privateSetting: installURLAllowPrivateSetting,
+			resolver:       r,
+		},
+		timeout: time.Second,
+		dialer:  d,
+	}
+	conn, addr, err := pd.DialContext(context.Background(), "mirror.example", 443)
+	if err != nil {
+		t.Fatalf("DialContext(mirror.example) with install opt-in on = %v, want nil", err)
+	}
+	_ = conn.Close()
+	if addr.String() != "10.0.0.5" {
+		t.Errorf("dialed %v, want 10.0.0.5", addr)
+	}
+
+	src[installURLAllowPrivateSetting] = "false"
+	before := len(d.addrs)
+	if _, _, err := pd.DialContext(context.Background(), "mirror.example", 443); !errors.Is(err, errAddressDenied) {
+		t.Errorf("DialContext(mirror.example) after turning opt-in off = %v, want errAddressDenied", err)
+	}
+	if len(d.addrs) != before {
+		t.Errorf("dialer saw %d connections after refusal, want none", len(d.addrs)-before)
+	}
+
+	src[installURLAllowPrivateSetting] = "true"
+	if _, _, err := pd.DialContext(context.Background(), "meta.example", 443); !errors.Is(err, errAddressDenied) {
+		t.Errorf("DialContext(meta.example) with install opt-in on = %v, want errAddressDenied", err)
+	}
+	if len(d.addrs) != before {
+		t.Errorf("dialer saw %d connections for a metadata address, want none", len(d.addrs)-before)
 	}
 }
 

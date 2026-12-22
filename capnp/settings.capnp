@@ -154,6 +154,18 @@ const adminSettings: List(Setting) = [
     default = (bool = false),
   ),
 
+  ( # Let install-by-URL reach private addresses (RFC 1918 and IPv6
+    # unique-local, fc00::/7), e.g. a package mirror on the server's LAN.
+    # Off by default. Loopback, link-local (including metadata endpoints),
+    # multicast, unspecified, the limited broadcast address and the server's
+    # own interface addresses are always refused. This does not affect app
+    # network capabilities, and ALLOW_PRIVATE_NETWORK is still not honoured
+    # for install-by-URL.
+    name = "INSTALL_URL_ALLOW_PRIVATE_NETWORK",
+    type = (bool = void),
+    default = (bool = false),
+  ),
+
   ( # Enable the dev login at /login/dev, where the entered name is the
     # credential and no password is required. Off by default so an exposed
     # instance does not accept passwordless logins; enable only for

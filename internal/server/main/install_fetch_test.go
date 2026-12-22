@@ -13,6 +13,46 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// testSettingsSource adapts the map-backed fakeSource to settingsSource so a
+// server fixture can swap in a mutable settings map.
+type testSettingsSource struct{ fakeSource }
+
+func (testSettingsSource) DisplayString(name string) string { return "" }
+func (testSettingsSource) Origin(name string) string        { return "" }
+
+// TestServerInstallURLPolicyUsesOwnSetting checks the server's install policy
+// reads INSTALL_URL_ALLOW_PRIVATE_NETWORK from the server's live settings and
+// not ALLOW_PRIVATE_NETWORK, and that the cached transport is per-server.
+func TestServerInstallURLPolicyUsesOwnSetting(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	src := testSettingsSource{fakeSource{"ALLOW_PRIVATE_NETWORK": "true"}}
+	srv.settings = src
+
+	policy := srv.installURLPolicy()
+	if policy.privateSetting != installURLAllowPrivateSetting {
+		t.Fatalf("install policy privateSetting = %q, want %q", policy.privateSetting, installURLAllowPrivateSetting)
+	}
+	if err := policy.Check("10.0.0.1"); !errors.Is(err, errAddressDenied) {
+		t.Errorf("Check(10.0.0.1) with only ALLOW_PRIVATE_NETWORK on = %v, want errAddressDenied", err)
+	}
+
+	src.fakeSource[installURLAllowPrivateSetting] = "true"
+	if err := srv.installURLPolicy().Check("10.0.0.1"); err != nil {
+		t.Errorf("Check(10.0.0.1) after enabling the install opt-in = %v, want nil", err)
+	}
+
+	tr1 := srv.defaultInstallURLTransport()
+	tr2 := srv.defaultInstallURLTransport()
+	if tr1 != tr2 {
+		t.Error("defaultInstallURLTransport rebuilt the transport instead of caching it")
+	}
+	other, _ := newTestServer(t, db)
+	if other.defaultInstallURLTransport() == tr1 {
+		t.Error("two servers share one install-by-URL transport")
+	}
+}
+
 // TestInstallURLFetchRejectsLoopback proves the production default (no test
 // transport injected) no longer falls back to http.DefaultTransport: a
 // loopback URL is refused before any TCP connection reaches the test server.

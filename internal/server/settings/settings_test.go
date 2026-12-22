@@ -33,6 +33,11 @@ func TestGetBool(t *testing.T) {
 	if Environ.GetBool("ALLOW_PRIVATE_NETWORK") {
 		t.Fatal("ALLOW_PRIVATE_NETWORK default should be false")
 	}
+	// INSTALL_URL_ALLOW_PRIVATE_NETWORK is off unless set, so install-by-URL
+	// keeps refusing private hosts by default.
+	if Environ.GetBool("INSTALL_URL_ALLOW_PRIVATE_NETWORK") {
+		t.Fatal("INSTALL_URL_ALLOW_PRIVATE_NETWORK default should be false")
+	}
 	// DEV_LOGIN_ENABLED is off unless set: /login/dev is passwordless.
 	if Environ.GetBool("DEV_LOGIN_ENABLED") {
 		t.Fatal("DEV_LOGIN_ENABLED default should be false")

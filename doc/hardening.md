@@ -85,8 +85,11 @@ HTTP/WebSocket, email, and other platform capabilities.
   user-supplied package URL uses the same network policy as the app
   `IpNetwork` capability (loopback, link-local, multicast, private ranges and
   the server's own addresses refused; `ALLOW_PRIVATE_NETWORK` is not honoured
-  for this platform-initiated fetch), resolves and dials only checked address
-  literals, and applies the hostname check to every redirect.
+  for this platform-initiated fetch, which instead has its own default-off
+  `INSTALL_URL_ALLOW_PRIVATE_NETWORK` opt-in for RFC 1918 / IPv6 unique-local
+  hosts; loopback, link-local, multicast and the server's own addresses
+  remain always refused), resolves and dials only checked address literals,
+  and applies the hostname check to every redirect.
 - Stalled request bodies and restore-upload flooding: every request that can
   carry a body gets a read deadline (60 s by default; `POST /grain/restore`
   gets 15 minutes for multi-gigabyte backups, and package uploads to
