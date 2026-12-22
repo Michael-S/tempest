@@ -241,5 +241,5 @@ Implemented as specified; no database schema change, so the importer and
   checked before source, 429 remapped to 500).
 - `gofmt -l` clean on touched files; focused tests, the full
   `internal/server/main` package, and `make check` pass.
-  `M13-06`'s dependency on this step is satisfied; `M13-05` was next in plan
-  order and has since been implemented; `M13-06` is next.
+  `M13-06`'s dependency on this step is satisfied; `M13-05` and `M13-06` have
+  since been implemented.

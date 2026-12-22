@@ -5,7 +5,7 @@ Plan item: M13.6 (audit finding 7)
 Depends on: M13-04
 Blocks: nothing
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -207,3 +207,43 @@ No database schema or column change (sturdy refs already exist); importer and
   generic 400 message.
 - `M13-04` changes the send path, not the consume path; if both steps are
   developed together, keep the rate limiter only in `sendEmailAuthToken`.
+
+## Implementation notes
+
+Implemented in `internal/server/main/email_login.go` (new) with
+`templates/login-email.html` and four `login_email.*` catalog keys in
+`internal/browser/intl/locales/en.json`:
+
+- `server.go` now registers `GET` and `POST /login/email/{token}`; the
+  handlers are `handleEmailLoginGet` and `handleEmailLoginPost`.
+- `emailLoginTokenAddress(tx, token)` restores the sturdy ref and validates
+  the `emailLoginToken` object type without deleting the ref (the read-only
+  GET transaction rolls back). `consumeEmailLoginToken` uses the same helper,
+  then deletes the ref and commits. Errors map to the same 400 bodies as
+  before (`No such token (maybe expired?)`, `token has the wrong type`).
+- GET sets `tempest-email-login-intent` (`Path=/login/email`, `MaxAge=600`,
+  `HttpOnly`, `SameSite=Lax`, `Secure` from `isHTTPS`) holding
+  base64url(`sessionStore.SealToken([]byte(token))`), renders the page with
+  `s.renderHTML` (`Cache-Control: no-store`, `Vary: Accept-Language, Cookie`)
+  and does not create an account or session. Action is `/login/email/` +
+  `url.PathEscape(token)`, escaped by `html/template` in the attribute.
+- POST clears the intent cookie, unseals and compares the cookie with the path
+  token using `subtle.ConstantTimeCompare`, and on mismatch renders
+  `login_email.invalid` as 400 without touching the sturdy ref or writing any
+  session cookie. Debug logs never include the token or address.
+- Deviation 1: the POST validates the token type before deleting the ref
+  (inside the same transaction), so a wrong-type token is left intact instead
+  of deleted as the old handler did after its commit. No test relied on the
+  old deletion; the response is unchanged.
+- Tests: `TestEmailLinkStillWorks` rewritten for GET 200 page / intent cookie /
+  no session / token intact, POST 303 + session + consumed, reuse POST 400;
+  new `TestEmailLinkPostWithoutIntentRejected` (no cookie, foreign cookie,
+  cookie for another token, then a valid GET+POST succeeds),
+  `TestEmailLinkCrossOriginPostRejected` (M13-01 gate 403),
+  `TestEmailLinkInvalidTokenConfirmedPage`,
+  `TestEmailLinkPostSetsNoSessionOnFailure`. RED proven by mutating the
+  intent check to `if false && ...` (the rejection test failed).
+  `doc/users.md` now describes the confirmation page; no schema change, so
+  the legacy importer and `M7-05a` parity table are untouched.
+  `make check` (Go suite, JS suite, e2e, doc-check, check-fixmes) passes;
+  `M13-07` is next in plan order.

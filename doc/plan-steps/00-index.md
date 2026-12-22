@@ -174,7 +174,7 @@ name; look the table up in the migration that creates it.
 | `M13-03` | implemented |
 | `M13-04` | implemented |
 | `M13-05` | implemented |
-| `M13-06` | planned |
+| `M13-06` | implemented |
 | `M13-07` | planned |
 | `M13-08` | planned |
 | `M13-09` | planned |
@@ -2695,9 +2695,10 @@ Ordering and coordination notes:
   `TestShellLoginEmailUnauthenticatedUnaffected`; the existing
   `TestShellLoginEmailSendsToken` and `TestShellLoginEmailDemoRefused` pass
   unchanged. RED proven by four mutations; no schema change, importer and
-  `M7-05a` parity table untouched. `M13-06`'s dependency is now satisfied.
-  `M13-05` has since been implemented (below); **`M13-06` is next in plan
-  order** (all remaining M13 steps are independent and dependency-satisfied).
+  `M7-05a` parity table untouched. `M13-06`'s dependency is satisfied.
+  `M13-05` and `M13-06` have since been implemented (below);
+  **`M13-07` is next in plan order** (all remaining M13 steps are independent
+  and dependency-satisfied).
 - `M13-05` is implemented: `languageOverride` in `internal/server/main/i18n.go`
   normalizes `req.URL.Path` before building the redirect target — empty becomes
   `/`, any run of leading slashes collapses to one `/`, and
@@ -2708,6 +2709,24 @@ Ordering and coordination notes:
   reverting the normalization (test failed with `Location: //evil.example`).
   `go test ./internal/server/main -run TestLanguageOverride -count=1`,
   `go test ./internal/server/main -count=1` and `make check` pass; no schema
+  change, importer and `M7-05a` parity table untouched.
+- `M13-06` is implemented: `internal/server/main/email_login.go` splits
+  `/login/email/{token}` into `handleEmailLoginGet` (read-only lookup via
+  `emailLoginTokenAddress`, sets the sealed `tempest-email-login-intent`
+  cookie scoped to `/login/email` with `SameSite=Lax`, renders
+  `templates/login-email.html` 200, consumes nothing) and
+  `handleEmailLoginPost` (intent check via `UnsealToken` +
+  `subtle.ConstantTimeCompare`, then `consumeEmailLoginToken` deletes/commits
+  and `loginWithCredential` runs; rejects mismatched/missing intent with 400
+  and no session cookie). Four `login_email.*` keys added to `en.json`;
+  `doc/users.md` describes the confirmation page. Deviation: the POST checks
+  the token type before deleting, so a wrong-type ref stays intact. Tests:
+  rewritten `TestEmailLinkStillWorks` plus
+  `TestEmailLinkPostWithoutIntentRejected`,
+  `TestEmailLinkCrossOriginPostRejected`,
+  `TestEmailLinkInvalidTokenConfirmedPage`,
+  `TestEmailLinkPostSetsNoSessionOnFailure`; RED proven by mutating the
+  intent check. `make check`, `gofmt`, `intlgen -check` pass; no schema
   change, importer and `M7-05a` parity table untouched.
 
 ## Step file template
