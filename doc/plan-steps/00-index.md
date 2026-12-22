@@ -172,7 +172,7 @@ name; look the table up in the migration that creates it.
 | `M13-01` | implemented |
 | `M13-02` | implemented |
 | `M13-03` | implemented |
-| `M13-04` | planned |
+| `M13-04` | implemented |
 | `M13-05` | planned |
 | `M13-06` | planned |
 | `M13-07` | planned |
@@ -2681,8 +2681,23 @@ Ordering and coordination notes:
   content type and get no CSP. Tests: `TestAppIconServesManifestAsset` and
   `TestAppIndexIconSVGContentType` extended, `TestAppIconPNGHasNoSVGCSP` and
   `TestAppIndexIconPNGHasNoSVGCSP` added; no schema change.
-  `M13-04` is next in plan order (all remaining M13 steps other than
-  `M13-06` are independent and dependency-satisfied).
+- `M13-04` is implemented: `loginEmailAddressLimiter` (5 per 15 min per
+  lower-cased target address) and `loginEmailSourceLimiter` (10 per hour per
+  session, keyed by base64url `session.SessionID`) are initialised in
+  `newServer`; `sendEmailAuthToken` takes `sourceKey`, validates demo mode and
+  the address first, then charges the source limiter before the address
+  limiter, all before the DB transaction and SMTP. The shell bridge maps
+  `errLoginEmailRateLimited` to HTTP 429 JSON with a debug log; the capnp
+  `Authenticator` surfaces the error through `exc.Failed`. Tests:
+  `TestShellLoginEmailRateLimitedByAddress`,
+  `TestShellLoginEmailRateLimitedBySession`,
+  `TestShellLoginEmailInvalidAddressNotCounted`,
+  `TestShellLoginEmailUnauthenticatedUnaffected`; the existing
+  `TestShellLoginEmailSendsToken` and `TestShellLoginEmailDemoRefused` pass
+  unchanged. RED proven by four mutations; no schema change, importer and
+  `M7-05a` parity table untouched. `M13-06`'s dependency is now satisfied;
+  `M13-05` is next in plan order (all remaining M13 steps other than `M13-06`
+  are independent and dependency-satisfied).
 
 ## Step file template
 

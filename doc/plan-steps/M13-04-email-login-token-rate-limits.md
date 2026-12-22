@@ -5,7 +5,7 @@ Plan item: M13.4 (audit finding 3)
 Depends on: nothing
 Blocks: M13-06 (both touch the login-email flow; M13-06 sets Depends on this step)
 Size: half a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -205,3 +205,41 @@ untouched.
 - `M13-06` adds a confirmation POST to the same login flow; keep the limiter
   applied to the *send* endpoint, not the token-consumption endpoint, so a
   user clicking the link is unaffected.
+
+## Implementation notes
+
+Implemented as specified; no database schema change, so the importer and
+`M7-05a` parity table are untouched.
+
+- `internal/server/main/server.go` adds `loginEmailAddressLimiter` and
+  `loginEmailSourceLimiter` to `server`, initialised in `newServer` beside
+  `smtpLimiter`.
+- `internal/server/main/shell_bridge_auth.go` holds the four limit constants,
+  `errLoginEmailRateLimited`, and `sessionRateKey` (base64url of
+  `sess.SessionID`, `"unknown"` when the id is empty). `sendEmailAuthToken`
+  now takes `sourceKey` and checks the demo-mode and address-validation rules
+  first, then charges the source limiter, then the address limiter keyed by
+  `strings.ToLower(addr)`; both checks happen before the transaction and
+  SMTP. A refused source attempt leaves the target address's quota untouched.
+  The limiter fields are nil-guarded so a bare `&server{}` fixture cannot
+  panic, though all servers built through `newServer`/`newTestServer` have
+  them.
+- The shell handler passes `sessionRateKey(sess)` and maps
+  `errLoginEmailRateLimited` to HTTP 429 via `writeJSONError` with a debug
+  log (no stack trace or address); the capnp `Authenticator` passes
+  `sessionRateKey(a.api.userSession)` and surfaces the message through
+  `exc.Failed` as before.
+- Tests added in `internal/server/main/shell_bridge_auth_test.go`:
+  `TestShellLoginEmailRateLimitedByAddress` (including case-insensitive
+  address sharing and a second session), `TestShellLoginEmailRateLimitedBySession`
+  (including a refused source not consuming the target address's quota),
+  `TestShellLoginEmailInvalidAddressNotCounted`,
+  `TestShellLoginEmailUnauthenticatedUnaffected` (plus `sessionRateKey`
+  empty/id cases); `TestShellLoginEmailSendsToken` and
+  `TestShellLoginEmailDemoRefused` pass unchanged. RED proven by four
+  mutations (source limiter disabled, address limiter disabled, address
+  checked before source, 429 remapped to 500).
+- `gofmt -l` clean on touched files; focused tests, the full
+  `internal/server/main` package, and `make check` pass.
+  `M13-06`'s dependency on this step is satisfied; `M13-05` is next in plan
+  order.
