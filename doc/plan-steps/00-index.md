@@ -173,7 +173,7 @@ name; look the table up in the migration that creates it.
 | `M13-02` | implemented |
 | `M13-03` | implemented |
 | `M13-04` | implemented |
-| `M13-05` | planned |
+| `M13-05` | implemented |
 | `M13-06` | planned |
 | `M13-07` | planned |
 | `M13-08` | planned |
@@ -2695,9 +2695,20 @@ Ordering and coordination notes:
   `TestShellLoginEmailUnauthenticatedUnaffected`; the existing
   `TestShellLoginEmailSendsToken` and `TestShellLoginEmailDemoRefused` pass
   unchanged. RED proven by four mutations; no schema change, importer and
-  `M7-05a` parity table untouched. `M13-06`'s dependency is now satisfied;
-  `M13-05` is next in plan order (all remaining M13 steps other than `M13-06`
-  are independent and dependency-satisfied).
+  `M7-05a` parity table untouched. `M13-06`'s dependency is now satisfied.
+  `M13-05` has since been implemented (below); **`M13-06` is next in plan
+  order** (all remaining M13 steps are independent and dependency-satisfied).
+- `M13-05` is implemented: `languageOverride` in `internal/server/main/i18n.go`
+  normalizes `req.URL.Path` before building the redirect target — empty becomes
+  `/`, any run of leading slashes collapses to one `/`, and
+  `isLocalRedirectPath` rejects a surviving backslash/control character with a
+  `/` fallback — while the `lang` cookie and remaining-query behaviour are
+  unchanged. Tests: `TestLanguageOverride` gained protocol-relative `//evil`,
+  `///evil?lang=en&x=1`, `//`, `/admin` and backslash cases; RED proven by
+  reverting the normalization (test failed with `Location: //evil.example`).
+  `go test ./internal/server/main -run TestLanguageOverride -count=1`,
+  `go test ./internal/server/main -count=1` and `make check` pass; no schema
+  change, importer and `M7-05a` parity table untouched.
 
 ## Step file template
 

@@ -5,7 +5,7 @@ Plan item: M13.5 (audit finding 4)
 Depends on: nothing
 Blocks: nothing
 Size: quarter of a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -158,3 +158,18 @@ untouched.
   slash and test `//` and `///` explicitly.
 - The gate in `M13-01` does not cover GET redirects; this fix is independent
   and must not be implemented only inside `rootOriginGate`.
+
+## Implementation notes
+
+- `languageOverride` (`internal/server/main/i18n.go:107-120`) now normalizes
+  the redirect path exactly as R1 specifies (empty -> `/`, collapse leading
+  slashes, `isLocalRedirectPath` fallback to `/`); cookie and query handling
+  unchanged.
+- `TestLanguageOverride` (`internal/server/main/i18n_test.go`) gained
+  protocol-relative (`//evil.example` -> `/evil.example`), triple-slash with
+  remaining query, bare `//`, `/admin` and backslash cases, checking the
+  `lang=en` cookie on the normalized redirects.
+- RED proven by reverting the normalization to `target := req.URL.Path`: the
+  test failed with `Location "//evil.example" is protocol-relative`.
+- `gofmt -l` clean; focused test, `internal/server/main` package test and
+  `make check` pass. No schema change, no importer/parity-table change.
