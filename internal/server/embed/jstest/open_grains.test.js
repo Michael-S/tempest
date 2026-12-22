@@ -92,6 +92,8 @@ function makeFakeServer(initial = {}) {
   const opts = {
     restoreResponse: null,
     restoreThrow: false,
+    backupResponse: null,
+    backupThrow: false,
   };
 
   async function fetchImpl(path, init) {
@@ -127,6 +129,19 @@ function makeFakeServer(initial = {}) {
         return opts.restoreResponse;
       }
       return textResponse(200, "ok");
+    }
+    if (method === "POST" && /^\/grain\/[^/]+\/backup$/.test(path)) {
+      if (opts.backupThrow) {
+        throw new Error("network down");
+      }
+      if (opts.backupResponse) {
+        return opts.backupResponse;
+      }
+      return {
+        ok: true,
+        status: 200,
+        blob: async () => new Blob([new Uint8Array([80, 75])]),
+      };
     }
     if (method === "GET" && path === "/shell/api/grains") {
       return response(200, snapshot);
@@ -554,8 +569,29 @@ test("focused open-grain tab renders the menu and rename form and renames in pla
   const settings = tabs[0].querySelector(".open-grain-menu-settings-item");
   assert.equal(settings.getAttribute("href"), "#/grain-settings/" + ID_A);
   const download = tabs[0].querySelector(".open-grain-menu-download-item");
-  assert.equal(download.getAttribute("href"), "/grain/" + ID_A + "/backup");
+  assert.equal(download.tagName, "BUTTON");
+  assert.equal(download.getAttribute("type"), "button");
+  assert.equal(download.getAttribute("href"), null);
   assert.equal(download.textContent, "Download backup");
+
+  state.errors = [];
+  download.click();
+  await settle();
+  const backupCall = server.calls.find(
+    (c) => c.path === "/grain/" + ID_A + "/backup"
+  );
+  assert.ok(backupCall);
+  assert.equal(backupCall.method, "POST");
+  assert.equal(backupCall.credentials, "same-origin");
+  assert.equal(backupCall.headers["X-Tempest-CSRF"], "csrf-token");
+  assert.equal(state.errors.includes("backup download failed"), false);
+
+  state.errors = [];
+  server.opts.backupResponse = textResponse(500, "no");
+  download.click();
+  await settle();
+  assert.ok(state.errors.includes("backup download failed"));
+  server.opts.backupResponse = null;
   assert.ok(tabs[0].querySelector(".open-grain-menu-restart-item"));
   assert.ok(tabs[0].querySelector(".open-grain-menu-debug-log-item"));
   assert.ok(tabs[0].querySelector(".open-grain-menu-trash-item"));

@@ -63,7 +63,7 @@ type grainBackupMetadata struct {
 }
 
 // handleGrainRestore implements POST /grain/restore: it accepts a backup zip
-// produced by GET /grain/{id}/backup and creates a new grain owned by the
+// produced by POST /grain/{id}/backup and creates a new grain owned by the
 // caller with the archived data.
 //
 // The request body is a raw application/zip stream, not multipart: the only

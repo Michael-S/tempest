@@ -96,10 +96,17 @@ confirming the restore.
 
 An owner or admin can download one grain without stopping the server:
 
-- `GET /grain/{id}/backup` streams `application/zip`; the shell exposes it as
-  **Download backup** in the grain menu. The container is stopped and waited for
+- `POST /grain/{id}/backup` with the `X-Tempest-CSRF` header (from
+  `/shell/api/bootstrap`) streams `application/zip`; the shell exposes it as
+  **Download backup** in the grain menu. A `GET` is rejected with 405: the
+  endpoint stops the grain, so it is not a safe method. The container is
+  stopped and waited for
   before the walk and left stopped (the next request restarts it). Unknown
-  grains return 404, non-owners 403, trashed grains 410.
+  grains return 404, non-owners 403, trashed grains 410, a missing or wrong
+  CSRF header 403. Scripts that downloaded backups with `GET
+  /grain/{id}/backup` must switch to `POST` and send `X-Tempest-CSRF` (fetch
+  it from `GET /shell/api/bootstrap`); the shell's **Download backup** button
+  already does this.
 - The zip contains `metadata` (a canonical, unframed capnp `grain.GrainInfo`
   with appId, appVersion, title, owner identity, and the grain's keyring
   accounts/login credentials) and `var/...` with the sandbox contents. Symlinks

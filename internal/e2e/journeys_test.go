@@ -208,10 +208,27 @@ func TestJourneyBackupRestoreDataIntact(t *testing.T) {
 	require.Equal(t, http.StatusOK, get.StatusCode)
 	require.Equal(t, payload, string(data))
 
-	// Download the grain backup over HTTP.
-	breq, err := http.NewRequest(http.MethodGet,
+	// Fetch the session's CSRF token from the shell bootstrap, then download
+	// the grain backup over HTTP (M13-02: POST + X-Tempest-CSRF).
+	bootReq, err := http.NewRequest(http.MethodGet,
+		h.rootURL("/shell/api/bootstrap"), nil)
+	require.NoError(t, err)
+	bootResp, err := alice.Do(bootReq)
+	require.NoError(t, err)
+	bootBody, err := io.ReadAll(bootResp.Body)
+	bootResp.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, bootResp.StatusCode, "bootstrap: %s", bootBody)
+	var boot struct {
+		CSRF string `json:"csrf"`
+	}
+	require.NoError(t, json.Unmarshal(bootBody, &boot))
+	require.NotEmpty(t, boot.CSRF)
+
+	breq, err := http.NewRequest(http.MethodPost,
 		h.rootURL("/grain/"+string(grainID)+"/backup"), nil)
 	require.NoError(t, err)
+	breq.Header.Set("X-Tempest-CSRF", boot.CSRF)
 	bresp, err := alice.Do(breq)
 	require.NoError(t, err)
 	zipData, err := io.ReadAll(bresp.Body)

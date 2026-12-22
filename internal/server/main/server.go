@@ -845,8 +845,17 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/account/api-tokens/{id}/revoke").Methods("POST").
 		HandlerFunc(s.handleAPITokenRevoke)
 
-	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/backup").Methods("GET").
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/backup").Methods(http.MethodPost).
 		HandlerFunc(s.handleGrainBackup)
+	// The root-host static FileServer catch-all below matches every method, so
+	// gorilla/mux's method-mismatch 405 would otherwise turn into a 404 from the
+	// file server. Keep the method contract explicit; the backup handler is
+	// never reached for a GET.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/backup").Methods(http.MethodGet).
+		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		})
 
 	// Restore uploads a backup zip and creates a new grain owned by the
 	// caller. The body is a raw application/zip, so a form post cannot reach

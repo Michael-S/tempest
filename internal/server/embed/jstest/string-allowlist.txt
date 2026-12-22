@@ -113,6 +113,7 @@
 # HTTP methods, headers, content types and security tokens
 # Protocol strings used in fetch/headers/link attributes and URL scheme checks.
 ".zip,application/zip"
+".zip"
 "Content-Type"
 "GET"
 "HEAD"

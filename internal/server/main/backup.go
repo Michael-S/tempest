@@ -29,7 +29,8 @@ import (
 // app may be writing to its sandbox, and there is no way to take a consistent
 // snapshot of a live process from outside it. This is a visible side effect
 // (the next request that opens the grain starts a fresh container), which is
-// why the shell labels the link as a download rather than a silent action.
+// why the shell labels the control as a download and the endpoint is a
+// CSRF-protected POST rather than a side-effecting GET.
 func (s *server) handleGrainBackup(w http.ResponseWriter, req *http.Request) {
 	grainID := types.GrainID(mux.Vars(req)["id"])
 
@@ -43,6 +44,13 @@ func (s *server) handleGrainBackup(w http.ResponseWriter, req *http.Request) {
 			session.ClearCookie(w, sess.CookieName(), s.cfg.HTTP.isHTTPS(req))
 		}
 		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
+
+	// M13-02: stopping the grain is a side effect, so the request must carry
+	// the session's CSRF token. This runs before authorization and the stop,
+	// and before any response header is written.
+	if !s.requireShellCSRF(w, req, sess) {
 		return
 	}
 

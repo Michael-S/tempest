@@ -5,7 +5,7 @@
 // registers a window event listener (installed once by main.js). Importing
 // this module has no DOM side effects.
 
-import { apiFetch, rawFetch } from "./api.js";
+import { apiFetch, getCSRFToken, rawFetch } from "./api.js";
 import { makeL10N } from "./i18n.js";
 import { navigate, parseHash } from "./router.js";
 import {
@@ -1827,6 +1827,70 @@ export async function restoreBackup(file) {
   }
   dispatch({ type: "AddError", error: reason });
   return false;
+}
+
+// downloadBackup requests POST /grain/{id}/backup with the session's CSRF
+// header (the endpoint stops the grain, so it is not a GET) and hands the
+// returned zip to the browser as a download.
+export async function downloadBackup(id) {
+  const backupFailed = () =>
+    state.l10n && typeof state.l10n.t === "function"
+      ? state.l10n.t("errors.backup_failed")
+      : "errors.backup_failed";
+  let response;
+  try {
+    response = await rawFetch("/grain/" + id + "/backup", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "X-Tempest-CSRF": getCSRFToken() },
+    });
+  } catch {
+    dispatch({ type: "AddError", error: backupFailed() });
+    return false;
+  }
+  const ok =
+    response && typeof response.ok === "boolean"
+      ? response.ok
+      : response &&
+        typeof response.status === "number" &&
+        response.status >= 200 &&
+        response.status < 300;
+  if (!ok) {
+    dispatch({ type: "AddError", error: backupFailed() });
+    return false;
+  }
+  if (typeof response.blob === "function") {
+    let blob;
+    try {
+      blob = await response.blob();
+    } catch {
+      dispatch({ type: "AddError", error: backupFailed() });
+      return false;
+    }
+    if (
+      typeof document !== "undefined" &&
+      typeof URL !== "undefined" &&
+      typeof URL.createObjectURL === "function"
+    ) {
+      const grain = state.grains && state.grains[id];
+      const title = grain && typeof grain.title === "string" ? grain.title.trim() : "";
+      const objectURL = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectURL;
+      link.download = (title !== "" ? title : id) + ".zip";
+      if (document.body && typeof document.body.appendChild === "function") {
+        document.body.appendChild(link);
+      }
+      link.click();
+      if (typeof link.remove === "function") {
+        link.remove();
+      } else if (link.parentNode && typeof link.parentNode.removeChild === "function") {
+        link.parentNode.removeChild(link);
+      }
+      URL.revokeObjectURL(objectURL);
+    }
+  }
+  return true;
 }
 
 // updateGrainApp updates a grain's app. HTTP 200 with ok:false is an

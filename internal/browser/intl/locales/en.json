@@ -272,6 +272,7 @@
   "demo.reset_banner": "This instance resets every {0}.",
   "errors.apitokens_read": "could not read API tokens",
   "errors.apitokens_read_new": "could not read the new API token",
+  "errors.backup_failed": "backup download failed",
   "errors.grain_not_loaded_share": "the grain has not loaded yet; cannot share it",
   "errors.invalid_message": "invalid message",
   "errors.market_index_read": "could not read the app index",

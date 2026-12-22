@@ -10,6 +10,7 @@
 import { closeButton, el, syncChildren, replaceChildren, setAttr, setText } from "../dom.js";
 import {
   closeGrain,
+  downloadBackup,
   registerMessage,
   renameGrain,
   restartGrain,
@@ -51,7 +52,8 @@ function makeOpenGrainRow(id, options, closeLabel) {
   const settingsLink = el("a", {
     class: "open-grain-menu-item open-grain-menu-settings-item",
   });
-  const downloadLink = el("a", {
+  const downloadButton = el("button", {
+    type: "button",
     class: "open-grain-menu-item open-grain-menu-download-item",
   });
   const restartButton = el("button", {
@@ -95,7 +97,7 @@ function makeOpenGrainRow(id, options, closeLabel) {
     menuList,
     shareLink,
     settingsLink,
-    downloadLink,
+    downloadButton,
     restartButton,
     debugButton,
     trashButton,
@@ -149,6 +151,9 @@ function makeOpenGrainRow(id, options, closeLabel) {
       dispatch({ type: "ToggleDebugLog", id: row.id });
     }
   });
+  downloadButton.addEventListener("click", () => {
+    void downloadBackup(row.id);
+  });
   trashButton.addEventListener("click", () => {
     const cur = row.current;
     const ctx = row.ctx;
@@ -194,9 +199,8 @@ function updateOpenGrainRow(row, grain, st, ctx, options) {
   setAttr(row.shareLink, "href", "#/share-grain/" + id);
   setText(row.settingsLink, t("grain.settings"));
   setAttr(row.settingsLink, "href", "#/grain-settings/" + id);
-  setText(row.downloadLink, t("grain.download_backup"));
-  setAttr(row.downloadLink, "href", "/grain/" + id + "/backup");
-  setAttr(row.downloadLink, "title", t("grain.download_title"));
+  setText(row.downloadButton, t("grain.download_backup"));
+  setAttr(row.downloadButton, "title", t("grain.download_title"));
   setText(row.restartButton, t("grain.restart"));
   setText(row.debugButton, t("grain.debug_log"));
   setText(row.trashButton, t("common.trash"));
@@ -243,7 +247,7 @@ function updateOpenGrainRow(row, grain, st, ctx, options) {
   }
   items.push(
     el("li", null, row.settingsLink),
-    el("li", null, row.downloadLink),
+    el("li", null, row.downloadButton),
     el("li", null, row.restartButton),
     el("li", null, row.debugButton),
     el("li", null, row.trashButton)
