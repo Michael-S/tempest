@@ -5,7 +5,7 @@ Plan item: M13.7 (audit finding 5)
 Depends on: nothing
 Blocks: nothing
 Size: half a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -210,3 +210,59 @@ untouched.
   If a future code path adds another outbound HTTP client, it must opt into
   the policy explicitly; note this in the step's Implementation notes when
   done.
+
+## Implementation notes
+
+Implemented. New file `internal/server/main/install_fetch.go`:
+
+- `installURLPolicy` is the fixed policy `{resolver: net.DefaultResolver,
+  selfAddrs: localAddresses()}` with a nil settings source, so
+  `ALLOW_PRIVATE_NETWORK` is never read and private ranges stay denied.
+- `newInstallURLTransport(policy)` builds an `*http.Transport` with
+  `Proxy: nil`, `DialContext: installDialContext(pd)` over a
+  `policyDialer`, `ForceAttemptHTTP2: true`, `TLSHandshakeTimeout: 10s`,
+  `ResponseHeaderTimeout: 30s`, `IdleConnTimeout: 30s`. The constructor
+  delegates to `installURLTransportFor(pd *policyDialer)`, the test seam that
+  accepts a fake resolver/dialer; `defaultInstallURLTransport()` caches the
+  production transport behind a `sync.Once` so connections are reused.
+- `installDialContext` splits `host:port`, parses the port and calls
+  `pd.DialContext(ctx, host, port)`, so only checked IP literals are dialed.
+- `installRedirectCheck(policy *networkPolicy)` keeps the redirect limit, the
+  HTTPS-only rule and the no-credentials rule, then (when `policy` is non-nil)
+  fails fast with `package URL resolves to a refused address: <policy error>`
+  for a redirect hostname the policy refuses.
+
+`fetchInstallPackage` (`market.go`) uses `defaultInstallURLTransport()` and
+`installRedirectCheck(&installURLPolicy)` when `installURLTransport` is nil.
+**Deviation 1 (test seam):** an injected `installURLTransport` skips both the
+policy dialer and the redirect hostname check. Existing tests inject an
+`httptest.NewTLSServer` transport whose URL is `https://127.0.0.1:...` and
+`TestInstallByURLRedirectLimit` follows redirects within that loopback host;
+applying the policy to injected transports would break them, contrary to R4.
+The production path is covered by `TestInstallURLFetchRejectsLoopback` and the
+redirect check directly by `TestInstallURLRejectsRedirectToPrivateHost`.
+
+Tests (`internal/server/main/install_fetch_test.go`):
+`TestInstallURLFetchRejectsLoopback` (production default refuses
+`https://127.0.0.1` with `address is not permitted by the network policy` and
+the test server sees zero requests), `TestInstallURLTransportRejectsDeniedAddress`
+(127.0.0.1, `::ffff:127.0.0.1`, 169.254.169.254, 10.0.0.1; wraps
+`errAddressDenied`, no dialer connection), `TestInstallURLTransportUsesCheckedAddress`
+(dialer sees `tcp 93.184.216.34:443`, one resolver call) and
+`TestInstallURLRejectsRedirectToPrivateHost` (private redirect refused, public
+redirect allowed, http refused, limit enforced). RED proven by three compiled
+mutations: fallback to `http.DefaultTransport` (loopback test failed on the
+policy message), `if false && policy != nil` in the redirect check (redirect
+test failed), and dialing the address string directly instead of
+`pd.DialContext` (denied-address test failed).
+
+`doc/hardening.md` gained a bullet under "What the sandbox protects against"
+(the file has no SSRF section; no new heading was added).
+
+Future outbound HTTP clients in the server must opt into `networkPolicy`
+explicitly; `installURLTransport` remains a test-only seam. No database or
+capnp schema change, so the legacy importer and `M7-05a` parity table are
+untouched. `gofmt -l` clean; `go test ./internal/server/main/ -run
+'InstallURL|AppIndex' -count=1`, `go test ./internal/server/main/ -count=1`
+(278 s baseline and final) and `make check` (Go suite, JS suite, e2e,
+doc-check, check-fixmes) pass.

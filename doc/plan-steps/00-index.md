@@ -175,7 +175,7 @@ name; look the table up in the migration that creates it.
 | `M13-04` | implemented |
 | `M13-05` | implemented |
 | `M13-06` | implemented |
-| `M13-07` | planned |
+| `M13-07` | implemented |
 | `M13-08` | planned |
 | `M13-09` | planned |
 
@@ -2696,9 +2696,9 @@ Ordering and coordination notes:
   `TestShellLoginEmailSendsToken` and `TestShellLoginEmailDemoRefused` pass
   unchanged. RED proven by four mutations; no schema change, importer and
   `M7-05a` parity table untouched. `M13-06`'s dependency is satisfied.
-  `M13-05` and `M13-06` have since been implemented (below);
-  **`M13-07` is next in plan order** (all remaining M13 steps are independent
-  and dependency-satisfied).
+  `M13-05` and `M13-06` have since been implemented (below), and `M13-07`
+  too (below); **`M13-08` is next in plan order** (all remaining M13 steps are
+  independent and dependency-satisfied).
 - `M13-05` is implemented: `languageOverride` in `internal/server/main/i18n.go`
   normalizes `req.URL.Path` before building the redirect target — empty becomes
   `/`, any run of leading slashes collapses to one `/`, and
@@ -2728,6 +2728,24 @@ Ordering and coordination notes:
   `TestEmailLinkPostSetsNoSessionOnFailure`; RED proven by mutating the
   intent check. `make check`, `gofmt`, `intlgen -check` pass; no schema
   change, importer and `M7-05a` parity table untouched.
+- `M13-07` is implemented: new `internal/server/main/install_fetch.go` builds
+  a policy-backed `*http.Transport` for install-by-URL (`installURLPolicy`
+  with `net.DefaultResolver` + `localAddresses()` and no settings source, so
+  `ALLOW_PRIVATE_NETWORK` is ignored; `Proxy: nil`; `policyDialer`-based
+  `DialContext`; 10-30 s timeouts) cached behind a `sync.Once`, and
+  `installRedirectCheck` keeps the HTTPS/no-credentials/limit rules and rejects
+  a redirect hostname failing `policy.Check`. `fetchInstallPackage` uses it
+  when `installURLTransport` is nil. Deviation: an injected test transport
+  skips the policy and redirect hostname check so the existing loopback
+  `httptest` tests (and `TestInstallByURLRedirectLimit`) pass unchanged; the
+  production path and redirect check are covered directly. Tests:
+  `TestInstallURLFetchRejectsLoopback`,
+  `TestInstallURLTransportRejectsDeniedAddress`,
+  `TestInstallURLTransportUsesCheckedAddress`,
+  `TestInstallURLRejectsRedirectToPrivateHost`; RED proven by three compiling
+  mutations. `doc/hardening.md` gained an SSRF bullet under "What the sandbox
+  protects against"; no schema change, importer and `M7-05a` parity table
+  untouched. `make check` passes.
 
 ## Step file template
 

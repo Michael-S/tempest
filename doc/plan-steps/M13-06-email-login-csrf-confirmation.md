@@ -246,4 +246,5 @@ Implemented in `internal/server/main/email_login.go` (new) with
   `doc/users.md` now describes the confirmation page; no schema change, so
   the legacy importer and `M7-05a` parity table are untouched.
   `make check` (Go suite, JS suite, e2e, doc-check, check-fixmes) passes;
-  `M13-07` is next in plan order.
+  `M13-07` is implemented (see its Implementation notes); `M13-08` is next in
+  plan order.
