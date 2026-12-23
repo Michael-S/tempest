@@ -115,6 +115,8 @@ function initialState() {
     catalog: {},
     l10n: makeL10N({}),
     loginForm: { emailInput: "", tokenInput: "", tokenSent: false },
+    // A guest can ask to see the login form from the sidebar/banner.
+    showLogin: false,
     // Placeholders for later pages and dialogs.
     offers: [],
     powerboxRequest: null,
@@ -1600,6 +1602,7 @@ registerMessage("EscapeKey", (st) => {
 registerMessage("BootstrapLoaded", (st, msg) => {
   st.session = msg.session || null;
   st.sessionFailed = false;
+  st.showLogin = false;
   st.devLoginEnabled = !!(msg.session && msg.session.devLoginEnabled);
   st.bootError = null;
 });
@@ -1613,6 +1616,10 @@ registerMessage("BootstrapFailed", (st, msg) => {
   if (msg.error && msg.error.status !== 401) {
     appendError(msg.error);
   }
+});
+
+registerMessage("ShowLogin", (st) => {
+  st.showLogin = true;
 });
 
 registerMessage("LoginEmailInput", (st, msg) => {

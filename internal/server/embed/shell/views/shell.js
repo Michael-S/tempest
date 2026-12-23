@@ -140,12 +140,21 @@ export function createShellView(root, options = {}) {
   );
   const logoutButton = logoutForm.children[0];
 
+  // Guest login link: the shell mints a guest session on first visit, so
+  // without this there is no way to reach the login form.
+  const sidebarLoginButton = el("button", {
+    type: "button",
+    class: "login-link",
+    onclick: () => dispatch({ type: "ShowLogin" }),
+  });
+
   const grainsHeading = el("h2");
   const activeNav = el("nav");
   const activeNavList = el("ul", { class: "nav-links" });
   activeNav.appendChild(activeNavList);
 
   sidebarNav.appendChild(topNav);
+  sidebarNav.appendChild(sidebarLoginButton);
   sidebarNav.appendChild(logoutForm);
   sidebarNav.appendChild(grainsHeading);
   sidebarNav.appendChild(activeNav);
@@ -156,6 +165,14 @@ export function createShellView(root, options = {}) {
   const content = el("div", { class: "main-ui__content" });
   const demoBanner = el("div", { class: "demo-banner", role: "status" });
   const guestBanner = el("div", { class: "guest-banner", role: "status" });
+  const guestBannerText = el("span");
+  const guestBannerLoginButton = el("button", {
+    type: "button",
+    class: "guest-banner__login",
+    onclick: () => dispatch({ type: "ShowLogin" }),
+  });
+  guestBanner.appendChild(guestBannerText);
+  guestBanner.appendChild(guestBannerLoginButton);
   const pageArea = el("div", { class: "shell-page" });
   const notificationStrip = createNotificationStrip();
   const powerboxDialogs = createPowerboxDialogs(root, { dispatch });
@@ -347,13 +364,17 @@ export function createShellView(root, options = {}) {
 
     const showGuest = !!(st.session && st.session.isAnonymous);
     setHidden(guestBanner, !showGuest);
-    setText(guestBanner, showGuest ? t("guest.banner") : "");
+    setText(guestBannerText, showGuest ? t("guest.banner") : "");
+    setText(guestBannerLoginButton, t("login.log_in"));
+    setHidden(guestBannerLoginButton, !showGuest);
+    setText(sidebarLoginButton, t("login.log_in"));
+    setHidden(sidebarLoginButton, !showGuest);
   }
 
   function updatePage(st, t) {
     const route = st.focus || { name: "grains", params: {} };
 
-    if (!st.session && !st.sessionFailed) {
+    if (!st.session && !st.sessionFailed && !st.showLogin) {
       if (pageKind !== "loading" || pageNode !== loadingNode) {
         pageKind = "loading";
         pageNode = loadingNode;
@@ -364,7 +385,7 @@ export function createShellView(root, options = {}) {
       return;
     }
 
-    if (!st.session && st.sessionFailed) {
+    if (st.showLogin || !st.session) {
       if (pageKind !== "login" || pageNode !== loginForm) {
         pageKind = "login";
         pageNode = loginForm;

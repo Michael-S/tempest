@@ -389,6 +389,9 @@ label {
 	color: var(--warning-color);
 	font-size: var(--font-size-md);
 }
+.guest-banner__login {
+	margin-left: var(--sz-8);
+}
 
 /* Demo mode (M5-07): the banner explains that the instance resets. */
 .demo-banner {
@@ -537,8 +540,12 @@ label {
 	padding-top: var(--sz-16);
 	border-top: var(--sz-1) solid var(--sidebar-border-color);
 }
-.logout-form button {
+.logout-form button,
+.login-link {
 	width: 100%;
+}
+.login-link {
+	margin-top: var(--sz-16);
 }
 
 .modal-dialog {
@@ -1339,7 +1346,8 @@ label {
 		margin: var(--sz-12) 0 0;
 		padding-top: var(--sz-12);
 	}
-	.logout-form button {
+	.logout-form button,
+	.login-link {
 		width: auto;
 	}
 	.nav-toggle {

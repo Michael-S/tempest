@@ -172,6 +172,13 @@ test("sidebar, banners, errors and role-gated links", () => {
   const guestBanner = root.querySelector(".guest-banner");
   assert.equal(guestBanner.hasAttribute("hidden"), false);
   assert.match(guestBanner.textContent, /browsing as a guest/);
+  const guestLogin = root.querySelector(".login-link");
+  assert.equal(guestLogin.hasAttribute("hidden"), false);
+  assert.equal(guestLogin.textContent, "Log In");
+  assert.equal(
+    guestBanner.querySelector(".guest-banner__login").hasAttribute("hidden"),
+    false
+  );
   assert.equal(
     root.querySelector(".logout-form").hasAttribute("hidden"),
     false
@@ -187,6 +194,11 @@ test("sidebar, banners, errors and role-gated links", () => {
   };
   view.update(state);
   assert.ok(!hrefsOf(root).includes("#/activity"));
+  assert.equal(root.querySelector(".login-link").hasAttribute("hidden"), true);
+  assert.equal(
+    root.querySelector(".guest-banner__login").hasAttribute("hidden"),
+    true
+  );
 
   // Routes without a registered view render a placeholder.
   state.session = {
@@ -291,6 +303,45 @@ test("login form: dev form, email token flow and token login", async () => {
   assert.equal(navigatedTo, "tok-123");
 
   resetAPI();
+});
+
+test("guest login buttons open the login form", () => {
+  const { root } = setup();
+  const view = createShellView(root, { dispatch, actions: {} });
+  setRenderer((st) => view.update(st));
+  state.session = {
+    hasUser: false,
+    isAdmin: false,
+    isAnonymous: true,
+    locale: "en",
+  };
+  view.update(state);
+
+  // The ordinary guest view shows the route page, not the login form.
+  assert.equal(root.querySelector(".shell-login-form"), null);
+
+  root.querySelector(".login-link").click();
+  flushRender();
+  assert.ok(root.querySelector(".shell-login-form"));
+  assert.equal(
+    root.querySelector(".login-email").hasAttribute("hidden"),
+    false
+  );
+
+  // The banner button does the same (a fresh view starts without showLogin).
+  const second = setup();
+  const secondView = createShellView(second.root, { dispatch, actions: {} });
+  setRenderer((st) => secondView.update(st));
+  state.session = {
+    hasUser: false,
+    isAdmin: false,
+    isAnonymous: true,
+    locale: "en",
+  };
+  secondView.update(state);
+  second.root.querySelector(".guest-banner__login").click();
+  flushRender();
+  assert.ok(second.root.querySelector(".shell-login-form"));
 });
 
 test("login form hides the dev form when DEV_LOGIN_ENABLED is off", () => {
