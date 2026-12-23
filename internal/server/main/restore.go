@@ -16,6 +16,7 @@ import (
 
 	"capnproto.org/go/capnp/v3"
 	"zenhack.net/go/tempest/capnp/grain"
+	"zenhack.net/go/tempest/internal/common/safepath"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
@@ -511,7 +512,7 @@ func extractGrainBackup(archivePath, dest string) error {
 		}
 		rel := strings.TrimPrefix(name, "var/")
 		dst := filepath.Join(dest, filepath.FromSlash(rel))
-		if !pathWithin(dest, dst) {
+		if !safepath.PathWithin(dest, dst) {
 			return restoreErr(http.StatusBadRequest, "%v: %q", errZipSlip, f.Name)
 		}
 
@@ -529,8 +530,13 @@ func extractGrainBackup(archivePath, dest string) error {
 			if err != nil {
 				return err
 			}
-			if err := checkSymlinkTarget(dest, dst, string(target)); err != nil {
-				return err
+			if err := safepath.CheckSymlinkTarget(dest, dst, string(target)); err != nil {
+				var symErr *safepath.SymlinkError
+				if errors.As(err, &symErr) && symErr.Empty {
+					return restoreErr(http.StatusBadRequest,
+						"backup entry %q is an empty symlink", dst)
+				}
+				return restoreErr(http.StatusBadRequest, "%v: %v", errZipSlip, err)
 			}
 			if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 				return restoreErr(http.StatusBadRequest,
@@ -609,25 +615,6 @@ func extractZipFile(f *zip.File, dst string) (uint64, error) {
 	return uint64(n), nil
 }
 
-// checkSymlinkTarget rejects a symlink whose target is absolute or resolves
-// outside the restore directory.
-func checkSymlinkTarget(dest, linkPath, target string) error {
-	if target == "" {
-		return restoreErr(http.StatusBadRequest,
-			"backup entry %q is an empty symlink", linkPath)
-	}
-	if filepath.IsAbs(target) {
-		return restoreErr(http.StatusBadRequest,
-			"%v: symlink %q points at %q", errZipSlip, linkPath, target)
-	}
-	resolved := filepath.Join(filepath.Dir(linkPath), target)
-	if !pathWithin(dest, resolved) {
-		return restoreErr(http.StatusBadRequest,
-			"%v: symlink %q points at %q", errZipSlip, linkPath, target)
-	}
-	return nil
-}
-
 // readZipEntry reads a whole entry, refusing entries larger than limit.
 func readZipEntry(f *zip.File, limit uint64) ([]byte, error) {
 	if f.UncompressedSize64 > limit {
@@ -657,15 +644,6 @@ func readZipEntry(f *zip.File, limit uint64) ([]byte, error) {
 // a Windows-made archive cannot smuggle "..\..\x" past the check.
 func normalizeZipName(name string) string {
 	return filepath.Clean(strings.ReplaceAll(name, "\\", "/"))
-}
-
-// pathWithin reports whether p is dir itself or below it, after cleaning.
-func pathWithin(dir, p string) bool {
-	rel, err := filepath.Rel(dir, p)
-	if err != nil || filepath.IsAbs(rel) {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
 // sanitizeRestoreTitle makes an attacker-controlled title safe to store and

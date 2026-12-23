@@ -17,6 +17,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
+	"zenhack.net/go/tempest/internal/common/safepath"
 	"zenhack.net/go/tempest/internal/server/database"
 )
 
@@ -298,7 +299,7 @@ func extractArchive(archive, dest string) (Manifest, error) {
 			return manifest, fmt.Errorf("%w: entry %q", ErrUnsafeArchive, hdr.Name)
 		}
 		dst := filepath.Join(dest, filepath.FromSlash(name))
-		if !pathWithin(dest, dst) {
+		if !safepath.PathWithin(dest, dst) {
 			return manifest, fmt.Errorf("%w: entry %q", ErrUnsafeArchive, hdr.Name)
 		}
 
@@ -342,8 +343,8 @@ func extractArchive(archive, dest string) (Manifest, error) {
 			}
 
 		case tar.TypeSymlink:
-			if err := checkSymlinkTarget(dest, dst, hdr.Linkname); err != nil {
-				return manifest, err
+			if err := safepath.CheckSymlinkTarget(dest, dst, hdr.Linkname); err != nil {
+				return manifest, fmt.Errorf("%w: %v", ErrUnsafeArchive, err)
 			}
 			symlinks = append(symlinks, symlink{path: dst, target: hdr.Linkname})
 
@@ -423,29 +424,4 @@ func ownerOf(info fs.FileInfo) (int, int) {
 		return int(st.Uid), int(st.Gid)
 	}
 	return -1, -1
-}
-
-// pathWithin reports whether child is inside parent (after cleaning).
-func pathWithin(parent, child string) bool {
-	rel, err := filepath.Rel(parent, child)
-	if err != nil {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-// checkSymlinkTarget rejects a symlink whose target is absolute or resolves
-// outside dest.
-func checkSymlinkTarget(dest, linkPath, target string) error {
-	if target == "" {
-		return fmt.Errorf("%w: symlink %q is empty", ErrUnsafeArchive, linkPath)
-	}
-	if filepath.IsAbs(target) {
-		return fmt.Errorf("%w: symlink %q points at %q", ErrUnsafeArchive, linkPath, target)
-	}
-	resolved := filepath.Join(filepath.Dir(linkPath), target)
-	if !pathWithin(dest, resolved) {
-		return fmt.Errorf("%w: symlink %q points at %q", ErrUnsafeArchive, linkPath, target)
-	}
-	return nil
 }
