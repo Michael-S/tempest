@@ -184,7 +184,7 @@ name; look the table up in the migration that creates it.
 | `M14-04` | implemented |
 | `M14-05` | implemented |
 | `M15-01` | implemented |
-| `M15-02` | planned |
+| `M15-02` | implemented |
 | `M15-03` | planned |
 
 Update this table in the same commit as the step.
@@ -2941,8 +2941,31 @@ Ordering and coordination notes:
   packages; existing listener tests pass unchanged. `doc/configure.md` and
   `env.sh.example` document the setting in the code commit; no database schema
   change, so no importer mapping. The manual smoke check was replaced by the
-  real-HTTP/3 shutdown test. **`M15-02` is next in plan order.** See `M15-01`'s
-  Implementation notes.
+  real-HTTP/3 shutdown test. `M15-02` is implemented (below);
+  **`M15-03` is next in plan order.** See `M15-01`'s Implementation notes.
+- `M15-02` (HTTP/3 handler compatibility and `Alt-Svc`) is implemented and was
+  next in plan order once `M15-01` merged. `headers.go` gains
+  `altSvcHeader(req)`, which `securityHeaders` sets as a default before the
+  handler (`h3=":<HTTPS_PORT>"; ma=86400`) only when `HTTP3` is on and
+  `req.TLS != nil` (not `isHTTPS(req)`, so a `TRUST_PROXY` X-Forwarded-Proto
+  request does not advertise Tempest's local UDP port); an invalid
+  `HTTPS_PORT` is omitted. The `/_capnp-api` handler rejects
+  `req.ProtoMajor >= 3` with 400 and the explanatory message before the
+  Origin check and `shellSessionForRequest`, so HTTP/3 cannot mint a guest
+  session or write a cookie; browsers keep using TCP for the WebSocket.
+  New `http3_handler_test.go` adds `newHTTP3HandlerFixture` (loopback UDP
+  socket bound first, `RootDomain` `localhost:<port>`, real `srv.Handler()`
+  served through `http3TLSConfig` + `newHTTP3Server`, `http3.Transport`
+  client) and `TestHTTP3RejectsCapnpWebsocket`, `TestHTTP3SSEStream`,
+  `TestHTTP3MiddlewareCompatibility` (headers/metrics, foreign Host/Origin,
+  `Secure` cookie, stalled body bound, wrapper `Flush`/`Unwrap`/`Hijack` and
+  `stripSetCookieWriter`), plus `TestAltSvcHeader` in `headers_test.go`.
+  Finding: quic-go v0.67's HTTP/3 response writer implements
+  `SetReadDeadline` on the QUIC stream, so `bodyReadDeadline`'s 60 s bound and
+  the longer restore/package-upload overrides already work over HTTP/3 with no
+  code change (comment updated in `bodytimeout.go`; no wrapper bug exposed).
+  No database schema change, so the importer and `M7-05a` parity table are
+  untouched. `M15-03` is next.
 
 ## M14 security audit follow-ups
 
@@ -3063,13 +3086,15 @@ Ordering and coordination notes:
   releases. If the toolchain is unsupported, stop and record the blocker in
   `design_choices.md` rather than changing Go or vendoring.
 - `M15-02` records the observed request-body deadline behaviour over HTTP/3
-  in the code comment; `M15-03` documents the actual behaviour in
-  `doc/troubleshoot.md`/`doc/tls.md` — do not claim a deadline that is not
-  enforced.
+  in the code comment; it found that the pinned quic-go supports
+  `SetReadDeadline`, so the 60 s request-body bound (and the longer
+  restore/package-upload overrides) is enforced over HTTP/3. `M15-03`
+  documents that actual behaviour in `doc/troubleshoot.md`/`doc/tls.md` — do
+  not claim a deadline that is not enforced.
 - Implementing each step sets its `Status:` to `implemented`, adds
   Implementation notes, flips its Progress-table row, and updates
-  `doc/roadmap.md`. `M15-01` is implemented (see the bullet above and its
-  Implementation notes); **`M15-02` is next in plan order**.
+  `doc/roadmap.md`. `M15-01` and `M15-02` are implemented (see their bullets
+  above and Implementation notes); **`M15-03` is next in plan order**.
 
 ## Step file template
 

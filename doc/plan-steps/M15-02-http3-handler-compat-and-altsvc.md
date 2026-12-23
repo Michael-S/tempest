@@ -5,7 +5,7 @@ Plan item: M15.2 (handler compatibility and Alt-Svc advertisement)
 Depends on: M15-01
 Blocks: M15-03
 Size: 0.5-1 day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -272,3 +272,74 @@ make check
   500, and do not log it at error level on every POST.
 - `req.RemoteAddr` over QUIC is still `host:port`; tests that fabricate a
   session/rate-limit address should use that shape, not a bare IP.
+
+## Implementation notes
+
+Implemented on `step/M15-02-http3-handler-compat-and-altsvc` (2026-12-23).
+
+- R1: `altSvcHeader(req)` in `internal/server/main/headers.go` returns
+  `h3=":<HTTPS_PORT>"; ma=86400` only when `s.cfg.HTTP.HTTP3` is true and
+  `req.TLS != nil`; `securityHeaders` sets it before `next.ServeHTTP` as a
+  default, so a handler `Set`/`Del` wins. A non-numeric or out-of-range
+  `HTTPS_PORT` is omitted.
+- R2: the `/_capnp-api` handler rejects `req.ProtoMajor >= 3` with the exact
+  400 message before the Origin check and `shellSessionForRequest`, so no
+  cookie is written and no guest account/session is created. HTTP/1.1 and
+  HTTP/2 paths are unchanged.
+- R3/R4: new `internal/server/main/http3_handler_test.go` adds
+  `newHTTP3HandlerFixture`, which binds a loopback UDP socket first, builds a
+  server with `RootDomain` `localhost:<port>`, `TLSPort` `<port>`, `TLS`,
+  `DefaultTLS` and `HTTP3` all true, serves the real `srv.Handler()` through
+  `http3TLSConfig` + `newHTTP3Server`, and drives it with `http3.Transport`:
+  - `TestHTTP3RejectsCapnpWebsocket` asserts 400, the message, no
+    `Set-Cookie`, and zero account rows.
+  - `TestHTTP3SSEStream` asserts `text/event-stream` headers over HTTP/3,
+    delivers an offer frame, then calls `closeEventStreams` and asserts the
+    stream ends promptly.
+  - `TestHTTP3MiddlewareCompatibility` covers the composed chain (root page
+    200 HTML, HSTS, `Alt-Svc`, `nosniff`, interface-metrics request and
+    response-byte counters), foreign Host 403 with security headers, foreign
+    Origin on a root POST 403, `Secure` login cookie with a request body, a
+    stalled body bounded by `requestBodyReadTimeout`, and wrapper checks over
+    a real HTTP/3 writer (`Unwrap` reaches `SetReadDeadline`, `Flush` works,
+    `Hijack` returns an error, `stripSetCookieWriter` removes `Set-Cookie`
+    before headers commit, `interfaceResponseWriter` counts bytes).
+  - `TestAltSvcHeader` in `headers_test.go` is the table covering HTTP3
+    on/off, direct TLS, plain HTTP, `TRUST_PROXY` + `X-Forwarded-Proto`,
+    invalid `HTTPS_PORT`, and handler override/delete.
+  No wrapper delegation bug was found; `interfaceResponseWriter.Flush` and
+  `stripSetCookieWriter.Unwrap` were already correct.
+- Body deadline finding: quic-go v0.67's HTTP/3 response writer implements
+  `SetReadDeadline` (and `SetWriteDeadline`) by forwarding to the QUIC
+  stream. `http.ResponseController` reaches it through the wrappers'
+  `Unwrap`, so the existing 60 s `requestBodyReadTimeout` and the longer
+  `setBodyReadDeadline` overrides apply over HTTP/3 with no code change. The
+  comment on `bodyReadDeadline` in `bodytimeout.go` (and
+  `setBodyReadDeadline`'s comment) records this; `TestHTTP3MiddlewareCompatibility/stalled_body_is_bounded_over_HTTP/3`
+  proves a stalled HTTP/3 body hits the short test deadline.
+- Tests: RED proven by six mutations (disable the Alt-Svc helper, gate it on
+  `isHTTPS` instead of `req.TLS`, disable the `ProtoMajor >= 3` guard, make
+  `interfaceResponseWriter.Flush` a no-op, drop `stripSetCookieWriter`'s
+  `Set-Cookie` deletion, and extend the body deadline to 24 h).
+- Verification: focused `go test ./internal/server/main -run
+  'TestAltSvcHeader|TestHTTP3|TestSecurityHeaders|TestHeaders|TestInterface'
+  -count=1` passed; `./scripts/run-tests.sh -count=1` exited 0
+  (`internal/server/main` 296.8 s); `make build` exited 0;
+  `./scripts/doc-check.sh` passed; `GOFLAGS=-timeout=30m make check` exited 0.
+  The live-browser/installed-layout check was not run (no installed launcher
+  on this host); the real HTTP/3 handler tests above replace it.
+- Deviations:
+  1. For an invalid `HTTPS_PORT`, R1 offered a startup warning or a comment
+     that `listenerSpecs` would have failed first; the comment option was
+     taken (the helper comment in `headers.go` says so) and the omit path is
+     covered by `TestAltSvcHeader`.
+  2. No `bodyReadDeadline` code change was needed because the pinned quic-go
+     supports stream read deadlines (the step's "if the library exposes a
+     knob" branch); the 60 s bound and longer overrides are enforced and
+     documented in the code comment.
+  3. A foreign `Origin` on `/_capnp-api` over HTTP/3 gets the R2 400 rather
+     than the TCP path's 403 because the R2 guard runs first, which R3
+     already anticipated.
+- Legacy import parity: no database schema or stored-column meaning changed,
+  so `internal/server/database/legacy/import.go` and the `M7-05a` parity
+  table are unchanged.

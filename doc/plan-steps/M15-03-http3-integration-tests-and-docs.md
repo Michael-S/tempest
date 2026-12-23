@@ -35,8 +35,11 @@ Existing test infrastructure:
   shows the fake obtainer/time pattern to reuse.
 - M15-01's HTTP/3 helpers (`listenerSpecs` UDP output, `bindUDPListener`,
   `http3TLSConfig`, `newHTTP3Server`) and M15-02's real-HTTP/3 test fixture
-  in `internal/server/main` are the seams to drive; do not duplicate a second
-  HTTP/3 server implementation in the integration test.
+  `newHTTP3HandlerFixture` in `internal/server/main/http3_handler_test.go`
+  (UDP socket bound first, `RootDomain` `localhost:<port>`, real `srv.Handler()`
+  over `http3.Transport`) are the seams to drive; reuse or extend that fixture
+  rather than duplicating a second HTTP/3 server implementation in the
+  integration test.
 - Operator docs: `doc/configure.md` has the settings table (the M15-01 row
   for `HTTP3_ENABLED`); `doc/tls.md:169-190` documents the reverse-proxy mode;
   `doc/troubleshoot.md` holds symptoms and diagnostics; `env.sh.example` is
@@ -65,8 +68,10 @@ still HTTP/2" from `doc/troubleshoot.md`.
 
 R1. Add `internal/server/main/http3_integration_test.go` with
    `TestHTTP3IntegrationJourney`, building the server from the real handler
-   and the M15-01/M15-02 helpers (UDP listener on `127.0.0.1:0`, self-signed
-   cert, `http3TLSConfig`, HTTP/3 server with `srv.Handler()`). Because the
+   and the M15-01/M15-02 helpers (`newHTTP3HandlerFixture` in
+   `http3_handler_test.go` already binds a UDP listener on `127.0.0.1:0`,
+   generates a self-signed cert, applies `http3TLSConfig` and serves
+   `srv.Handler()`; reuse or extend it). Because the
    router matches `r.Host(cfg.HTTP.RootDomain)` and the URL carries the
    ephemeral port, bind the UDP socket first and build the config with
    `RootDomain` set to `localhost:<port>` (the test cert covers `localhost`);
@@ -144,10 +149,10 @@ R4. Operator documentation (keep every claim verified against the code before
      (Ubuntu's default curl often is not), and that `curl -sI` showing
      `alt-svc` alone does not prove a client used HTTP/3; note the WebSocket
      limitation message from M15-02; note request-body read deadlines over
-     HTTP/3 behave as documented in the M15-02 code comment (state the actual
-     implemented bound, e.g. QUIC idle/flow-control timeouts when
-     `SetReadDeadline` is unsupported — do not claim a 60 s deadline if one
-     is not enforced).
+     HTTP/3: M15-02 found that the pinned quic-go implements `SetReadDeadline`
+     on the QUIC stream, so the 60 s request-body bound and the longer
+     restore/package-upload overrides are enforced over HTTP/3 (do not claim a
+     deadline that is not enforced).
    - `env.sh.example`: keep the commented `HTTP3_ENABLED` line in sync with
      the docs.
    - Do not document HTTP/3 as available for `/_capnp-api` or claim HTTP/3 is

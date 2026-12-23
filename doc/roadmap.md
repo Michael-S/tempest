@@ -22,10 +22,12 @@ body budget), `M14-04` (documented default-off opt-in for private-network
 install-by-URL) and `M14-05` (one concurrent restore upload per account
 alongside the global cap). The M15 HTTP/3 and QUIC series is partly
 implemented: `M15-01` adds the opt-in UDP/QUIC listener on `HTTPS_PORT`
-(`HTTP3_ENABLED`, default off,
-restart-required, shared TLS certificate path and graceful-shutdown wiring);
-`M15-02` (handler chain compatibility and `Alt-Svc` advertisement) and
-`M15-03` (integration tests and operator docs) are still planned. The server
+(`HTTP3_ENABLED`, default off, restart-required, shared TLS certificate path
+and graceful-shutdown wiring); `M15-02` advertises HTTP/3 with `Alt-Svc` on
+direct TLS responses, rejects `/_capnp-api` WebSocket upgrades over HTTP/3
+with a clear 400 before any session side effect, and covers the handler chain
+and wrappers over real HTTP/3 (including the 60 s request-body read deadline);
+`M15-03` (integration tests and operator docs) is still planned. The server
 keeps serving HTTP/2 and HTTP/1.1 over TLS and HTTP/1.1 in plaintext on the
 TCP listeners; existing HTTP/3 configuration details are in `doc/configure.md`.
 The sections below summarize the areas rather than tracking individual
