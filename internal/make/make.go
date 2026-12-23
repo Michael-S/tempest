@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"zenhack.net/go/tempest/internal/server/cgroup"
 )
 
 type Config struct {
@@ -255,7 +257,7 @@ func installCgroupV2(uid, gid int) error {
 		}
 		return fmt.Errorf("checking cgroup v2 at %s: %w", root, err)
 	}
-	if err := enableCgroupControllers(filepath.Join(root, "cgroup.subtree_control")); err != nil {
+	if err := cgroup.EnableControllers(filepath.Join(root, "cgroup.subtree_control")); err != nil {
 		return err
 	}
 	base := filepath.Join(root, tempestCgroupName)
@@ -268,43 +270,8 @@ func installCgroupV2(uid, gid int) error {
 	if err := os.Chown(base, uid, gid); err != nil {
 		return fmt.Errorf("chown %s: %w", base, err)
 	}
-	if err := enableCgroupControllers(filepath.Join(base, "cgroup.subtree_control")); err != nil {
+	if err := cgroup.EnableControllers(filepath.Join(base, "cgroup.subtree_control")); err != nil {
 		return err
-	}
-	return nil
-}
-
-// enableCgroupControllers writes the "+cpu +memory +pids" delegation command
-// to a cgroup.subtree_control file, skipping controllers already listed there.
-func enableCgroupControllers(path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("reading %s: %w", path, err)
-	}
-	have := make(map[string]bool)
-	for _, field := range strings.Fields(string(data)) {
-		have[field] = true
-	}
-	var missing []string
-	for _, controller := range []string{"cpu", "memory", "pids"} {
-		if !have[controller] {
-			missing = append(missing, "+"+controller)
-		}
-	}
-	if len(missing) == 0 {
-		return nil
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0644)
-	if err != nil {
-		return fmt.Errorf("enabling controllers in %s: %w", path, err)
-	}
-	_, werr := f.WriteString(strings.Join(missing, " ") + "\n")
-	cerr := f.Close()
-	if werr != nil {
-		return fmt.Errorf("enabling controllers in %s: %w", path, werr)
-	}
-	if cerr != nil {
-		return fmt.Errorf("enabling controllers in %s: %w", path, cerr)
 	}
 	return nil
 }
