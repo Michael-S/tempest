@@ -3,7 +3,6 @@ package servermain
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -44,6 +43,9 @@ func Main() {
 	certMgr, tlsConf, acmeEnabled, err := configureTLS(lg, settingsSource, cfg.HTTP)
 	util.Chkfatal(err)
 	cfg.HTTP.TLS = tlsConf != nil
+	// Opt-in HTTP/3 (M15-01): warn once and skip UDP listeners when there is
+	// no HTTPS listener for them to share a TLS configuration with.
+	warnHTTP3WithoutTLS(lg, cfg.HTTP)
 	if err := backfillPackageMetadata(db, lg); err != nil {
 		// One broken package directory must not keep the server from
 		// serving: the backfill already warns per-package, so this is a
@@ -115,8 +117,31 @@ func Main() {
 		go certMgr.Run(ctx)
 	}
 	hijacked := &hijackTracker{}
-	servers := make([]*http.Server, 0, len(specs))
+	servers := make([]drainServer, 0, len(specs))
 	for _, spec := range specs {
+		if spec.UDP {
+			conn, err := bindUDPListener(ctx, spec)
+			util.Chkfatal(err)
+			h3Srv := newHTTP3Server(handler, http3TLSConfig(tlsConf), conn, srv.closeEventStreams)
+			servers = append(servers, h3Srv)
+			lg.Info("Listening",
+				"root-domain", cfg.HTTP.RootDomain,
+				"addr", conn.LocalAddr().String(),
+				"network", spec.Network,
+				"tls", spec.TLS,
+			)
+			go func() {
+				if err := serveHTTP3(ctx, lg, h3Srv); err != nil {
+					// A listener that dies for a reason other than shutdown
+					// is fatal, matching the TCP listeners.
+					logging.Panic(lg, "HTTP/3 listener failed",
+						"addr", conn.LocalAddr().String(),
+						"error", err,
+					)
+				}
+			}()
+			continue
+		}
 		l, err := bindListener(ctx, spec)
 		util.Chkfatal(err)
 		httpSrv := newHTTPServer(handler, srv.closeEventStreams)

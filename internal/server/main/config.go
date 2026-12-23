@@ -55,6 +55,9 @@ type HTTPConfig struct {
 	// Only enable it when a reverse proxy is the sole way to reach the
 	// server; otherwise any client can spoof its scheme and host.
 	TrustProxy bool
+	// HTTP3 adds a QUIC/UDP HTTP/3 listener beside each HTTPS TCP listener
+	// (M15-01). Off by default; requires an HTTPS listener.
+	HTTP3 bool
 }
 
 // BaseURL returns the configured external base URL (scheme + host/port).
@@ -264,6 +267,7 @@ func HTTPConfigFromSettings(lg *slog.Logger, src settings.Source) HTTPConfig {
 		CertFile:    src.GetString("HTTPS_CERT_FILE"),
 		KeyFile:     src.GetString("HTTPS_KEY_FILE"),
 		TrustProxy:  src.GetBool("TRUST_PROXY"),
+		HTTP3:       src.GetBool("HTTP3_ENABLED"),
 	}
 	return cfg
 }

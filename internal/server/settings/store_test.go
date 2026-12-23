@@ -171,6 +171,22 @@ func TestSetRejectsUnknownAndBadType(t *testing.T) {
 	}
 }
 
+// TestHTTP3Setting: HTTP3_ENABLED is an opt-in, restart-required boolean
+// (M15-01 R2).
+func TestHTTP3Setting(t *testing.T) {
+	src := newLayered(envFromMap(nil), newFakeStorage(nil))
+	if src.GetBool("HTTP3_ENABLED") {
+		t.Error("HTTP3_ENABLED schema default = true, want false")
+	}
+	src = newLayered(envFromMap(map[string]string{"HTTP3_ENABLED": "true"}), newFakeStorage(nil))
+	if !src.GetBool("HTTP3_ENABLED") {
+		t.Error("HTTP3_ENABLED env override = false, want true")
+	}
+	if !RestartRequired("HTTP3_ENABLED") {
+		t.Error("RestartRequired(HTTP3_ENABLED) = false, want true")
+	}
+}
+
 func TestGetIntParsesTextSetting(t *testing.T) {
 	src := newLayered(envFromMap(nil), newFakeStorage(map[string]string{
 		"HTTP_PORT": "8080",

@@ -285,4 +285,15 @@ const adminSettings: List(Setting) = [
     type = (text = void),
     default = (text = "1073741824"),
   ),
+
+  ( # Serve HTTP/3 (QUIC) on a UDP listener at the same addresses and numeric
+    # port as HTTPS_PORT (M15-01). Opt-in and off by default. Requires an
+    # HTTPS listener (a certificate pair or a stored/ACME certificate);
+    # without one Tempest logs one warning and binds no UDP listener. The UDP
+    # port is a separate public port, so open it in the firewall and NAT.
+    # WebSocket /_capnp-api still uses TCP. Takes effect on restart.
+    name = "HTTP3_ENABLED",
+    type = (bool = void),
+    default = (bool = false),
+  ),
 ];

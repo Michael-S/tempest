@@ -209,6 +209,8 @@ var restartRequiredSettings = map[string]bool{
 	"HTTPS_PORT":      true,
 	"HTTPS_CERT_FILE": true,
 	"HTTPS_KEY_FILE":  true,
+	// HTTP/3 binds its UDP listener at startup (M15-01).
+	"HTTP3_ENABLED": true,
 	// ACME config feeds certificate acquisition, which happens at startup.
 	"ACME_DIRECTORY_URL": true,
 	"ACME_DNS_PROVIDER":  true,

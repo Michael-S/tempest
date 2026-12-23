@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"zenhack.net/go/tempest/internal/server/settings"
 )
 
 func TestListenAddress(t *testing.T) {
@@ -92,6 +94,34 @@ func TestHTTPConfigFromSettings(t *testing.T) {
 	}
 	if got, want := cfg.BaseURL(), "https://example.com"; got != want {
 		t.Errorf("BaseURL = %q, want %q", got, want)
+	}
+}
+
+// TestHTTP3Setting: HTTP3_ENABLED defaults to false, an env override reaches
+// HTTPConfig.HTTP3, and the setting is restart-required (M15-01 R2, R7).
+func TestHTTP3Setting(t *testing.T) {
+	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
+	unset := settings.NewLayeredWithEnv(func(string) string { return "" }, nil)
+	if unset.GetBool("HTTP3_ENABLED") {
+		t.Error("HTTP3_ENABLED default = true, want false")
+	}
+	cfg := HTTPConfigFromSettings(lg, unset)
+	if cfg.HTTP3 {
+		t.Error("HTTPConfig.HTTP3 = true by default, want false")
+	}
+
+	env := settings.NewLayeredWithEnv(func(name string) string {
+		if name == "HTTP3_ENABLED" {
+			return "true"
+		}
+		return ""
+	}, nil)
+	cfg = HTTPConfigFromSettings(lg, env)
+	if !cfg.HTTP3 {
+		t.Error("HTTPConfig.HTTP3 = false, want true from the HTTP3_ENABLED env override")
+	}
+	if !settings.RestartRequired("HTTP3_ENABLED") {
+		t.Error("RestartRequired(HTTP3_ENABLED) = false, want true")
 	}
 }
 

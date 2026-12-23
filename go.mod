@@ -11,6 +11,9 @@ require (
 	// module graph; this makes it a direct dependency.
 	github.com/klauspost/compress v1.20.2
 	github.com/mattn/go-sqlite3 v1.14.53
+	// HTTP/3 (QUIC) listener (M15-01). Only the quic and http3 packages are
+	// used; the pinned release supports the go 1.27 toolchain.
+	github.com/quic-go/quic-go v0.67.0
 	github.com/stretchr/testify v1.12.1
 	github.com/ulikunitz/xz v0.5.18
 	// Current Sandstorm bundles and requires MongoDB 7 (see
@@ -176,6 +179,7 @@ require (
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/pquerna/otp v1.5.0 // indirect
+	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/regfish/regfish-dnsapi-go v0.1.1 // indirect
 	github.com/sacloud/api-client-go v0.3.5 // indirect
 	github.com/sacloud/go-http v0.1.9 // indirect

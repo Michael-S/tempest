@@ -325,7 +325,7 @@ func TestGracefulShutdownDrains(t *testing.T) {
 	<-started
 	sigs := make(chan os.Signal, 2)
 	sigs <- syscall.SIGTERM
-	require.NoError(t, awaitShutdown(testLogger(), sigs, []*http.Server{srv}, &hijackTracker{}))
+	require.NoError(t, awaitShutdown(testLogger(), sigs, []drainServer{srv}, &hijackTracker{}))
 
 	require.NoError(t, <-handlerDone, "the in-flight request must complete during the drain")
 	assert.Equal(t, "drained", gotBody)
@@ -362,7 +362,7 @@ func TestSecondSignalClosesImmediately(t *testing.T) {
 	// The first signal started the drain; the second one must cut it short
 	// rather than wait the handler out.
 	sigs <- syscall.SIGTERM
-	require.NoError(t, awaitShutdown(testLogger(), sigs, []*http.Server{srv}, &hijackTracker{}))
+	require.NoError(t, awaitShutdown(testLogger(), sigs, []drainServer{srv}, &hijackTracker{}))
 
 	select {
 	case err := <-handlerDone:
@@ -385,7 +385,7 @@ func TestShutdownSignalIgnoredForSIGHUP(t *testing.T) {
 	sigs := make(chan os.Signal, 2)
 	sigs <- syscall.SIGHUP
 	sigs <- syscall.SIGTERM
-	require.NoError(t, awaitShutdown(testLogger(), sigs, []*http.Server{srv}, &hijackTracker{}))
+	require.NoError(t, awaitShutdown(testLogger(), sigs, []drainServer{srv}, &hijackTracker{}))
 	// The listener was shut down by SIGTERM, not by SIGHUP.
 	require.NoError(t, srv.Shutdown(context.Background()))
 }

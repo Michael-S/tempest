@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/quic-go/quic-go/http3"
 	"golang.org/x/sys/unix"
 )
 
@@ -38,6 +39,10 @@ type listenerSpec struct {
 	// wildcard sockets on one port collide (EADDRINUSE), so an operator who
 	// lists both families gets one socket per family.
 	DualStack bool
+	// UDP marks an HTTP/3 (QUIC) listener (M15-01). Network is then one of
+	// "udp", "udp4" or "udp6" and the socket is opened with ListenPacket;
+	// otherwise Network is the TCP string and bindListener uses Listen.
+	UDP bool
 }
 
 // bindEntry is one classified BIND_ADDRESS entry.
@@ -100,7 +105,7 @@ func listenerSpecs(cfg HTTPConfig) ([]listenerSpec, error) {
 		}
 	}
 
-	tls := cfg.TLS || (cfg.CertFile != "" && cfg.KeyFile != "")
+	tls := cfg.httpsEnabled()
 	type portSpec struct {
 		name, port string
 		tls        bool
@@ -112,31 +117,82 @@ func listenerSpecs(cfg HTTPConfig) ([]listenerSpec, error) {
 
 	specs := make([]listenerSpec, 0, len(entries)*len(ports))
 	seen := map[string]bool{}
+	addSpec := func(spec listenerSpec) error {
+		// Two listeners on one address make the second bind fail with
+		// EADDRINUSE; the usual cause is HTTP_PORT == HTTPS_PORT. The key
+		// includes the network, so a UDP HTTP/3 socket on HTTPS_PORT does
+		// not collide with the TCP listener on the same port.
+		key := spec.Network + " " + spec.Addr
+		if seen[key] {
+			return fmt.Errorf(
+				"cannot listen twice on %s (%s): check HTTP_PORT and HTTPS_PORT",
+				spec.Addr, spec.Network)
+		}
+		seen[key] = true
+		specs = append(specs, spec)
+		return nil
+	}
 	for _, e := range entries {
 		for _, p := range ports {
 			if p.port == "" {
 				return nil, fmt.Errorf("%s: must not be empty", p.name)
 			}
+			dualStack := !ipv4Wildcard && e.network == "tcp6" && e.ip != nil &&
+				e.ip.IsUnspecified()
 			spec := listenerSpec{
-				Network: e.network,
-				Addr:    listenAddress(e.host, p.port),
-				TLS:     p.tls,
-				DualStack: !ipv4Wildcard && e.network == "tcp6" && e.ip != nil &&
-					e.ip.IsUnspecified(),
+				Network:   e.network,
+				Addr:      listenAddress(e.host, p.port),
+				TLS:       p.tls,
+				DualStack: dualStack,
 			}
-			// Two listeners on one address make the second bind fail with
-			// EADDRINUSE; the usual cause is HTTP_PORT == HTTPS_PORT.
-			key := spec.Network + " " + spec.Addr
-			if seen[key] {
-				return nil, fmt.Errorf(
-					"cannot listen twice on %s (%s): check HTTP_PORT and HTTPS_PORT",
-					spec.Addr, spec.Network)
+			if err := addSpec(spec); err != nil {
+				return nil, err
 			}
-			seen[key] = true
-			specs = append(specs, spec)
+			if p.tls && cfg.HTTP3 {
+				udp := listenerSpec{
+					Network:   udpNetwork(e.network),
+					Addr:      spec.Addr,
+					TLS:       true,
+					DualStack: dualStack,
+					UDP:       true,
+				}
+				if err := addSpec(udp); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	return specs, nil
+}
+
+// udpNetwork maps a classifyBind TCP network string to its UDP counterpart.
+func udpNetwork(tcpNetwork string) string {
+	switch tcpNetwork {
+	case "tcp4":
+		return "udp4"
+	case "tcp6":
+		return "udp6"
+	default:
+		return "udp"
+	}
+}
+
+// httpsEnabled reports whether there will be an HTTPS listener: an explicit
+// certificate pair or a certificate manager (stored/ACME) that serves through
+// GetCertificate (M5-06).
+func (c HTTPConfig) httpsEnabled() bool {
+	return c.TLS || (c.CertFile != "" && c.KeyFile != "")
+}
+
+// warnHTTP3WithoutTLS logs the startup warning when HTTP3_ENABLED is set but
+// no HTTPS listener will exist. It returns true when it warned, so a test can
+// assert the condition without parsing log output.
+func warnHTTP3WithoutTLS(lg *slog.Logger, cfg HTTPConfig) bool {
+	if cfg.HTTP3 && !cfg.httpsEnabled() {
+		lg.Warn("HTTP3_ENABLED requires HTTPS; not binding UDP listeners")
+		return true
+	}
+	return false
 }
 
 // listeners returns the listeners this server should bind.
@@ -144,22 +200,39 @@ func (s *server) listeners() ([]listenerSpec, error) {
 	return listenerSpecs(s.cfg.HTTP)
 }
 
+// dualStackControl clears IPV6_V6ONLY so an unspecified IPv6 socket also
+// accepts IPv4 traffic (R3 in M5-01, reused for the UDP HTTP/3 socket).
+func dualStackControl() func(network, address string, c syscall.RawConn) error {
+	return func(network, address string, c syscall.RawConn) error {
+		var serr error
+		if err := c.Control(func(fd uintptr) {
+			serr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 0)
+		}); err != nil {
+			return err
+		}
+		return serr
+	}
+}
+
 // bindListener opens the socket for one spec. The only socket option set here
 // is the dual-stack behaviour; everything else uses the net package defaults.
 func bindListener(ctx context.Context, spec listenerSpec) (net.Listener, error) {
 	lc := net.ListenConfig{}
 	if spec.DualStack {
-		lc.Control = func(network, address string, c syscall.RawConn) error {
-			var serr error
-			if err := c.Control(func(fd uintptr) {
-				serr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 0)
-			}); err != nil {
-				return err
-			}
-			return serr
-		}
+		lc.Control = dualStackControl()
 	}
 	return lc.Listen(ctx, spec.Network, spec.Addr)
+}
+
+// bindUDPListener opens the UDP socket for an HTTP/3 spec, with the same
+// dual-stack rule as bindListener. The caller owns the returned PacketConn:
+// http3.Server.Serve does not close a caller-provided socket.
+func bindUDPListener(ctx context.Context, spec listenerSpec) (net.PacketConn, error) {
+	lc := net.ListenConfig{}
+	if spec.DualStack {
+		lc.Control = dualStackControl()
+	}
+	return lc.ListenPacket(ctx, spec.Network, spec.Addr)
 }
 
 // newHTTPServer builds the http.Server for one listener. The timeouts are the
@@ -203,6 +276,102 @@ func tlsConfig(certFile, keyFile string) (*tls.Config, error) {
 			return &cert, nil
 		},
 	}, nil
+}
+
+// http3TLSConfig derives the TLS configuration for the HTTP/3 listener
+// (M15-01 R4) from the shared TCP config: it clones (never mutates the shared
+// config, which serves the TCP HTTPS listeners), advertises only the h3 ALPN
+// token, and keeps GetCertificate so ACME/self-signed certificate rotation is
+// observed without rebuilding the server. QUIC negotiates TLS 1.3 regardless
+// of the MinVersion floor.
+func http3TLSConfig(base *tls.Config) *tls.Config {
+	if base == nil {
+		return nil
+	}
+	conf := base.Clone()
+	conf.NextProtos = []string{http3.NextProtoH3}
+	return conf
+}
+
+// drainServer is one listener's graceful-shutdown surface (M15-01 R6).
+// *http.Server and *http3Server both satisfy it, so awaitShutdown drains TCP
+// and QUIC listeners against the same deadline.
+type drainServer interface {
+	Shutdown(context.Context) error
+	Close() error
+}
+
+// http3Server binds an *http3.Server to the UDP socket it serves on and runs
+// the shutdown hook that closes long-lived event streams. The socket is
+// closed here because http3.Server.Serve leaves a caller-provided
+// net.PacketConn to the application.
+type http3Server struct {
+	srv        *http3.Server
+	conn       net.PacketConn
+	onShutdown []func()
+}
+
+// newHTTP3Server builds the HTTP/3 server for one UDP listener. It serves the
+// same handler as the TCP listeners. MaxHeaderBytes and the timeouts mirror
+// the TCP server: 1 MiB headers, a 10s header timeout for slow-header
+// protection, and a 120s idle timeout. Bounds the QUIC layer has and HTTP/3
+// does not expose (stream limits, handshake timeout) are the library defaults.
+func newHTTP3Server(handler http.Handler, tlsConf *tls.Config, conn net.PacketConn, onShutdown ...func()) *http3Server {
+	return &http3Server{
+		srv: &http3.Server{
+			Handler:           handler,
+			TLSConfig:         tlsConf,
+			MaxHeaderBytes:    1 << 20,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       120 * time.Second,
+		},
+		conn:       conn,
+		onShutdown: onShutdown,
+	}
+}
+
+func (s *http3Server) Shutdown(ctx context.Context) error {
+	for _, fn := range s.onShutdown {
+		fn()
+	}
+	err := s.srv.Shutdown(ctx)
+	_ = s.conn.Close()
+	return err
+}
+
+func (s *http3Server) Close() error {
+	for _, fn := range s.onShutdown {
+		fn()
+	}
+	err := s.srv.Close()
+	if cerr := s.conn.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// serveHTTP3 runs s on its UDP socket, mirroring serve: cancelling ctx closes
+// the socket, and a shutdown close is not an error.
+func serveHTTP3(ctx context.Context, lg *slog.Logger, s *http3Server) error {
+	addr := s.conn.LocalAddr().String()
+	if ctx != nil {
+		go func() {
+			<-ctx.Done()
+			_ = s.conn.Close()
+		}()
+	}
+	if err := s.srv.Serve(s.conn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		// A socket closed under us during shutdown is not a failure.
+		if ctx != nil && ctx.Err() != nil {
+			return nil
+		}
+		if errors.Is(err, net.ErrClosed) {
+			return nil
+		}
+		lg.Error("HTTP/3 listener stopped", "addr", addr, "error", err)
+		return err
+	}
+	return nil
 }
 
 // serve runs srv on l, wrapping the listener in TLS when tlsConf is set. It
@@ -277,7 +446,7 @@ const shutdownGrace = 30 * time.Second
 // SIGHUP is not a shutdown. Configuration is read at startup (M3-07a), so a
 // change to a stored setting applies on the next start; the admin settings page
 // marks the settings that need one. A reload is not implemented here.
-func awaitShutdown(lg *slog.Logger, sigs <-chan os.Signal, servers []*http.Server, hijacked *hijackTracker) error {
+func awaitShutdown(lg *slog.Logger, sigs <-chan os.Signal, servers []drainServer, hijacked *hijackTracker) error {
 	for {
 		sig, ok := <-sigs
 		if !ok {
@@ -326,7 +495,7 @@ func awaitShutdown(lg *slog.Logger, sigs <-chan os.Signal, servers []*http.Serve
 
 // shutdownAll shuts every server down in parallel against one deadline, so the
 // grace period is not multiplied by the number of listeners.
-func shutdownAll(ctx context.Context, servers []*http.Server) error {
+func shutdownAll(ctx context.Context, servers []drainServer) error {
 	var (
 		mu    sync.Mutex
 		first error
