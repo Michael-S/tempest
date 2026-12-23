@@ -5,7 +5,7 @@ Plan item: M15.3 (integration coverage, certificate rotation and operator docs)
 Depends on: M15-02
 Blocks: nothing
 Size: 1-1.5 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -277,3 +277,68 @@ make check
 - The slow xz install tests can make `internal/server/main` exceed Go's
   default 10-minute test timeout; use the repo wrapper with `-timeout 30m`
   when needed and report the status instead of trimming tests.
+
+## Implementation notes
+
+Implemented on `step/M15-03-http3-integration-tests-and-docs` (2026-12-23).
+
+- R1: `internal/server/main/http3_integration_test.go` adds
+  `TestHTTP3IntegrationJourney`, reusing M15-02's `newHTTP3HandlerFixture`
+  rather than a second HTTP/3 server. It walks one session over the real
+  handler and a loopback UDP socket: root shell page (`HTTP/3.0`, 200 HTML,
+  HSTS, `Alt-Svc: h3=":<port>"; ma=86400`), `/login/dev` POST producing a
+  `Secure` session cookie that authorizes `GET /account/profile`, a JSON POST
+  with a request body (the handle uses underscores because `validateHandle`
+  only permits lowercase letters, digits and `_`), a full read of the ~91 KB
+  `/shell/state.js` asset compared byte-for-byte with `embed.Content`, a
+  foreign `Host` 403, a foreign `Origin` 403 that leaves the profile
+  unchanged, a POST to `/_capnp-api` returning M15-02's 400 message with no
+  `Set-Cookie` and an unchanged account count, and an SSE offer frame followed
+  by `awaitShutdown` with the `*http3Server` in the drain set: it returns in
+  under 3 s (no 30 s grace wait) and the SSE stream ends.
+- R2: `TestHTTP3CertRotationWithoutRestart` builds a `certtls.Manager` with a
+  temp `StoreDir`/`AttemptsPath` and an `Obtain` fake returning two
+  `certtls.GenerateSelfSigned` bundles; it advances the injected clock by 70
+  days so `Ensure` enters the 30-day renewal window, swaps the obtainer's
+  answer, keeps the same `*http3Server`, and performs the two handshakes with
+  fresh `http3.Transport` clients (no session cache) whose
+  `VerifyPeerCertificate` records the served leaf serial. The serials are
+  compared against the two generated certificates' parsed leaf serials (random
+  but recorded, so the assertion is exact); no helper change was needed because
+  `http3TLSConfig` preserves the manager's `GetCertificate` atomic pointer.
+- R3: `TestHTTP3SettingEnvOverride` in `internal/server/main/config_test.go`
+  uses a real file DB and `settings.NewLayeredWithEnv` (env > DB > default):
+  default false, stored DB `true` reaches `HTTPConfig.HTTP3` at startup (and
+  the setting is restart-required), and env `false` overrides the stored value.
+  `TestHTTP3SettingListed` in `internal/server/settings/store_test.go` asserts
+  `HTTP3_ENABLED` is in `Names()` and its default is false.
+- R4: operator docs updated in the code commit: `doc/configure.md` row complete
+  (bool, default false, restart yes, every `BIND_ADDRESS`, requires HTTPS,
+  warning otherwise, firewall/NAT, WebSocket TCP); `doc/tls.md` gains an
+  "HTTP/3 and QUIC" section after "Reverse proxy" (enabling, `ufw`/nftables/
+  cloud UDP rules, `Alt-Svc` discovery and automatic fallback, `Alt-Svc`
+  caching and browser verification, `/_capnp-api` TCP limitation and no
+  WebTransport, enforced 60 s body deadline and overrides, reverse-proxy
+  ownership, certificate rotation without restart); `doc/troubleshoot.md` gains
+  the HTTP/3 "still HTTP/2" entry (startup `Listening` UDP line and warning,
+  `ss -lunp`, UDP firewall, `curl --http3` needs HTTP/3-built curl, `curl -sI`
+  `alt-svc` only proves advertisement, cached `Alt-Svc`, WebSocket 400 message,
+  enforced body deadline); `env.sh.example` comment synced. `./scripts/doc-check.sh`
+  passes.
+- Tests were proven RED by five mutations: hardcoding `HTTPConfig.HTTP3` false
+  (`TestHTTP3SettingEnvOverride`), disabling the `req.ProtoMajor >= 3` guard
+  (`TestHTTP3IntegrationJourney`), freezing the h3 config's `GetCertificate` at
+  clone time (`TestHTTP3CertRotationWithoutRestart`), skipping the onShutdown
+  hook in `http3Server.Shutdown` (`TestHTTP3IntegrationJourney`, the prompt
+  shutdown assertion), and filtering `HTTP3_ENABLED` out of `Names()`
+  (`TestHTTP3SettingListed`).
+- Verification: focused `go test ./internal/server/main -run 'TestHTTP3'` and
+  `go test ./internal/server/settings -run 'TestHTTP3'` pass; `make build` and
+  `./scripts/doc-check.sh` pass; `GOFLAGS=-timeout=30m make check` exited 0
+  (Go suite, JS tests 158 pass, e2e 92.4 s, doc-check). The manual live-browser check
+  (Chrome DevTools `h3` protocol column) was not run (no live installed
+  instance here); the real-HTTP/3 journey and rotation tests cover the
+  automated path.
+- Legacy import parity: no database schema or stored-column change, so
+  `internal/server/database/legacy/import.go` and the `M7-05a` parity table are
+  unchanged.

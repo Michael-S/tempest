@@ -398,3 +398,6 @@ Implemented on `step/M15-01-http3-listener` (2026-12-23).
   lives only in `capnp/settings.capnp` (not in SQLite), so
   `internal/server/database/legacy/import.go` and the `M7-05a` parity table
   are unchanged.
+- Series completion: `M15-03` added the end-to-end integration journey,
+  certificate-rotation test, config coverage and operator docs; this step's
+  listener/TLS/shutdown design needed no change.

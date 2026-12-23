@@ -185,7 +185,7 @@ name; look the table up in the migration that creates it.
 | `M14-05` | implemented |
 | `M15-01` | implemented |
 | `M15-02` | implemented |
-| `M15-03` | planned |
+| `M15-03` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -2941,8 +2941,8 @@ Ordering and coordination notes:
   packages; existing listener tests pass unchanged. `doc/configure.md` and
   `env.sh.example` document the setting in the code commit; no database schema
   change, so no importer mapping. The manual smoke check was replaced by the
-  real-HTTP/3 shutdown test. `M15-02` is implemented (below);
-  **`M15-03` is next in plan order.** See `M15-01`'s Implementation notes.
+  real-HTTP/3 shutdown test. `M15-02` is implemented (below) and `M15-03`
+  (also below) finished the series. See `M15-01`'s Implementation notes.
 - `M15-02` (HTTP/3 handler compatibility and `Alt-Svc`) is implemented and was
   next in plan order once `M15-01` merged. `headers.go` gains
   `altSvcHeader(req)`, which `securityHeaders` sets as a default before the
@@ -2965,7 +2965,29 @@ Ordering and coordination notes:
   the longer restore/package-upload overrides already work over HTTP/3 with no
   code change (comment updated in `bodytimeout.go`; no wrapper bug exposed).
   No database schema change, so the importer and `M7-05a` parity table are
-  untouched. `M15-03` is next.
+  untouched. `M15-03` is implemented (below).
+- `M15-03` (HTTP/3 integration tests, certificate rotation and operator docs)
+  is implemented and closed the M15 series. `internal/server/main/http3_integration_test.go`
+  adds `TestHTTP3IntegrationJourney`, reusing `newHTTP3HandlerFixture` over the
+  real handler and UDP socket: root shell page over `HTTP/3.0` with HSTS and
+  `Alt-Svc`, a `/login/dev` `Secure` cookie authorizing `/account/profile`, a
+  JSON POST with a request body, a full read of the ~91 KB `/shell/state.js`
+  asset, foreign `Host`/`Origin` rejections (no profile mutation), a POST
+  `/_capnp-api` 400 with no `Set-Cookie` and unchanged account count, and an
+  SSE offer frame followed by `awaitShutdown` returning promptly (<3 s, no 30 s
+  grace wait) with the QUIC server in the drain set. `TestHTTP3CertRotationWithoutRestart`
+  uses a `certtls.Manager` with two generated certificates, advances the clock
+  into the renewal window, swaps the obtainer, and asserts a fresh HTTP/3
+  handshake receives the new leaf serial from the same server without a
+  restart. `TestHTTP3SettingEnvOverride` (config) and `TestHTTP3SettingListed`
+  (settings) cover the real layered source, stored-DB-at-startup, env override,
+  `Names()` listing and default false. Operator docs updated in the code
+  commit: `doc/configure.md` (row complete), `doc/tls.md` ("HTTP/3 and QUIC"
+  section after the reverse-proxy section), `doc/troubleshoot.md` (symptoms,
+  UDP firewall, `curl --http3`/`curl -V`, cached `Alt-Svc`, WebSocket 400,
+  enforced 60 s body deadline) and `env.sh.example`. No database schema change,
+  so the legacy importer and `M7-05a` parity table are unchanged. See
+  `M15-03`'s Implementation notes.
 
 ## M14 security audit follow-ups
 
@@ -3093,8 +3115,8 @@ Ordering and coordination notes:
   not claim a deadline that is not enforced.
 - Implementing each step sets its `Status:` to `implemented`, adds
   Implementation notes, flips its Progress-table row, and updates
-  `doc/roadmap.md`. `M15-01` and `M15-02` are implemented (see their bullets
-  above and Implementation notes); **`M15-03` is next in plan order**.
+  `doc/roadmap.md`. `M15-01`, `M15-02` and `M15-03` are implemented (see their
+  bullets above and Implementation notes); the M15 series is complete.
 
 ## Step file template
 

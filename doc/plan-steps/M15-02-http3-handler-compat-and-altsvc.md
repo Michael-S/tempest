@@ -343,3 +343,6 @@ Implemented on `step/M15-02-http3-handler-compat-and-altsvc` (2026-12-23).
 - Legacy import parity: no database schema or stored-column meaning changed,
   so `internal/server/database/legacy/import.go` and the `M7-05a` parity
   table are unchanged.
+- Series completion: `M15-03` added the end-to-end integration journey,
+  certificate-rotation test, config coverage and operator docs; this step's
+  handler/Alt-Svc design needed no change.
