@@ -6,7 +6,7 @@ whenever a plan step lands or is added.
 
 # Current status
 
-All milestones in `doc/plan-steps/` through M13 are implemented except the
+All milestones in `doc/plan-steps/` through M14 are implemented except the
 items listed under "Remaining and deferred" below. The M12 JavaScript web client
 migration shipped the no-dependency JavaScript shell under
 `internal/server/embed/shell/` and removed the Go/WASM shell and its build
@@ -20,7 +20,11 @@ is implemented: `M14-01` (deferred backup-download blob cleanup), `M14-02`
 (streaming hidden-form backup download), `M14-03` (longer package-upload
 body budget), `M14-04` (documented default-off opt-in for private-network
 install-by-URL) and `M14-05` (one concurrent restore upload per account
-alongside the global cap).
+alongside the global cap). The M15 HTTP/3 and QUIC series (`M15-01` through
+`M15-03`) is planned and not implemented: an opt-in UDP/QUIC listener on
+`HTTPS_PORT` (`HTTP3_ENABLED`, default off), HTTP/3-compatible handler chain
+with `Alt-Svc` advertisement, integration tests and operator docs. The server
+currently serves HTTP/2 and HTTP/1.1 over TLS and HTTP/1.1 in plaintext.
 The sections below summarize the areas rather than tracking individual
 checkboxes.
 

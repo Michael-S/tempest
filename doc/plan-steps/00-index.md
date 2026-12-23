@@ -183,6 +183,9 @@ name; look the table up in the migration that creates it.
 | `M14-03` | implemented |
 | `M14-04` | implemented |
 | `M14-05` | implemented |
+| `M15-01` | planned |
+| `M15-02` | planned |
+| `M15-03` | planned |
 
 Update this table in the same commit as the step.
 
@@ -294,6 +297,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | M12 JavaScript web client | 23 | P1 | Added 2026-12-19: replace the Go/TinyGo WASM shell with a no-dependency JavaScript shell and a session-authenticated JSON/SSE shell bridge, then remove the Go shell and TinyGo build. See "M12 JavaScript web client migration" below. |
 | M13 security audit hardening | 9 | P1/P2 | Added 2026-12-21 from the Tempest security audit of commit `1efc46f`: root-host CSRF/Origin gate, backup POST/CSRF, SVG icon XSS, login-email rate limits, `?lang=` open redirect, email-login CSRF, install-by-URL SSRF policy, body timeouts/restore budget, rate-limiter eviction. See "M13 security audit hardening" below. |
 | M14 security audit follow-ups | 5 | P2 | Added 2026-12-22 from the follow-up audit of the M13 hardening fixes at commit `53d983d`: deferred backup-download blob cleanup, streaming backup download, longer package-upload body budget, documented opt-in for private-network install-by-URL, per-account restore slots. See "M14 security audit follow-ups" below. |
+| M15 HTTP/3 and QUIC | 3 | P2 | Added 2026-12-23: opt-in HTTP/3 (QUIC) listener on UDP `HTTPS_PORT`, handler chain compatibility and `Alt-Svc` advertisement, integration tests and operator docs. See "M15 HTTP/3 and QUIC" below. |
 
 ## Critical path
 
@@ -302,6 +306,7 @@ M0-01 -> M0-02 -> M0-03
         M0-02 -> M0-04 -> M2-01 -> M2-02 -> M2-03
 M0-05 -> M1-06 -> M1-03a -> M1-03b (backup metadata needs appId/appVersion)
 M0-02 -> M4-01 -> M4-02a -> M4-02b -> M4-03a -> M4-04a -> M4-04c -> M4-05
+M15-01 -> M15-02 -> M15-03
 ```
 
 Notes on ordering that differ from the plan's numbering:
@@ -2965,6 +2970,82 @@ Ordering and coordination notes:
   `M13-01`/`M13-05` were re-verified clean.
 - Implementing a step sets its `Status:` line to `implemented`, adds an
   Implementation notes section, and flips its row in the Progress table above.
+
+## M15 HTTP/3 and QUIC support
+
+Added 2026-12-23 from a design review of the listener and HTTP stack at commit
+`100c495`. Tempest currently serves HTTP/2 and HTTP/1.1 over TLS on TCP
+(`NextProtos: ["h2", "http/1.1"]`, `listeners.go:199`) and HTTP/1.1 over
+plaintext; there is no HTTP/3, QUIC or `quic-go` dependency. This milestone
+adds an **opt-in** HTTP/3 listener, makes the existing handler chain behave
+over HTTP/3, advertises it with `Alt-Svc`, and covers it with integration
+tests and operator docs. Line numbers in the step files are as of commit
+`100c495`.
+
+Decisions locked in for this milestone (each step implements them; do not
+re-litigate them mid-step, raise a blocker in `design_choices.md` instead):
+
+- **Opt-in, default off.** New admin setting `HTTP3_ENABLED` (bool, default
+  `false`, restart-required). With it off, every listener, header and
+  behaviour is byte-for-byte the current TCP behaviour. UDP reachability is
+  deployment-specific (firewalls/NAT), so the operator turns it on knowingly.
+- **HTTP/3 is TLS-only.** QUIC always uses TLS 1.3, so the UDP listener exists
+  only where an HTTPS listener exists (`HTTPS_CERT_FILE`/`HTTPS_KEY_FILE` or
+  stored/ACME certificate manager). There is no plaintext HTTP/3 or h2c-style
+  cleartext HTTP/2.
+- **Same numeric port as `HTTPS_PORT`, protocol UDP**, on every
+  `BIND_ADDRESS` entry, with the same IPv4/IPv6 address-family and
+  dual-stack rules as the TCP listeners. The UDP socket does not collide with
+  the TCP `HTTPS_PORT` listener.
+- **Shared certificate path.** The HTTP/3 server uses a clone of the shared
+  TLS config with `NextProtos: ["h3"]` and the same `GetCertificate`, so
+  ACME/self-signed certificate rotation applies without restart.
+- **One handler chain.** The HTTP/3 listener serves `srv.Handler()`
+  unchanged; differences are handled in the existing middleware/handlers.
+  `Alt-Svc` is sent only when `HTTP3_ENABLED` is true and the request arrived
+  over a direct TLS connection (`req.TLS != nil`), never for proxied
+  plain-HTTP requests with `X-Forwarded-Proto: https` — a TLS-terminating
+  proxy owns HTTP/3 discovery.
+- **WebSocket stays on TCP.** `/_capnp-api` uses `http.Hijacker`, which HTTP/3
+  does not provide. Browsers open WebSocket over TCP anyway, so the shell
+  keeps working on the TCP listeners; an explicit HTTP/3 upgrade attempt gets
+  a clear 400 before any session/cookie side effects. WebTransport is out of
+  scope.
+- **No new infrastructure beyond the transport.** HTTP/3 uses the existing
+  handler, settings store, certificate manager and graceful-shutdown flow.
+  The e2e harness (`internal/e2e/harness.go`) stays on `httptest`/TCP;
+  HTTP/3 integration tests live in `internal/server/main` (which
+  `scripts/run-tests.sh` runs).
+- **Out of scope:** WebTransport, DNS HTTPS/SVCB records, HTTP/3 termination
+  inside Tempest for a reverse proxy, plaintext QUIC, changing the browser
+  shell or shell JS.
+
+| Step | File | Work | Priority | Depends on |
+|---|---|---|---|---|
+| `M15-01` | `M15-01-http3-listener-and-config.md` | Opt-in UDP/QUIC listener on `HTTPS_PORT`, `HTTP3_ENABLED` setting, `h3` TLS clone sharing `GetCertificate`, graceful-shutdown and fatal-listener wiring | P2 | — |
+| `M15-02` | `M15-02-http3-handler-compat-and-altsvc.md` | `Alt-Svc` advertisement, clean 400 for `/_capnp-api` over HTTP/3, HTTP/3-compatible middleware/wrappers, real-HTTP/3 handler tests | P2 | M15-01 |
+| `M15-03` | `M15-03-http3-integration-tests-and-docs.md` | End-to-end HTTP/3 journey over a real UDP socket and cert, certificate-rotation test, config coverage, operator docs and troubleshooting | P2 | M15-02 |
+
+Ordering and coordination notes:
+
+- Run strictly `M15-01` → `M15-02` → `M15-03`; each step's tests build on the
+  previous step's helpers and server configuration.
+- Only `M15-01` touches `capnp/settings.capnp` (`HTTP3_ENABLED`, an appended
+  `adminSettings` entry — no ordinals to allocate), `doc/configure.md` and
+  `env.sh.example`; regenerate `*.capnp.go` with `make build` (gitignored,
+  never committed). No step changes the database schema or legacy importer.
+- First action of `M15-01` is verifying a pinned `quic-go` release supports
+  the repository's Go toolchain (`go 1.27.5` at authoring time) and reading
+  `go doc` for the pinned API; the `http3.Server` API has moved between
+  releases. If the toolchain is unsupported, stop and record the blocker in
+  `design_choices.md` rather than changing Go or vendoring.
+- `M15-02` records the observed request-body deadline behaviour over HTTP/3
+  in the code comment; `M15-03` documents the actual behaviour in
+  `doc/troubleshoot.md`/`doc/tls.md` — do not claim a deadline that is not
+  enforced.
+- Implementing each step sets its `Status:` to `implemented`, adds
+  Implementation notes, flips its Progress-table row, and updates
+  `doc/roadmap.md`.
 
 ## Step file template
 
