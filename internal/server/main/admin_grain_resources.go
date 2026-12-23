@@ -3,7 +3,6 @@ package servermain
 import (
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/gorilla/mux"
 
@@ -52,10 +51,8 @@ func (s *server) handleAdminGrainResources(w http.ResponseWriter, req *http.Requ
 		http.Error(w, "could not load the grain resources", http.StatusInternalServerError)
 		return
 	}
-	ownerName := info.Owner
-	if account, err := tx.AccountByID(types.AccountID(info.Owner)); err == nil && account.DisplayName != "" {
-		ownerName = account.DisplayName
-	} else if err != nil && !errors.Is(err, database.ErrNoSuchAccount) {
+	ownerName, err := accountDisplayNameOrID(tx, types.AccountID(info.Owner))
+	if err != nil {
 		tx.Rollback()
 		s.log.Error("admin grain resources: reading grain owner", "error", err)
 		http.Error(w, "could not load the grain resources", http.StatusInternalServerError)
@@ -75,25 +72,19 @@ func (s *server) handleAdminGrainResources(w http.ResponseWriter, req *http.Requ
 
 	if s.resources != nil {
 		if hist := s.resources.history(grainID); len(hist) > 0 {
-			latest := hist[len(hist)-1]
-			var peak uint64
-			for _, sample := range hist {
-				if sample.Usage.MemoryPeak > peak {
-					peak = sample.Usage.MemoryPeak
-				}
-			}
+			summary := summarizeGrainHistory(hist)
 			data.HasSample = true
-			data.Final = latest.Final
-			data.Current = formatByteCount(latest.Usage.MemoryCurrent)
-			data.Peak = formatByteCount(peak)
-			data.LimitUnlimited = latest.Usage.MemoryMax == 0
-			data.Limit = formatByteCount(latest.Usage.MemoryMax)
-			data.Anon = formatByteCount(latest.Usage.MemoryAnon)
-			data.File = formatByteCount(latest.Usage.MemoryFile)
-			data.EventsMax = latest.Usage.MemoryEventsMax
-			data.EventsOOMKill = latest.Usage.MemoryEventsOOMKill
-			data.SampleCount = len(hist)
-			data.LastSample = latest.At.UTC().Format(time.RFC3339)
+			data.Final = summary.Final
+			data.Current = formatByteCount(summary.CurrentBytes)
+			data.Peak = formatByteCount(summary.PeakBytes)
+			data.LimitUnlimited = summary.LimitUnlimited
+			data.Limit = summary.Limit
+			data.Anon = summary.Anon
+			data.File = summary.File
+			data.EventsMax = summary.EventsMax
+			data.EventsOOMKill = summary.EventsOOMKill
+			data.SampleCount = summary.SampleCount
+			data.LastSample = summary.LastSample
 		}
 	}
 

@@ -52,29 +52,12 @@ func (s *server) handleAdminGrains(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "could not load the grain list", http.StatusInternalServerError)
 		return
 	}
-	rows, err := tx.ListGrainsWithLimits()
+	rows, ownerNames, err := loadGrainRowsWithOwners(tx)
 	if err != nil {
 		tx.Rollback()
-		s.log.Error("admin grains: listing grains", "error", err)
+		s.log.Error("admin grains: loading grains with owners", "error", err)
 		http.Error(w, "could not load the grain list", http.StatusInternalServerError)
 		return
-	}
-	ownerNames := make(map[types.AccountID]string)
-	for _, row := range rows {
-		if _, done := ownerNames[row.Owner]; done {
-			continue
-		}
-		name := string(row.Owner)
-		account, err := tx.AccountByID(row.Owner)
-		if err == nil && account.DisplayName != "" {
-			name = account.DisplayName
-		} else if err != nil && !errors.Is(err, database.ErrNoSuchAccount) {
-			tx.Rollback()
-			s.log.Error("admin grains: reading grain owner", "error", err)
-			http.Error(w, "could not load the grain list", http.StatusInternalServerError)
-			return
-		}
-		ownerNames[row.Owner] = name
 	}
 	tx.Rollback()
 

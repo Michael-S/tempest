@@ -1,14 +1,11 @@
 package servermain
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"sort"
-	"time"
 
 	"zenhack.net/go/tempest/internal/common/types"
-	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/resourcemon"
 )
 
@@ -31,29 +28,12 @@ func (s *server) handleAdminResources(w http.ResponseWriter, req *http.Request) 
 		http.Error(w, "could not load the resource overview", http.StatusInternalServerError)
 		return
 	}
-	rows, err := tx.ListGrainsWithLimits()
+	rows, ownerNames, err := loadGrainRowsWithOwners(tx)
 	if err != nil {
 		tx.Rollback()
-		s.log.Error("admin resources: listing grains", "error", err)
+		s.log.Error("admin resources: loading grains with owners", "error", err)
 		http.Error(w, "could not load the resource overview", http.StatusInternalServerError)
 		return
-	}
-	ownerNames := make(map[types.AccountID]string)
-	for _, row := range rows {
-		if _, done := ownerNames[row.Owner]; done {
-			continue
-		}
-		name := string(row.Owner)
-		account, err := tx.AccountByID(row.Owner)
-		if err == nil && account.DisplayName != "" {
-			name = account.DisplayName
-		} else if err != nil && !errors.Is(err, database.ErrNoSuchAccount) {
-			tx.Rollback()
-			s.log.Error("admin resources: reading grain owner", "error", err)
-			http.Error(w, "could not load the resource overview", http.StatusInternalServerError)
-			return
-		}
-		ownerNames[row.Owner] = name
 	}
 	tx.Rollback()
 
@@ -129,21 +109,17 @@ func (s *server) handleAdminResources(w http.ResponseWriter, req *http.Request) 
 			// in the request path.
 			gr.Pending = true
 		} else {
-			latest := hist[len(hist)-1]
-			gr.Final = latest.Final
-			gr.currentBytes = latest.Usage.MemoryCurrent
-			gr.LimitUnlimited = latest.Usage.MemoryMax == 0
-			gr.Limit = formatByteCount(latest.Usage.MemoryMax)
-			gr.Anon = formatByteCount(latest.Usage.MemoryAnon)
-			gr.File = formatByteCount(latest.Usage.MemoryFile)
-			gr.EventsMax = latest.Usage.MemoryEventsMax
-			gr.EventsOOMKill = latest.Usage.MemoryEventsOOMKill
-			gr.LastSample = latest.At.UTC().Format(time.RFC3339)
-			for _, sample := range hist {
-				if sample.Usage.MemoryPeak > peak {
-					peak = sample.Usage.MemoryPeak
-				}
-			}
+			summary := summarizeGrainHistory(hist)
+			gr.Final = summary.Final
+			gr.currentBytes = summary.CurrentBytes
+			gr.LimitUnlimited = summary.LimitUnlimited
+			gr.Limit = summary.Limit
+			gr.Anon = summary.Anon
+			gr.File = summary.File
+			gr.EventsMax = summary.EventsMax
+			gr.EventsOOMKill = summary.EventsOOMKill
+			gr.LastSample = summary.LastSample
+			peak = summary.PeakBytes
 		}
 		gr.Current = formatByteCount(gr.currentBytes)
 		gr.Peak = formatByteCount(peak)
