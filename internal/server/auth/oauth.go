@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"zenhack.net/go/tempest/internal/server/logging"
 )
 
 const (
@@ -39,6 +41,85 @@ func (e *ProviderError) Unwrap() error { return e.Cause }
 
 func providerError(format string, args ...any) *ProviderError {
 	return &ProviderError{Message: fmt.Sprintf(format, args...)}
+}
+
+// oauthLoginParams returns the authorization-code query parameters shared by
+// the login providers. Provider-specific extras (prompt, access_type) are set
+// by the caller.
+func oauthLoginParams(clientID, redirectURL, scope string, st State) url.Values {
+	return url.Values{
+		"client_id":             {clientID},
+		"redirect_uri":          {redirectURL},
+		"response_type":         {"code"},
+		"scope":                 {scope},
+		"state":                 {st.Value},
+		"code_challenge":        {st.PKCEChallenge()},
+		"code_challenge_method": {"S256"},
+	}
+}
+
+// buildAuthURL appends params to authURL as its query string.
+func buildAuthURL(authURL string, params url.Values) (string, error) {
+	u, err := url.Parse(authURL)
+	if err != nil {
+		return "", err
+	}
+	u.RawQuery = params.Encode()
+	return u.String(), nil
+}
+
+// tokenResponse is the subset of an OAuth token-endpoint response Tempest
+// reads. Only one of AccessToken and IDToken is populated, depending on the
+// provider.
+type tokenResponse struct {
+	AccessToken      string `json:"access_token"`
+	IDToken          string `json:"id_token"`
+	Error            string `json:"error"`
+	ErrorDescription string `json:"error_description"`
+}
+
+// requestToken runs the authorization-code exchange common to all providers:
+// it validates the callback state's code parameter, posts the PKCE form to
+// tokenURL, and turns provider error responses into a *ProviderError.
+func requestToken(
+	r *http.Request,
+	client *http.Client,
+	tokenURL, clientID string,
+	clientSecret logging.Secret,
+	redirectURL string,
+	st State,
+) (tokenResponse, error) {
+	var tok tokenResponse
+	q := r.URL.Query()
+	if err := callbackError(q); err != nil {
+		return tok, err
+	}
+	code := q.Get("code")
+	if code == "" {
+		return tok, providerError("the login provider sent no authorization code")
+	}
+
+	body, err := postForm(r.Context(), client, tokenURL, url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"redirect_uri":  {redirectURL},
+		"client_id":     {clientID},
+		"client_secret": {clientSecret.Reveal()},
+		"code_verifier": {st.PKCEVerifier},
+	}, nil)
+	if err != nil {
+		return tok, err
+	}
+	if err := json.Unmarshal(body, &tok); err != nil {
+		return tok, &ProviderError{Message: "could not read the login provider's response", Cause: err}
+	}
+	if tok.Error != "" {
+		return tok, &ProviderError{
+			Message: fmt.Sprintf("the login provider refused the code exchange (%s)", tok.Error),
+			Cause:   fmt.Errorf("token endpoint: %s", tok.ErrorDescription),
+		}
+	}
+	return tok, nil
 }
 
 // callbackError interprets the provider's ?error= parameters. A denied

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -67,62 +66,24 @@ func NewGoogleProvider(cfg GoogleConfig) Provider {
 func (p *GoogleProvider) Type() string { return string(types.GoogleCredential) }
 
 func (p *GoogleProvider) LoginURL(st State) (string, error) {
-	u, err := url.Parse(p.cfg.AuthURL)
+	params := oauthLoginParams(p.cfg.ClientID, p.cfg.RedirectURL, googleScope, st)
+	// Force the account chooser: a shared browser must not silently log in
+	// as whoever was last active.
+	params.Set("prompt", "select_account")
+	// No refresh token: Tempest never keeps provider tokens (R8).
+	params.Set("access_type", "online")
+	raw, err := buildAuthURL(p.cfg.AuthURL, params)
 	if err != nil {
 		return "", fmt.Errorf("parsing google auth URL: %w", err)
 	}
-	u.RawQuery = url.Values{
-		"client_id":             {p.cfg.ClientID},
-		"redirect_uri":          {p.cfg.RedirectURL},
-		"response_type":         {"code"},
-		"scope":                 {googleScope},
-		"state":                 {st.Value},
-		"code_challenge":        {st.PKCEChallenge()},
-		"code_challenge_method": {"S256"},
-		// Force the account chooser: a shared browser must not silently
-		// log in as whoever was last active.
-		"prompt": {"select_account"},
-		// No refresh token: Tempest never keeps provider tokens (R8).
-		"access_type": {"online"},
-	}.Encode()
-	return u.String(), nil
+	return raw, nil
 }
 
 func (p *GoogleProvider) HandleCallback(r *http.Request, st State) (Result, error) {
-	q := r.URL.Query()
-	if err := callbackError(q); err != nil {
-		return Result{}, err
-	}
-	code := q.Get("code")
-	if code == "" {
-		return Result{}, providerError("the login provider sent no authorization code")
-	}
-
-	body, err := postForm(r.Context(), p.cfg.HTTPClient, p.cfg.TokenURL, url.Values{
-		"grant_type":    {"authorization_code"},
-		"code":          {code},
-		"redirect_uri":  {p.cfg.RedirectURL},
-		"client_id":     {p.cfg.ClientID},
-		"client_secret": {p.cfg.ClientSecret.Reveal()},
-		"code_verifier": {st.PKCEVerifier},
-	}, nil)
+	tok, err := requestToken(r, p.cfg.HTTPClient, p.cfg.TokenURL,
+		p.cfg.ClientID, p.cfg.ClientSecret, p.cfg.RedirectURL, st)
 	if err != nil {
 		return Result{}, err
-	}
-
-	var tok struct {
-		IDToken          string `json:"id_token"`
-		Error            string `json:"error"`
-		ErrorDescription string `json:"error_description"`
-	}
-	if err := json.Unmarshal(body, &tok); err != nil {
-		return Result{}, &ProviderError{Message: "could not read the login provider's response", Cause: err}
-	}
-	if tok.Error != "" {
-		return Result{}, &ProviderError{
-			Message: fmt.Sprintf("the login provider refused the code exchange (%s)", tok.Error),
-			Cause:   fmt.Errorf("token endpoint: %s", tok.ErrorDescription),
-		}
 	}
 	if tok.IDToken == "" {
 		return Result{}, providerError("the login provider returned no identity token")

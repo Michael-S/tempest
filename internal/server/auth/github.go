@@ -1,10 +1,8 @@
 package auth
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -66,56 +64,21 @@ func NewGitHubProvider(cfg GitHubConfig) Provider {
 func (p *GitHubProvider) Type() string { return string(types.GitHubCredential) }
 
 func (p *GitHubProvider) LoginURL(st State) (string, error) {
-	u, err := url.Parse(p.cfg.AuthURL)
+	raw, err := buildAuthURL(
+		p.cfg.AuthURL,
+		oauthLoginParams(p.cfg.ClientID, p.cfg.RedirectURL, githubScope, st),
+	)
 	if err != nil {
 		return "", fmt.Errorf("parsing github auth URL: %w", err)
 	}
-	u.RawQuery = url.Values{
-		"client_id":             {p.cfg.ClientID},
-		"redirect_uri":          {p.cfg.RedirectURL},
-		"scope":                 {githubScope},
-		"state":                 {st.Value},
-		"code_challenge":        {st.PKCEChallenge()},
-		"code_challenge_method": {"S256"},
-	}.Encode()
-	return u.String(), nil
+	return raw, nil
 }
 
 func (p *GitHubProvider) HandleCallback(r *http.Request, st State) (Result, error) {
-	q := r.URL.Query()
-	if err := callbackError(q); err != nil {
-		return Result{}, err
-	}
-	code := q.Get("code")
-	if code == "" {
-		return Result{}, providerError("the login provider sent no authorization code")
-	}
-
-	body, err := postForm(r.Context(), p.cfg.HTTPClient, p.cfg.TokenURL, url.Values{
-		"grant_type":    {"authorization_code"},
-		"code":          {code},
-		"redirect_uri":  {p.cfg.RedirectURL},
-		"client_id":     {p.cfg.ClientID},
-		"client_secret": {p.cfg.ClientSecret.Reveal()},
-		"code_verifier": {st.PKCEVerifier},
-	}, nil)
+	tok, err := requestToken(r, p.cfg.HTTPClient, p.cfg.TokenURL,
+		p.cfg.ClientID, p.cfg.ClientSecret, p.cfg.RedirectURL, st)
 	if err != nil {
 		return Result{}, err
-	}
-
-	var tok struct {
-		AccessToken      string `json:"access_token"`
-		Error            string `json:"error"`
-		ErrorDescription string `json:"error_description"`
-	}
-	if err := json.Unmarshal(body, &tok); err != nil {
-		return Result{}, &ProviderError{Message: "could not read the login provider's response", Cause: err}
-	}
-	if tok.Error != "" {
-		return Result{}, &ProviderError{
-			Message: fmt.Sprintf("the login provider refused the code exchange (%s)", tok.Error),
-			Cause:   fmt.Errorf("token endpoint: %s", tok.ErrorDescription),
-		}
 	}
 	if tok.AccessToken == "" {
 		return Result{}, providerError("the login provider returned no access token")
