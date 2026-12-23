@@ -165,7 +165,7 @@ Integration fixture, sketched:
 
 ```go
 udpConn := bindUDPListener(t.Context(), listenerSpec{
-    Network: "udp4", Transport: udp, Addr: "127.0.0.1:0", TLS: true,
+    Network: "udp4", UDP: true, Addr: "127.0.0.1:0", TLS: true,
 })
 port := udpConn.LocalAddr().(*net.UDPAddr).Port
 cfg := HTTPConfig{

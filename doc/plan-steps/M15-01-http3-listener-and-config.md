@@ -5,7 +5,7 @@ Plan item: M15.1 (HTTP/3 listener, settings and lifecycle)
 Depends on: nothing
 Blocks: M15-02
 Size: 1.5-2 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -322,3 +322,79 @@ make check
 - Do not change `newHTTPServer`'s existing timeouts for TCP listeners.
 - Keep generated `*.capnp.go` files out of the commit (gitignored); run
   `make build` to regenerate them locally.
+
+## Implementation notes
+
+Implemented on `step/M15-01-http3-listener` (2026-12-23).
+
+- Dependency: `github.com/quic-go/quic-go v0.67.0` is a direct dependency in
+  `go.mod` (its `go.mod` declares `go 1.26.0`, which the repository's
+  `go 1.27.5` toolchain supports; no Go downgrade or vendoring was needed).
+  `github.com/quic-go/qpack` appears only as an indirect entry. The code
+  imports only `github.com/quic-go/quic-go/http3` (no `quic` import is needed;
+  its types appear only through `http3.Transport` in the test client).
+- API used from the pinned release: `http3.Server{Handler, TLSConfig,
+  MaxHeaderBytes, ReadHeaderTimeout, IdleTimeout}`, `Serve(net.PacketConn)`,
+  `Shutdown(context.Context) error`, `Close() error`, and the
+  `http3.NextProtoH3` (`"h3"`) constant.
+- R2: `HTTP3_ENABLED` is appended as the last `adminSettings` entry in
+  `capnp/settings.capnp`; `restartRequiredSettings` has `"HTTP3_ENABLED": true`;
+  `HTTPConfig` gained `HTTP3 bool`, filled from `src.GetBool("HTTP3_ENABLED")`
+  in `HTTPConfigFromSettings`; `doc/configure.md` has the settings row and
+  `env.sh.example` has the commented default line.
+- R3: `listenerSpec` gained `UDP bool` (the TCP fields are unchanged, so the
+  existing `TestListenerSpecs` literals still match). For a UDP spec `Network`
+  holds `udp`/`udp4`/`udp6` and the socket is opened with
+  `net.ListenConfig.ListenPacket`; TCP specs keep `tcp`/`tcp4`/`tcp6` and
+  `bindListener`. `listenerSpecs` emits one UDP spec per HTTPS bind when
+  `cfg.HTTP3` is true, with the same `DualStack` rule; the duplicate-address
+  key includes the network, so UDP and TCP on `HTTPS_PORT` do not collide while
+  `HTTP_PORT == HTTPS_PORT` is still rejected. `warnHTTP3WithoutTLS(lg, cfg)`
+  in `listeners.go` logs the startup warning and `main.go` calls it once after
+  `cfg.HTTP.TLS = tlsConf != nil`; no UDP specs are emitted without an HTTPS
+  listener either way.
+- R4: `http3TLSConfig(base)` clones `base`, sets `NextProtos` to
+  `[]string{"h3"}`, and leaves `base` (and its `GetCertificate`) untouched.
+- R5: `bindUDPListener(ctx, spec)` mirrors `bindListener` using the shared
+  `dualStackControl` socket option. `newHTTP3Server(handler, tlsConf, conn,
+  onShutdown...)` builds an `*http3.Server` with `MaxHeaderBytes: 1<<20`,
+  `ReadHeaderTimeout: 10s` (matching TCP's slowloris bound; the pinned library
+  exposes it) and `IdleTimeout: 120s`, wrapped in `http3Server`. `serveHTTP3`
+  mirrors `serve` (context cancellation closes the socket; shutdown closes are
+  not errors). `main.go` binds, logs the existing `Listening` message after a
+  successful bind with `network` `udp*` and `tls=true`, and panics through
+  `logging.Panic("HTTP/3 listener failed", ...)` on a non-shutdown error. QUIC
+  connections are not given to `hijackTracker`.
+- R6: `drainServer` (`Shutdown(context.Context) error`, `Close() error`) is
+  implemented by `*http.Server` and `*http3Server`; `awaitShutdown` and
+  `shutdownAll` take `[]drainServer`, so TCP and QUIC listeners drain in
+  parallel against the one 30 s `shutdownGrace` and a second signal `Close`s
+  both kinds. `http3Server.Shutdown`/`Close` call the `onShutdown` hooks
+  (`srv.closeEventStreams`, idempotent via its own `sync.Once`) before the
+  library shutdown/close, then close the UDP socket. The three existing
+  `awaitShutdown` call sites in `listeners_test.go` now pass `[]drainServer`.
+- Tests: `internal/server/main/listeners_http3_test.go` adds
+  `TestHTTP3ListenerSpecs`, `TestHTTP3RequiresTLS`, `TestHTTP3TLSConfig`,
+  `TestBindUDPListener`, `TestHTTP3GracefulShutdown`; `TestHTTP3Setting` is in
+  `internal/server/main/config_test.go` and
+  `internal/server/settings/store_test.go`. RED was proven by eight mutations
+  (UDP specs disabled, warning disabled, `h3` ALPN not set, UDP family mapped
+  wrong, UDP dual-stack dropped, shutdown hook not called, `HTTPConfig.HTTP3`
+  hardcoded false, `HTTP3_ENABLED` removed from `restartRequiredSettings`).
+- Deviations:
+  1. `listenerSpec` uses `UDP bool` with `udp`/`udp4`/`udp6` in `Network`
+     instead of the sketch's `Transport` field; `M15-03`'s design snippet was
+     corrected to `UDP: true`.
+  2. `newHTTP3Server` sets `ReadHeaderTimeout: 10s` as well as the required
+     `IdleTimeout: 120s` and `MaxHeaderBytes: 1<<20`; nothing is left
+     unexpressed, and the comment beside the constructor records the bounds.
+  3. The wrapper closes the UDP `net.PacketConn` in `Shutdown` and `Close`
+     because `http3.Server.Serve` does not close a caller-provided socket.
+  4. The manual smoke check was not run against an installed layout; it is
+     replaced by `TestHTTP3GracefulShutdown`, which performs a real HTTP/3
+     request through `bindUDPListener` + `http3TLSConfig` + `newHTTP3Server`
+     over a loopback UDP socket with `writeTestCert`'s self-signed cert.
+- Legacy import parity: no database schema or column change. `HTTP3_ENABLED`
+  lives only in `capnp/settings.capnp` (not in SQLite), so
+  `internal/server/database/legacy/import.go` and the `M7-05a` parity table
+  are unchanged.

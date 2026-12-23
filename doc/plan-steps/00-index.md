@@ -183,7 +183,7 @@ name; look the table up in the migration that creates it.
 | `M14-03` | implemented |
 | `M14-04` | implemented |
 | `M14-05` | implemented |
-| `M15-01` | planned |
+| `M15-01` | implemented |
 | `M15-02` | planned |
 | `M15-03` | planned |
 
@@ -2920,6 +2920,29 @@ Ordering and coordination notes:
   cleanup). `doc/hardening.md`'s restore-flooding bullet was updated in the
   code commit. No database schema change, so the importer and `M7-05a` parity
   table are untouched. See `M14-05`'s Implementation notes.
+- `M15-01` (opt-in HTTP/3 listener) is implemented and was the first step of
+  the M15 series (`Depends on: nothing`). It pins `github.com/quic-go/quic-go
+  v0.67.0` (supports `go 1.27.5`), appends the `HTTP3_ENABLED` setting (bool,
+  default false, restart-required) and wires it through `HTTPConfig.HTTP3` into
+  `listenerSpecs`: when true, every HTTPS bind also yields a UDP/QUIC spec on
+  `HTTPS_PORT` with the same address family and dual-stack rule (`listenerSpec`
+  gained `UDP bool`, `Network` is `udp`/`udp4`/`udp6`), and UDP sockets do not
+  collide with the TCP listener in the duplicate check. `bindUDPListener`,
+  `http3TLSConfig` (clone with `NextProtos: ["h3"]`, shared `GetCertificate`)
+  and `newHTTP3Server`/`http3Server`/`serveHTTP3` in `listeners.go` serve the
+  same `srv.Handler()` over QUIC; `warnHTTP3WithoutTLS` logs the startup
+  warning when HTTP/3 is enabled without an HTTPS listener.
+  `awaitShutdown`/`shutdownAll` now take a `drainServer` interface (satisfied
+  by `*http.Server` and `*http3Server`), so TCP and QUIC listeners drain
+  against the same 30 s grace and `closeEventStreams` runs on the QUIC path
+  too. Tests: `TestHTTP3ListenerSpecs`, `TestHTTP3RequiresTLS`,
+  `TestHTTP3TLSConfig`, `TestBindUDPListener`, `TestHTTP3GracefulShutdown` in
+  `listeners_http3_test.go`, `TestHTTP3Setting` in the main and settings
+  packages; existing listener tests pass unchanged. `doc/configure.md` and
+  `env.sh.example` document the setting in the code commit; no database schema
+  change, so no importer mapping. The manual smoke check was replaced by the
+  real-HTTP/3 shutdown test. **`M15-02` is next in plan order.** See `M15-01`'s
+  Implementation notes.
 
 ## M14 security audit follow-ups
 
@@ -3045,7 +3068,8 @@ Ordering and coordination notes:
   enforced.
 - Implementing each step sets its `Status:` to `implemented`, adds
   Implementation notes, flips its Progress-table row, and updates
-  `doc/roadmap.md`.
+  `doc/roadmap.md`. `M15-01` is implemented (see the bullet above and its
+  Implementation notes); **`M15-02` is next in plan order**.
 
 ## Step file template
 
