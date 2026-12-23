@@ -1,6 +1,7 @@
-// Pure formatting helpers for the grain debug-log, usage and settings panels
-// (M12-10). They mirror the wasm shell's view_grains.go formatting exactly and
-// take no DOM or state dependency so they can be unit-tested directly.
+// Pure formatting helpers for the shell pages (grain debug-log, usage and
+// settings panels, activity and account times). They mirror the wasm shell's
+// Go formatting exactly and take no DOM or state dependency so they can be
+// unit-tested directly.
 
 export function numberOrZero(value) {
   const n = Number(value);
@@ -37,6 +38,18 @@ export function formatCPUPercent(quota, period) {
 
 export function pad2(n) {
   return String(n).padStart(2, "0");
+}
+
+// formatLocalDateTime formats a Date as local "YYYY-MM-DD HH:MM", the layout
+// used by the activity feed and account session rows. Invalid dates return "".
+export function formatLocalDateTime(date) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return (
+    `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ` +
+    `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+  );
 }
 
 // formatDebugLogTime formats Unix milliseconds as local 24-hour HH:MM:SS.

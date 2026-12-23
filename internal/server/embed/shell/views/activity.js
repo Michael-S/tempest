@@ -8,7 +8,7 @@
 // activity route and the bootstrap hook that starts the single poll chain.
 
 import { el, replaceChildren, setText } from "../dom.js";
-import { pad2 } from "./format.js";
+import { formatLocalDateTime } from "./format.js";
 import { navigate } from "../router.js";
 import {
   markActivityRead,
@@ -24,13 +24,7 @@ import {
 export function formatActivityTime(created) {
   const n = Number(created);
   const d = new Date((Number.isFinite(n) ? n : 0) * 1000);
-  if (Number.isNaN(d.getTime())) {
-    return "";
-  }
-  return (
-    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ` +
-    `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
-  );
+  return formatLocalDateTime(d);
 }
 
 // activityLink builds "#/grain/<id>[/path]" with leading slashes trimmed from

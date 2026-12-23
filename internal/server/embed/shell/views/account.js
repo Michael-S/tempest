@@ -20,7 +20,7 @@ import {
   setText,
   syncChildren,
 } from "../dom.js";
-import { pad2 } from "./format.js";
+import { formatLocalDateTime } from "./format.js";
 import {
   dispatch,
   hasUserSession,
@@ -46,13 +46,7 @@ export function formatSessionTime(value) {
     return "";
   }
   const d = new Date(text);
-  if (Number.isNaN(d.getTime())) {
-    return "";
-  }
-  return (
-    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ` +
-    `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
-  );
+  return formatLocalDateTime(d);
 }
 
 // avatarSrc appends the cache-busting query only when an avatar exists and a
