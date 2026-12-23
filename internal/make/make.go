@@ -227,20 +227,22 @@ func installStateDirs(c Config, uid, gid int) error {
 
 // cgroupV2Root is the unified cgroup v2 mount point. It is a variable so tests
 // can substitute a temporary directory; production never changes it. The
-// tempest subtree name must match cgroup.BasePath and CGROUP_BASE in
-// c/sandbox-launcher.c.
+// legacy tempest subtree name matches cgroup.defaultBasePath and
+// CGROUP_BASE_DEFAULT in c/sandbox-launcher.c; the systemd service itself uses
+// the unit's systemd-delegated cgroup instead (see internal/make/service.go).
 var cgroupV2Root = "/sys/fs/cgroup"
 
 const tempestCgroupName = "tempest"
 
-// installCgroupV2 creates and delegates /sys/fs/cgroup/tempest to the service
-// user and enables the cpu, memory and pids controllers in the root and tempest
-// subtree_control files. The sandbox launcher runs unprivileged with file
-// capabilities and cannot create the base directory under the root-owned
-// /sys/fs/cgroup itself, so without this step grains start without limits and
-// the shell has no live usage to show. A host without cgroup v2 is not an
-// install failure: warn and let grains run without limits. A staged install
-// (DESTDIR) never touches the host cgroup tree.
+// installCgroupV2 creates and delegates the legacy /sys/fs/cgroup/tempest
+// subtree to the service user and enables the cpu, memory and pids controllers
+// in the root and tempest subtree_control files. The globals and per-grain
+// cgroups used by the sandbox launcher when it is run outside the systemd unit
+// (sysvinit, direct test invocations) need this; the systemd unit instead
+// delegates its own unit cgroup with Delegate=yes/DelegateSubgroup=supervisor
+// and the server enables controllers there at startup. A host without cgroup
+// v2 is not an install failure: warn and let grains run without limits. A
+// staged install (DESTDIR) never touches the host cgroup tree.
 func installCgroupV2(uid, gid int) error {
 	if os.Getenv("DESTDIR") != "" {
 		return nil

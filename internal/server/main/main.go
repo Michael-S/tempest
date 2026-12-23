@@ -10,6 +10,7 @@ import (
 
 	"zenhack.net/go/tempest/internal/config"
 	"zenhack.net/go/tempest/internal/server/auth"
+	"zenhack.net/go/tempest/internal/server/cgroup"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/tempest/internal/server/session"
@@ -20,6 +21,17 @@ import (
 func Main() {
 	initStorage()
 	lg := logging.NewLogger()
+	// Under the systemd unit Delegate=yes/DelegateSubgroup=supervisor makes
+	// the unit cgroup writable by the service user; pick it up and enable the
+	// controllers the sandbox launcher needs for per-grain cgroups. Outside
+	// that unit (sysvinit, tests, an old unit) grains fall back to the legacy
+	// path or run without limits with a launcher warning.
+	if err := cgroup.InitDelegated(); err != nil {
+		lg.Warn("cgroup v2 systemd delegation not available; grains may run without resource limits",
+			"error", err)
+	} else {
+		lg.Info("using delegated cgroup v2 base", "base", cgroup.BasePath)
+	}
 	db := util.Must(database.Open())
 	// Layered settings must be built after the database schema exists: env
 	// still wins, but a value an admin stored now applies at startup too, so

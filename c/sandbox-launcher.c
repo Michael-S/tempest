@@ -146,8 +146,12 @@
 #define PKG_ID_SIZE 32
 #define GRAIN_ID_SIZE 22
 
-/* Must match cgroup.BasePath in internal/server/cgroup/cgroup.go (M6-05a). */
-#define CGROUP_BASE "/sys/fs/cgroup/tempest"
+/* Fallback when the server does not pass TEMPEST_CGROUP_BASE and we are not in
+   a systemd-delegated cgroup (M6-05a). Must match defaultBasePath in
+   internal/server/cgroup/cgroup.go. */
+#define CGROUP_BASE_DEFAULT "/sys/fs/cgroup/tempest"
+/* Must match cgroup.DelegateSubgroup (systemd unit's DelegateSubgroup=). */
+#define CGROUP_DELEGATE_SUBGROUP "supervisor"
 
 #define REQUIRE(condition) \
 	if (!(condition)) do { \
@@ -252,10 +256,53 @@ static int write_cgroup_file(const char *path, const char *value) {
 }
 
 /*
- * Create /sys/fs/cgroup/tempest/<grain-id>, apply the memory, CPU and PID
- * limits and the OOM policy, and move this process into it. This must run
- * before capset() drops the launcher's capabilities and before exec'ing the
- * grain.
+ * Resolve the parent cgroup for per-grain cgroups. The server passes its own
+ * effective base in TEMPEST_CGROUP_BASE (normally the systemd-delegated unit
+ * cgroup, e.g. /sys/fs/cgroup/system.slice/tempest.service, with the server in
+ * its /supervisor subgroup). If the environment variable is absent (direct
+ * invocation in tests), derive the parent of our own /supervisor cgroup from
+ * /proc/self/cgroup, falling back to the legacy fixed path.
+ */
+static void resolve_cgroup_base(char *buf, size_t len) {
+	const char *env = getenv("TEMPEST_CGROUP_BASE");
+	if (env != NULL && env[0] == '/' && strlen(env) < len && strstr(env, "..") == NULL) {
+		snprintf(buf, len, "%s", env);
+		return;
+	}
+	FILE *f = fopen("/proc/self/cgroup", "r");
+	if (f != NULL) {
+		char line[PATH_MAX];
+		while (fgets(line, sizeof(line), f) != NULL) {
+			if (strncmp(line, "0::/", 4) != 0) {
+				continue;
+			}
+			char *cpath = line + 3;
+			char *nl = strpbrk(cpath, "\r\n");
+			if (nl != NULL) {
+				*nl = '\0';
+			}
+			static const char suffix[] = "/" CGROUP_DELEGATE_SUBGROUP;
+			size_t plen = strlen(cpath);
+			size_t slen = strlen(suffix);
+			if (plen > slen && strcmp(cpath + plen - slen, suffix) == 0) {
+				size_t base_len = plen - slen;
+				if (base_len > 0 && strlen("/sys/fs/cgroup") + base_len < len) {
+					snprintf(buf, len, "/sys/fs/cgroup%.*s", (int)base_len, cpath);
+					fclose(f);
+					return;
+				}
+			}
+			break;
+		}
+		fclose(f);
+	}
+	snprintf(buf, len, "%s", CGROUP_BASE_DEFAULT);
+}
+
+/*
+ * Create <base>/<grain-id>, apply the memory, CPU and PID limits and the OOM
+ * policy, and move this process into it. This must run before capset() drops
+ * the launcher's capabilities and before exec'ing the grain.
  *
  * R6: when cgroup v2 is unavailable or setup fails for any reason, log one
  * warning and continue without limits rather than refusing to start the grain.
@@ -273,7 +320,7 @@ static void setup_cgroups(const char *grain_id, const char *memory_max,
 		return;
 	}
 
-	snprintf(base, sizeof(base), "%s", CGROUP_BASE);
+	resolve_cgroup_base(base, sizeof(base));
 	if (mkdir(base, 0755) != 0 && errno != EEXIST) {
 		fprintf(stderr, "tempest-sandbox-launcher: cgroup v2 setup failed "
 				"(creating %s: %s); starting grain without resource limits\n",
@@ -602,7 +649,7 @@ int main(int argc, char **argv) {
 	   - files/fs: CLONE_FILES and CLONE_FS are unshared from the server's
 	     process; the launcher's own descriptors are closed before exec.
 	   - cgroup: the supervisor in internal/server/container removes
-	     /sys/fs/cgroup/tempest/<grain-id> after the launcher exits
+	     <base>/<grain-id> after the launcher exits
 	     (container.reportCgroupExit); setup_cgroups removes the directory
 	     itself if it fails partway through.
 	   - ipc/net/uts/sysvsem: kernel objects in these namespaces are
@@ -623,13 +670,12 @@ int main(int argc, char **argv) {
 
 	/* Set up the grain's cgroup v2 subtree and move into it (M6-05a). This
 	   runs before CLONE_NEWCGROUP is unshared: cgroup namespace paths are
-	   rooted at the caller's current cgroup, so creating
-	   /sys/fs/cgroup/tempest/<id> after unsharing CLONE_NEWCGROUP would
-	   place it inside the server's own systemd/session slice and the Go
-	   supervisor could not find it at the host path. It also runs before
-	   the capset() near the end of main() drops the capabilities needed to
-	   create and populate it. If cgroup v2 is unavailable it logs one
-	   warning and leaves the grain unlimited (R6). */
+	   rooted at the caller's current cgroup, so creating <base>/<id> after
+	   unsharing CLONE_NEWCGROUP would place it inside the grain's own
+	   subtree and the Go supervisor could not find it at the host path. It
+	   also runs before the capset() near the end of main() drops the
+	   capabilities needed to create and populate it. If cgroup v2 is
+	   unavailable it logs one warning and leaves the grain unlimited (R6). */
 	setup_cgroups(sandbox_id, memory_max, cpu_max, pids_max);
 
 	/* Now enter the new cgroup namespace rooted at the grain's own cgroup,

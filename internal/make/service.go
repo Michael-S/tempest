@@ -31,6 +31,14 @@ func stagedPath(path string) string {
 // ExecStart is <bindir>/tempest, which is the stable symlink
 // ../latest/tempest; the updater swaps the "latest" symlink and the unit needs
 // no change.
+//
+// Delegate=yes plus DelegateSubgroup=supervisor delegates the unit's own
+// cgroup to the service user and places the server in a child subgroup, so
+// the unit cgroup itself has no processes and can enable the cpu/memory/pids
+// controllers for per-grain child cgroups. The server derives that base
+// cgroup from /proc/self/cgroup at startup (internal/server/cgroup), so the
+// systemd unit remains in control of the service's cgroup and KillMode etc.
+// DelegateSubgroup requires systemd 254 or newer.
 func systemdUnit(c Config) string {
 	return fmt.Sprintf(`[Unit]
 Description=Tempest
@@ -43,6 +51,8 @@ User=%s
 Group=%s
 EnvironmentFile=-%s
 ExecStart=%s/tempest
+Delegate=yes
+DelegateSubgroup=supervisor
 Restart=on-failure
 RestartSec=2
 LimitNOFILE=65536

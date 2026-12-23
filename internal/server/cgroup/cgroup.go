@@ -1,9 +1,14 @@
 // Package cgroup reads and manages the cgroup v2 subtree Tempest creates for
 // each grain (M6-05a). The sandbox launcher (c/sandbox-launcher.c) creates and
-// populates /sys/fs/cgroup/tempest/<grainID> before exec'ing the grain agent;
-// this package supplies the limit formats and defaults, reads the live usage
-// for the shell, reads memory.events on exit, and removes the directory after
-// the container has exited.
+// populates <base>/<grainID> before exec'ing the grain agent; this package
+// supplies the limit formats and defaults, reads the live usage for the shell,
+// reads memory.events on exit, and removes the directory after the container
+// has exited.
+//
+// Under the systemd unit the base is the delegated unit cgroup
+// (/sys/fs/cgroup/system.slice/tempest.service), with the server itself in
+// its "supervisor" child subgroup; InitDelegated discovers it from
+// /proc/self/cgroup and enables the controllers at startup.
 //
 // Everything here degrades gracefully when cgroup v2 is unavailable: ReadUsage
 // reports Available=false for a missing directory and Remove treats it as a
@@ -20,15 +25,137 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"zenhack.net/go/tempest/internal/common/types"
 )
 
+// DelegateSubgroup is the child cgroup name the systemd unit's
+// DelegateSubgroup= setting places the server in. The grain cgroups are
+// siblings of this subgroup under the unit cgroup.
+const DelegateSubgroup = "supervisor"
+
 const defaultBasePath = "/sys/fs/cgroup/tempest"
 
-// BasePath is the parent of the per-grain cgroups. It is a variable rather
-// than a constant so tests can point it at a temporary directory; production
-// code never changes it. It must match CGROUP_BASE in c/sandbox-launcher.c.
+// cgroup2SuperMagic is the statfs magic of the cgroup v2 filesystem.
+const cgroup2SuperMagic = 0x63677270
+
+// cgroupV2Root and procSelfCgroup are variables so tests can point them at a
+// temporary directory instead of the host cgroup mount and /proc.
+var (
+	cgroupV2Root   = "/sys/fs/cgroup"
+	procSelfCgroup = "/proc/self/cgroup"
+)
+
+// BasePath is the parent of the per-grain cgroups. It defaults to the legacy
+// fixed path and is replaced by InitDelegated when the systemd unit delegates
+// its cgroup to the service user. Tests may point it at a temporary directory.
+// The server passes the effective value to the sandbox launcher in
+// TEMPEST_CGROUP_BASE.
 var BasePath = defaultBasePath
+
+// InitDelegated discovers the systemd-delegated cgroup for this service from
+// /proc/self/cgroup. The unit must run with Delegate=yes and
+// DelegateSubgroup=supervisor, so the process is in <unit-cgroup>/supervisor
+// and the parent <unit-cgroup> is owned by the service user. It enables the
+// cpu, memory and pids controllers in that parent cgroup and points BasePath
+// at it. On any failure BasePath is left unchanged and an error is returned
+// so the caller can log a warning.
+func InitDelegated() error {
+	return initDelegated(cgroupV2Root, procSelfCgroup)
+}
+
+func initDelegated(cgroupRoot, procPath string) error {
+	data, err := os.ReadFile(procPath)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", procPath, err)
+	}
+	own, err := selfCgroupPath(string(data))
+	if err != nil {
+		return err
+	}
+	const suffix = "/" + DelegateSubgroup
+	if !strings.HasSuffix(own, suffix) {
+		return fmt.Errorf("service cgroup %q is not a systemd delegated subgroup %q (unit needs Delegate=yes and DelegateSubgroup=%s)", own, DelegateSubgroup, DelegateSubgroup)
+	}
+	baseURLPath := strings.TrimSuffix(own, suffix)
+	if baseURLPath == "" || baseURLPath == "/" || !strings.HasPrefix(baseURLPath, "/") {
+		return fmt.Errorf("invalid delegated cgroup path %q", own)
+	}
+	for _, part := range strings.Split(baseURLPath, "/") {
+		if part == ".." || part == "." {
+			return fmt.Errorf("invalid delegated cgroup path %q", own)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.controllers")); err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("cgroup v2 is not available at %s", cgroupRoot)
+		}
+		return fmt.Errorf("checking cgroup v2 at %s: %w", cgroupRoot, err)
+	}
+	base := filepath.Join(cgroupRoot, filepath.FromSlash(baseURLPath))
+	if fi, err := os.Stat(base); err != nil {
+		return fmt.Errorf("stat delegated cgroup %s: %w", base, err)
+	} else if !fi.IsDir() {
+		return fmt.Errorf("delegated cgroup %s is not a directory", base)
+	}
+	if err := EnableControllers(filepath.Join(base, "cgroup.subtree_control")); err != nil {
+		return err
+	}
+	BasePath = base
+	return nil
+}
+
+// selfCgroupPath extracts the cgroup v2 path from the "0::<path>" line of
+// /proc/self/cgroup.
+func selfCgroupPath(data string) (string, error) {
+	for _, line := range strings.Split(data, "\n") {
+		if path, ok := strings.CutPrefix(line, "0::"); ok {
+			path = strings.TrimSpace(path)
+			if path == "" || !strings.HasPrefix(path, "/") {
+				return "", fmt.Errorf("malformed cgroup v2 path %q", path)
+			}
+			return path, nil
+		}
+	}
+	return "", errors.New("no cgroup v2 entry in /proc/self/cgroup")
+}
+
+// EnableControllers writes the missing "+cpu +memory +pids" delegation
+// commands to a cgroup.subtree_control file, skipping controllers already
+// listed there.
+func EnableControllers(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("reading %s: %w", path, err)
+	}
+	have := make(map[string]bool)
+	for _, field := range strings.Fields(string(data)) {
+		have[field] = true
+	}
+	var missing []string
+	for _, controller := range []string{"cpu", "memory", "pids"} {
+		if !have[controller] {
+			missing = append(missing, "+"+controller)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0644)
+	if err != nil {
+		return fmt.Errorf("enabling controllers in %s: %w", path, err)
+	}
+	_, werr := f.WriteString(strings.Join(missing, " ") + "\n")
+	cerr := f.Close()
+	if werr != nil {
+		return fmt.Errorf("enabling controllers in %s: %w", path, werr)
+	}
+	if cerr != nil {
+		return fmt.Errorf("enabling controllers in %s: %w", path, cerr)
+	}
+	return nil
+}
 
 // Schema defaults for the three cgroup limits (R1). They mirror the
 // settings.capnp defaults for MEMORY_MAX, CPU_MAX and PIDS_MAX.
@@ -443,8 +570,9 @@ func Remove(grainID types.GrainID) error {
 			// On real cgroupfs rmdir succeeds once no process remains even
 			// though the virtual control files are still listed. A test
 			// BasePath is an ordinary directory where those files block the
-			// rmdir, so only for a test substitution fall back to RemoveAll.
-			if BasePath != defaultBasePath {
+			// rmdir, so fall back to RemoveAll only when dir is not cgroupfs.
+			var st unix.Statfs_t
+			if serr := unix.Statfs(dir, &st); serr == nil && st.Type != cgroup2SuperMagic {
 				return os.RemoveAll(dir)
 			}
 			return err

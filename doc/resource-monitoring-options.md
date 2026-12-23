@@ -26,8 +26,10 @@ Relevant facts in the tree (useful as a baseline for any option below):
   admin pages, TLS, the SQLite database, and supervises grain containers. All
   of the server's memory is therefore in one process image.
 - **Per-grain cgroups v2.** The sandbox launcher creates
-  `/sys/fs/cgroup/tempest/<grain-id>` and moves the grain into it before
-  unsharing the cgroup namespace (`c/sandbox-launcher.c`,
+  `<base>/<grain-id>` (under the systemd unit's delegated cgroup, e.g.
+  `/sys/fs/cgroup/system.slice/tempest.service/<grain-id>`;
+  `/sys/fs/cgroup/tempest/<grain-id>` outside it) and moves the grain into it
+  before unsharing the cgroup namespace (`c/sandbox-launcher.c`,
   `internal/server/cgroup/cgroup.go`). Limits are `memory.max`, `cpu.max`,
   `pids.max` (defaults `MEMORY_MAX=2147483648`, `CPU_MAX=50000 100000`,
   `PIDS_MAX=512`; per-grain overrides on `/admin/grains`), plus

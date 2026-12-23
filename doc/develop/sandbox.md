@@ -69,10 +69,12 @@ For each grain the launcher unshares:
   `CLONE_FILES`, `CLONE_FS` and `CLONE_SYSVSEM`.
 
 The cgroup subtree is created and populated **before** `CLONE_NEWCGROUP` is
-unshared, so the grain's cgroup namespace is rooted at
-`/sys/fs/cgroup/tempest/<grain-id>` and the Go supervisor can find it at the
-host path. User namespaces (`CLONE_NEWUSER`) are deliberately **not** used
-(they are not universally available on supported hosts).
+unshared, so the grain's cgroup namespace is rooted at `<base>/<grain-id>`
+(normally `/sys/fs/cgroup/system.slice/tempest.service/<grain-id>` under the
+systemd unit, or `/sys/fs/cgroup/tempest/<grain-id>` outside it) and the Go
+supervisor can find it at the host path. User namespaces (`CLONE_NEWUSER`) are
+deliberately **not** used (they are not universally available on supported
+hosts).
 
 ### Filesystem
 
@@ -123,8 +125,18 @@ the policy from `M4-09a`.
 
 ### Resource limits
 
-- **cgroup v2** (`M6-05a`): the launcher creates
-  `/sys/fs/cgroup/tempest/<grain-id>`, writes `memory.max`, `cpu.max`,
+- **cgroup v2** (`M6-05a`): under the systemd unit, `Delegate=yes` and
+  `DelegateSubgroup=supervisor` place the server in
+  `/sys/fs/cgroup/system.slice/tempest.service/supervisor` and hand the parent
+  unit cgroup to the service user. At startup the server discovers that base
+  from `/proc/self/cgroup` (`cgroup.InitDelegated`), enables `cpu`, `memory`,
+  and `pids` in its `cgroup.subtree_control`, and passes the base to the
+  launcher in `TEMPEST_CGROUP_BASE`; per-grain directories are siblings of the
+  `supervisor` subgroup. Outside the unit (sysvinit, direct test invocations)
+  the launcher uses the legacy `/sys/fs/cgroup/tempest` base (the server
+  defaults to that if delegation is not available, and the launcher also
+  derives the parent of a `/supervisor` cgroup when the variable is unset).
+  The launcher creates `<base>/<grain-id>`, writes `memory.max`, `cpu.max`,
   `pids.max`, `memory.oom.group=1` and moves itself into `cgroup.procs`. Values
   come from the `MEMORY_MAX`/`CPU_MAX`/`PIDS_MAX` settings (defaults in
   `capnp/settings.capnp`) with optional per-grain overrides on `/admin/grains`.
@@ -204,11 +216,15 @@ in order:
    `+ep`), creates the `sandstorm/mnt`
    mount point, and installs `tempest-grain-agent` in the same directory.
 2. Make the state directories writable by the server user
-   (`<localstatedir>/sandstorm`, `<tempdir>`). `make install`
-   creates and delegates `/sys/fs/cgroup/tempest` to that user with
-   `+cpu +memory +pids` in `cgroup.subtree_control`; verify it exists and is
-   writable by the server user (see `doc/develop/ci.md` for the runner
-   requirements).
+   (`<localstatedir>/sandstorm`, `<tempdir>`). `make install` also prepares the
+   legacy `/sys/fs/cgroup/tempest` subtree owned by the server user with
+   `+cpu +memory +pids` in `cgroup.subtree_control`; the privileged tests
+   invoke the launcher directly outside systemd, so they use that base. Under
+   the systemd service the launcher uses the delegated unit cgroup
+   `/sys/fs/cgroup/system.slice/tempest.service` instead (`Delegate=yes`,
+   `DelegateSubgroup=supervisor`, controllers enabled by the server at
+   startup); verify the legacy directory exists and is writable by the server
+   user (see `doc/develop/ci.md` for the runner requirements).
 3. Run the tests as the server user from the checkout with the env var set:
 
 ```sh

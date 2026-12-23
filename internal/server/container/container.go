@@ -268,6 +268,10 @@ func (cmd pkgCommand) Start(ctx context.Context) (ret Container, err error) {
 		sandboxLauncherPath(),
 		args...,
 	)
+	// Tell the launcher the same cgroup base this process uses (a systemd
+	// delegated unit cgroup, or the legacy fixed path outside systemd), so
+	// the launcher and the supervisor always agree on the grain cgroup path.
+	osCmd.Env = append(os.Environ(), "TEMPEST_CGROUP_BASE="+cgroup.BasePath)
 
 	// Capture the launcher's output per grain. The launcher forwards the
 	// app's stdout/stderr and prints its own startup failures, which is

@@ -34,6 +34,67 @@ func writeCgroupFiles(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
+func TestInitDelegatedUsesSystemdUnitCgroup(t *testing.T) {
+	oldBase := BasePath
+	oldRoot := cgroupV2Root
+	oldProc := procSelfCgroup
+	t.Cleanup(func() {
+		BasePath = oldBase
+		cgroupV2Root = oldRoot
+		procSelfCgroup = oldProc
+	})
+	root := t.TempDir()
+	cgroupV2Root = root
+	if err := os.WriteFile(filepath.Join(root, "cgroup.controllers"), []byte("cpu memory pids\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unitDir := filepath.Join(root, "system.slice", "tempest.service")
+	require.NoError(t, os.MkdirAll(filepath.Join(unitDir, DelegateSubgroup), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(unitDir, "cgroup.subtree_control"), []byte("memory\n"), 0o644))
+	proc := filepath.Join(t.TempDir(), "cgroup")
+	require.NoError(t, os.WriteFile(proc, []byte("0::/system.slice/tempest.service/supervisor\n"), 0o644))
+	procSelfCgroup = proc
+
+	require.NoError(t, initDelegated(root, proc))
+	assert.Equal(t, unitDir, BasePath)
+	data, err := os.ReadFile(filepath.Join(unitDir, "cgroup.subtree_control"))
+	require.NoError(t, err)
+	assert.Equal(t, "memory\n+cpu +pids\n", string(data))
+}
+
+func TestInitDelegatedRejectsNonDelegatedCgroup(t *testing.T) {
+	oldBase := BasePath
+	oldRoot := cgroupV2Root
+	oldProc := procSelfCgroup
+	t.Cleanup(func() {
+		BasePath = oldBase
+		cgroupV2Root = oldRoot
+		procSelfCgroup = oldProc
+	})
+	root := t.TempDir()
+	cgroupV2Root = root
+	if err := os.WriteFile(filepath.Join(root, "cgroup.controllers"), []byte("cpu memory pids\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proc := filepath.Join(t.TempDir(), "cgroup")
+	require.NoError(t, os.WriteFile(proc, []byte("0::/system.slice/tempest.service\n"), 0o644))
+	procSelfCgroup = proc
+	BasePath = oldBase
+
+	err := initDelegated(root, proc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "DelegateSubgroup")
+	assert.Equal(t, oldBase, BasePath, "BasePath must stay unchanged on failure")
+}
+
+func TestSelfCgroupPath(t *testing.T) {
+	got, err := selfCgroupPath("12:pids:/ignored\n0::/system.slice/tempest.service/supervisor\n")
+	require.NoError(t, err)
+	assert.Equal(t, "/system.slice/tempest.service/supervisor", got)
+	_, err = selfCgroupPath("12:pids:/legacy\n")
+	assert.Error(t, err)
+}
+
 func TestValidateLimits(t *testing.T) {
 	for _, s := range []string{"2147483648", "max", "1"} {
 		assert.NoError(t, ValidateMemoryMax(s), "memory.max %q", s)

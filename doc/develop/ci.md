@@ -149,7 +149,10 @@ the self-hosted VM runner, where the toolchain is installed under
    `cap_sys_admin,cap_net_admin,cap_mknod` file capabilities, creates
    `sandstorm/mnt`, and creates/delegates `/sys/fs/cgroup/tempest` to
    `sandstorm` with `cpu`, `memory`, and `pids` enabled in
-   `cgroup.subtree_control`). `PATH` and `HOME` are passed explicitly because
+   `cgroup.subtree_control`; the privileged tests invoke the launcher directly
+   outside systemd, so they use that legacy base, while the generated unit
+   uses its own delegated cgroup via `Delegate=yes`/`DelegateSubgroup=supervisor`).
+   `PATH` and `HOME` are passed explicitly because
    `make install` runs `go run ./internal/make`: sudo's `secure_path` does not
    include `/usr/local/go/bin`, and Go needs `HOME` to find the module cache.
 4. Prepare state for the `sandstorm` user: create
@@ -289,10 +292,12 @@ delegation is not available).
   test -f /sys/fs/cgroup/cgroup.controllers && cat /sys/fs/cgroup/cgroup.controllers
   ```
 
-  `make install` creates `/sys/fs/cgroup/tempest` owned by `sandstorm` and
-  enables the `cpu`, `memory`, and `pids` controllers there. Without cgroup v2
-  the cgroup tests fail (the skip gate turns the missing prerequisite into a
-  failure).
+  `make install` creates the legacy `/sys/fs/cgroup/tempest` owned by
+  `sandstorm` and enables the `cpu`, `memory`, and `pids` controllers there;
+  the privileged tests invoke the launcher directly outside systemd and use
+  that base (the systemd unit instead uses its own delegated unit cgroup via
+  `Delegate=yes`/`DelegateSubgroup=supervisor`). Without cgroup v2 the cgroup
+  tests fail (the skip gate turns the missing prerequisite into a failure).
 - Unprivileged user namespaces are **not** needed. The launcher uses its file
   capabilities (`cap_sys_admin,cap_net_admin,cap_mknod+ep`) for namespaces,
   mounts, and cgroups, so Ubuntu's AppArmor restriction on unprivileged user

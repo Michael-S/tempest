@@ -192,11 +192,24 @@ sysvsem/fs/file namespaces and needs `CAP_SYS_ADMIN`, `CAP_NET_ADMIN`, and
   apply to that user. Never run the server as root.
 - Live resource usage shows "Live cgroup usage is unavailable ... showing
   configured limits" and the grain's debug log has a launcher warning about
-  `cgroup v2 setup failed` when `/sys/fs/cgroup/tempest` is missing or not
-  writable by the service user. Check with `ls -ld /sys/fs/cgroup/tempest`
-  (owner should be `sandstorm:sandstorm`, mode 0755) and re-run
-  `sudo env PATH="$PATH" HOME="$HOME" make install`, which creates the
-  directory and delegates the `cpu`, `memory`, and `pids` controllers.
+  `cgroup v2 setup failed`. Under the systemd unit the server log also has
+  `cgroup v2 systemd delegation not available` at startup when the systemd
+  delegation is missing. The unit needs `Delegate=yes` and
+  `DelegateSubgroup=supervisor` (systemd 254 or newer), so systemd should own
+  `/sys/fs/cgroup/system.slice/tempest.service` for `sandstorm:sandstorm`, the
+  service's `/proc/<MainPID>/cgroup` should end in
+  `/system.slice/tempest.service/supervisor`, and the server enables `cpu`,
+  `memory`, and `pids` there at startup. Check with
+  `systemctl cat tempest.service`, `cat /proc/$(systemctl show -p MainPID
+  --value tempest.service)/cgroup`, and
+  `ls -ld /sys/fs/cgroup/system.slice/tempest.service`; an old unit preserved
+  across an upgrade must be reinstalled with
+  `sudo env PATH="$PATH" HOME="$HOME" make install ARGS=--force` and the
+  service restarted. Outside systemd (sysvinit, direct launcher tests) the
+  launcher uses `/sys/fs/cgroup/tempest`; check
+  `ls -ld /sys/fs/cgroup/tempest` (owner `sandstorm:sandstorm`, mode 0755) and
+  re-run `sudo env PATH="$PATH" HOME="$HOME" make install`, which creates the
+  directory and delegates the `cpu`, `memory`, and `pids` controllers there.
   Existing running grains keep running without limits until restarted.
 
 Diagnose with the privileged suite (installed layout required):

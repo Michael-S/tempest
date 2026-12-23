@@ -45,6 +45,12 @@ unpacking it.
 `spk` (from a Sandstorm install or source tree) is only needed for
 `make test-app`, not for building or installing the server.
 
+The generated systemd unit uses `Delegate=yes` and `DelegateSubgroup=supervisor`
+so systemd can delegate the service's own cgroup to the `sandstorm` user; that
+requires systemd 254 or newer (Ubuntu 24.04 and newer). On older systemd the
+unit still runs, but grains fall back to running without cgroup resource limits
+and the server logs a warning at startup.
+
 The server's systemd unit runs as the unprivileged user `sandstorm` in group
 `sandstorm` by default. Create them before `make install`:
 
@@ -79,12 +85,19 @@ as root, so pass both through: without `PATH` it cannot find `go`, and without
 - an example configuration file `<prefix>/tempest.conf.example`;
 - an empty `<localstatedir>/sandstorm/mnt` mount point;
 - `<tempdir>` (mode 0700, owned by the service user);
+- the generated systemd unit runs the service with `Delegate=yes` and
+  `DelegateSubgroup=supervisor`. systemd makes the unit's own cgroup
+  (`/sys/fs/cgroup/system.slice/tempest.service`) writable by the service user
+  and puts the server in its `supervisor` subgroup; on startup the server
+  enables the `cpu`, `memory`, and `pids` controllers on the unit cgroup and
+  creates per-grain cgroups below it, so the sandbox launcher can apply limits
+  and the shell can show live resource usage;
 - `/sys/fs/cgroup/tempest` (mode 0755, owned by the service user) with the
   `cpu`, `memory`, and `pids` controllers delegated in `cgroup.subtree_control`,
-  so the sandbox launcher can create per-grain cgroups and the shell can show
-  live resource usage. On a host without cgroup v2 (or when `DESTDIR` stages the
-  install elsewhere) this step is skipped; without cgroup v2 grains run without
-  resource limits and install logs a warning.
+  kept for running the sandbox launcher outside systemd (sysvinit, tests). On a
+  host without cgroup v2 (or when `DESTDIR` stages the install elsewhere) this
+  step is skipped; without cgroup v2 grains run without resource limits and
+  install logs a warning.
 
 It does **not** create the `sandstorm` user, create `<prefix>/tempest.conf`, or chown
 your sandstorm data directory. Do the latter two now (substitute your
@@ -100,7 +113,11 @@ sudo install -m 0640 -o root -g sandstorm /opt/tempest/tempest.conf.example /opt
 `make install` creates `<tempdir>` with mode 0700 owned by the service user;
 its parent must be traversable. Re-running
 `sudo env PATH="$PATH" HOME="$HOME" make install` repairs the directory modes
-and the `/sys/fs/cgroup/tempest` delegation too.
+and the `/sys/fs/cgroup/tempest` delegation too. An existing unit file is
+preserved unless `--force` is passed; after upgrading from a release whose unit
+lacks `Delegate=yes`/`DelegateSubgroup=supervisor`, reinstall it with
+`sudo env PATH="$PATH" HOME="$HOME" make install ARGS=--force` and restart the
+service so grains get cgroup limits and live usage again.
 
 App installs unpack the package under `<tempdir>` and then
 move the extracted tree into `<localstatedir>/sandstorm/apps/<pkgID>`. If those

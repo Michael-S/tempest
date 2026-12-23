@@ -111,6 +111,8 @@ func TestUnitFileContainsUserAndExecStart(t *testing.T) {
 		"ProtectSystem":        "strict",
 		"PrivateTmp":           "no", // sandbox pivot_root mounts need this off
 		"ProtectControlGroups": "no", // sandbox needs a cgroup namespace
+		"Delegate":             "yes",
+		"DelegateSubgroup":     "supervisor",
 	}
 	for k, v := range want {
 		if service[k] != v {
