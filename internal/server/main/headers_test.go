@@ -165,3 +165,116 @@ func TestGrainCSPUsesRequestHost(t *testing.T) {
 	assert.Contains(t, csp, "style-src 'self' http://ui-abc123.example.com https://ui-abc123.example.com ")
 	assert.Contains(t, csp, "script-src 'self' http://ui-abc123.example.com https://ui-abc123.example.com ")
 }
+
+// TestAltSvcHeader covers M15-02 R1: Alt-Svc is only advertised while
+// HTTP3_ENABLED is on and the request arrived over a direct TLS connection
+// (not through a trusted proxy's X-Forwarded-Proto), an invalid HTTPS_PORT is
+// omitted, and a handler can override the default.
+func TestAltSvcHeader(t *testing.T) {
+	db := openTestDB(t)
+	srv, _ := newTestServerWithHTTP(t, db, HTTPConfig{
+		RootDomain: "example.com",
+		HTTP3:      true,
+		TLSPort:    "443",
+	})
+
+	cases := []struct {
+		name    string
+		cfg     HTTPConfig
+		tls     bool
+		xfp     string
+		want    string
+		comment string
+	}{
+		{
+			name: "enabled on direct TLS",
+			cfg:  HTTPConfig{RootDomain: "example.com", HTTP3: true, TLSPort: "443"},
+			tls:  true,
+			want: `h3=":443"; ma=86400`,
+		},
+		{
+			name: "custom HTTPS port",
+			cfg:  HTTPConfig{RootDomain: "example.com", HTTP3: true, TLSPort: "8443"},
+			tls:  true,
+			want: `h3=":8443"; ma=86400`,
+		},
+		{
+			name: "HTTP3 disabled",
+			cfg:  HTTPConfig{RootDomain: "example.com", TLSPort: "443"},
+			tls:  true,
+			want: "",
+		},
+		{
+			name: "plain HTTP never advertises",
+			cfg:  HTTPConfig{RootDomain: "example.com", HTTP3: true, TLSPort: "443"},
+			tls:  false,
+			want: "",
+		},
+		{
+			name: "proxied https with TRUST_PROXY is not advertised",
+			cfg:  HTTPConfig{RootDomain: "example.com", HTTP3: true, TLSPort: "443", TrustProxy: true},
+			tls:  false,
+			xfp:  "https",
+			want: "",
+		},
+		{
+			name: "non-numeric HTTPS_PORT omitted",
+			cfg:  HTTPConfig{RootDomain: "example.com", HTTP3: true, TLSPort: "https"},
+			tls:  true,
+			want: "",
+		},
+		{
+			name: "out-of-range HTTPS_PORT omitted",
+			cfg:  HTTPConfig{RootDomain: "example.com", HTTP3: true, TLSPort: "70000"},
+			tls:  true,
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "http://example.com/", nil)
+			req.Host = "example.com"
+			if tc.tls {
+				req.TLS = &tls.ConnectionState{}
+			}
+			if tc.xfp != "" {
+				req.Header.Set("X-Forwarded-Proto", tc.xfp)
+			}
+			s := &server{cfg: Config{HTTP: tc.cfg}}
+			assert.Equal(t, tc.want, s.altSvcHeader(req))
+		})
+	}
+
+	// Wired into securityHeaders: the default is visible on a TLS request and
+	// a handler can override or delete it (matching the HSTS comment).
+	tlsReq := httptest.NewRequest("GET", "http://example.com/", nil)
+	tlsReq.Host = "example.com"
+	tlsReq.TLS = &tls.ConnectionState{}
+	rec := httptest.NewRecorder()
+	srv.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).ServeHTTP(rec, tlsReq)
+	assert.Equal(t, `h3=":443"; ma=86400`, rec.Header().Get("Alt-Svc"))
+
+	for _, override := range []struct {
+		name string
+		fn   func(w http.ResponseWriter)
+		want string
+	}{
+		{"set", func(w http.ResponseWriter) { w.Header().Set("Alt-Svc", `h3=":9443"; ma=60`) }, `h3=":9443"; ma=60`},
+		{"delete", func(w http.ResponseWriter) { w.Header().Del("Alt-Svc") }, ""},
+	} {
+		t.Run("handler override "+override.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			srv.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				override.fn(w)
+			})).ServeHTTP(rec, tlsReq)
+			assert.Equal(t, override.want, rec.Header().Get("Alt-Svc"))
+		})
+	}
+
+	// Over plain HTTP the composed handler sends no Alt-Svc even with HTTP3 on.
+	plain := httptest.NewRequest("GET", "http://example.com/", nil)
+	plain.Host = "example.com"
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, plain)
+	assert.Empty(t, rec.Header().Get("Alt-Svc"))
+}

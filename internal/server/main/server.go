@@ -678,6 +678,16 @@ func (s *server) Handler() http.Handler {
 
 	r.Host(s.cfg.HTTP.RootDomain).Path("/_capnp-api").
 		HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			// The capnp API is a hijacked WebSocket (gobwas/ws); HTTP/3 has
+			// no hijacking, so reject the upgrade cleanly before the Origin
+			// check or shellSessionForRequest can write a cookie or mint a
+			// guest session (M15-02 R2). Browsers open WebSocket connections
+			// over TCP (HTTP/1.1 or HTTP/2) automatically, so the shell keeps
+			// working when HTTP/3 is enabled.
+			if req.ProtoMajor >= 3 {
+				http.Error(w, "the capnp API websocket requires HTTP/1.1 or HTTP/2 over TCP; do not use HTTP/3 for /_capnp-api", http.StatusBadRequest)
+				return
+			}
 			// A browser page from any other origin must not be able to
 			// open this websocket and speak the ExternalApi with the
 			// user's cookies attached. SameSite is a browser-side

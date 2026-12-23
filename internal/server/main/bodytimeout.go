@@ -104,6 +104,12 @@ func (r *restoreSlots) Acquire(account types.AccountID) (func(), bool) {
 // must not keep a past deadline for its next request. ResponseWriter
 // implementations without deadline support (httptest.ResponseRecorder) return
 // http.ErrNotSupported, which is ignored so handler unit tests keep working.
+// The quic-go HTTP/3 response writer (v0.67) implements SetReadDeadline by
+// forwarding to the QUIC stream (M15-02), so ResponseController reaches it
+// through the wrappers' Unwrap and the same 60 s bound applies over HTTP/3;
+// setBodyReadDeadline's longer restore/package-upload overrides work there
+// too. The deadline is a stream deadline, not a connection one: clearing it
+// after the handler keeps the QUIC connection's other streams unaffected.
 func (s *server) bodyReadDeadline(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if !requestCanCarryBody(req) {
@@ -141,7 +147,8 @@ func requestCanCarryBody(req *http.Request) bool {
 // setBodyReadDeadline overrides the middleware's ordinary body deadline with
 // d for the duration of a long upload (restore, package upload) and returns
 // the function that clears it. Like bodyReadDeadline, a writer that does not
-// support deadlines (httptest.ResponseRecorder) is ignored.
+// support deadlines (httptest.ResponseRecorder) is ignored; over HTTP/3 the
+// quic-go writer forwards the deadline to the QUIC stream (M15-02).
 func (s *server) setBodyReadDeadline(w http.ResponseWriter, d time.Duration) (clear func()) {
 	rc := http.NewResponseController(w)
 	if err := rc.SetReadDeadline(time.Now().Add(d)); err == nil {

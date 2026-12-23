@@ -1,7 +1,9 @@
 package servermain
 
 import (
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -29,6 +31,15 @@ func (s *server) securityHeaders(next http.Handler) http.Handler {
 			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 
+		// Alt-Svc advertises the HTTP/3 endpoint (M15-02). It is a default
+		// like the headers above, so a handler that sets or deletes it later
+		// wins. It is only meaningful on a direct TLS connection: behind a
+		// TLS-terminating reverse proxy (TRUST_PROXY) the proxy owns HTTP/3
+		// discovery and advertising Tempest's local UDP port would be wrong.
+		if v := s.altSvcHeader(req); v != "" {
+			h.Set("Alt-Svc", v)
+		}
+
 		// Only root-host pages are refused framing. Grain UIs live on
 		// ui-<grainID>.<root> and are framed by the root shell, and public
 		// sites carry their own frame-ancestors CSP; setting
@@ -40,4 +51,26 @@ func (s *server) securityHeaders(next http.Handler) http.Handler {
 
 		next.ServeHTTP(w, req)
 	})
+}
+
+// altSvcHeader returns the Alt-Svc value advertising the HTTP/3 listener, or
+// "". It requires HTTP3_ENABLED and a direct TLS connection (req.TLS != nil),
+// not isHTTPS(req): with TRUST_PROXY an X-Forwarded-Proto of https means a
+// proxy terminated TLS and owns HTTP/3 discovery, and plain HTTP responses
+// never carry Alt-Svc.
+//
+// A non-numeric or out-of-range HTTPS_PORT is omitted rather than emitted as
+// an invalid value. No startup warning is logged for it here: when HTTPS is
+// enabled at all, listenerSpecs/bindListener already fails to bind such a
+// port before the server can serve a single request, so this branch is only a
+// defensive guard (covered by TestAltSvcHeader).
+func (s *server) altSvcHeader(req *http.Request) string {
+	if !s.cfg.HTTP.HTTP3 || req.TLS == nil {
+		return ""
+	}
+	port, err := strconv.Atoi(s.cfg.HTTP.TLSPort)
+	if err != nil || port < 1 || port > 65535 {
+		return ""
+	}
+	return fmt.Sprintf("h3=\":%d\"; ma=86400", port)
 }
