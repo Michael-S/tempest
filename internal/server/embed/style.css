@@ -1100,14 +1100,139 @@ label {
 	flex-wrap: wrap;
 	gap: 1ch;
 }
-.api-tokens__token {
-	margin-right: 1ch;
-}
 .published-sites__grain label {
 	display: inline-flex;
 	align-items: center;
 	gap: 1ch;
 	margin-right: 1ch;
+}
+
+/* API tokens page: a card for the create form and one card per token. Labels
+ * sit above their controls with a one-character gap between controls and
+ * their accompanying text. */
+.api-tokens__help {
+	color: var(--muted-color);
+}
+.api-tokens__error {
+	margin-bottom: var(--sz-16);
+}
+.api-tokens__empty {
+	color: var(--muted-color);
+}
+.api-tokens__shown {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sz-12);
+	max-width: 44rem;
+	margin-bottom: var(--sz-24);
+	padding: var(--sz-16);
+	border: var(--sz-1) solid var(--card-border-color);
+	border-left: var(--sz-4) solid var(--accent-color);
+	border-radius: var(--radius-lg);
+	background-color: var(--card-bgcolor);
+	box-shadow: 0 var(--sz-1) var(--sz-2) var(--shadow-color);
+}
+.api-tokens__shown p {
+	flex-basis: 100%;
+	margin: 0;
+	font-weight: var(--font-weight-medium);
+}
+.api-tokens__token {
+	flex: 1;
+	min-width: 0;
+	padding: var(--sz-8) var(--sz-12);
+	border: var(--sz-1) solid var(--input-border-color);
+	border-radius: var(--radius-md);
+	background-color: var(--input-bgcolor);
+	font-family: var(--font-family-mono);
+	font-size: var(--font-size-sm);
+	overflow-wrap: anywhere;
+}
+.api-tokens__create-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sz-12);
+	max-width: 44rem;
+	margin-bottom: var(--sz-24);
+	padding: var(--sz-24);
+	border: var(--sz-1) solid var(--card-border-color);
+	border-radius: var(--radius-lg);
+	background-color: var(--card-bgcolor);
+	box-shadow: 0 var(--sz-1) var(--sz-2) var(--shadow-color);
+}
+.api-tokens__create-form h3 {
+	margin: 0;
+	font-size: var(--font-size-lg);
+}
+.api-tokens__field {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 1ch;
+}
+.api-tokens__field label {
+	color: var(--muted-color);
+	font-size: var(--font-size-sm);
+}
+.api-tokens__field input:not([type="checkbox"]),
+.api-tokens__field select {
+	width: 100%;
+	max-width: 28rem;
+}
+.api-tokens__create-form > label {
+	display: inline-flex;
+	align-items: center;
+	gap: 1ch;
+	cursor: pointer;
+}
+.api-tokens__create-form > .api-tokens__help {
+	margin: 0;
+}
+.api-tokens__create {
+	align-self: flex-start;
+	margin-top: var(--sz-4);
+	border-color: var(--nav-active-bgcolor);
+	background-color: var(--nav-active-bgcolor);
+	color: var(--nav-active-color);
+}
+.api-tokens__create:hover {
+	border-color: var(--nav-active-hover-bgcolor);
+	background-color: var(--nav-active-hover-bgcolor);
+}
+.api-tokens__list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sz-12);
+	max-width: 44rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.api-tokens__item {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sz-4) var(--sz-12);
+	padding: var(--sz-16) var(--sz-24);
+	border: var(--sz-1) solid var(--card-border-color);
+	border-radius: var(--radius-lg);
+	background-color: var(--card-bgcolor);
+	box-shadow: 0 var(--sz-1) var(--sz-2) var(--shadow-color);
+}
+.api-tokens__item h3 {
+	flex-basis: 100%;
+	margin: 0;
+}
+.api-tokens__meta {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+	color: var(--muted-color);
+	font-size: var(--font-size-sm);
+}
+.api-tokens__revoke {
+	margin-left: auto;
 }
 
 /* Standalone server-rendered pages (Administration screens and invites) link
