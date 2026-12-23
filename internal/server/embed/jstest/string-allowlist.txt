@@ -12,6 +12,7 @@
 "../a11y.js"
 "../api.js"
 "../dom.js"
+"../i18n.js"
 "../powerbox.js"
 "../router.js"
 "../state.js"

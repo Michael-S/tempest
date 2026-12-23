@@ -1,3 +1,5 @@
+import { translateKey } from "../i18n.js";
+
 // Pure formatting helpers for the shell pages (grain debug-log, usage and
 // settings panels, activity and account times). They mirror the wasm shell's
 // Go formatting exactly and take no DOM or state dependency so they can be
@@ -103,13 +105,12 @@ export function versionText(value) {
 
 // capabilityKindText translates the server's kind string for display.
 export function capabilityKindText(kind, t) {
-  const translate = typeof t === "function" ? t : (key) => key;
   switch (kind) {
     case "grainObject":
-      return translate("capabilities.kind_grain_object");
+      return translateKey(t, "capabilities.kind_grain_object");
     case "grainView":
-      return translate("capabilities.kind_grain_view");
+      return translateKey(t, "capabilities.kind_grain_view");
     default:
-      return translate("capabilities.kind_unknown");
+      return translateKey(t, "capabilities.kind_unknown");
   }
 }

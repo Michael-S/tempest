@@ -4,13 +4,11 @@
 // logic exactly and take no DOM or state dependency so they can be unit-tested
 // directly.
 
+import { translateKey as translate } from "../i18n.js";
+
 export const SHARE_ROLE_FULL_ACCESS = -1;
 export const SHARE_ROLE_CUSTOM = -2;
 export const MAX_SHARE_NOTE_LEN = 255;
-
-function translate(t, key, ...args) {
-  return typeof t === "function" ? t(key, ...args) : key;
-}
 
 // allPermissions returns an all-true permission set of length n. Permission
 // ids are indexes into the app's ViewInfo.permissions, so the list length is

@@ -6,7 +6,7 @@
 // this module has no DOM side effects.
 
 import { apiFetch, getCSRFToken, rawFetch } from "./api.js";
-import { makeL10N } from "./i18n.js";
+import { makeL10N, translateKey } from "./i18n.js";
 import { navigate, parseHash } from "./router.js";
 import {
   StorageKey,
@@ -938,10 +938,7 @@ registerMessage("CapabilityRevokeResult", (st, msg) => {
 
 function l10nText(key, ...args) {
   const l10n = state && state.l10n;
-  if (l10n && typeof l10n.t === "function") {
-    return l10n.t(key, ...args);
-  }
-  return key;
+  return translateKey(l10n && l10n.t, key, ...args);
 }
 
 // initShareDialogFromGrain derives the initial permission set from the

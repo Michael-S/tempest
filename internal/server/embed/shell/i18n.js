@@ -147,6 +147,13 @@ function translate(messages, fallback, key, args) {
   return format(text, args);
 }
 
+// translateKey calls a translator function for key when one is available and
+// otherwise falls back to the key itself. It lets pure modules accept an
+// injected t without carrying their own fallback logic.
+export function translateKey(t, key, ...args) {
+  return typeof t === "function" ? t(key, ...args) : key;
+}
+
 // makeL10N binds a catalog (and an optional fallback catalog) to a translator.
 export function makeL10N(catalog, fallback = null) {
   const messages = catalog || {};

@@ -11,6 +11,7 @@
 // server (internal/common/powerbox), and this module only forwards the strings.
 
 import { apiFetch } from "./api.js";
+import { translateKey } from "./i18n.js";
 import { currentLocation } from "./dom.js";
 import { navigate } from "./router.js";
 import {
@@ -181,10 +182,8 @@ export function postPowerboxReply(source, origin, rpcId, payload = {}) {
 // --- Local state helpers ---------------------------------------------------
 
 function translate(key, ...args) {
-  if (state.l10n && typeof state.l10n.t === "function") {
-    return state.l10n.t(key, ...args);
-  }
-  return key;
+  const l10n = state.l10n;
+  return translateKey(l10n && l10n.t, key, ...args);
 }
 
 
