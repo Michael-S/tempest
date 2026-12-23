@@ -12,7 +12,6 @@
 package diskquota
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -20,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"zenhack.net/go/tempest/internal/common/parse"
 )
 
 // DefaultQuotaBytes is the schema default for DISK_QUOTA_BYTES (R3): 1 GiB.
@@ -38,21 +39,10 @@ func ValidateQuota(s string) error {
 	if s == "max" {
 		return nil
 	}
-	if _, err := parsePositive(s); err != nil {
+	if _, err := parse.PositiveUint64(s); err != nil {
 		return fmt.Errorf("DISK_QUOTA_BYTES must be a positive byte count or \"max\": %w", err)
 	}
 	return nil
-}
-
-func parsePositive(s string) (uint64, error) {
-	v, err := strconv.ParseUint(s, 10, 64)
-	if err != nil {
-		return 0, err
-	}
-	if v == 0 {
-		return 0, errors.New("must be greater than zero")
-	}
-	return v, nil
 }
 
 // ParseQuota converts a validated quota string into a byte limit and whether
@@ -62,7 +52,7 @@ func ParseQuota(s string) (limit uint64, limited bool, err error) {
 	if s == "max" {
 		return 0, false, nil
 	}
-	limit, err = parsePositive(s)
+	limit, err = parse.PositiveUint64(s)
 	if err != nil {
 		return 0, false, fmt.Errorf("invalid disk quota %q: %w", s, err)
 	}

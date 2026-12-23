@@ -27,6 +27,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"zenhack.net/go/tempest/internal/common/parse"
 	"zenhack.net/go/tempest/internal/common/types"
 )
 
@@ -189,7 +190,7 @@ func ValidateMemoryMax(s string) error {
 	if s == "max" {
 		return nil
 	}
-	if _, err := parsePositive(s); err != nil {
+	if _, err := parse.PositiveUint64(s); err != nil {
 		return fmt.Errorf("MEMORY_MAX must be a positive byte count or \"max\": %w", err)
 	}
 	return nil
@@ -202,7 +203,7 @@ func ValidatePidsMax(s string) error {
 	if s == "max" {
 		return nil
 	}
-	if _, err := parsePositive(s); err != nil {
+	if _, err := parse.PositiveUint64(s); err != nil {
 		return fmt.Errorf("PIDS_MAX must be a positive integer or \"max\": %w", err)
 	}
 	return nil
@@ -242,17 +243,6 @@ func NormalizeLimits(mem, cpu, pids string) (Limits, error) {
 	}, nil
 }
 
-func parsePositive(s string) (uint64, error) {
-	v, err := strconv.ParseUint(s, 10, 64)
-	if err != nil {
-		return 0, err
-	}
-	if v == 0 {
-		return 0, errors.New("must be greater than zero")
-	}
-	return v, nil
-}
-
 // LimitNumbers converts a valid Limits value into the numeric form the shell
 // displays. Zero means unlimited for memoryMax, cpuQuota and pidsMax; 0 for
 // cpuPeriod when cpuMax is "max".
@@ -281,12 +271,12 @@ func parseCPUMax(s string) (quota, period uint64, err error) {
 		if fields[0] == "max" {
 			quota = 0
 		} else {
-			quota, err = parsePositive(fields[0])
+			quota, err = parse.PositiveUint64(fields[0])
 			if err != nil {
 				return 0, 0, fmt.Errorf("CPU_MAX quota: %w", err)
 			}
 		}
-		period, err = parsePositive(fields[1])
+		period, err = parse.PositiveUint64(fields[1])
 		if err != nil {
 			return 0, 0, fmt.Errorf("CPU_MAX period: %w", err)
 		}
@@ -401,12 +391,12 @@ func ReadUsage(grainID types.GrainID) (Usage, error) {
 		return Usage{}, fmt.Errorf("cgroup %s: malformed cpu.max %q", dir, string(cpuMax))
 	}
 	if fields[0] != "max" {
-		u.CPUMaxQuota, err = parsePositive(fields[0])
+		u.CPUMaxQuota, err = parse.PositiveUint64(fields[0])
 		if err != nil {
 			return Usage{}, fmt.Errorf("cgroup %s cpu.max quota: %w", dir, err)
 		}
 	}
-	if u.CPUMaxPeriod, err = parsePositive(fields[1]); err != nil {
+	if u.CPUMaxPeriod, err = parse.PositiveUint64(fields[1]); err != nil {
 		return Usage{}, fmt.Errorf("cgroup %s cpu.max period: %w", dir, err)
 	}
 	stat, err := os.ReadFile(filepath.Join(dir, "cpu.stat"))
