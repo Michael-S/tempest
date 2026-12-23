@@ -47,6 +47,8 @@ func TestContrastRatios(t *testing.T) {
 		{"button-color", "button-bgcolor"},
 		{"button-color", "button-hover-bgcolor"},
 		{"default-content-color", "input-bgcolor"},
+		{"default-content-color", "card-bgcolor"},
+		{"muted-color", "card-bgcolor"},
 	}
 	themes := []struct {
 		name string

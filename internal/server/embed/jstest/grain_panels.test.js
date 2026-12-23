@@ -385,6 +385,15 @@ test("usage panel renders MiB/KiB, CPU, disk, unavailable and nonzero detail row
     panel.node.querySelector("h3").textContent,
     "Resource usage"
   );
+  const toggle = panel.node.querySelector(".grain-usage__toggle");
+  assert.ok(toggle);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(toggle.getAttribute("aria-label"), "Toggle resource usage details");
+  const details = panel.node.querySelector(".grain-usage__details");
+  assert.ok(details.hasAttribute("hidden"));
+  toggle.click();
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.equal(details.hasAttribute("hidden"), false);
   const rows = panel.node.querySelectorAll(".grain-usage__row");
   assert.equal(rows.length, 4);
   assert.match(panel.node.textContent, /Memory: 3\.0 MiB \/ unlimited/);
@@ -488,6 +497,9 @@ test("usage panel renders MiB/KiB, CPU, disk, unavailable and nonzero detail row
     { t }
   );
   assert.match(panel.node.textContent, /\(size check\)/);
+  toggle.click();
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.ok(details.hasAttribute("hidden"));
 });
 
 test("usage fetches on focus, polls every 5s, ignores stale replies and stops on blur", async () => {

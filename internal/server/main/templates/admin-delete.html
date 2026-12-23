@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="/style.css" />
 <title>{{T "admin.delete.title"}}</title>
 </head>
-<body>
+<body class="admin-page">
 <h1>{{T "admin.delete.heading" .Target.DisplayName}}</h1>
 <p>{{T "admin.delete.account"}} <code>{{.Target.ID}}</code> {{T "admin.delete.owns" .Grains}}</p>
 <p>{{T "admin.delete.explain"}}</p>

@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="/style.css" />
 <title>{{.Org.Name}}</title>
 </head>
-<body>
+<body class="admin-page">
 <h1>{{.Org.Name}}</h1>
 <p><a href="/admin/orgs">{{T "nav.organizations"}}</a></p>
 {{if .SplashURL}}<p><img src="{{.SplashURL}}" alt="{{T "admin.org.splash_alt"}}" style="max-width:100%" /></p>{{end}}

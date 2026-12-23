@@ -11,6 +11,7 @@ import {
   el,
   replaceChildren,
   setAttr,
+  setHidden,
   setText,
 } from "../dom.js";
 import { registerRoute } from "../state.js";
@@ -103,15 +104,38 @@ function countText(value) {
 
 // createUsagePanel builds the focused grain's live cgroup usage panel. The
 // update method rebuilds the rows from an openGrain object; the outer node is
-// stable.
+// stable. The panel starts collapsed to its "Resource usage" heading; the
+// toggle button beside the heading expands the details.
 export function createUsagePanel() {
   const heading = el("h3");
-  const root = el("div", { class: "grain-usage" }, [heading]);
+  const toggle = el("button", {
+    type: "button",
+    class: "grain-usage__toggle",
+  });
+  const header = el("div", { class: "grain-usage__header" }, [
+    heading,
+    toggle,
+  ]);
+  const details = el("div", { class: "grain-usage__details" });
+  const root = el("div", { class: "grain-usage" }, [header, details]);
+  let expanded = false;
+
+  function applyExpanded() {
+    setAttr(toggle, "aria-expanded", String(expanded));
+    setHidden(details, !expanded);
+  }
+
+  toggle.addEventListener("click", () => {
+    expanded = !expanded;
+    applyExpanded();
+  });
+  applyExpanded();
 
   function update(og, ctx) {
     const t = ctx.t;
     const u = (og && og.usage) || {};
     setText(heading, t("grain.resource_usage"));
+    setAttr(toggle, "aria-label", t("grain.usage_toggle"));
 
     const children = [];
     if (!u.available) {
@@ -219,7 +243,8 @@ export function createUsagePanel() {
       );
     }
 
-    replaceChildren(root, [heading, ...children]);
+    replaceChildren(details, children);
+    applyExpanded();
   }
 
   return { node: root, update };

@@ -313,6 +313,7 @@
   "grain.rename": "Rename",
   "grain.rename_placeholder": "New title",
   "grain.resource_usage": "Resource usage",
+  "grain.usage_toggle": "Toggle resource usage details",
   "grain.restart": "Restart app",
   "grain.restart_confirm": "Restart {0}? Unsaved state in the app will be lost.",
   "grain.settings": "Settings",

@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="/style.css" />
 <title>{{T "admin.settings.title"}}</title>
 </head>
-<body>
+<body class="admin-page">
 <h1>{{T "admin.settings.title"}}</h1>
 <p><a href="/admin">{{T "nav.administration"}}</a></p>
 {{if .SMTPHost}}<p>{{T "admin.settings.smtp_configured" .SMTPHost}}</p>{{else}}<p>{{T "admin.settings.smtp_missing"}}</p>{{end}}

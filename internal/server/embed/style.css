@@ -346,6 +346,9 @@ label {
 	color: transparent;
 	background-color: transparent;
 	background-image: url(icons/close.svg);
+	background-repeat: no-repeat;
+	background-size: contain;
+	background-position: center;
 
 	/* Should be the same size as the icon, which will go in on the same row: */
 	height: var(--sz-app-icon-grain);
@@ -694,6 +697,7 @@ label {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
+	gap: 1ch;
 	padding: var(--sz-4) var(--sz-8);
 	border-bottom: var(--sz-1) solid var(--grey-7);
 }
@@ -728,15 +732,48 @@ label {
 
 .grain-usage {
 	margin-top: var(--sz-8);
+	padding: 0 var(--sz-8);
 	font-size: var(--font-size-xs);
 	line-height: 1.4;
 	color: var(--muted-color);
 }
+.grain-usage__header {
+	display: flex;
+	align-items: center;
+	gap: 1ch;
+}
 .grain-usage h3 {
-	margin: 0 0 var(--sz-4);
+	margin: 0;
 	font-size: var(--font-size-xs);
 	font-weight: var(--font-weight-semibold);
 	color: var(--sidebar-color);
+}
+.grain-usage__toggle {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: var(--sz-16);
+	height: var(--sz-16);
+	min-height: 0;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background-color: transparent;
+	color: var(--sidebar-color);
+	font-size: var(--font-size-xs);
+	line-height: 1;
+}
+.grain-usage__toggle:hover {
+	background-color: var(--sidebar-hover-bgcolor);
+}
+.grain-usage__toggle::before {
+	content: "\25B8";
+}
+.grain-usage__toggle[aria-expanded="true"]::before {
+	content: "\25BE";
+}
+.grain-usage__details[hidden] {
+	display: none;
 }
 .grain-usage__row {
 	padding: var(--sz-1) 0;
@@ -891,6 +928,13 @@ label {
 	gap: var(--sz-8);
 	padding: var(--sz-8) 0;
 }
+.share-people__row {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: 1ch;
+	padding: var(--sz-4) 0;
+}
 .shared-link__note {
 	font-weight: var(--font-weight-semibold);
 }
@@ -963,6 +1007,11 @@ label {
 	align-items: center;
 	gap: var(--sz-8);
 	margin-bottom: var(--sz-16);
+}
+.market-up-to-date-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 1ch;
 }
 .offline-notice {
 	color: var(--muted-color);
@@ -1039,6 +1088,91 @@ label {
 	align-self: flex-start;
 }
 
+/* Rows and controls whose text sits directly next to a button get one
+ * character-width of breathing room instead of touching it. */
+.trashed-grain {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 1ch;
+}
+.api-tokens__token {
+	margin-right: 1ch;
+}
+.published-sites__grain label {
+	display: inline-flex;
+	align-items: center;
+	gap: 1ch;
+	margin-right: 1ch;
+}
+
+/* Standalone server-rendered pages (Administration screens and invites) link
+ * the same stylesheet, so they inherit the palette, typography and controls
+ * and get a content-width column here. */
+.admin-page {
+	max-width: 72rem;
+	margin: 0 auto;
+	padding: var(--sz-24) var(--sz-32);
+}
+.admin-page h1 {
+	margin: 0 0 var(--sz-16);
+	font-size: var(--font-size-2xl);
+	font-weight: var(--font-weight-semibold);
+	line-height: var(--line-height-tight);
+	letter-spacing: var(--letter-spacing-tight);
+}
+.admin-page h2 {
+	margin: var(--sz-24) 0 var(--sz-12);
+	font-size: var(--font-size-lg);
+	font-weight: var(--font-weight-semibold);
+	line-height: var(--line-height-tight);
+	letter-spacing: var(--letter-spacing-tight);
+}
+.admin-page p {
+	margin: 0 0 var(--sz-12);
+}
+.admin-page ul {
+	margin: 0 0 var(--sz-16);
+	padding-left: var(--sz-24);
+}
+.admin-page code {
+	font-family: var(--font-family-mono);
+	font-size: var(--font-size-sm);
+}
+.admin-page pre {
+	overflow-x: auto;
+	padding: var(--sz-12);
+	border: var(--sz-1) solid var(--card-border-color);
+	border-radius: var(--radius-md);
+	background-color: var(--card-bgcolor);
+	font-family: var(--font-family-mono);
+	font-size: var(--font-size-sm);
+}
+.admin-page form {
+	margin: 0 0 var(--sz-16);
+}
+.admin-page label {
+	margin-right: var(--sz-4);
+}
+.admin-page table {
+	width: 100%;
+	margin: var(--sz-16) 0;
+	border-collapse: collapse;
+	background-color: var(--card-bgcolor);
+}
+.admin-page th,
+.admin-page td {
+	text-align: left;
+	vertical-align: top;
+	padding: var(--sz-8) var(--sz-12);
+	border-bottom: var(--sz-1) solid var(--card-border-color);
+}
+.admin-page th {
+	font-size: var(--font-size-sm);
+	font-weight: var(--font-weight-semibold);
+	color: var(--muted-color);
+}
+
 /* M7-03b R6: narrow layout (360x640 target). The sidebar becomes a top bar
  * whose navigation collapses behind the menu toggle, and every panel stacks
  * at full width so nothing scrolls horizontally. */
@@ -1099,6 +1233,9 @@ label {
 		padding-right: var(--sz-16);
 	}
 	.shell-login-form {
+		padding: var(--sz-16);
+	}
+	.admin-page {
 		padding: var(--sz-16);
 	}
 	.modal-dialog {
