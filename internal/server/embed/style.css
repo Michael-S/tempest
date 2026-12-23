@@ -303,6 +303,10 @@ input[type="file"] {
 	background-color: var(--input-bgcolor);
 	color: var(--default-content-color);
 }
+label + input[type="file"] {
+	margin-left: 1ch;
+	margin-right: 1ch;
+}
 label {
 	font-size: var(--font-size-md);
 	font-weight: var(--font-weight-medium);
