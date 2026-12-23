@@ -250,18 +250,7 @@ func decodeShellHashPrefix(s string) ([]byte, error) {
 	if s == "" {
 		return nil, errors.New("tokenHashPrefix is required")
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c >= 'A' && c <= 'Z',
-			c >= 'a' && c <= 'z',
-			c >= '0' && c <= '9',
-			c == '-', c == '_':
-		default:
-			return nil, errors.New("tokenHashPrefix is not unpadded base64url")
-		}
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(s)
+	raw, err := decodeStrictBase64URL(s)
 	if err != nil {
 		return nil, errors.New("tokenHashPrefix is not unpadded base64url")
 	}

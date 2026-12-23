@@ -125,18 +125,10 @@ func decodeShellSharingTokenID(s string) ([]byte, error) {
 	if s == "" {
 		return nil, errors.New("id is required")
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c >= 'A' && c <= 'Z',
-			c >= 'a' && c <= 'z',
-			c >= '0' && c <= '9',
-			c == '-', c == '_':
-		default:
-			return nil, errors.New("id is not unpadded base64url")
-		}
+	raw, err := decodeStrictBase64URL(s)
+	if errors.Is(err, errNotUnpaddedBase64URLChars) {
+		return nil, errors.New("id is not unpadded base64url")
 	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(s)
 	if err != nil || len(raw) != sha256.Size {
 		return nil, errors.New("invalid sharing token id")
 	}
