@@ -21,9 +21,7 @@ type shellLocaleResponse struct {
 // no CSRF header is needed. An unknown locale falls back to English, matching
 // intl.ForLocale; the response says which locale was actually matched.
 func (s *server) handleShellLocale(w http.ResponseWriter, req *http.Request) {
-	if _, _, ok := s.requireShellSession(w, req); !ok {
-		return
-	}
+	shellSession(req)
 	matched, data, _ := intl.CatalogJSON(mux.Vars(req)["locale"])
 	s.writeJSON(w, http.StatusOK, shellLocaleResponse{
 		Locale:   matched,

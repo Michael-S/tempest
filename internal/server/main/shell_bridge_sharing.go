@@ -150,13 +150,7 @@ func decodeShellSharingTokenID(s string) ([]byte, error) {
 // the 255-rune cap is client-side (maxShareNoteLen in the wasm shell) and the
 // capnp method never truncated it either.
 func (s *server) handleShellMakeSharingToken(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	_, accountID := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 	if id == "" {
 		s.writeJSONError(w, http.StatusNotFound, "no such grain")
@@ -164,7 +158,7 @@ func (s *server) handleShellMakeSharingToken(w http.ResponseWriter, req *http.Re
 	}
 
 	var payload shellMakeSharingTokenRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -196,10 +190,7 @@ func (s *server) handleShellMakeSharingToken(w http.ResponseWriter, req *http.Re
 // GET /shell/api/grains/{id}/sharing-tokens: the grain's live links, owner
 // only (requireGrainOwner, as UiView.Controller.listSharingTokens).
 func (s *server) handleShellListSharingTokens(w http.ResponseWriter, req *http.Request) {
-	_, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
+	_, accountID := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 
 	tx, err := s.db.BeginTx(req.Context())
@@ -235,17 +226,11 @@ func (s *server) handleShellListSharingTokens(w http.ResponseWriter, req *http.R
 // unpadded base64url sha256 decoded strictly, and the delete is the same
 // Tx.RevokeSharingToken the capnp method uses.
 func (s *server) handleShellRevokeSharingToken(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	_, accountID := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 
 	var payload shellRevokeSharingTokenRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -283,10 +268,7 @@ func (s *server) handleShellRevokeSharingToken(w http.ResponseWriter, req *http.
 // cross-grain grouped snapshot UserSession.listSharingTokens returns, user
 // role only.
 func (s *server) handleShellSharingLinks(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
+	sess, accountID := shellSession(req)
 	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("shell sharing links: beginning transaction", "error", err)
@@ -333,10 +315,7 @@ func (s *server) handleShellSharingLinks(w http.ResponseWriter, req *http.Reques
 // handleShellListGrants implements GET /shell/api/grains/{id}/grants. It uses
 // listNamedGrants, so the owner/admin authorization matches ListGrants.
 func (s *server) handleShellListGrants(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
+	sess, _ := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 
 	tx, err := s.db.BeginTx(req.Context())
@@ -382,17 +361,11 @@ func (s *server) handleShellListGrants(w http.ResponseWriter, req *http.Request)
 // shared addNamedGrant helper (permission bits stored exactly as given per
 // M2-04 decision 4, grantee-exists check, org policy, owner/admin rule).
 func (s *server) handleShellAddGrant(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, _ := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 
 	var payload shellAddGrantRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -428,17 +401,11 @@ func (s *server) handleShellAddGrant(w http.ResponseWriter, req *http.Request) {
 // handleShellRemoveGrant implements POST /shell/api/grains/{id}/grants/remove
 // through removeNamedGrant: it deletes only the caller's own grant row.
 func (s *server) handleShellRemoveGrant(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, _ := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 
 	var payload shellRemoveGrantRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -472,10 +439,7 @@ func (s *server) handleShellRemoveGrant(w http.ResponseWriter, req *http.Request
 // UserSession.findAccounts). An empty query returns an empty list without
 // querying.
 func (s *server) handleShellAccountsLookup(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
+	sess, _ := shellSession(req)
 	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("shell accounts lookup: beginning transaction", "error", err)
@@ -516,16 +480,10 @@ func (s *server) handleShellAccountsLookup(w http.ResponseWriter, req *http.Requ
 // the keyring grant is attached and committed before the grain DTO is
 // returned. A guest session is accepted, as Restore accepts a guest credential.
 func (s *server) handleShellRedeemShareLink(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, accountID := shellSession(req)
 
 	var payload shellRedeemShareLinkRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return

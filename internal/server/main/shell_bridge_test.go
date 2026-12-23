@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"zenhack.net/go/tempest/internal/common/types"
@@ -343,6 +344,78 @@ func TestShellBridgeErrorShape(t *testing.T) {
 	}
 	assertJSONError(t, serveHTTP(t, srv, shellBootstrapRequest("192.0.2.10:5555")),
 		http.StatusTooManyRequests)
+}
+
+// TestShellBridgeRoutesGuarded walks every registered /shell/api/ route and
+// checks the wrapper applies the shared guards: every route except bootstrap
+// rejects an unauthenticated request with 401, and every mutating route
+// rejects a live session without the CSRF header with 403.
+func TestShellBridgeRoutesGuarded(t *testing.T) {
+	db := openTestDB(t)
+	addNamedAccount(t, db, "id_alice", types.RoleUser, "Alice", "alice")
+	srv, store := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+	cookie := addLiveSession(t, srv, store, devCred("alice"))
+
+	r := mux.NewRouter()
+	srv.registerShellBridge(r)
+	repl := strings.NewReplacer("{locale}", "en", "{id}", "grain1", "{token}", "token1")
+
+	routes := 0
+	err := r.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
+		tmpl, err := route.GetPathTemplate()
+		if err != nil {
+			return err
+		}
+		methods, err := route.GetMethods()
+		require.NoError(t, err)
+		require.Len(t, methods, 1)
+		method := methods[0]
+		path := repl.Replace(tmpl)
+		routes++
+		if path == "/shell/api/bootstrap" {
+			return nil
+		}
+
+		req := httptest.NewRequest(method, "http://example.com"+path, nil)
+		req.Host = "example.com"
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		assertJSONError(t, rec, http.StatusUnauthorized)
+
+		if method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions {
+			req = httptest.NewRequest(method, "http://example.com"+path, strings.NewReader("{}"))
+			req.Host = "example.com"
+			req.AddCookie(cookie)
+			rec = httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			assertJSONError(t, rec, http.StatusForbidden)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Greater(t, routes, 30, "expected all shell bridge routes to be registered")
+}
+
+// TestShellBridgeDefaultBodyCap checks the wrapper's 64 KiB body limit stops
+// an oversized JSON request before the handler parses it.
+func TestShellBridgeDefaultBodyCap(t *testing.T) {
+	db := openTestDB(t)
+	addNamedAccount(t, db, "id_alice", types.RoleUser, "Alice", "alice")
+	srv, store := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+	cookie := addLiveSession(t, srv, store, devCred("alice"))
+	csrf := csrfFor(t, srv, cookie)
+
+	big := `{"address":"` + strings.Repeat("a", 64<<10) + `"}`
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/shell/api/login/email",
+		strings.NewReader(big))
+	req.Host = "example.com"
+	req.Header.Set("X-Tempest-CSRF", csrf)
+	req.AddCookie(cookie)
+	rec := serveHTTP(t, srv, req)
+	assertJSONError(t, rec, http.StatusBadRequest)
+	assert.Contains(t, rec.Body.String(), "invalid request body")
 }
 
 // assertJSONError checks the bridge's error contract.

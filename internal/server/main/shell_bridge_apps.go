@@ -53,10 +53,7 @@ type shellAppsResponse struct {
 // visible packages (CredentialPackages, the same query as ListPackages)
 // grouped by appinfo.Group, with the group warnings preserved.
 func (s *server) handleShellApps(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
+	sess, _ := shellSession(req)
 
 	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
@@ -156,13 +153,7 @@ func parseShellBoolQuery(req *http.Request, name string) (bool, error) {
 // `force` as query parameters, run the shared install pipeline and return the
 // installed package summary. The response never carries an unpack temp path.
 func (s *server) handleShellInstallPackage(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, _ := shellSession(req)
 
 	global, err := parseShellBoolQuery(req, "global")
 	if err != nil {
@@ -251,13 +242,7 @@ type shellUninstallPackageResponse struct {
 // (M12-07 R1): run the same role/account resolution and uninstallPackage rules
 // as UserSession.uninstallPackage, commit, then remove the package directory.
 func (s *server) handleShellUninstallPackage(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, _ := shellSession(req)
 	pkgID := types.ID[database.Package](mux.Vars(req)["id"])
 
 	tx, err := s.db.BeginTx(req.Context())

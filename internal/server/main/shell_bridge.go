@@ -1,6 +1,7 @@
 package servermain
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"net/http"
@@ -175,90 +176,135 @@ func (s *server) requireShellCSRF(
 	return true
 }
 
+// shellDefaultBodyLimit bounds the JSON bodies accepted by shell bridge
+// endpoints. Endpoints that decodes a larger request (powerbox queries) pass
+// a bigger limit; package upload streams its body through its own
+// installURLMaxSize reader.
+const shellDefaultBodyLimit int64 = 64 << 10
+
+// shellSessionCtxKey holds the authenticated session a shellEndpoint guard
+// placed on the request context.
+type shellSessionCtxKey struct{}
+
+type shellRequestSession struct {
+	session   session.UserSession
+	accountID types.AccountID
+}
+
+// shellSession returns the live session injected by shellHandler. Calling it
+// from an unwrapped route is a wiring bug, so fail loudly rather than
+// authorizing with a zero-value credential.
+func shellSession(req *http.Request) (session.UserSession, types.AccountID) {
+	v, ok := req.Context().Value(shellSessionCtxKey{}).(shellRequestSession)
+	if !ok {
+		panic("shell bridge handler called outside shellHandler")
+	}
+	return v.session, v.accountID
+}
+
+type shellOptions struct {
+	// bodyLimit overrides shellDefaultBodyLimit. A negative value disables
+	// the wrapper's limit (the handler enforces its own, e.g. package
+	// upload).
+	bodyLimit int64
+}
+
+// shellHandler wraps a shell bridge handler with the session, CSRF and body
+// size guards every endpoint needs. Unsafe methods require the per-session
+// X-Tempest-CSRF header; requests that carry a body get a MaxBytesReader with
+// the route's limit. The resolved session is passed to the handler through
+// the request context (see shellSession).
+func (s *server) shellHandler(h http.HandlerFunc, opts shellOptions) http.HandlerFunc {
+	limit := opts.bodyLimit
+	if limit == 0 {
+		limit = shellDefaultBodyLimit
+	}
+	return func(w http.ResponseWriter, req *http.Request) {
+		sess, accountID, ok := s.requireShellSession(w, req)
+		if !ok {
+			return
+		}
+		if !s.requireShellCSRF(w, req, sess) {
+			return
+		}
+		if limit > 0 && req.Method != http.MethodGet && req.Method != http.MethodHead &&
+			req.Method != http.MethodOptions && req.Body != nil && req.Body != http.NoBody {
+			req.Body = http.MaxBytesReader(w, req.Body, limit)
+		}
+		ctx := context.WithValue(req.Context(), shellSessionCtxKey{}, shellRequestSession{
+			session:   sess,
+			accountID: accountID,
+		})
+		h(w, req.WithContext(ctx))
+	}
+}
+
+// shellRoute registers a guarded shell bridge endpoint on the root host.
+func (s *server) shellRoute(r *mux.Router, method, path string, h http.HandlerFunc) {
+	s.shellRouteOpts(r, method, path, h, shellOptions{})
+}
+
+// shellRouteOpts is shellRoute with non-default body handling.
+func (s *server) shellRouteOpts(r *mux.Router, method, path string, h http.HandlerFunc, opts shellOptions) {
+	r.Host(s.cfg.HTTP.RootDomain).Path(path).Methods(method).
+		HandlerFunc(s.shellHandler(h, opts))
+}
+
 // registerShellBridge installs the /shell/api/ routes on the root host. Later
-// bridge steps add their endpoints here.
+// bridge steps add more endpoints here.
 func (s *server) registerShellBridge(r *mux.Router) {
-	// Each chain starts from r: gorilla/mux mutates a Route in place, so a
-	// shared host route would accumulate every path matcher.
+	// Bootstrap is the one public route: it mints a guest identity and does
+	// not require an existing session. It checks Origin itself.
 	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/bootstrap").Methods(http.MethodGet).
 		HandlerFunc(s.handleShellBootstrap)
 	// M12-03: locale catalog and the email login-token request.
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/locale/{locale}").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellLocale)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/login/email").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellLoginEmail)
+	s.shellRoute(r, http.MethodGet, "/shell/api/locale/{locale}", s.handleShellLocale)
+	s.shellRoute(r, http.MethodPost, "/shell/api/login/email", s.handleShellLoginEmail)
 	// M12-04: grain snapshot and lifecycle endpoints.
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellGrains)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellCreateGrain)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/rename").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellRenameGrain)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/trash").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellTrashGrain)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/restore").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellRestoreGrain)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/delete").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellDeleteGrain)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/restart").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellRestartGrain)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/update-app").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellUpdateGrainApp)
+	s.shellRoute(r, http.MethodGet, "/shell/api/grains", s.handleShellGrains)
+	s.shellRoute(r, http.MethodPost, "/shell/api/grains", s.handleShellCreateGrain)
+	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/rename", s.handleShellRenameGrain)
+	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/trash", s.handleShellTrashGrain)
+	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/restore", s.handleShellRestoreGrain)
+	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/delete", s.handleShellDeleteGrain)
+	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/restart", s.handleShellRestartGrain)
+	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/update-app", s.handleShellUpdateGrainApp)
 	// M12-07: grouped apps list, upload install and uninstall.
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/apps").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellApps)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/packages/install").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellInstallPackage)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/packages/{id}/uninstall").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellUninstallPackage)
+	s.shellRoute(r, http.MethodGet, "/shell/api/apps", s.handleShellApps)
+	// Package upload streams its body through its own installURLMaxSize
+	// MaxBytesReader, so the wrapper's JSON cap is disabled.
+	s.shellRouteOpts(r, http.MethodPost, "/shell/api/packages/install",
+		s.handleShellInstallPackage, shellOptions{bodyLimit: -1})
+	s.shellRoute(r, http.MethodPost, "/shell/api/packages/{id}/uninstall", s.handleShellUninstallPackage)
 	// M12-09: grain debug log, usage, capabilities and capability revoke.
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/debug-log").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellDebugLog)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/usage").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellUsage)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/capabilities").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellCapabilities)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/capabilities/revoke").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellRevokeCapability)
+	s.shellRoute(r, http.MethodGet, "/shell/api/grains/{id}/debug-log", s.handleShellDebugLog)
+	s.shellRoute(r, http.MethodGet, "/shell/api/grains/{id}/usage", s.handleShellUsage)
+	s.shellRoute(r, http.MethodGet, "/shell/api/grains/{id}/capabilities", s.handleShellCapabilities)
+	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/capabilities/revoke", s.handleShellRevokeCapability)
 	// M12-11: sharing tokens, grants, account lookup and share-link redeem.
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/sharing-tokens").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellMakeSharingToken)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/sharing-tokens").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellListSharingTokens)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/sharing-tokens/revoke").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellRevokeSharingToken)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/sharing-links").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellSharingLinks)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/grants").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellListGrants)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/grants").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellAddGrant)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/grains/{id}/grants/remove").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellRemoveGrant)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/accounts").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellAccountsLookup)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/share-links/redeem").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellRedeemShareLink)
+	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/sharing-tokens", s.handleShellMakeSharingToken)
+	s.shellRoute(r, http.MethodGet, "/shell/api/grains/{id}/sharing-tokens", s.handleShellListSharingTokens)
+	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/sharing-tokens/revoke", s.handleShellRevokeSharingToken)
+	s.shellRoute(r, http.MethodGet, "/shell/api/sharing-links", s.handleShellSharingLinks)
+	s.shellRoute(r, http.MethodGet, "/shell/api/grains/{id}/grants", s.handleShellListGrants)
+	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/grants", s.handleShellAddGrant)
+	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/grants/remove", s.handleShellRemoveGrant)
+	s.shellRoute(r, http.MethodGet, "/shell/api/accounts", s.handleShellAccountsLookup)
+	s.shellRoute(r, http.MethodPost, "/shell/api/share-links/redeem", s.handleShellRedeemShareLink)
 	// M12-14: activity feed and ongoing notifications.
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/activity").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellActivity)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/activity/read").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellMarkActivityRead)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/notifications").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellNotifications)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/notifications/{id}/dismiss").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellDismissNotification)
+	s.shellRoute(r, http.MethodGet, "/shell/api/activity", s.handleShellActivity)
+	s.shellRoute(r, http.MethodPost, "/shell/api/activity/read", s.handleShellMarkActivityRead)
+	s.shellRoute(r, http.MethodGet, "/shell/api/notifications", s.handleShellNotifications)
+	s.shellRoute(r, http.MethodPost, "/shell/api/notifications/{id}/dismiss", s.handleShellDismissNotification)
 	// M12-16: powerbox offer events, pending offers, accept, match and request.
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/events").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellEvents)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/powerbox/offers").Methods(http.MethodGet).
-		HandlerFunc(s.handleShellPendingOffers)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/powerbox/offers/{token}/accept").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellAcceptOffer)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/powerbox/requests/match").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellPowerboxMatch)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/powerbox/requests/begin").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellPowerboxBeginRequest)
-	r.Host(s.cfg.HTTP.RootDomain).Path("/shell/api/powerbox/requests/network").Methods(http.MethodPost).
-		HandlerFunc(s.handleShellPowerboxNetworkRequest)
+	s.shellRoute(r, http.MethodGet, "/shell/api/events", s.handleShellEvents)
+	s.shellRoute(r, http.MethodGet, "/shell/api/powerbox/offers", s.handleShellPendingOffers)
+	s.shellRoute(r, http.MethodPost, "/shell/api/powerbox/offers/{token}/accept", s.handleShellAcceptOffer)
+	// Powerbox queries carry capnp descriptor bytes, so they get a larger
+	// body limit than ordinary JSON.
+	s.shellRouteOpts(r, http.MethodPost, "/shell/api/powerbox/requests/match",
+		s.handleShellPowerboxMatch, shellOptions{bodyLimit: 1 << 20})
+	s.shellRouteOpts(r, http.MethodPost, "/shell/api/powerbox/requests/begin",
+		s.handleShellPowerboxBeginRequest, shellOptions{bodyLimit: 1 << 20})
+	s.shellRoute(r, http.MethodPost, "/shell/api/powerbox/requests/network", s.handleShellPowerboxNetworkRequest)
 }

@@ -119,10 +119,7 @@ func (s *server) writeShellPanelError(
 
 // handleShellDebugLog implements GET /shell/api/grains/{id}/debug-log?sinceSeq=N.
 func (s *server) handleShellDebugLog(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
+	sess, _ := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 
 	var since uint64
@@ -158,10 +155,7 @@ func (s *server) handleShellDebugLog(w http.ResponseWriter, req *http.Request) {
 
 // handleShellUsage implements GET /shell/api/grains/{id}/usage.
 func (s *server) handleShellUsage(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
+	sess, _ := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 
 	usage, disk, err := s.shellGrainController(sess, id).usageSnapshot(req.Context())
@@ -203,10 +197,7 @@ func (s *server) handleShellUsage(w http.ResponseWriter, req *http.Request) {
 
 // handleShellCapabilities implements GET /shell/api/grains/{id}/capabilities.
 func (s *server) handleShellCapabilities(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
+	sess, _ := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 
 	offered, saved, err := s.shellGrainController(sess, id).listCapabilities(req.Context())
@@ -286,17 +277,11 @@ func decodeShellHashPrefix(s string) ([]byte, error) {
 // ambiguous and missing are 200 with ok=false/ok=true, a trashed grain is 409
 // and authorization/IO failures map to 403/404/500.
 func (s *server) handleShellRevokeCapability(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, _ := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 
 	var payload shellRevokeCapabilityRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return

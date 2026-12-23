@@ -214,10 +214,7 @@ func (s *server) shellGrainDTOs(
 // caller's live and trashed grain lists as plain DTOs, with update state from
 // one bulk UpdatableGrains query and a fresh grain session token per grain.
 func (s *server) handleShellGrains(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
+	sess, accountID := shellSession(req)
 	ctx := req.Context()
 	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
@@ -439,16 +436,10 @@ type shellCreateGrainRequest struct {
 // a grain from an installed package action. The title is computed server-side
 // from the manifest and the request locale, the same text the wasm shell used.
 func (s *server) handleShellCreateGrain(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, accountID := shellSession(req)
 
 	var payload shellCreateGrainRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -591,13 +582,7 @@ type shellRenameGrainRequest struct {
 // session token or container state is touched (a rename must not reload the
 // iframe).
 func (s *server) handleShellRenameGrain(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, _ := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 	if id == "" {
 		s.writeJSONError(w, http.StatusNotFound, "no such grain")
@@ -605,7 +590,7 @@ func (s *server) handleShellRenameGrain(w http.ResponseWriter, req *http.Request
 	}
 
 	var payload shellRenameGrainRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -637,7 +622,7 @@ func (s *server) handleShellRenameGrain(w http.ResponseWriter, req *http.Request
 	})
 }
 
-// shellLifecycleAction wraps the shared session/CSRF/id checks for the grain
+// shellLifecycleAction reads the guarded session and grain id for the grain
 // lifecycle POST handlers. action runs the same controller code as the capnp
 // method and returns its error; success answers {"ok":true}.
 func (s *server) shellLifecycleAction(
@@ -645,13 +630,7 @@ func (s *server) shellLifecycleAction(
 	req *http.Request,
 	action func(sess session.UserSession, id types.GrainID) error,
 ) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, _ := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 	if id == "" {
 		s.writeJSONError(w, http.StatusNotFound, "no such grain")
@@ -724,13 +703,7 @@ type shellUpdateGrainAppResponse struct {
 // are 200 with ok=false and a user-facing message; authorization and IO
 // failures are JSON errors.
 func (s *server) handleShellUpdateGrainApp(w http.ResponseWriter, req *http.Request) {
-	sess, _, found := s.requireShellSession(w, req)
-	if !found {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, _ := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 	if id == "" {
 		s.writeJSONError(w, http.StatusNotFound, "no such grain")

@@ -101,6 +101,15 @@ HTTP/WebSocket, email, and other platform capabilities.
   `POST /grain/restore` uploads run concurrently globally, and at most one per
   account; further requests are refused with 429 before their body is read, so
   they create no temp file and no grain.
+- Shell bridge and signup body limits: every `/shell/api/` route except
+  bootstrap is registered through `shellHandler`, which enforces the session
+  and `X-Tempest-CSRF` checks and applies a 64 KiB `MaxBytesReader` to
+  ordinary JSON requests (1 MiB for the powerbox query endpoints; package
+  upload keeps its own 200 MiB limit). `POST /signup/{token}` bounds its form
+  body at 16 KiB and validates the invite token before parsing the form name,
+  so an unauthenticated caller cannot make the server parse multi-megabyte
+  forms. `TestShellBridgeRoutesGuarded` walks the registered bridge routes to
+  keep the wrapper from being bypassed.
 
 ## HTTP response headers
 

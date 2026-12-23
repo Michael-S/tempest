@@ -41,8 +41,12 @@ gates (see [Accessibility](accessibility.md)).
 
 The server-side shell bridge (`/shell/api/`, `internal/server/main/shell_bridge*.go`)
 is covered by ordinary host Go tests in `internal/server/main`: they exercise
-bootstrap, session and CSRF handling through the real `server.Handler()`. The
-browser-side JSON usage is covered by the JS tests introduced in later steps.
+bootstrap, session and CSRF handling through the real `server.Handler()`.
+`TestShellBridgeRoutesGuarded` walks every registered bridge route and checks
+that the shared wrapper rejects unauthenticated calls and CSRF-less mutations;
+`TestShellBridgeDefaultBodyCap` covers the wrapper's 64 KiB JSON body limit.
+The browser-side JSON usage is covered by the JS tests introduced in later
+steps.
 The bridge endpoints and DTO shapes are documented in
 [Shell bridge API](shell-bridge.md).
 

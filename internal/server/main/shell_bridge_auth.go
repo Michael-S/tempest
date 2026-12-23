@@ -188,16 +188,10 @@ type shellLoginEmailRequest struct {
 // session-gated, CSRF required, accepts {"address":"..."} and sends the same
 // login token email the capnp Authenticator capability sends.
 func (s *server) handleShellLoginEmail(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, _ := shellSession(req)
 
 	var payload shellLoginEmailRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return

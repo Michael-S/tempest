@@ -234,10 +234,7 @@ func (s *shellPowerboxEventSink) Offer(_ context.Context, p external.ServerEvent
 // handleShellEvents implements GET /shell/api/events: a Server-Sent Events
 // stream of powerbox offers for the caller's account and user session.
 func (s *server) handleShellEvents(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
+	sess, accountID := shellSession(req)
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		s.log.Error("shell events: response writer cannot flush")
@@ -286,10 +283,7 @@ func (s *server) handleShellEvents(w http.ResponseWriter, req *http.Request) {
 // catch-up listing of offers still waiting for this account and user session,
 // oldest first.
 func (s *server) handleShellPendingOffers(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
+	sess, accountID := shellSession(req)
 	snapshots := s.powerbox.pendingOffers(accountID, session.IDKey(sess.SessionID))
 	offers := make([]shellPowerboxOfferDTO, 0, len(snapshots))
 	for _, snapshot := range snapshots {
@@ -304,13 +298,7 @@ func (s *server) handleShellPendingOffers(w http.ResponseWriter, req *http.Reque
 // same code ExternalApi.acceptOffer uses, so the token binding and capability
 // release rules match; the registration is left in place on a wrong session.
 func (s *server) handleShellAcceptOffer(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, accountID := shellSession(req)
 	token := mux.Vars(req)["token"]
 	if token == "" {
 		s.writeJSONError(w, http.StatusNotFound, ErrPowerboxTokenInvalid.Error())
@@ -318,7 +306,7 @@ func (s *server) handleShellAcceptOffer(w http.ResponseWriter, req *http.Request
 	}
 
 	var payload shellAcceptOfferRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -359,16 +347,10 @@ func (s *server) handleShellAcceptOffer(w http.ResponseWriter, req *http.Request
 // network candidate plus one candidate per keyring grain whose cached
 // matchRequests fulfil a query entry, sorted by title then grain id.
 func (s *server) handleShellPowerboxMatch(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	_, accountID := shellSession(req)
 
 	var payload shellPowerboxMatchRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<20))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -476,16 +458,10 @@ func (s *server) handleShellPowerboxMatch(w http.ResponseWriter, req *http.Reque
 // both grains, the picked grain is started lazily, and the returned token is
 // claimable only from the requesting grain's session.
 func (s *server) handleShellPowerboxBeginRequest(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, accountID := shellSession(req)
 
 	var payload shellPowerboxBeginRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<20))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -525,16 +501,10 @@ func (s *server) handleShellPowerboxBeginRequest(w http.ResponseWriter, req *htt
 // access and the IP policy are checked at approval time, and the capability
 // re-checks the policy on every call.
 func (s *server) handleShellPowerboxNetworkRequest(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, accountID := shellSession(req)
 
 	var payload shellPowerboxNetworkRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return

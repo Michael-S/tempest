@@ -7,9 +7,19 @@ implemented in `internal/server/main/shell_bridge.go` and shared by every
 bridge step; the grain endpoints below live in
 `internal/server/main/shell_bridge_grains.go`.
 
-Every mutating endpoint requires a live session (`requireShellSession`) and
-the per-session `X-Tempest-CSRF` header (`requireShellCSRF`); a guest identity
-is a live session for reads, but creating a grain requires the user role.
+Every route except `GET /shell/api/bootstrap` is registered through
+`shellRoute`/`shellRouteOpts`, which wrap the handler in `shellHandler`
+(`internal/server/main/shell_bridge.go`). The wrapper resolves the live session
+with `requireShellSession`, requires the per-session `X-Tempest-CSRF` header
+(`requireShellCSRF`) on unsafe methods, and bounds request bodies with
+`MaxBytesReader`: 64 KiB by default for JSON endpoints, 1 MiB for the two
+powerbox query endpoints (`/shell/api/powerbox/requests/match` and `/begin`),
+and no wrapper cap for `POST /shell/api/packages/install`, which enforces its
+own 200 MiB limit. Handlers read the resolved session from the request context
+via `shellSession(req)` instead of calling the guards themselves. Bootstrap is
+the one public route: it mints a guest identity and checks Origin itself. A
+guest identity is a live session for reads, but creating a grain requires the
+user role.
 
 ## Grain snapshot
 

@@ -85,10 +85,7 @@ func (s *server) requireShellUserRole(
 
 // handleShellActivity implements GET /shell/api/activity?since=<uint64>.
 func (s *server) handleShellActivity(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
+	sess, accountID := shellSession(req)
 	var since uint64
 	if raw := req.URL.Query().Get("since"); raw != "" {
 		v, err := strconv.ParseUint(raw, 10, 64)
@@ -152,15 +149,9 @@ func (s *server) handleShellActivity(w http.ResponseWriter, req *http.Request) {
 // body {"ids":[0,1]}. It marks only the caller's rows and returns the
 // recomputed unread count.
 func (s *server) handleShellMarkActivityRead(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, accountID := shellSession(req)
 	var payload shellMarkActivityReadRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10))
+	dec := json.NewDecoder(req.Body)
 	if err := dec.Decode(&payload); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -197,10 +188,7 @@ func (s *server) handleShellMarkActivityRead(w http.ResponseWriter, req *http.Re
 
 // handleShellNotifications implements GET /shell/api/notifications.
 func (s *server) handleShellNotifications(w http.ResponseWriter, req *http.Request) {
-	sess, accountID, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
+	sess, accountID := shellSession(req)
 	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("shell notifications: beginning transaction", "error", err)
@@ -245,13 +233,7 @@ func (s *server) handleShellNotifications(w http.ResponseWriter, req *http.Reque
 // already-ended ids alike, and only an owned row releases the stay-awake
 // handle.
 func (s *server) handleShellDismissNotification(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireShellSession(w, req)
-	if !ok {
-		return
-	}
-	if !s.requireShellCSRF(w, req, sess) {
-		return
-	}
+	sess, _ := shellSession(req)
 	id := mux.Vars(req)["id"]
 	if id == "" {
 		s.writeJSONError(w, http.StatusNotFound, "no such notification")

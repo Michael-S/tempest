@@ -164,6 +164,11 @@ func (s *server) signupProviders() []signupProvider {
 	return ret
 }
 
+// signupFormBodyLimit bounds the signup form body. The fields are a name and
+// the invite path token, so 16 KiB is generous while keeping an invalid-token
+// POST from making the server parse megabytes.
+const signupFormBodyLimit int64 = 16 << 10
+
 // handleSignupSubmit implements POST /signup/{token}. It creates the account
 // and its dev credential and marks the invite used in one transaction, then
 // starts the session in a second transaction. The order matters: a session
@@ -172,7 +177,10 @@ func (s *server) signupProviders() []signupProvider {
 func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 	token := mux.Vars(req)["token"]
 	tokenHash := inviteTokenHash(token)
-	name := strings.TrimSpace(req.FormValue("name"))
+	// Bound the form before any parsing: an unauthenticated caller can post
+	// to any token path, so the body must not be allowed to reach Go's
+	// multi-megabyte form limits.
+	req.Body = http.MaxBytesReader(w, req.Body, signupFormBodyLimit)
 	// Read settings before the transaction (M5-07).
 	demoBanner, demoNotice := s.demoPageBanner()
 
@@ -189,6 +197,10 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, msg, status)
 		return
 	}
+	// Parse the (bounded) form only after the invite token is known to be
+	// valid, so an invalid or expired token never shapes the response by
+	// how much form data it sent.
+	name := strings.TrimSpace(req.FormValue("name"))
 	branding := s.signupBranding(tx, req, inv.Email)
 
 	if name == "" {
