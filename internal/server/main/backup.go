@@ -17,6 +17,7 @@ import (
 	"capnproto.org/go/capnp/v3"
 	"github.com/gorilla/mux"
 	"zenhack.net/go/tempest/capnp/grain"
+	"zenhack.net/go/tempest/internal/common/atomicfile"
 	"zenhack.net/go/tempest/internal/common/types"
 	serverbackup "zenhack.net/go/tempest/internal/server/backup"
 	"zenhack.net/go/tempest/internal/server/database"
@@ -340,35 +341,14 @@ func writeGrainBackup(w io.Writer, metaBytes []byte, sandboxDir string) error {
 }
 
 func writeGrainBackupToFile(path string, metaBytes []byte, sandboxDir string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return fmt.Errorf("creating backup directory: %w", err)
-	}
 	// Write to a temporary file in the destination directory and rename into
 	// place, so an interrupted update never leaves a truncated file that
 	// looks like a backup. CreateTemp opens it 0600, matching the grains
 	// directory's privacy.
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("creating backup file: %w", err)
-	}
-	tmpName := tmp.Name()
-	if err := writeGrainBackup(tmp, metaBytes, sandboxDir); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
-		return err
+	if err := atomicfile.Write(path, 0600, func(w io.Writer) error {
+		return writeGrainBackup(w, metaBytes, sandboxDir)
+	}); err != nil {
+		return fmt.Errorf("writing backup file: %w", err)
 	}
 	return nil
 }

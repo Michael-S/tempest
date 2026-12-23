@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"zenhack.net/go/tempest/internal/common/atomicfile"
 )
 
 // File names inside a certificate store directory (R1).
@@ -97,7 +99,7 @@ func WriteCert(dir string, certPEM, keyPEM []byte) (Meta, error) {
 		{MetaFileName, metaBytes, 0644},
 	}
 	for _, f := range files {
-		if err := writeFileAtomic(filepath.Join(dir, f.name), f.data, f.mode); err != nil {
+		if err := atomicfile.WriteFile(filepath.Join(dir, f.name), f.data, f.mode); err != nil {
 			return Meta{}, fmt.Errorf("tls: writing %s: %w", f.name, err)
 		}
 	}
@@ -124,7 +126,7 @@ func WriteSelfSigned(dir string, bundle *SelfSignedBundle) (Meta, error) {
 		{CAKeyFileName, bundle.CAKeyPEM, 0600},
 		{CAFileName, bundle.CAPEM, 0644},
 	} {
-		if err := writeFileAtomic(filepath.Join(dir, f.name), f.data, f.mode); err != nil {
+		if err := atomicfile.WriteFile(filepath.Join(dir, f.name), f.data, f.mode); err != nil {
 			return Meta{}, fmt.Errorf("tls: writing %s: %w", f.name, err)
 		}
 	}
@@ -211,43 +213,4 @@ func Fingerprint(cert *x509.Certificate) string {
 		b.WriteString(hexBytes[i : i+2])
 	}
 	return b.String()
-}
-
-// writeFileAtomic writes data to path via a temporary file in the same
-// directory and a rename, creating the parent directory with mode 0700.
-func writeFileAtomic(path string, data []byte, mode fs.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return nil
 }

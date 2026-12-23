@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"path/filepath"
 
 	"github.com/go-acme/lego/v4/certcrypto"
 	"github.com/go-acme/lego/v4/certificate"
@@ -18,6 +17,7 @@ import (
 	"github.com/go-acme/lego/v4/lego"
 	"github.com/go-acme/lego/v4/providers/dns"
 	"github.com/go-acme/lego/v4/registration"
+	"zenhack.net/go/tempest/internal/common/atomicfile"
 	"zenhack.net/go/tempest/internal/server/settings"
 	"zenhack.net/go/util/exn"
 )
@@ -199,7 +199,7 @@ func (c *Config) ensureAccountKey() error {
 		return err
 	}
 	if c.AccountKeyPath != "" {
-		if err := writeFileAtomic(c.AccountKeyPath, certcrypto.PEMEncode(key), 0600); err != nil {
+		if err := atomicfile.WriteFile(c.AccountKeyPath, certcrypto.PEMEncode(key), 0600); err != nil {
 			return err
 		}
 	}
@@ -236,44 +236,5 @@ func (c *Config) saveRegistration() error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(c.RegistrationPath, append(data, '\n'), 0600)
-}
-
-// writeFileAtomic writes data to path via a temporary file in the same
-// directory and a rename, creating the parent directory with mode 0700.
-func writeFileAtomic(path string, data []byte, mode fs.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return nil
+	return atomicfile.WriteFile(c.RegistrationPath, append(data, '\n'), 0600)
 }

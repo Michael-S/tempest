@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"zenhack.net/go/tempest/internal/common/atomicfile"
 )
 
 const (
@@ -272,7 +274,7 @@ func (m *Manager) reserveAttempt(now time.Time) error {
 		if err != nil {
 			return err
 		}
-		if err := writeFileAtomic(m.opts.AttemptsPath, append(data, '\n'), 0600); err != nil {
+		if err := atomicfile.WriteFile(m.opts.AttemptsPath, append(data, '\n'), 0600); err != nil {
 			return fmt.Errorf("tls: persisting ACME attempts: %w", err)
 		}
 	}

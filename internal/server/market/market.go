@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"zenhack.net/go/tempest/internal/common/atomicfile"
 	"zenhack.net/go/tempest/internal/server/settings"
 	"zenhack.net/go/tempest/internal/server/update"
 )
@@ -503,7 +504,7 @@ func (s *Service) Icon(ctx context.Context, appID string) ([]byte, string, error
 	}
 	ext := iconExtensionForContentType(contentType)
 	cachePath := filepath.Join(iconsDir, appID+ext)
-	if err := writeFileAtomic(cachePath, data, 0600); err != nil {
+	if err := atomicfile.WriteFile(cachePath, data, 0600); err != nil {
 		return nil, "", fmt.Errorf("caching app icon: %w", err)
 	}
 	return data, contentType, nil
@@ -556,7 +557,7 @@ func (s *Service) readMeta() (cacheMeta, bool) {
 }
 
 func (s *Service) writeCache(body []byte, m cacheMeta) error {
-	if err := writeFileAtomic(s.cachePath(), body, 0600); err != nil {
+	if err := atomicfile.WriteFile(s.cachePath(), body, 0600); err != nil {
 		return err
 	}
 	return s.writeMeta(m)
@@ -567,7 +568,7 @@ func (s *Service) writeMeta(m cacheMeta) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.metaPath(), data, 0600)
+	return atomicfile.WriteFile(s.metaPath(), data, 0600)
 }
 
 // verifyIndex checks the inline Ed25519 signature over the exact signed bytes
@@ -822,37 +823,6 @@ func readLimited(r io.Reader, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("response exceeds %d bytes", limit)
 	}
 	return data, nil
-}
-
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	if err := f.Chmod(mode); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
 }
 
 // BuildListing converts an index entry into the normalized API shape. The
