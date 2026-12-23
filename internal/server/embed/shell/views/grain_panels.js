@@ -22,6 +22,7 @@ import {
   formatCPUSeconds,
   formatCPUPercent,
   formatUnixDate,
+  numberOrZero,
 } from "./format.js";
 
 function resolveNavigator() {
@@ -90,11 +91,6 @@ export function debugLogCopyText(og) {
     out += debugLogLineText(line) + "\n";
   }
   return out;
-}
-
-function numberOrZero(value) {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : 0;
 }
 
 function countText(value) {

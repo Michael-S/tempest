@@ -9,7 +9,9 @@
 
 import {
   closeButton,
+  confirmMessage,
   el,
+  isChecked,
   replaceChildren,
   setAttr,
   setText,
@@ -31,26 +33,7 @@ import {
   sharePermissionSummary,
 } from "./sharing_format.js";
 
-function confirmMessage(text) {
-  const win = globalThis.window;
-  if (win && typeof win.confirm === "function") {
-    return !!win.confirm(text);
-  }
-  if (typeof globalThis.confirm === "function") {
-    return !!globalThis.confirm(text);
-  }
-  return false;
-}
 
-function isChecked(input) {
-  if (input && typeof input.checked === "boolean") {
-    return input.checked;
-  }
-  if (input && typeof input.hasAttribute === "function") {
-    return input.hasAttribute("checked");
-  }
-  return false;
-}
 
 const EXPIRY_OPTIONS = [
   [0],

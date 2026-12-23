@@ -11,6 +11,7 @@
 // server (internal/common/powerbox), and this module only forwards the strings.
 
 import { apiFetch } from "./api.js";
+import { currentLocation } from "./dom.js";
 import { navigate } from "./router.js";
 import {
   addWindowListener,
@@ -186,15 +187,6 @@ function translate(key, ...args) {
   return key;
 }
 
-function currentLocation() {
-  if (globalThis.window && globalThis.window.location) {
-    return globalThis.window.location;
-  }
-  if (typeof globalThis.location !== "undefined") {
-    return globalThis.location;
-  }
-  return { host: "", protocol: "http:" };
-}
 
 function offerList() {
   if (!Array.isArray(state.offers)) {

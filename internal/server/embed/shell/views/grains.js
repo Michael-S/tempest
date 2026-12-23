@@ -7,12 +7,14 @@
 // Importing this module registers the routes and the initial snapshot load.
 
 import {
+  confirmMessage,
   el,
   replaceChildren,
   setAttr,
   setHidden,
   setText,
 } from "../dom.js";
+import { versionText } from "./format.js";
 import {
   deleteGrain,
   getRouteView,
@@ -50,26 +52,7 @@ function sortedGrains(map) {
   return list;
 }
 
-// confirmMessage uses the browser's modal confirmation (window.confirm), the
-// same mechanism the wasm shell used for destructive actions. Tests replace
-// window.confirm on the DOM stub.
-function confirmMessage(text) {
-  const win = globalThis.window;
-  if (win && typeof win.confirm === "function") {
-    return !!win.confirm(text);
-  }
-  if (typeof globalThis.confirm === "function") {
-    return !!globalThis.confirm(text);
-  }
-  return false;
-}
 
-function versionText(value) {
-  if (value === null || value === undefined || value === "") {
-    return "0";
-  }
-  return String(value);
-}
 
 // makeGrainRow builds one <li><span class="grain-list-item"> row: a title
 // link and, when the grain has an available update, either the update button

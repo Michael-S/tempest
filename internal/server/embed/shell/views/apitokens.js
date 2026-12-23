@@ -7,7 +7,15 @@
 // textContent/el, never innerHTML. Importing this module registers the route,
 // the route-enter load and the show-once token navigation cleanup.
 
-import { el, replaceChildren, setAttr, setText, syncChildren } from "../dom.js";
+import {
+  el,
+  isChecked,
+  replaceChildren,
+  setAttr,
+  setText,
+  syncChildren,
+} from "../dom.js";
+import { pad2 } from "./format.js";
 import {
   dispatch,
   createAPIToken,
@@ -19,9 +27,6 @@ import {
   state,
 } from "../state.js";
 
-function pad2(n) {
-  return String(n).padStart(2, "0");
-}
 
 const RFC3339_RE =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -51,15 +56,6 @@ function hasUserSession(st) {
   return !!(st.session && st.session.hasUser);
 }
 
-function isChecked(input) {
-  if (input && typeof input.checked === "boolean") {
-    return input.checked;
-  }
-  if (input && typeof input.hasAttribute === "function") {
-    return input.hasAttribute("checked");
-  }
-  return false;
-}
 
 // sortedGrains mirrors the wasm shell's grain selector: every keyring grain
 // sorted by title then id (a missing title falls back to the id for display).

@@ -11,7 +11,16 @@
 // editing text never loses focus or caret and a server value update is written
 // into the existing input.
 
-import { el, replaceChildren, setAttr, setText, syncChildren } from "../dom.js";
+import {
+  confirmMessage,
+  el,
+  isChecked,
+  replaceChildren,
+  setAttr,
+  setText,
+  syncChildren,
+} from "../dom.js";
+import { pad2 } from "./format.js";
 import {
   dispatch,
   loadAccountProfile,
@@ -26,9 +35,6 @@ import {
   uploadAvatar,
 } from "../state.js";
 
-function pad2(n) {
-  return String(n).padStart(2, "0");
-}
 
 // formatSessionTime formats an RFC3339 timestamp as local "YYYY-MM-DD HH:MM".
 // An empty, zero (Go's 0001-01-01T00:00:00Z) or unparseable value returns ""
@@ -63,26 +69,7 @@ export function avatarSrc(url, version) {
   return `${base}${sep}v=${Math.trunc(n)}`;
 }
 
-function confirmMessage(text) {
-  const win = globalThis.window;
-  if (win && typeof win.confirm === "function") {
-    return !!win.confirm(text);
-  }
-  if (typeof globalThis.confirm === "function") {
-    return !!globalThis.confirm(text);
-  }
-  return false;
-}
 
-function isChecked(input) {
-  if (input && typeof input.checked === "boolean") {
-    return input.checked;
-  }
-  if (input && typeof input.hasAttribute === "function") {
-    return input.hasAttribute("checked");
-  }
-  return false;
-}
 
 function hasUserSession(st) {
   return !!(st.session && st.session.hasUser);

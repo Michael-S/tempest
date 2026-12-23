@@ -2,7 +2,7 @@
 // (M12-10). They mirror the wasm shell's view_grains.go formatting exactly and
 // take no DOM or state dependency so they can be unit-tested directly.
 
-function numberOrZero(value) {
+export function numberOrZero(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
 }
@@ -35,7 +35,7 @@ export function formatCPUPercent(quota, period) {
   return `${((q * 100) / p).toFixed(0)}%`;
 }
 
-function pad2(n) {
+export function pad2(n) {
   return String(n).padStart(2, "0");
 }
 
@@ -78,6 +78,14 @@ export function formatUnixDate(seconds) {
     return "";
   }
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+// versionText renders an app version, showing "0" for a missing value.
+export function versionText(value) {
+  if (value === null || value === undefined || value === "") {
+    return "0";
+  }
+  return String(value);
 }
 
 // capabilityKindText translates the server's kind string for display.

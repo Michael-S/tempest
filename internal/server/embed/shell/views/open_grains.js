@@ -7,7 +7,17 @@
 // for as long as its slot holds the same grain, and only an explicit close
 // replaces it with a div.dummy-node. Never splice or reorder the slot list.
 
-import { closeButton, el, syncChildren, replaceChildren, setAttr, setText } from "../dom.js";
+import {
+  closeButton,
+  confirmMessage,
+  currentLocation,
+  el,
+  setAttr,
+  setText,
+  replaceChildren,
+  syncChildren,
+} from "../dom.js";
+import { versionText } from "./format.js";
 import {
   closeGrain,
   downloadBackup,
@@ -20,23 +30,7 @@ import {
 import { tabID } from "../tabs.js";
 import { createDebugLogPanel, createUsagePanel } from "./grain_panels.js";
 
-function versionText(value) {
-  if (value === null || value === undefined || value === "") {
-    return "0";
-  }
-  return String(value);
-}
 
-function confirmMessage(text) {
-  const win = globalThis.window;
-  if (win && typeof win.confirm === "function") {
-    return !!win.confirm(text);
-  }
-  if (typeof globalThis.confirm === "function") {
-    return !!globalThis.confirm(text);
-  }
-  return false;
-}
 
 function makeOpenGrainRow(id, options, closeLabel) {
   const link = el("a", { class: "open-grain-tab__title" });
@@ -334,15 +328,6 @@ function dummyNode() {
   return el("div", { class: "dummy-node" });
 }
 
-function currentLocation() {
-  if (globalThis.window && globalThis.window.location) {
-    return globalThis.window.location;
-  }
-  if (typeof globalThis.location !== "undefined") {
-    return globalThis.location;
-  }
-  return { protocol: "http:", host: "" };
-}
 
 // grainIframeURL builds the exact wasm shell URL: scheme from
 // location.protocol, host ui-<subdomain>.<host>, path /_sandstorm-init and

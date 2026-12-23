@@ -194,3 +194,41 @@ export function syncChildren(node, nodes) {
     node.insertBefore(child, at);
   }
 }
+
+// confirmMessage shows the browser's modal confirm dialog and returns whether
+// the user accepted. It finds the dialog through globalThis so tests can
+// replace window.confirm on the DOM stub.
+export function confirmMessage(text) {
+  const win = globalThis.window;
+  if (win && typeof win.confirm === "function") {
+    return !!win.confirm(text);
+  }
+  if (typeof globalThis.confirm === "function") {
+    return !!globalThis.confirm(text);
+  }
+  return false;
+}
+
+// isChecked reads a checkbox-like input's checked state, supporting both the
+// property form and the attribute form used by minimal test doubles.
+export function isChecked(input) {
+  if (input && typeof input.checked === "boolean") {
+    return input.checked;
+  }
+  if (input && typeof input.hasAttribute === "function") {
+    return input.hasAttribute("checked");
+  }
+  return false;
+}
+
+// currentLocation returns the page's Location object, or a minimal fallback
+// when running without a browser (unit tests).
+export function currentLocation() {
+  if (globalThis.window && globalThis.window.location) {
+    return globalThis.window.location;
+  }
+  if (typeof globalThis.location !== "undefined") {
+    return globalThis.location;
+  }
+  return { host: "", protocol: "http:" };
+}

@@ -8,6 +8,7 @@
 // activity route and the bootstrap hook that starts the single poll chain.
 
 import { el, replaceChildren, setText } from "../dom.js";
+import { pad2 } from "./format.js";
 import { navigate } from "../router.js";
 import {
   markActivityRead,
@@ -17,9 +18,6 @@ import {
   stopActivityPoll,
 } from "../state.js";
 
-function pad2(n) {
-  return String(n).padStart(2, "0");
-}
 
 // formatActivityTime formats Unix seconds as local "YYYY-MM-DD HH:MM" with
 // zero-padded components, matching the wasm shell's Go time layout.

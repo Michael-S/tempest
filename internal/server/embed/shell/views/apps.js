@@ -9,12 +9,15 @@
 // the app message actions and the initial list load.
 
 import {
+  confirmMessage,
   el,
+  isChecked,
   replaceChildren,
   setAttr,
   setHidden,
   setText,
 } from "../dom.js";
+import { versionText } from "./format.js";
 import {
   createGrainFromApp,
   installPackageFile,
@@ -28,23 +31,7 @@ import {
 // Icon context used by the apps page (appinfo.IconAppGrid).
 const ICON_CONTEXT = "appGrid";
 
-function confirmMessage(text) {
-  const win = globalThis.window;
-  if (win && typeof win.confirm === "function") {
-    return !!win.confirm(text);
-  }
-  if (typeof globalThis.confirm === "function") {
-    return !!globalThis.confirm(text);
-  }
-  return false;
-}
 
-function versionText(value) {
-  if (value === null || value === undefined || value === "") {
-    return "0";
-  }
-  return String(value);
-}
 
 // appTitle shows the app's own title, or the localized placeholder for an
 // unknown/empty one. App text is never passed through the catalog.
@@ -277,16 +264,6 @@ function createAppsView() {
       void installPackageFile(file);
     }
   });
-
-  function isChecked(target) {
-    if (target && typeof target.checked === "boolean") {
-      return target.checked;
-    }
-    if (target && typeof target.hasAttribute === "function") {
-      return target.hasAttribute("checked");
-    }
-    return false;
-  }
 
   globalInput.addEventListener("change", (event) => {
     const target = (event && event.target) || globalInput;
