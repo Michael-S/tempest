@@ -17,8 +17,9 @@ import {
 } from "../dom.js";
 import { pad2 } from "./format.js";
 import {
-  dispatch,
   createAPIToken,
+  dispatch,
+  hasUserSession,
   loadAPITokens,
   registerMessage,
   registerRoute,
@@ -52,9 +53,6 @@ export function apiTokenDisplayTime(value, t) {
   return s;
 }
 
-function hasUserSession(st) {
-  return !!(st.session && st.session.hasUser);
-}
 
 
 // sortedGrains mirrors the wasm shell's grain selector: every keyring grain

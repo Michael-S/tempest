@@ -23,6 +23,7 @@ import {
 import { pad2 } from "./format.js";
 import {
   dispatch,
+  hasUserSession,
   loadAccountProfile,
   loadAccountSessions,
   registerMessage,
@@ -71,9 +72,6 @@ export function avatarSrc(url, version) {
 
 
 
-function hasUserSession(st) {
-  return !!(st.session && st.session.hasUser);
-}
 
 // --- Active sessions page ---------------------------------------------------
 

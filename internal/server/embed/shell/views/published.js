@@ -9,6 +9,7 @@
 import { el, replaceChildren, setText } from "../dom.js";
 import {
   dispatch,
+  hasUserSession,
   loadPublishedSites,
   publishSite,
   registerMessage,
@@ -17,10 +18,6 @@ import {
   state,
   unpublishSite,
 } from "../state.js";
-
-function hasUserSession(st) {
-  return !!(st.session && st.session.hasUser);
-}
 
 function createPublishedRow(grain, site, st, t) {
   const id = String(grain.id ?? "");

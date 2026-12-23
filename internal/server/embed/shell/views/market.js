@@ -13,6 +13,7 @@ import { el, replaceChildren, setAttr, setText } from "../dom.js";
 import { apiFetch } from "../api.js";
 import {
   dispatch,
+  hasUserSession,
   isAdminSession,
   loadApps,
   registerMessage,
@@ -117,9 +118,6 @@ export function marketInstallPayload(appId, pkgUrl, global, force) {
   };
 }
 
-function hasUserSession(st = state) {
-  return !!(st.session && st.session.hasUser);
-}
 
 function isOffline(st = state) {
   return !!(

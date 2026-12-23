@@ -2266,10 +2266,6 @@ export const ACTIVITY_FEED_CAP = 200;
 
 let activityGenerationSeq = 0;
 
-function isUserShellSession(st = state) {
-  return !!(st.session && st.session.hasUser);
-}
-
 function activityCursor(value) {
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0) {
@@ -2342,7 +2338,7 @@ function resetActivityDataOn(st) {
 // already running is left alone, so repeated BootstrapLoaded messages (or
 // navigating to #/activity) never start a second one.
 export function startActivityPoll() {
-  if (!isUserShellSession() || state.activityPolling) {
+  if (!hasUserSession() || state.activityPolling) {
     return false;
   }
   activityGenerationSeq += 1;
@@ -2369,7 +2365,7 @@ export function stopActivityPoll() {
 // an error and keeps the cursor; a failed notifications request keeps the
 // previous strip. The next tick is scheduled 30 s after this one completes.
 export async function pollActivity(since = 0) {
-  if (!isUserShellSession() || state.activityInFlight) {
+  if (!hasUserSession() || state.activityInFlight) {
     return false;
   }
   const generation = state.activityGeneration;
@@ -2414,7 +2410,7 @@ export async function pollActivity(since = 0) {
   } finally {
     if (generation === state.activityGeneration) {
       state.activityInFlight = false;
-      if (state.activityPolling && isUserShellSession()) {
+      if (state.activityPolling && hasUserSession()) {
         const next = activityCursor(state.activityNext);
         const schedule = globalThis.setTimeout;
         if (typeof schedule === "function") {
@@ -2533,7 +2529,8 @@ registerMessage("NotificationDismissed", (st, msg) => {
 // specific validation message inline; a transport failure or a non-JSON error
 // body falls back to the localized request-failed text.
 
-function hasUserShellSession(st = state) {
+// hasUserSession reports whether the state represents a signed-in user.
+export function hasUserSession(st = state) {
   return !!(st.session && st.session.hasUser);
 }
 
@@ -2608,7 +2605,7 @@ function normalizeSessionRow(raw) {
 }
 
 export async function loadAccountSessions() {
-  if (!hasUserShellSession()) {
+  if (!hasUserSession()) {
     resetAccountSessions();
     return false;
   }
@@ -2637,7 +2634,7 @@ export async function loadAccountSessions() {
 
 export async function revokeAccountSession(id) {
   const target = String(id ?? "");
-  if (target === "" || !hasUserShellSession()) {
+  if (target === "" || !hasUserSession()) {
     return false;
   }
   try {
@@ -2658,7 +2655,7 @@ export async function revokeAccountSession(id) {
 }
 
 export async function revokeAllAccountSessions() {
-  if (!hasUserShellSession()) {
+  if (!hasUserSession()) {
     return false;
   }
   try {
@@ -2672,7 +2669,7 @@ export async function revokeAllAccountSessions() {
 }
 
 export async function loadAccountProfile() {
-  if (!hasUserShellSession()) {
+  if (!hasUserSession()) {
     resetAccountProfile();
     return false;
   }
@@ -2702,7 +2699,7 @@ export async function loadAccountProfile() {
 // saveAccountProfile posts the whole profile form as JSON. The server returns
 // the saved profile; the follow-up GET refreshes any server-normalised value.
 export async function saveAccountProfile() {
-  if (!hasUserShellSession()) {
+  if (!hasUserSession()) {
     return false;
   }
   const p = state.accountProfile || emptyAccountProfile();
@@ -2741,7 +2738,7 @@ export async function saveAccountProfile() {
 // Content-Type header is deliberately left unset so the browser adds the
 // multipart boundary itself.
 export async function uploadAvatar(file) {
-  if (!file || !hasUserShellSession()) {
+  if (!file || !hasUserSession()) {
     return false;
   }
   const form = new FormData();
@@ -2911,7 +2908,7 @@ function normalizeAPIToken(raw) {
 }
 
 export async function loadPublishedSites() {
-  if (!hasUserShellSession()) {
+  if (!hasUserSession()) {
     resetPublishedSites();
     return false;
   }
@@ -2946,7 +2943,7 @@ export async function loadPublishedSites() {
 
 export async function publishSite(grainId, allowScripts) {
   const target = String(grainId ?? "");
-  if (target === "" || !hasUserShellSession()) {
+  if (target === "" || !hasUserSession()) {
     return false;
   }
   try {
@@ -2964,7 +2961,7 @@ export async function publishSite(grainId, allowScripts) {
 
 export async function unpublishSite(publicId) {
   const target = String(publicId ?? "");
-  if (target === "" || !hasUserShellSession()) {
+  if (target === "" || !hasUserSession()) {
     return false;
   }
   try {
@@ -2981,7 +2978,7 @@ export async function unpublishSite(publicId) {
 }
 
 export async function loadAPITokens() {
-  if (!hasUserShellSession()) {
+  if (!hasUserSession()) {
     resetAPITokens();
     return false;
   }
@@ -3013,7 +3010,7 @@ export async function loadAPITokens() {
 // request; 0 omits expiresInDays), default delivery to host, and only send
 // grainId + permissions when a grain is selected.
 export async function createAPIToken() {
-  if (!hasUserShellSession()) {
+  if (!hasUserSession()) {
     return false;
   }
   const body = { label: String(state.apiTokenLabel ?? "").trim() };
@@ -3069,7 +3066,7 @@ export async function createAPIToken() {
 
 export async function revokeAPIToken(id) {
   const target = String(id ?? "");
-  if (target === "" || !hasUserShellSession()) {
+  if (target === "" || !hasUserSession()) {
     return false;
   }
   try {
