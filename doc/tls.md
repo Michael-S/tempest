@@ -189,3 +189,56 @@ When a reverse proxy terminates TLS and forwards HTTP to Tempest:
 5. Forward both `*.example.com` and `example.com` to the same backend and pass
    the original hostname through, so `ui-<grainID>.<host>` routes reach the
    grain handler.
+
+## HTTP/3 and QUIC
+
+Tempest can serve HTTP/3 (QUIC) alongside HTTPS on the same addresses and
+numeric port as `HTTPS_PORT`. It is opt-in and off by default:
+
+```sh
+HTTP3_ENABLED=true
+```
+
+Set it in `/opt/tempest/tempest.conf` and restart (`HTTP3_ENABLED` is
+restart-required). It requires an HTTPS listener (a certificate pair, a stored
+certificate, or ACME); without one Tempest logs
+`HTTP3_ENABLED requires HTTPS; not binding UDP listeners` and binds no UDP
+listener.
+
+Open the TLS port on **UDP** as well as TCP. For example, with the default
+`HTTPS_PORT=443`:
+
+```sh
+sudo ufw allow 443/udp
+```
+
+With nftables, allow `udp dport 443 accept`; in a cloud security group, add an
+inbound rule for UDP port 443. Substitute `HTTPS_PORT` if it is not 443. The
+UDP port is a separate public port from the TCP HTTPS port; forwarding only TCP
+leaves HTTP/3 unreachable.
+
+Clients discover HTTP/3 through the `Alt-Svc: h3=":<HTTPS_PORT>"; ma=86400`
+response header on direct TLS responses. A client that cannot reach the UDP
+port falls back to HTTP/2 over TCP automatically. Browsers cache `Alt-Svc`, so
+a browser that already loaded the site over HTTP/2 may keep using HTTP/2 until
+the cached entry expires; verify HTTP/3 with a fresh browser profile or the
+developer tools protocol column (`h3`).
+
+Over HTTP/3 the shell, grain UIs, static assets and the `/shell/api/events` SSE
+stream work as they do over HTTPS/HTTP/2. Two limitations:
+
+- The `/_capnp-api` Cap'n Proto WebSocket stays on TCP HTTP/1.1 or HTTP/2
+  (browsers open WebSocket connections over TCP automatically). A direct HTTP/3
+  request to `/_capnp-api` is rejected with a 400 explaining this.
+- WebTransport is not implemented.
+
+Request-body read deadlines are enforced over HTTP/3 too: the 60 s body bound
+and the longer restore and package-upload overrides apply because the pinned
+quic-go implements stream read deadlines.
+
+Behind a TLS-terminating reverse proxy, Tempest does not advertise `Alt-Svc`
+(it only advertises on a direct TLS connection, not on an `X-Forwarded-Proto`
+header), and the proxy owns HTTP/3 termination and discovery; see
+[Reverse proxy](#reverse-proxy). With a direct HTTPS listener, certificate
+rotation (ACME renewal or `tempest cert self-signed`) applies to HTTP/3
+connections without restarting the server.

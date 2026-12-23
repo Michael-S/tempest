@@ -44,7 +44,7 @@ start.
 | `HTTPS_PORT` | text | `443` | yes | Port for HTTPS. |
 | `HTTPS_CERT_FILE` | text | empty | yes | Path to an explicit TLS certificate. With `HTTPS_KEY_FILE`, it takes precedence over stored/ACME certificates. |
 | `HTTPS_KEY_FILE` | text | empty | yes | Path to the matching private key. Must have no group/other permissions or Tempest refuses to start. |
-| `HTTP3_ENABLED` | bool | `false` | yes | Also serve HTTP/3 (QUIC) on a UDP listener at the same addresses and numeric port as `HTTPS_PORT`. Requires an HTTPS listener; without one Tempest logs a warning and binds no UDP listener. The UDP port is a separate public port, so open it in the firewall and NAT (HTTP/3 clients fall back to TCP when UDP is unreachable). WebSocket `/_capnp-api` still uses TCP. |
+| `HTTP3_ENABLED` | bool | `false` | yes | Also serve HTTP/3 (QUIC) on a UDP listener on every `BIND_ADDRESS` at the same numeric port as `HTTPS_PORT`. Requires an HTTPS listener; without one Tempest logs a warning and binds no UDP listener. The UDP port is a separate public UDP port, so open it in the firewall and NAT (HTTP/3 clients fall back to HTTP/2 over TCP when UDP is unreachable). WebSocket `/_capnp-api` still uses TCP. See [TLS](tls.md#http3-and-quic). |
 | `TRUST_PROXY` | bool | `false` | no | Trust `X-Forwarded-Proto` and `X-Forwarded-Host` from a reverse proxy. Enable only when a proxy is the sole path to Tempest; see [TLS](tls.md). |
 | `SMTP_HOST` | text | empty | no | SMTP relay host for login links, invite emails, digests, and app email. |
 | `SMTP_PORT` | text | empty | no | SMTP relay port (or service name such as `smtp`). Implicit TLS on port 465 is not supported; use a relay reachable over plain SMTP or a local TLS-terminating relay. |

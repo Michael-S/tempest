@@ -147,6 +147,37 @@ the served leaf `cert.pem`. If Firefox reports
 certificate with `CA:TRUE` as its leaf — re-run `tempest cert self-signed` and
 restart the service so the leaf and CA are separate, then import `ca.pem`.
 
+### HTTP/3 is enabled but clients still use HTTP/2 or HTTP/1.1
+
+Check whether the UDP listener is running and reachable:
+
+- The server logs one `Listening` line per listener; the HTTP/3 listener has a
+  UDP network (`network=udp4`, `udp6`, or `udp`) and `tls=true` on
+  `HTTPS_PORT`. If the log instead says
+  `HTTP3_ENABLED requires HTTPS; not binding UDP listeners`, there is no HTTPS
+  listener for HTTP/3 to share.
+- `ss -lunp` shows whether a UDP socket is bound on `HTTPS_PORT` (use `sudo` to
+  see the process name).
+- Host and cloud firewalls must allow **UDP** on `HTTPS_PORT` (for example
+  `sudo ufw allow 443/udp`, an nftables `udp dport 443 accept` rule, or a cloud
+  security-group inbound rule); TCP-only forwarding/NAT drops QUIC.
+- The client must support HTTP/3. `curl -sI https://<root>/` showing `alt-svc`
+  only proves the server advertises HTTP/3, not that the client used it.
+  `curl --http3 -sI https://<root>/` requires a curl built with HTTP/3; check
+  `curl -V` first, because many distributions' default curl is not.
+- Browsers cache `Alt-Svc`; a browser that has already used HTTP/2 may keep
+  doing so until the cached entry expires. Try a fresh profile or the developer
+  tools protocol column (`h3`).
+
+A direct `/_capnp-api` request over HTTP/3 returns a 400 with
+`the capnp API websocket requires HTTP/1.1 or HTTP/2 over TCP; do not use HTTP/3 for /_capnp-api`;
+browsers open WebSocket connections over TCP automatically, and WebTransport is
+not supported.
+
+The 60 s request-body read deadline is enforced over HTTP/3 as well (the longer
+restore and package-upload overrides apply), so a stalled upload is cut at the
+same bound as over TCP.
+
 ### A visitor cannot install an app or create a grain
 
 Visitors can only interact with grains shared with them. In a default dev

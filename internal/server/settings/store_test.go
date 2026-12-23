@@ -187,6 +187,26 @@ func TestHTTP3Setting(t *testing.T) {
 	}
 }
 
+// TestHTTP3SettingListed covers M15-03 R3: HTTP3_ENABLED is part of the
+// schema's admin settings (Names()), so it appears on the admin settings page,
+// and its default is false.
+func TestHTTP3SettingListed(t *testing.T) {
+	src := newLayered(envFromMap(nil), newFakeStorage(nil))
+	found := false
+	for _, name := range src.Names() {
+		if name == "HTTP3_ENABLED" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("Names() is missing HTTP3_ENABLED; it would not appear on /admin/settings")
+	}
+	if src.GetBool("HTTP3_ENABLED") {
+		t.Error("HTTP3_ENABLED schema default = true, want false")
+	}
+}
+
 func TestGetIntParsesTextSetting(t *testing.T) {
 	src := newLayered(envFromMap(nil), newFakeStorage(map[string]string{
 		"HTTP_PORT": "8080",

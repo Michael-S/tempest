@@ -125,6 +125,47 @@ func TestHTTP3Setting(t *testing.T) {
 	}
 }
 
+// TestHTTP3SettingEnvOverride covers M15-03 R3: HTTP3_ENABLED is read through
+// the real layered source (env > database > schema default) into
+// HTTPConfig.HTTP3, and a stored database value applies at startup because the
+// setting is restart-required.
+func TestHTTP3SettingEnvOverride(t *testing.T) {
+	db, _ := openTestDBFile(t)
+	t.Cleanup(func() { _ = db.Close() })
+	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	emptyEnv := func(string) string { return "" }
+	src := settings.NewLayeredWithEnv(emptyEnv, db)
+	cfg := HTTPConfigFromSettings(lg, src)
+	if cfg.HTTP3 {
+		t.Error("HTTPConfig.HTTP3 = true with no env or stored value, want the schema default false")
+	}
+
+	// A value stored in the database takes effect at the next startup.
+	if err := db.SetSettingValue("HTTP3_ENABLED", "true", ""); err != nil {
+		t.Fatalf("SetSettingValue(HTTP3_ENABLED) = %v", err)
+	}
+	cfg = HTTPConfigFromSettings(lg, src)
+	if !cfg.HTTP3 {
+		t.Error("HTTPConfig.HTTP3 = false, want true from the stored database value")
+	}
+	if !settings.RestartRequired("HTTP3_ENABLED") {
+		t.Error("RestartRequired(HTTP3_ENABLED) = false, want true (startup listener setting)")
+	}
+
+	// The environment still wins over the database.
+	envOff := settings.NewLayeredWithEnv(func(name string) string {
+		if name == "HTTP3_ENABLED" {
+			return "false"
+		}
+		return ""
+	}, db)
+	cfg = HTTPConfigFromSettings(lg, envOff)
+	if cfg.HTTP3 {
+		t.Error("HTTPConfig.HTTP3 = true, want false when the environment overrides the stored true")
+	}
+}
+
 func TestListenAddressIPv6Loopback(t *testing.T) {
 	t.Parallel()
 
