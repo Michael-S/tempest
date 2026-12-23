@@ -83,6 +83,23 @@ test("sidebar, banners, errors and role-gated links", () => {
   assert.equal(activity.textContent, "Activity (3)");
   assert.ok(activity.classList.contains("activity-bell"));
 
+  // The current page link is marked with aria-current, and follows route
+  // changes without a full reload.
+  state.focus = { name: "grains", params: {} };
+  view.update(state);
+  const current = root
+    .querySelectorAll("a")
+    .filter((a) => a.getAttribute("aria-current") === "page");
+  assert.equal(current.length, 1);
+  assert.equal(current[0].getAttribute("href"), "#/grains");
+  state.focus = { name: "trash", params: {} };
+  view.update(state);
+  const retargeted = root
+    .querySelectorAll("a")
+    .filter((a) => a.getAttribute("aria-current") === "page");
+  assert.equal(retargeted.length, 1);
+  assert.equal(retargeted[0].getAttribute("href"), "#/trash");
+
   const logout = root.querySelector(".logout-form");
   assert.equal(logout.getAttribute("action"), "/logout");
   assert.equal(logout.getAttribute("method"), "post");

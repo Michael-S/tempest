@@ -1,11 +1,21 @@
-/* TODO: outline basic paradigm we use for styling. TL;DR:
+/* Tempest web shell stylesheet.
  *
- * - Pick color and size constants once, up front, and then style everything from
- *   that pallet.
- * - Use semantic constants for colors (which are themselves defined in terms of the pallet).
- * - Use BEM-style classes for selectors.
+ * Basic paradigm:
+ *
+ * - Pick color, size and typography constants once in :root, then style
+ *   everything from that palette.
+ * - Use semantic constants for colors (which are themselves defined in terms of
+ *   the palette) so the light and dark profiles can be tuned independently.
+ * - Use BEM-style classes for component selectors.
+ * - The sidebar uses the "airy" layout: generous indents, tall rows so text is
+ *   not crammed against adjacent controls, soft pill highlights and card-like
+ *   open-grain tabs.
+ * - Keep the left sidebar and top-left "Tempest" title as the shell layout;
+ *   these styles change spacing, type and color only.
  */
 :root {
+	color-scheme: light dark;
+
 	/*** Color Pallet ***/
 
 	/** Primary Colors **/
@@ -23,7 +33,7 @@
 	--grey-5: hsl(0 0% 50%);
 	--grey-6: hsl(0 0% 60%);
 	--grey-7: hsl(0 0% 70%);
-	--grey-7-a: hsl(0 0% 70% / 75%);
+	--grey-7-a: hsla(0 0% 70% / 75%);
 	--grey-8: hsl(0 0% 80%);
 	--grey-9: hsl(0 0% 90%);
 
@@ -67,6 +77,40 @@
 	--sz-640: 640px;
 	--sz-768: 768px;
 
+	/*** Typography Pallet ***/
+
+	--font-family-ui: system-ui, -apple-system, "Segoe UI", Roboto,
+		"Helvetica Neue", Arial, sans-serif;
+	--font-family-mono: ui-monospace, SFMono-Regular, Menlo, Consolas,
+		"Liberation Mono", monospace;
+
+	--font-size-xs: 0.75rem;
+	--font-size-sm: 0.8125rem;
+	--font-size-md: 0.9375rem;
+	--font-size-base: 1rem;
+	--font-size-lg: 1.125rem;
+	--font-size-xl: 1.25rem;
+	--font-size-2xl: 1.5rem;
+
+	--font-weight-normal: 400;
+	--font-weight-medium: 500;
+	--font-weight-semibold: 600;
+	--font-weight-bold: 700;
+
+	--line-height-tight: 1.25;
+	--line-height-base: 1.45;
+	--letter-spacing-tight: -0.01em;
+
+	/*** Radii, shadows and layout ***/
+
+	--radius-sm: var(--sz-4);
+	--radius-md: var(--sz-8);
+	--radius-lg: var(--sz-12);
+
+	--sz-sidebar-width: 13rem;
+	--sz-control-pad-y: var(--sz-8);
+	--sz-control-pad-x: var(--sz-12);
+
 	/*** Symbolic Constants ***/
 
 	/**** Sizes ****/
@@ -83,20 +127,39 @@
 	--warning-bgcolor: var(--yellow-6);
 	--warning-color: var(--yellow-3);
 
-	--sidebar-bgcolor: var(--grey-8);
-	--sidebar-bgcolor-active-tab: var(--grey-9);
-	--sidebar-bgcolor-inactive-tab: var(--grey-7);
-	--sidebar-color: var(--grey-1);
-	--sidebar-color-active: var(--grey-1);
-	--sidebar-border-color: var(--grey-6);
+	--accent-color: var(--sandstorm-purple);
+	--accent-hover-color: hsl(285 50% 26%);
 
-	--default-content-bgcolor: var(--grey-8);
+	--sidebar-bgcolor: hsl(270 12% 92%);
+	--sidebar-bgcolor-active-tab: hsl(0 0% 100%);
+	--sidebar-bgcolor-inactive-tab: hsl(270 12% 89%);
+	--sidebar-hover-bgcolor: hsl(270 25% 86%);
+	--sidebar-color: var(--grey-1);
+	--sidebar-color-active: var(--accent-color);
+	--sidebar-border-color: hsl(270 10% 85%);
+
+	--nav-active-bgcolor: var(--sandstorm-purple);
+	--nav-active-hover-bgcolor: var(--sandstorm-darkpurple);
+	--nav-active-color: hsl(0 0% 100%);
+
+	--default-content-bgcolor: hsl(270 15% 97%);
 	--default-content-color: var(--grey-1);
 	--muted-color: var(--grey-3);
 	--focus-color: hsl(210 100% 35%);
 
-	--modal-bgcolor: var(--grey-2-a);
-	--modal-content-bgcolor: var(--grey-9);
+	--card-bgcolor: hsl(0 0% 100%);
+	--card-border-color: hsl(270 12% 88%);
+	--input-bgcolor: hsl(0 0% 100%);
+	--input-border-color: hsl(270 8% 78%);
+	--button-bgcolor: hsl(0 0% 100%);
+	--button-color: var(--grey-1);
+	--button-border-color: hsl(270 8% 80%);
+	--button-hover-bgcolor: hsl(270 20% 93%);
+
+	--shadow-color: hsla(270 20% 20% / 12%);
+
+	--modal-bgcolor: hsla(270 15% 10% / 55%);
+	--modal-content-bgcolor: var(--card-bgcolor);
 }
 
 @media(prefers-color-scheme: dark) {
@@ -108,20 +171,39 @@
 		--warning-bgcolor: var(--yellow-6);
 		--warning-color: var(--yellow-3);
 
-		--sidebar-bgcolor: var(--grey-2);
-		--sidebar-bgcolor-active-tab: var(--grey-1);
-		--sidebar-bgcolor-inactive-tab: var(--grey-3);
-		--sidebar-color: var(--grey-9);
-		--sidebar-color-active: var(--grey-9);
-		--sidebar-border-color: var(--grey-3);
+		--accent-color: hsl(280 55% 78%);
+		--accent-hover-color: hsl(280 60% 86%);
 
-		--default-content-bgcolor: var(--grey-2);
+		--sidebar-bgcolor: hsl(270 10% 12%);
+		--sidebar-bgcolor-active-tab: hsl(270 12% 18%);
+		--sidebar-bgcolor-inactive-tab: hsl(270 10% 14%);
+		--sidebar-hover-bgcolor: hsl(270 12% 22%);
+		--sidebar-color: var(--grey-9);
+		--sidebar-color-active: var(--accent-color);
+		--sidebar-border-color: hsl(270 8% 22%);
+
+		--nav-active-bgcolor: var(--sandstorm-purple);
+		--nav-active-hover-bgcolor: var(--sandstorm-darkpurple);
+		--nav-active-color: hsl(0 0% 100%);
+
+		--default-content-bgcolor: hsl(270 8% 9%);
 		--default-content-color: var(--grey-9);
 		--muted-color: var(--grey-7);
 		--focus-color: hsl(210 100% 78%);
 
-		--modal-bgcolor: var(--grey-7-a);
-		--modal-content-bgcolor: var(--grey-2);
+		--card-bgcolor: hsl(270 10% 15%);
+		--card-border-color: hsl(270 10% 24%);
+		--input-bgcolor: hsl(270 10% 11%);
+		--input-border-color: hsl(270 8% 32%);
+		--button-bgcolor: hsl(270 10% 18%);
+		--button-color: var(--grey-9);
+		--button-border-color: hsl(270 8% 32%);
+		--button-hover-bgcolor: hsl(270 12% 24%);
+
+		--shadow-color: hsla(0 0% 0% / 40%);
+
+		--modal-bgcolor: hsla(0 0% 0% / 60%);
+		--modal-content-bgcolor: var(--card-bgcolor);
 	}
 }
 
@@ -131,9 +213,19 @@
 	box-sizing: border-box;
 }
 
+html {
+	font-size: 100%;
+}
+
 body {
 	margin: 0px;
 	padding: 0px;
+	font-family: var(--font-family-ui);
+	font-size: var(--font-size-base);
+	line-height: var(--line-height-base);
+	color: var(--default-content-color);
+	background-color: var(--default-content-bgcolor);
+	-webkit-font-smoothing: antialiased;
 }
 
 /* M7-03b R1: every interactive element gets a visible focus ring in both
@@ -143,7 +235,114 @@ body {
 	outline-offset: var(--sz-2);
 }
 
+/* Base element styling: the shell renders a few bare links, buttons, inputs,
+ * headings and lists; style them once here so every view inherits a consistent
+ * type and control language instead of the browser defaults. */
+
+a {
+	color: var(--accent-color);
+	text-decoration: none;
+}
+a:hover {
+	color: var(--accent-hover-color);
+	text-decoration: underline;
+}
+
+button,
+input,
+select,
+textarea {
+	font-family: inherit;
+	font-size: var(--font-size-md);
+	line-height: 1.3;
+	color: inherit;
+}
+
+button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: var(--sz-32);
+	padding: var(--sz-control-pad-y) var(--sz-16);
+	border: var(--sz-1) solid var(--button-border-color);
+	border-radius: var(--radius-md);
+	background-color: var(--button-bgcolor);
+	color: var(--button-color);
+	font-weight: var(--font-weight-medium);
+	cursor: pointer;
+	transition: background-color 120ms ease, border-color 120ms ease,
+		color 120ms ease;
+}
+button:hover {
+	background-color: var(--button-hover-bgcolor);
+}
+button:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+select,
+textarea {
+	padding: var(--sz-control-pad-y) var(--sz-control-pad-x);
+	border: var(--sz-1) solid var(--input-border-color);
+	border-radius: var(--radius-md);
+	background-color: var(--input-bgcolor);
+	color: var(--default-content-color);
+}
+input[type="checkbox"],
+input[type="radio"] {
+	width: var(--sz-16);
+	height: var(--sz-16);
+	accent-color: var(--accent-color);
+}
+input[type="file"] {
+	padding: var(--sz-4);
+	border: var(--sz-1) solid var(--input-border-color);
+	border-radius: var(--radius-md);
+	background-color: var(--input-bgcolor);
+	color: var(--default-content-color);
+}
+label {
+	font-size: var(--font-size-md);
+	font-weight: var(--font-weight-medium);
+}
+
+/* Content headings and lists. The sidebar has its own heading scale below. */
+.shell-page h2,
+.modal-dialog h2 {
+	margin: 0 0 var(--sz-16);
+	font-size: var(--font-size-2xl);
+	font-weight: var(--font-weight-semibold);
+	line-height: var(--line-height-tight);
+	letter-spacing: var(--letter-spacing-tight);
+}
+.shell-page h3,
+.modal-dialog h3 {
+	margin: var(--sz-16) 0 var(--sz-8);
+	font-size: var(--font-size-base);
+	font-weight: var(--font-weight-semibold);
+	line-height: var(--line-height-tight);
+}
+.shell-page p {
+	margin: 0 0 var(--sz-12);
+}
+
+/* The grain list and trash page also reuse .nav-links; in the content area
+ * that class is a plain vertical list, not the sidebar navigation. */
+.shell-page .nav-links {
+	display: block;
+	margin: 0;
+	padding-left: 0;
+	list-style: none;
+}
+.shell-page .nav-links > li {
+	padding: var(--sz-8) 0;
+	border-bottom: var(--sz-1) solid var(--card-border-color);
+}
+
 .close-button {
+	padding: 0;
 	color: transparent;
 	background-color: transparent;
 	background-image: url(icons/close.svg);
@@ -154,11 +353,13 @@ body {
 
 	border: var(--sz-0);
 	margin-left: var(--sz-4);
+	flex: none;
 }
 .close-button:hover,
 .close-button:focus-visible {
 	border: var(--sz-1) solid var(--focus-color);
 	border-radius: var(--sz-2);
+	background-color: transparent;
 }
 
 .dummy-node {
@@ -166,6 +367,8 @@ body {
 }
 
 .error-notice {
+	padding: var(--sz-8) var(--sz-12);
+	border-radius: var(--radius-md);
 	background-color: var(--error-bgcolor);
 	color: var(--error-color);
 }
@@ -174,16 +377,18 @@ body {
  * palette: the banner sits at the top of the content area and explains why
  * the account-only pages are absent. */
 .guest-banner {
+	padding: var(--sz-12) var(--sz-24);
 	background-color: var(--warning-bgcolor);
 	color: var(--warning-color);
-	padding: 0.5em 1em;
+	font-size: var(--font-size-md);
 }
 
 /* Demo mode (M5-07): the banner explains that the instance resets. */
 .demo-banner {
+	padding: var(--sz-12) var(--sz-24);
 	background-color: var(--warning-bgcolor);
 	color: var(--warning-color);
-	padding: 0.5em 1em;
+	font-size: var(--font-size-md);
 }
 
 .grain-iframe {
@@ -195,13 +400,14 @@ body {
 	display: none;
 }
 
+/* Shell layout: sidebar on the left, content on the right (unchanged). */
 .main-ui {
 	display: flex;
 	flex-direction: column;
 	height: 100vh;
 	width: 100%;
 	max-width: 100vw;
-	font-family: sans-serif;
+	font-family: var(--font-family-ui);
 }
 .main-ui__content {
 	flex: 1;
@@ -209,6 +415,8 @@ body {
 	min-width: 0;
 	border: none;
 	overflow-wrap: anywhere;
+	background-color: var(--default-content-bgcolor);
+	color: var(--default-content-color);
 }
 .main-ui__main {
 	display: flex;
@@ -218,23 +426,92 @@ body {
 	min-height: 0;
 }
 .main-ui__sidebar {
+	width: var(--sz-sidebar-width);
+	flex: none;
+	overflow-y: auto;
 	background-color: var(--sidebar-bgcolor);
 	color: var(--sidebar-color);
-	width: var(--sz-192);
-	flex: none;
+	border-right: var(--sz-1) solid var(--sidebar-border-color);
 }
 .main-ui__sidebar-header {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--sz-8);
+	padding: var(--sz-16) var(--sz-24) var(--sz-8);
 }
 .main-ui__sidebar-header h1 {
-	margin: var(--sz-8);
+	margin: 0;
+	font-size: var(--font-size-xl);
+	font-weight: var(--font-weight-semibold);
+	line-height: var(--line-height-tight);
+	letter-spacing: var(--letter-spacing-tight);
+}
+.main-ui__sidebar-header h1 a {
+	color: var(--sidebar-color);
+	text-decoration: none;
+}
+.main-ui__sidebar-header h1 a:hover {
+	color: var(--sidebar-color-active);
+	text-decoration: none;
 }
 .main-ui__sidebar-nav {
 	display: block;
+	padding: var(--sz-8) var(--sz-12) var(--sz-16);
 }
+.main-ui__sidebar-nav h2 {
+	margin: var(--sz-24) var(--sz-12) var(--sz-8);
+	font-size: var(--font-size-xs);
+	font-weight: var(--font-weight-semibold);
+	line-height: var(--line-height-tight);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--muted-color);
+}
+
+/* Primary sidebar navigation: airy rows with a soft pill highlight and a
+ * purple active bar. The selector stops at the direct <nav> children so the
+ * focused grain's action menu (a nested .nav-links list) keeps its own look. */
+.main-ui__sidebar-nav > nav > .nav-links {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sz-4);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.main-ui__sidebar-nav > nav > .nav-links > li {
+	margin: 0;
+	padding: 0;
+}
+.main-ui__sidebar-nav > nav > .nav-links > li > a {
+	display: block;
+	padding: var(--sz-12);
+	border-radius: var(--radius-md);
+	color: var(--sidebar-color);
+	font-size: var(--font-size-md);
+	font-weight: var(--font-weight-medium);
+	line-height: 1.35;
+	text-decoration: none;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+.main-ui__sidebar-nav > nav > .nav-links > li > a:hover {
+	background-color: var(--sidebar-hover-bgcolor);
+	color: var(--sidebar-color);
+	text-decoration: none;
+}
+.main-ui__sidebar-nav > nav > .nav-links > li > a[aria-current="page"] {
+	background-color: var(--nav-active-bgcolor);
+	color: var(--nav-active-color);
+}
+.main-ui__sidebar-nav > nav > .nav-links > li > a[aria-current="page"]:hover {
+	background-color: var(--nav-active-hover-bgcolor);
+	color: var(--nav-active-color);
+}
+
 /* The menu toggle is only shown in the narrow layout (M7-03b R6). */
 .nav-toggle {
 	display: none;
@@ -248,6 +525,15 @@ body {
 	min-width: 0;
 }
 
+.logout-form {
+	margin: var(--sz-16) 0 0;
+	padding-top: var(--sz-16);
+	border-top: var(--sz-1) solid var(--sidebar-border-color);
+}
+.logout-form button {
+	width: 100%;
+}
+
 .modal-dialog {
 	display: flex;
 	justify-content: space-around;
@@ -255,14 +541,18 @@ body {
 	position: absolute;
 	width: 100%;
 	height: 100%;
+	padding: var(--sz-24);
 	background-color: var(--modal-bgcolor);
 }
 
 .modal-dialog__popup {
-	background-color: var(--modal-content-bgcolor);
-	border-radius: var(--sz-16);
-	padding: var(--sz-32);
 	display: grid;
+	max-width: calc(100vw - var(--sz-32));
+	padding: var(--sz-32);
+	border-radius: var(--radius-lg);
+	background-color: var(--modal-content-bgcolor);
+	color: var(--default-content-color);
+	box-shadow: 0 var(--sz-12) var(--sz-32) var(--shadow-color);
 }
 
 .modal-dialog__close {
@@ -275,43 +565,73 @@ body {
 	grid-row: 1;
 }
 
-
-.nav-links {
-	list-style: none;
-	padding-left: 0px;
-}
-
 .open-grain-menu-item {
-	margin-left: var(--sz-8);
+	display: block;
+	width: 100%;
+	margin: 0;
+	padding: var(--sz-4) var(--sz-8);
+	border: var(--sz-0);
+	border-radius: var(--sz-4);
+	background-color: transparent;
+	color: var(--sidebar-color);
+	font-size: var(--font-size-sm);
+	font-weight: var(--font-weight-normal);
+	line-height: 1.35;
+	text-align: left;
+	text-decoration: none;
+	justify-content: flex-start;
+	cursor: pointer;
+}
+.open-grain-menu-item:hover {
+	background-color: var(--sidebar-hover-bgcolor);
+	color: var(--sidebar-color);
+	text-decoration: none;
+}
+.open-grain-menu-share-item {
 	padding-left: var(--sz-32);
 	background-image: url(icons/share.svg);
 	background-repeat: no-repeat;
-}
-.open-grain-menu-share-item {
-	background-image: url(icons/share.svg);
+	background-size: var(--sz-16) var(--sz-16);
+	background-position: var(--sz-8) center;
 }
 
-:root {
-	--sz-open-grain-tab-radius: var(--sz-8);
-	--sz-open-grain-tab-padding: var(--sz-4);
-	--sz-open-grain-tab-margin: var(--sz-1);
+/* The SVG icons are dark ink for the light theme; swap in the light-ink
+ * variants when the dark profile is active. */
+@media (prefers-color-scheme: dark) {
+	.close-button {
+		background-image: url(icons/close-light.svg);
+	}
+	.open-grain-menu-share-item {
+		background-image: url(icons/share-light.svg);
+	}
 }
+
 .open-grain-tab {
-	border-top-left-radius: var(--sz-open-grain-tab-radius);
-	border-bottom-left-radius: var(--sz-open-grain-tab-radius);
-	padding: var(--sz-open-grain-tab-padding);
-	margin-top: var(--sz-open-grain-tab-margin);
+	margin: var(--sz-4) 0;
+	padding: var(--sz-12);
+	border: var(--sz-1) solid transparent;
+	border-radius: var(--radius-lg);
+	transition: background-color 120ms ease, border-color 120ms ease;
 }
 .open-grain-tab__title-row {
 	display: flex;
+	align-items: center;
 	justify-content: space-between;
+	gap: var(--sz-8);
 }
 .open-grain-tab__title {
 	color: var(--sidebar-color);
+	font-size: var(--font-size-md);
+	font-weight: var(--font-weight-medium);
+	line-height: 1.4;
 	text-decoration: none;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+.open-grain-tab__title:hover {
+	color: var(--sidebar-color);
+	text-decoration: none;
 }
 .open-grain-tab--focused .open-grain-tab__title {
 	color: var(--sidebar-color-active);
@@ -319,15 +639,52 @@ body {
 .open-grain-tab--unfocused {
 	background-color: var(--sidebar-bgcolor-inactive-tab);
 }
+.open-grain-tab--unfocused:hover {
+	background-color: var(--sidebar-hover-bgcolor);
+}
 .open-grain-tab--focused {
 	color: var(--sidebar-color-active);
 	background-color: var(--sidebar-bgcolor-active-tab);
+	border-color: var(--sidebar-border-color);
+	box-shadow: 0 var(--sz-1) var(--sz-2) var(--shadow-color);
+}
+.open-grain-tab .nav-links {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sz-2);
+	margin: var(--sz-8) 0 0;
+	padding: 0;
+	list-style: none;
+}
+.open-grain-tab .nav-links > li {
+	margin: 0;
+	padding: 0;
+}
+.open-grain-tab .nav-links > li > a,
+.open-grain-tab .nav-links > li > button {
+	display: block;
+	width: 100%;
+}
+.rename-grain-form {
+	display: flex;
+	gap: var(--sz-4);
+	margin-top: var(--sz-8);
+}
+.rename-grain-form input {
+	flex: 1;
+	min-width: 0;
+	padding: var(--sz-4) var(--sz-8);
+	font-size: var(--font-size-sm);
+}
+.rename-grain-form button {
+	padding: var(--sz-4) var(--sz-8);
+	font-size: var(--font-size-sm);
 }
 
 /* Per-grain debug log panel. The server keeps the bounded ring; this is the
  * scrollable view of it on the focused grain's tab. */
 .debug-log-panel {
-	margin: var(--sz-8) var(--sz-4);
+	margin: var(--sz-8) 0 0;
 	border: var(--sz-1) solid var(--grey-6);
 	border-radius: var(--sz-4);
 	background-color: var(--grey-9);
@@ -344,11 +701,16 @@ body {
 	margin: 0;
 	font-size: 1em;
 }
+.debug-log-panel__copy {
+	min-height: var(--sz-24);
+	padding: var(--sz-2) var(--sz-8);
+	font-size: var(--font-size-xs);
+}
 .debug-log-output {
 	max-height: var(--sz-150);
 	overflow-y: auto;
 	padding: var(--sz-4) var(--sz-8);
-	font-family: monospace;
+	font-family: var(--font-family-mono);
 	font-size: 12px;
 	line-height: 1.3;
 	white-space: pre-wrap;
@@ -364,18 +726,74 @@ body {
 	font-style: italic;
 }
 
+.grain-usage {
+	margin-top: var(--sz-8);
+	font-size: var(--font-size-xs);
+	line-height: 1.4;
+	color: var(--muted-color);
+}
+.grain-usage h3 {
+	margin: 0 0 var(--sz-4);
+	font-size: var(--font-size-xs);
+	font-weight: var(--font-weight-semibold);
+	color: var(--sidebar-color);
+}
+.grain-usage__row {
+	padding: var(--sz-1) 0;
+}
+.grain-usage__unavailable,
+.grain-usage__limit-hit {
+	color: var(--error-color);
+}
+
+/* Content page area: the shell wraps every route view in .shell-page. */
+.shell-page {
+	max-width: 72rem;
+	padding: var(--sz-24) var(--sz-32);
+}
+.shell-loading {
+	padding: var(--sz-24) var(--sz-32);
+	color: var(--muted-color);
+}
+
+.ongoing-notifications {
+	padding: var(--sz-12) var(--sz-24);
+	background-color: var(--card-bgcolor);
+	border-bottom: var(--sz-1) solid var(--card-border-color);
+}
+.ongoing-notifications__list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sz-8);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.ongoing-notification {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: var(--sz-8);
+	font-size: var(--font-size-md);
+}
+.ongoing-notification__dismiss {
+	margin-left: auto;
+}
+
 /* App update badge in the grain list and the "cannot update" note on the
  * grain page (M1-08). */
 .grain-list-item {
 	display: inline-flex;
 	align-items: center;
+	gap: var(--sz-4);
 }
 .grain-update-badge {
 	margin-left: var(--sz-8);
-	padding: 0 var(--sz-8);
-	border: var(--sz-1) solid var(--grey-6);
-	border-radius: var(--sz-4);
-	font-size: 0.85em;
+	min-height: var(--sz-24);
+	padding: var(--sz-2) var(--sz-8);
+	border: var(--sz-1) solid var(--card-border-color);
+	border-radius: var(--radius-sm);
+	font-size: var(--font-size-sm);
 }
 .grain-update-badge--unavailable,
 .update-unavailable {
@@ -412,7 +830,8 @@ body {
 .share-expiry {
 	display: flex;
 	flex-direction: column;
-	margin-top: var(--sz-8);
+	gap: var(--sz-4);
+	margin-top: var(--sz-12);
 }
 .share-link {
 	display: flex;
@@ -443,7 +862,7 @@ body {
 	margin-top: 0;
 }
 .offer-dialog__verb {
-	font-weight: bold;
+	font-weight: var(--font-weight-semibold);
 }
 .offer-dialog__description {
 	color: var(--muted-color);
@@ -470,10 +889,10 @@ body {
 	display: flex;
 	align-items: baseline;
 	gap: var(--sz-8);
-	padding: var(--sz-4) 0;
+	padding: var(--sz-8) 0;
 }
 .shared-link__note {
-	font-weight: bold;
+	font-weight: var(--font-weight-semibold);
 }
 .shared-link__permissions,
 .shared-link__created,
@@ -492,13 +911,15 @@ body {
 	padding-left: 0;
 }
 .app-card {
-	background-color: var(--modal-content-bgcolor);
-	border-radius: var(--sz-8);
-	padding: var(--sz-16);
-	margin-bottom: var(--sz-16);
 	display: flex;
 	flex-direction: column;
-	gap: var(--sz-8);
+	gap: var(--sz-12);
+	margin-bottom: var(--sz-16);
+	padding: var(--sz-24);
+	border: var(--sz-1) solid var(--card-border-color);
+	border-radius: var(--radius-lg);
+	background-color: var(--card-bgcolor);
+	box-shadow: 0 var(--sz-1) var(--sz-2) var(--shadow-color);
 }
 .app-card__heading {
 	display: flex;
@@ -507,6 +928,9 @@ body {
 }
 .app-card__title {
 	margin: 0;
+	font-size: var(--font-size-lg);
+	font-weight: var(--font-weight-semibold);
+	letter-spacing: var(--letter-spacing-tight);
 }
 .app-card__marketing-version {
 	color: var(--muted-color);
@@ -517,6 +941,7 @@ body {
 }
 .app-card__versions {
 	color: var(--muted-color);
+	font-size: var(--font-size-sm);
 }
 .app-card__tagline {
 	margin: 0;
@@ -527,6 +952,7 @@ body {
 }
 .app-card__actions {
 	display: flex;
+	flex-wrap: wrap;
 	gap: var(--sz-8);
 }
 /* Market page (M6-01b): filters and offline notice above the app cards. */
@@ -565,9 +991,6 @@ body {
 }
 
 /* Active sessions page (M3-01): one row per live login. */
-.logout-form {
-	margin: var(--sz-8) 0;
-}
 .account-sessions__help {
 	color: var(--muted-color);
 }
@@ -580,10 +1003,10 @@ body {
 	align-items: baseline;
 	flex-wrap: wrap;
 	gap: var(--sz-8);
-	padding: var(--sz-4) 0;
+	padding: var(--sz-8) 0;
 }
 .account-session__browser {
-	font-weight: bold;
+	font-weight: var(--font-weight-semibold);
 }
 .account-session__id,
 .account-session__address,
@@ -596,6 +1019,24 @@ body {
 }
 .account-session__revoke {
 	margin-left: auto;
+}
+
+/* Login form: stacked sections with comfortable spacing. */
+.shell-login-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sz-24);
+	max-width: 28rem;
+	padding: var(--sz-32);
+}
+.shell-login-form > form,
+.shell-login-form > div {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sz-8);
+}
+.shell-login-form button {
+	align-self: flex-start;
 }
 
 /* M7-03b R6: narrow layout (360x640 target). The sidebar becomes a top bar
@@ -611,6 +1052,32 @@ body {
 	}
 	.main-ui__sidebar {
 		width: 100%;
+		border-right: none;
+		border-bottom: var(--sz-1) solid var(--sidebar-border-color);
+	}
+	.main-ui__sidebar-header {
+		padding: var(--sz-12) var(--sz-16);
+	}
+	.main-ui__sidebar-nav {
+		padding: var(--sz-4) var(--sz-12) var(--sz-12);
+	}
+	.main-ui__sidebar-nav h2 {
+		margin: var(--sz-12) var(--sz-12) var(--sz-8);
+	}
+	.main-ui__sidebar-nav > nav > .nav-links {
+		flex-direction: row;
+		flex-wrap: wrap;
+		gap: var(--sz-4);
+	}
+	.main-ui__sidebar-nav > nav > .nav-links > li > a {
+		padding: var(--sz-8) var(--sz-12);
+	}
+	.logout-form {
+		margin: var(--sz-12) 0 0;
+		padding-top: var(--sz-12);
+	}
+	.logout-form button {
+		width: auto;
 	}
 	.nav-toggle {
 		display: inline-block;
@@ -619,10 +1086,20 @@ body {
 	.main-ui__sidebar--collapsed .main-ui__sidebar-nav {
 		display: none;
 	}
-	.nav-links {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--sz-8);
+	.shell-page {
+		padding: var(--sz-16);
+	}
+	.shell-loading {
+		padding: var(--sz-16);
+	}
+	.guest-banner,
+	.demo-banner,
+	.ongoing-notifications {
+		padding-left: var(--sz-16);
+		padding-right: var(--sz-16);
+	}
+	.shell-login-form {
+		padding: var(--sz-16);
 	}
 	.modal-dialog {
 		position: fixed;
@@ -706,8 +1183,13 @@ body {
 .capabilities-table td {
 	text-align: left;
 	vertical-align: top;
-	padding: 0.4em 0.6em;
-	border-bottom: 1px solid var(--muted-color);
+	padding: var(--sz-8) var(--sz-12);
+	border-bottom: 1px solid var(--card-border-color);
+}
+.capabilities-table th {
+	font-size: var(--font-size-sm);
+	font-weight: var(--font-weight-semibold);
+	color: var(--muted-color);
 }
 
 .capabilities-revoke-dialog {

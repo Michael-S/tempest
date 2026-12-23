@@ -65,9 +65,42 @@ function pageTitle(st, t) {
   }
 }
 
-function navItem(href, label, attrs = {}) {
+function navItem(href, label, attrs = {}, current = false) {
   const link = el("a", { ...attrs, href }, label);
+  if (current) {
+    setAttr(link, "aria-current", "page");
+  }
   return el("li", null, link);
+}
+
+// currentNavHref maps the focused route to the primary sidebar link it
+// belongs to, so the nav can mark the active page with aria-current.
+function currentNavHref(st) {
+  const name = st.focus && st.focus.name;
+  switch (name) {
+    case "apps":
+      return "#/apps";
+    case "market":
+      return "#/market";
+    case "grains":
+      return "#/grains";
+    case "trash":
+      return "#/trash";
+    case "activity":
+      return "#/activity";
+    case "sharing":
+      return "#/sharing";
+    case "published":
+      return "#/published";
+    case "api-tokens":
+      return "#/api-tokens";
+    case "account/sessions":
+      return "#/account/sessions";
+    case "account/profile":
+      return "#/account/profile";
+    default:
+      return "";
+  }
 }
 
 export function createShellView(root, options = {}) {
@@ -244,35 +277,44 @@ export function createShellView(root, options = {}) {
       typeof st.unreadActivity === "number" ? st.unreadActivity : 0;
     const isAdmin = !!(st.session && (st.session.isAdmin || st.session.hasAdmin));
     const hasUser = !!(st.session && st.session.hasUser);
+    const currentHref = currentNavHref(st);
     const key =
-      JSON.stringify([hasUser, isAdmin, trashCount, unread, st.locale]) +
-      (lastL10n === st.l10n ? "" : "-l10n");
+      JSON.stringify([
+        hasUser,
+        isAdmin,
+        trashCount,
+        unread,
+        st.locale,
+        currentHref,
+      ]) + (lastL10n === st.l10n ? "" : "-l10n");
     if (key === navKey) {
       return;
     }
     navKey = key;
     lastL10n = st.l10n;
 
+    const item = (href, label, attrs = {}) =>
+      navItem(href, label, attrs, href === currentHref);
     const items = [
-      navItem("#/apps", t("nav.apps")),
-      navItem("#/market", t("nav.market")),
-      navItem("#/grains", t("nav.grains")),
-      navItem("#/trash", t("nav.trash_count", trashCount)),
+      item("#/apps", t("nav.apps")),
+      item("#/market", t("nav.market")),
+      item("#/grains", t("nav.grains")),
+      item("#/trash", t("nav.trash_count", trashCount)),
     ];
     if (hasUser) {
       items.push(
-        navItem("#/activity", t("nav.activity_count", unread), {
+        item("#/activity", t("nav.activity_count", unread), {
           class: "activity-bell",
         }),
-        navItem("#/sharing", t("nav.shared_links")),
-        navItem("#/published", t("nav.published_sites")),
-        navItem("#/api-tokens", t("nav.api_tokens")),
-        navItem("#/account/sessions", t("nav.active_sessions")),
-        navItem("#/account/profile", t("nav.account_profile"))
+        item("#/sharing", t("nav.shared_links")),
+        item("#/published", t("nav.published_sites")),
+        item("#/api-tokens", t("nav.api_tokens")),
+        item("#/account/sessions", t("nav.active_sessions")),
+        item("#/account/profile", t("nav.account_profile"))
       );
     }
     if (isAdmin) {
-      items.push(navItem("/admin", t("nav.administration")));
+      items.push(item("/admin", t("nav.administration")));
     }
     replaceChildren(topNavList, items);
   }
