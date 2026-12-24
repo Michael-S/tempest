@@ -186,6 +186,12 @@ name; look the table up in the migration that creates it.
 | `M15-01` | implemented |
 | `M15-02` | implemented |
 | `M15-03` | implemented |
+| `M16-01` | planned |
+| `M16-02` | planned |
+| `M16-03` | planned |
+| `M16-04` | planned |
+| `M16-05` | planned |
+| `M16-06` | planned |
 
 Update this table in the same commit as the step.
 
@@ -298,6 +304,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | M13 security audit hardening | 9 | P1/P2 | Added 2026-12-21 from the Tempest security audit of commit `1efc46f`: root-host CSRF/Origin gate, backup POST/CSRF, SVG icon XSS, login-email rate limits, `?lang=` open redirect, email-login CSRF, install-by-URL SSRF policy, body timeouts/restore budget, rate-limiter eviction. See "M13 security audit hardening" below. |
 | M14 security audit follow-ups | 5 | P2 | Added 2026-12-22 from the follow-up audit of the M13 hardening fixes at commit `53d983d`: deferred backup-download blob cleanup, streaming backup download, longer package-upload body budget, documented opt-in for private-network install-by-URL, per-account restore slots. See "M14 security audit follow-ups" below. |
 | M15 HTTP/3 and QUIC | 3 | P2 | Added 2026-12-23: opt-in HTTP/3 (QUIC) listener on UDP `HTTPS_PORT`, handler chain compatibility and `Alt-Svc` advertisement, integration tests and operator docs. See "M15 HTTP/3 and QUIC" below. |
+| M16 accessibility audit fixes | 6 | P1/P2 | Added 2026-12-23 from the accessibility review of commit `763b228` (session audit plus live axe-core 4.10.2 run): shell metadata/landmarks/route focus, form labels/submission, live regions/action names/modal isolation, server template accessibility, non-text contrast, regression gates and audit record. See "M16 accessibility audit fixes" below. |
 
 ## Critical path
 
@@ -307,6 +314,8 @@ M0-01 -> M0-02 -> M0-03
 M0-05 -> M1-06 -> M1-03a -> M1-03b (backup metadata needs appId/appVersion)
 M0-02 -> M4-01 -> M4-02a -> M4-02b -> M4-03a -> M4-04a -> M4-04c -> M4-05
 M15-01 -> M15-02 -> M15-03
+M16-01 -> M16-02 -> M16-03 -> M16-04 -> M16-06
+M16-01 -> M16-05 -> M16-06
 ```
 
 Notes on ordering that differ from the plan's numbering:
@@ -3117,6 +3126,83 @@ Ordering and coordination notes:
   Implementation notes, flips its Progress-table row, and updates
   `doc/roadmap.md`. `M15-01`, `M15-02` and `M15-03` are implemented (see their
   bullets above and Implementation notes); the M15 series is complete.
+
+## M16 accessibility audit fixes
+
+Added 2026-12-23 from an accessibility review of commit `763b228`. The review
+combined a source audit of the JavaScript shell, stylesheet, server templates
+and existing gates with an axe-core 4.10.2 run on the live instance (all
+guest-reachable shell hash routes and the login view). Every shell route
+reported `html-has-lang` (serious), `landmark-one-main`, `landmark-unique`
+and `region` (moderate) violations; source review also found unassociated
+labels, missing form control names, unannounced errors/statuses, ambiguous
+repeated action names, unlabelled/headless admin pages, sub-3:1 control
+boundaries and missing regression gates. This was a session audit with no
+separate report file; each finding's full Context, Requirements, Design,
+Tests and Pitfalls live in its step file. Line numbers in the step files are
+as of commit `763b228`.
+
+No step changes the database schema, a `.capnp` schema or a setting, so none
+touches the legacy importer or the `M7-05a` parity table. The series reuses
+existing catalog keys where possible and adds only English catalog keys for
+new accessible names/help text; every new JS literal must be allowlisted.
+
+Decisions locked in for this milestone (each step implements them; do not
+re-litigate them mid-step, raise a blocker in `design_choices.md` instead):
+
+- **Semantics without a visual redesign.** Keep the documented sidebar layout,
+  class names and visible text; add landmarks, labels, roles, focus behavior
+  and contrast where the audit found gaps. Do not move elements or change
+  page structure beyond semantic wrappers and heading additions.
+- **New JS tests use the existing `node --test` + DOM stub harness; new Go
+  gates live in the packages that own the code.** Do not add npm packages,
+  Playwright or axe-core to the CI test path. The axe run was audit evidence;
+  the regression gates are the repository's existing Go/JS test surfaces.
+- **Reuse existing catalog keys and components.** `nav.apps`, `nav.grains`,
+  `nav.administration`, `admin.grains.*`, `grain.rename`, `share.people`,
+  `capabilities.revoke_aria` and the `.visually-hidden`/`.skip-link` classes
+  (introduced by `M16-01`) are reused rather than duplicated.
+- **Out of scope:** grain app iframe content (owned by apps), non-English
+  translations beyond `en.json`, browser-driven accessibility CI, VoiceOver/
+  NVDA automation, and changing the `.close-button`/focus-trap behavior
+  already covered by M12-20.
+
+| Step | File | Finding / work | Priority | Depends on |
+|---|---|---|---|---|
+| `M16-01` | `M16-01-shell-metadata-landmarks-and-route-focus.md` | Shell `lang`/viewport, skip link, `<main>`/landmarks/labelled navs, route-title live region + `documentElement.lang`, Apps/Grains headings, Menu toggle name, `.visually-hidden`/`.skip-link` CSS | P1 | M12-20, M12-22 |
+| `M16-02` | `M16-02-shell-form-labels-and-keyboard-submission.md` | Associate login/apps/market labels with control ids, name placeholder-only inputs and app selects, form/submit login with Enter, email help/`aria-invalid`, profile `autocomplete` | P1 | M16-01 |
+| `M16-03` | `M16-03-shell-live-regions-action-names-and-modal-isolation.md` | `role="alert"` errors with reconciliation, `role="status"` saved/copy/loading feedback, row-specific action `aria-label`s, `inert` modal background | P1 | M16-02 |
+| `M16-04` | `M16-04-server-template-accessibility.md` | All 17 server templates: `lang`, skip link, `<main>`, labelled navs, `scope="col"` on table headers, labelled settings/users controls and row context, template regression test | P1 | M16-01 |
+| `M16-05` | `M16-05-non-text-contrast-and-gate.md` | Raise input/button border tokens to >= 3:1 in light and dark, explicit muted placeholder color, new `TestNonTextContrastRatios` gate | P2 | M16-01 |
+| `M16-06` | `M16-06-accessibility-regression-gates-and-audit-record.md` | Cross-cutting JS source gates (label `for` ↔ id, route-module `h2`), RED proof, update `doc/develop/accessibility.md` audit record and `doc/roadmap.md` | P2 | M16-01, M16-02, M16-03, M16-04, M16-05 |
+
+Ordering and coordination notes:
+
+- Run the shell chain in order: `M16-01` → `M16-02` → `M16-03`. All three
+  edit `internal/server/embed/shell/views/shell.js` and the JS catalog keys;
+  `M16-02` edits `views/shell.js` login labels/forms after `M16-01` changes
+  the shell structure, and `M16-03` edits the error/status code and
+  `shell/a11y.js` after `M16-02`'s labels. `M16-01` also adds the
+  `.visually-hidden`/`.skip-link` CSS and `nav.skip_to_main`/`nav.primary`
+  keys that `M16-04` reuses.
+- `M16-04` edits only `internal/server/main/templates/*.html` and
+  `templates_test.go`, plus optional shared docs; it can run in parallel with
+  `M16-02`/`M16-03` once `M16-01` has merged, but run it before `M16-06`.
+- `M16-05` edits only `style.css` color tokens/rules and
+  `contrast_test.go`; it can run after `M16-01` independently of
+  `M16-02`/`M16-03`/`M16-04`, and is required before `M16-06`.
+- `M16-06` is the closing gate/doc step: it depends on all five fix steps,
+  adds the two static JS source gates, updates the manual audit record in
+  `doc/develop/accessibility.md`, and flips the M16 status wording in
+  `doc/roadmap.md` from planned to implemented.
+- Tests: `./scripts/run-js-tests.sh` needs Node >= 20 (do not prepend the
+  Sandstorm bundle's Node 14 directory); `make check` needs `spk` on `PATH`
+  per the Environment section below. `go generate
+  ./internal/browser/intl/...` must be run whenever catalog keys change, and
+  `intlgen -check` fails on missing/unused/un-normalized keys.
+- Implementing a step sets its `Status:` line to `implemented`, adds an
+  Implementation notes section, and flips its row in the Progress table above
+  (and the `doc/roadmap.md` status if it closes the milestone).
 
 ## Step file template
 
