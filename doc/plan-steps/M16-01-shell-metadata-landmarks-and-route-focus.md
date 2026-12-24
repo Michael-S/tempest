@@ -5,7 +5,7 @@ Plan item: M16.1 (accessibility review finding 1, 2 and 4)
 Depends on: M12-20, M12-22
 Blocks: M16-02, M16-04, M16-05
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -398,4 +398,70 @@ untouched.
 
 ## Implementation notes
 
-(written by the implementing session)
+Implemented as specified. Summary of the change:
+
+- `internal/server/embed/index.html`: `<html lang="en">` and the viewport meta
+  tag before the stylesheet link.
+- `internal/server/embed/shell/views/shell.js`: `skipLink` (`a.skip-link`,
+  `href="#main"`) and `routeAnnouncer` (`div.route-announcer.visually-hidden`,
+  `role="status"`, `aria-live="polite"`) are appended to `root` before the
+  `.main-ui__main` wrapper, so the skip link is the first element child. The
+  sidebar is `<aside class="main-ui__sidebar">`, the content is
+  `<main id="main" class="main-ui__content">`, both sidebar navs get their
+  `aria-label` in `update()` (`nav.primary`, `nav.active_grains`), the skip
+  link text is refreshed there, `nav.toggle_label`'s `aria-label` call is
+  gone, `documentElement` `lang` is set with `setAttr`, and `announceRoute`
+  updates the live region only when the route name changes (never on the
+  first render or same-route re-renders). No automatic focus move.
+- `internal/server/embed/shell/views/apps.js`: stable `h2` heading with
+  `nav.apps`, first child in both visitor and user states. The visitor
+  branch now keys its `replaceChildren` on `currentMode !== "visitor"`
+  instead of comparing `root.firstChild` with `visitorNotice`.
+- `internal/server/embed/shell/views/grains.js`: stable `h2` heading with
+  `nav.grains` first in the grain list root, and `aria-label` `t("nav.grains")`
+  on the grain-list `<nav>` in `update()`. Trash view untouched.
+- `internal/server/embed/shell/views/open_grains.js`: `updateOpenGrainRow`
+  sets the focused menu nav's `aria-label` to `t("nav.grain_actions", title
+  || id)`, so each row's nav is unique.
+- `internal/server/embed/style.css`: `.visually-hidden` and `.skip-link`
+  rules after the `:focus-visible` block (no palette tokens added, so
+  `contrast_test.go` is unaffected).
+- `internal/browser/intl/locales/en.json`: added `nav.skip_to_main`,
+  `nav.primary`, `nav.grain_actions`; removed `nav.toggle_label`. Generator
+  re-run with no further diff.
+- `internal/server/embed/jstest/string-allowlist.txt`: added `"#main"`,
+  `"aside"`, `"main"`, `"aria-live"`, `"lang"`, `"polite"`,
+  `"route-announcer visually-hidden"`, `"skip-link"`, `"visually-hidden"`
+  under the matching commented groups.
+- Tests: `TestShellIndexServesJSDocument` asserts the lang attribute and
+  viewport meta; new `shell_view.test.js` case covers the skip link,
+  landmarks, labelled navs, live-region role/aria-live and route-change
+  announcement without same-route re-announcement, `documentElement` `lang`
+  (including a locale change), and the Menu toggle name/aria-expanded;
+  `apps.test.js` asserts the `Apps` `h2` (logical page and visitor state);
+  `grains.test.js` asserts the `Grains` `h2` and grain-list nav label;
+  `open_grains.test.js` asserts the focused row's nav label
+  `"Actions for Old title"`. Each new assertion was proven RED by a
+  temporary mutation of the corresponding code (removed nav label, removed
+  announcement guards, removed `lang` write, removed headings/labels).
+
+Notes and deviations:
+
+1. The announcer text is the full `pageTitle` value (`"Tempest - Trash"`),
+   the design's default choice; tests assert that exact text.
+2. `capabilityKindText` in `shell/views/format.js` changed from
+   `translateKey(t, key)` to `t(key)` (unused import removed). This is a
+   pre-existing `intlgen -check` failure at `61ccc43`: the JS scanner does not
+   see keys passed through `translateKey(t, ...)` and reported those three
+   `capabilities.kind_*` keys as unused. Behaviour is unchanged (`t` is
+   always present), `intlgen -check` now passes, and the generator diff is
+   clean.
+3. Post-step line map for the next M16 steps (their Context line numbers
+   remain anchored to `763b228`, per the milestone note): in `shell.js`,
+   `createShellView` 106, `loadingNode` 202 (was 191), `loginForm` 207 (was
+   196), `updateErrors` 486 (was 455), `update` 517 (was 486), new
+   `announceRoute` 280; in `style.css`, `.visually-hidden` 248 and
+   `.skip-link` 260, everything after the `:focus-visible` block shifted +32;
+   in `grains.js`, grain-list `loading` is 166, trash `loading`/`empty`/`help`
+   shifted +2; in `apps.js`, the apps `loading` element is 253; the
+   open-grain helper line starts are unchanged.

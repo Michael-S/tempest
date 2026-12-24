@@ -8,11 +8,11 @@ whenever a plan step lands or is added.
 
 All milestones in `doc/plan-steps/` through M15 are implemented except the
 items listed under "Remaining and deferred" below. The M16 accessibility audit
-fix series (`M16-01` through `M16-06`) is planned, not implemented: it covers
-the accessibility review of commit `763b228` (document language/viewport,
-landmarks and headings, form labels, live regions and action names, modal
-isolation, admin-template accessibility, non-text contrast and regression
-gates). The M12 JavaScript web client
+fix series (`M16-01` through `M16-06`) is in progress (`M16-01` implemented;
+`M16-02` through `M16-06` planned): it covers the accessibility review of
+commit `763b228` (document language/viewport, landmarks and headings, form
+labels, live regions and action names, modal isolation, admin-template
+accessibility, non-text contrast and regression gates). The M12 JavaScript web client
 migration shipped the no-dependency JavaScript shell under
 `internal/server/embed/shell/` and removed the Go/WASM shell and its build
 tooling. The M13 security audit hardening series (`M13-01` through `M13-09`) is

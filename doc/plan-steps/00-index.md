@@ -186,7 +186,7 @@ name; look the table up in the migration that creates it.
 | `M15-01` | implemented |
 | `M15-02` | implemented |
 | `M15-03` | implemented |
-| `M16-01` | planned |
+| `M16-01` | implemented |
 | `M16-02` | planned |
 | `M16-03` | planned |
 | `M16-04` | planned |
@@ -2997,6 +2997,25 @@ Ordering and coordination notes:
   enforced 60 s body deadline) and `env.sh.example`. No database schema change,
   so the legacy importer and `M7-05a` parity table are unchanged. See
   `M15-03`'s Implementation notes.
+- `M16-01` (shell metadata, landmarks and route focus) is implemented and was
+  the first step of the M16 series. `index.html` declares `lang="en"` and a
+  viewport meta; `shell.js` adds the first-in-DOM skip link, a `<main
+  id="main" class="main-ui__content">`, an `<aside>` sidebar, labelled
+  primary/active-grain navs, a polite route-title live region that announces
+  only on route changes (full page-title text) and `documentElement` `lang`
+  tracking, and removes the Menu toggle's `aria-label` (visible text `Menu`
+  is now the accessible name; `nav.toggle_label` dropped from `en.json`).
+  `apps.js` and `grains.js` render stable `h2` page headings and the
+  grain-list nav is labelled; `open_grains.js` labels each focused row's nav
+  `Actions for <title>`. `style.css` gains `.visually-hidden` and
+  `.skip-link`; new literals are allowlisted. A pre-existing `intlgen -check`
+  failure (`capabilities.kind_*` keys passed via `translateKey(t, ...)` in
+  `format.js`) was fixed by calling `t(key)` directly, with no behaviour
+  change. No database schema change, so the legacy importer and `M7-05a`
+  parity table are untouched. `./scripts/run-js-tests.sh`, the named Go tests,
+  `intlgen -check`, `./scripts/doc-check.sh` and `make check` pass; no
+  design questions or blockers came up. **`M16-02` is next in plan order.**
+  See `M16-01`'s Implementation notes.
 
 ## M14 security audit follow-ups
 
