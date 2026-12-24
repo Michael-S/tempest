@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,8 +7,11 @@
 <title>{{T "nav.administration"}}</title>
 </head>
 <body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 <h1>{{T "nav.administration"}}</h1>
 <p>{{T "admin.home.summary" .Accounts .Admins .Disabled}}</p>
+<nav aria-label="{{T "nav.administration"}}">
 <ul>
   <li><a href="/admin/users">{{T "admin.nav.users"}}</a> — {{T "admin.nav.users_desc"}}</li>
   <li><a href="/admin/invites">{{T "invites.title"}}</a> — {{T "admin.nav.invites_desc"}}</li>
@@ -20,5 +23,7 @@
   <li><a href="/admin/audit">{{T "admin.audit.title"}}</a> — {{T "admin.nav.audit_desc"}}</li>
 </ul>
 <p><a href="/">{{T "common.back_to_tempest"}}</a></p>
+</nav>
+</main>
 </body>
 </html>

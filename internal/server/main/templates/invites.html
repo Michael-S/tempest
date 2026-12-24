@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,6 +7,8 @@
 <title>{{T "invites.title"}}</title>
 </head>
 <body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 <h1>{{T "invites.title"}}</h1>
 {{if .Created}}
 <div>
@@ -52,8 +54,8 @@
 <h2>{{T "invites.existing"}}</h2>
 <table>
 <thead><tr>
-  <th>{{T "admin.col.id"}}</th><th>{{T "admin.col.role"}}</th><th>{{T "share.note"}}</th><th>{{T "admin.col.email"}}</th><th>{{T "admin.col.created"}}</th>
-  <th>{{T "admin.col.expires"}}</th><th>{{T "invites.col_created_by"}}</th><th>{{T "admin.col.status"}}</th><th>{{T "invites.col_used_by"}}</th><th></th>
+  <th scope="col">{{T "admin.col.id"}}</th><th scope="col">{{T "admin.col.role"}}</th><th scope="col">{{T "share.note"}}</th><th scope="col">{{T "admin.col.email"}}</th><th scope="col">{{T "admin.col.created"}}</th>
+  <th scope="col">{{T "admin.col.expires"}}</th><th scope="col">{{T "invites.col_created_by"}}</th><th scope="col">{{T "admin.col.status"}}</th><th scope="col">{{T "invites.col_used_by"}}</th><th scope="col"></th>
 </tr></thead>
 <tbody>
 {{range .Invites}}
@@ -70,7 +72,7 @@
   <td>{{if .CanRevoke}}
     <form action="/admin/invites/{{.ID}}/revoke" method="post">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
-      <button type="submit">{{T "common.revoke"}}</button>
+      <button type="submit">{{T "common.revoke"}}<span class="visually-hidden"> {{.IDPrefix}}</span></button>
     </form>
   {{end}}</td>
 </tr>
@@ -79,6 +81,7 @@
 {{end}}
 </tbody>
 </table>
-<p><a href="/">{{T "common.back_to_tempest"}}</a></p>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/">{{T "common.back_to_tempest"}}</a></p></nav>
+</main>
 </body>
 </html>

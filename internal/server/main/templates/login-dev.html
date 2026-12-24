@@ -1,11 +1,13 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>{{T "login_page.log_in"}}{{if .Branding}} {{T "login_page.to_brand" .Branding.Name}}{{end}}</title>
 </head>
 <body>
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 {{if .DemoBanner}}<div role="status" class="demo-banner"><strong>{{.DemoBanner}}</strong></div>{{end}}
 {{if .DemoNotice}}<div role="status" class="demo-banner">{{.DemoNotice}}</div>{{end}}
 {{if .Branding}}
@@ -24,5 +26,6 @@
   <p><label for="name">{{T "login_page.dev_name"}}</label> <input id="name" name="name" /></p>
   <p><button type="submit">{{T "common.submit"}}</button></p>
 </form>
+</main>
 </body>
 </html>

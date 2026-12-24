@@ -1,15 +1,18 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>{{T "login_email.confirm_title"}}</title>
 </head>
 <body>
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 <h1>{{T "login_email.confirm_title"}}</h1>
 <p>{{T "login_email.confirm_body"}}</p>
 <form method="post" action="{{.Action}}">
   <p><button type="submit">{{T "login_email.confirm_button"}}</button></p>
 </form>
+</main>
 </body>
 </html>

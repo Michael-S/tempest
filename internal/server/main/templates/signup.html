@@ -1,11 +1,13 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>{{T "signup.title"}}</title>
 </head>
 <body>
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 {{if .DemoBanner}}<div role="status" class="demo-banner"><strong>{{.DemoBanner}}</strong></div>{{end}}
 {{if .DemoNotice}}<div role="status" class="demo-banner">{{.DemoNotice}}</div>{{end}}
 {{if .Branding}}
@@ -38,5 +40,6 @@
 {{end}}</ul>
 {{end}}
 <p>{{T "signup.have_account"}} <a href="/login/dev">{{T "login_page.log_in"}}</a>.</p>
+</main>
 </body>
 </html>

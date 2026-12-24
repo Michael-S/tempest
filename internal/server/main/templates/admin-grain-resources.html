@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,8 +7,10 @@
 <title>{{T "admin.grain_resources.title"}}</title>
 </head>
 <body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 <h1>{{T "admin.grain_resources.heading"}}</h1>
-<p><a href="/admin">{{T "nav.administration"}}</a></p>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin">{{T "nav.administration"}}</a></p></nav>
 <h2>{{T "admin.col.grain"}}: {{.Title}} <code>{{.ID}}</code></h2>
 <ul>
   <li>{{T "admin.col.owner"}}: {{.OwnerName}}</li>
@@ -34,12 +36,12 @@
 {{if .Processes}}
 <table>
 <thead><tr>
-  <th>{{T "admin.grain_resources.pid"}}</th>
-  <th>{{T "admin.grain_resources.name"}}</th>
-  <th>{{T "admin.grain_resources.command"}}</th>
-  <th>{{T "admin.grain_resources.pss"}}</th>
-  <th>{{T "admin.grain_resources.rss"}}</th>
-  <th>{{T "admin.grain_resources.private"}}</th>
+  <th scope="col">{{T "admin.grain_resources.pid"}}</th>
+  <th scope="col">{{T "admin.grain_resources.name"}}</th>
+  <th scope="col">{{T "admin.grain_resources.command"}}</th>
+  <th scope="col">{{T "admin.grain_resources.pss"}}</th>
+  <th scope="col">{{T "admin.grain_resources.rss"}}</th>
+  <th scope="col">{{T "admin.grain_resources.private"}}</th>
 </tr></thead>
 <tbody>
 {{range .Processes}}
@@ -62,7 +64,8 @@
 <p>{{T "admin.grain_resources.unavailable"}}</p>
 {{end}}
 <p>{{T "admin.grain_resources.note"}}</p>
-<p><a href="/admin/resources">{{T "admin.resources.title"}}</a></p>
-<p><a href="/admin/grains">{{T "admin.grains.title"}}</a></p>
+<nav aria-label="{{T "admin.resources.title"}}"><p><a href="/admin/resources">{{T "admin.resources.title"}}</a></p></nav>
+<nav aria-label="{{T "admin.grains.title"}}"><p><a href="/admin/grains">{{T "admin.grains.title"}}</a></p></nav>
+</main>
 </body>
 </html>

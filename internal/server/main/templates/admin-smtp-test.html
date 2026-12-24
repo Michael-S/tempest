@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,6 +7,8 @@
 <title>{{T "admin.smtp_test.title"}}</title>
 </head>
 <body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 <h1>{{T "admin.smtp_test.title"}}</h1>
 {{if .Failed}}
 <p role="alert"><strong>{{T "admin.smtp_test.rejected"}}</strong></p>
@@ -14,6 +16,7 @@
 {{else}}
 <p>{{.Message}}</p>
 {{end}}
-<p><a href="/admin/settings">{{T "admin.smtp_test.back"}}</a></p>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin/settings">{{T "admin.smtp_test.back"}}</a></p></nav>
+</main>
 </body>
 </html>

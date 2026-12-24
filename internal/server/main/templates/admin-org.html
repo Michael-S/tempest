@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,8 +7,10 @@
 <title>{{.Org.Name}}</title>
 </head>
 <body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 <h1>{{.Org.Name}}</h1>
-<p><a href="/admin/orgs">{{T "nav.organizations"}}</a></p>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin/orgs">{{T "nav.organizations"}}</a></p></nav>
 {{if .SplashURL}}<p><img src="{{.SplashURL}}" alt="{{T "admin.org.splash_alt"}}" style="max-width:100%" /></p>{{end}}
 
 <h2>{{T "admin.org.settings"}}</h2>
@@ -42,7 +44,7 @@
 <h2>{{T "admin.org.members" .MemberCount}}</h2>
 <p>{{T "admin.org.members_help"}}</p>
 <table>
-<thead><tr><th>{{T "admin.col.id"}}</th><th>{{T "common.name"}}</th><th>{{T "profile.handle"}}</th><th>{{T "admin.col.email"}}</th><th>{{T "admin.col.joined"}}</th><th>{{T "admin.col.status"}}</th><th></th></tr></thead>
+<thead><tr><th scope="col">{{T "admin.col.id"}}</th><th scope="col">{{T "common.name"}}</th><th scope="col">{{T "profile.handle"}}</th><th scope="col">{{T "admin.col.email"}}</th><th scope="col">{{T "admin.col.joined"}}</th><th scope="col">{{T "admin.col.status"}}</th><th scope="col"></th></tr></thead>
 <tbody>
 {{range .Members}}
 <tr>
@@ -55,7 +57,7 @@
   <td>{{if not .Removed}}
     <form action="/admin/orgs/{{$.Org.ID}}/members/{{.ID}}/remove" method="post">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
-      <button type="submit">{{T "common.remove"}}</button>
+      <button type="submit">{{T "common.remove"}}<span class="visually-hidden"> {{.DisplayName}}</span></button>
     </form>
   {{end}}</td>
 </tr>
@@ -71,5 +73,6 @@
   <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
   <p><button type="submit">{{T "admin.org.delete_button"}}</button></p>
 </form>
+</main>
 </body>
 </html>

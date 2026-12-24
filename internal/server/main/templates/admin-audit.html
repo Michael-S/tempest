@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,10 +7,12 @@
 <title>{{T "admin.audit.title"}}</title>
 </head>
 <body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 <h1>{{T "admin.audit.title"}}</h1>
-<p><a href="/admin">{{T "nav.administration"}}</a> — {{T "admin.audit.newest" .Limit}}</p>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin">{{T "nav.administration"}}</a> — {{T "admin.audit.newest" .Limit}}</p></nav>
 <table>
-<thead><tr><th>{{T "admin.col.time"}}</th><th>{{T "admin.col.actor"}}</th><th>{{T "admin.col.action"}}</th><th>{{T "admin.col.target"}}</th><th>{{T "admin.col.detail"}}</th></tr></thead>
+<thead><tr><th scope="col">{{T "admin.col.time"}}</th><th scope="col">{{T "admin.col.actor"}}</th><th scope="col">{{T "admin.col.action"}}</th><th scope="col">{{T "admin.col.target"}}</th><th scope="col">{{T "admin.col.detail"}}</th></tr></thead>
 <tbody>
 {{range .Rows}}
 <tr>
@@ -25,5 +27,6 @@
 {{end}}
 </tbody>
 </table>
+</main>
 </body>
 </html>

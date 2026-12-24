@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,8 +7,10 @@
 <title>{{T "admin.resources.title"}}</title>
 </head>
 <body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 <h1>{{T "admin.resources.heading"}}</h1>
-<p><a href="/admin">{{T "nav.administration"}}</a></p>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin">{{T "nav.administration"}}</a></p></nav>
 <h2>{{T "admin.resources.server"}}</h2>
 <ul>
 {{if .Server.ProcessAvailable}}
@@ -30,17 +32,17 @@
 {{if .HasSamples}}
 <table>
 <thead><tr>
-  <th>{{T "admin.col.grain"}}</th>
-  <th>{{T "admin.col.owner"}}</th>
-  <th>{{T "admin.col.app"}}</th>
-  <th>{{T "admin.resources.col.status"}}</th>
-  <th>{{T "admin.resources.col.current"}}</th>
-  <th>{{T "admin.resources.col.peak"}}</th>
-  <th>{{T "admin.resources.col.limit"}}</th>
-  <th>{{T "admin.resources.col.anon_file"}}</th>
-  <th>{{T "admin.resources.col.events"}}</th>
-  <th>{{T "admin.resources.col.samples"}}</th>
-  <th>{{T "admin.resources.col.last"}}</th>
+  <th scope="col">{{T "admin.col.grain"}}</th>
+  <th scope="col">{{T "admin.col.owner"}}</th>
+  <th scope="col">{{T "admin.col.app"}}</th>
+  <th scope="col">{{T "admin.resources.col.status"}}</th>
+  <th scope="col">{{T "admin.resources.col.current"}}</th>
+  <th scope="col">{{T "admin.resources.col.peak"}}</th>
+  <th scope="col">{{T "admin.resources.col.limit"}}</th>
+  <th scope="col">{{T "admin.resources.col.anon_file"}}</th>
+  <th scope="col">{{T "admin.resources.col.events"}}</th>
+  <th scope="col">{{T "admin.resources.col.samples"}}</th>
+  <th scope="col">{{T "admin.resources.col.last"}}</th>
 </tr></thead>
 <tbody>
 {{range .Grains}}
@@ -64,10 +66,10 @@
 <h2>{{T "admin.resources.by_app"}}</h2>
 <table>
 <thead><tr>
-  <th>{{T "admin.col.app"}}</th>
-  <th>{{T "admin.resources.col.count"}}</th>
-  <th>{{T "admin.resources.col.current"}}</th>
-  <th>{{T "admin.resources.col.peak"}}</th>
+  <th scope="col">{{T "admin.col.app"}}</th>
+  <th scope="col">{{T "admin.resources.col.count"}}</th>
+  <th scope="col">{{T "admin.resources.col.current"}}</th>
+  <th scope="col">{{T "admin.resources.col.peak"}}</th>
 </tr></thead>
 <tbody>
 {{range .ByApp}}
@@ -87,11 +89,11 @@
 <p>{{T "admin.resources.interface_boundary"}}</p>
 <table>
 <thead><tr>
-  <th>{{T "admin.resources.col.interface"}}</th>
-  <th>{{T "admin.resources.col.requests"}}</th>
-  <th>{{T "admin.resources.col.active"}}</th>
-  <th>{{T "admin.resources.col.request_bytes"}}</th>
-  <th>{{T "admin.resources.col.response_bytes"}}</th>
+  <th scope="col">{{T "admin.resources.col.interface"}}</th>
+  <th scope="col">{{T "admin.resources.col.requests"}}</th>
+  <th scope="col">{{T "admin.resources.col.active"}}</th>
+  <th scope="col">{{T "admin.resources.col.request_bytes"}}</th>
+  <th scope="col">{{T "admin.resources.col.response_bytes"}}</th>
 </tr></thead>
 <tbody>
 {{range .Interfaces.Categories}}
@@ -115,11 +117,11 @@
 {{if .Interfaces.HasGrains}}
 <table>
 <thead><tr>
-  <th>{{T "admin.col.grain"}}</th>
-  <th>{{T "admin.resources.col.requests"}}</th>
-  <th>{{T "admin.resources.col.active"}}</th>
-  <th>{{T "admin.resources.col.request_bytes"}}</th>
-  <th>{{T "admin.resources.col.response_bytes"}}</th>
+  <th scope="col">{{T "admin.col.grain"}}</th>
+  <th scope="col">{{T "admin.resources.col.requests"}}</th>
+  <th scope="col">{{T "admin.resources.col.active"}}</th>
+  <th scope="col">{{T "admin.resources.col.request_bytes"}}</th>
+  <th scope="col">{{T "admin.resources.col.response_bytes"}}</th>
 </tr></thead>
 <tbody>
 {{range .Interfaces.Grains}}
@@ -138,6 +140,7 @@
 {{end}}
 <p>{{T "admin.resources.interface_overflow" .Interfaces.TrackedGrains .Interfaces.Overflow.Requests .Interfaces.Overflow.Active .Interfaces.Overflow.ResponseBytes}}</p>
 <p>{{T "admin.resources.links_hint"}}</p>
-<p><a href="/admin/grains">{{T "admin.grains.title"}}</a></p>
+<nav aria-label="{{T "admin.grains.title"}}"><p><a href="/admin/grains">{{T "admin.grains.title"}}</a></p></nav>
+</main>
 </body>
 </html>

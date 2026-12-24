@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,12 +7,14 @@
 <title>{{T "admin.grains.title"}}</title>
 </head>
 <body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 <h1>{{T "admin.grains.heading"}}</h1>
-<p><a href="/admin">{{T "nav.administration"}}</a></p>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin">{{T "nav.administration"}}</a></p></nav>
 <p>{{T "admin.grains.explain" .DefaultMem .DefaultCPU .DefaultPids .DefaultDisk}}</p>
 <table>
 <thead><tr>
-  <th>{{T "admin.col.grain"}}</th><th>{{T "admin.col.owner"}}</th><th>{{T "admin.grains.memory_max"}}</th><th>{{T "admin.grains.cpu_max"}}</th><th>{{T "admin.grains.disk_quota"}}</th><th></th>
+  <th scope="col">{{T "admin.col.grain"}}</th><th scope="col">{{T "admin.col.owner"}}</th><th scope="col">{{T "admin.grains.memory_max"}}</th><th scope="col">{{T "admin.grains.cpu_max"}}</th><th scope="col">{{T "admin.grains.disk_quota"}}</th><th scope="col"></th>
 </tr></thead>
 <tbody>
 {{range .Grains}}
@@ -22,16 +24,16 @@
   <td colspan="4">
     <form action="/admin/grains/{{.ID}}/limits" method="post">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
-      <label>memory.max
+      <label>{{T "admin.grains.memory_max"}}<span class="visually-hidden"> {{.Title}}</span>
         <input type="text" name="memoryMax" value="{{.MemoryMax}}" placeholder="{{.DefaultMem}}" />
       </label>
-      <label>cpu.max
+      <label>{{T "admin.grains.cpu_max"}}<span class="visually-hidden"> {{.Title}}</span>
         <input type="text" name="cpuMax" value="{{.CPUMax}}" placeholder="{{.DefaultCPU}}" />
       </label>
-      <label>diskQuota
+      <label>{{T "admin.grains.disk_quota"}}<span class="visually-hidden"> {{.Title}}</span>
         <input type="text" name="diskQuota" value="{{.DiskQuota}}" placeholder="{{$.DefaultDisk}}" />
       </label>
-      <button type="submit">{{T "common.save"}}</button>
+      <button type="submit">{{T "common.save"}}<span class="visually-hidden"> {{.Title}}</span></button>
     </form>
     <div>{{T "admin.grains.measured" .DiskUsed}}</div>
   </td>
@@ -41,5 +43,6 @@
 {{end}}
 </tbody>
 </table>
+</main>
 </body>
 </html>

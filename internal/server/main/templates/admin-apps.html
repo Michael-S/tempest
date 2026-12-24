@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,8 +7,10 @@
 <title>{{T "nav.apps"}}</title>
 </head>
 <body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 <h1>{{T "nav.apps"}}</h1>
-<p><a href="/admin">{{T "nav.administration"}}</a></p>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin">{{T "nav.administration"}}</a></p></nav>
 <p>{{T "admin.apps.explain"}}</p>
 {{if .Offline}}
 <p>{{T "admin.apps.offline_notice"}}</p>
@@ -23,8 +25,8 @@
 {{end}}
 <table>
 <thead><tr>
-  <th>{{T "admin.col.app"}}</th><th>{{T "admin.col.version"}}</th><th>{{T "admin.col.package"}}</th><th>{{T "admin.col.owner"}}</th>
-  <th>{{T "admin.col.installed"}}</th><th>{{T "nav.grains"}}</th><th>{{T "admin.col.actions"}}</th>
+  <th scope="col">{{T "admin.col.app"}}</th><th scope="col">{{T "admin.col.version"}}</th><th scope="col">{{T "admin.col.package"}}</th><th scope="col">{{T "admin.col.owner"}}</th>
+  <th scope="col">{{T "admin.col.installed"}}</th><th scope="col">{{T "nav.grains"}}</th><th scope="col">{{T "admin.col.actions"}}</th>
 </tr></thead>
 <tbody>
 {{range .Apps}}
@@ -39,7 +41,7 @@
     {{if .CanUninstall}}
     <form action="/admin/apps/{{.ID}}/uninstall" method="post">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
-      <button type="submit">{{T "admin.apps.uninstall"}}</button>
+      <button type="submit">{{T "admin.apps.uninstall"}}<span class="visually-hidden"> {{.Title}}</span></button>
     </form>
     {{else}}{{T "admin.apps.in_use"}}{{end}}
   </td>
@@ -49,5 +51,6 @@
 {{end}}
 </tbody>
 </table>
+</main>
 </body>
 </html>

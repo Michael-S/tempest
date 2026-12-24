@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,6 +7,8 @@
 <title>{{T "admin.delete.title"}}</title>
 </head>
 <body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 <h1>{{T "admin.delete.heading" .Target.DisplayName}}</h1>
 <p>{{T "admin.delete.account"}} <code>{{.Target.ID}}</code> {{T "admin.delete.owns" .Grains}}</p>
 <p>{{T "admin.delete.explain"}}</p>
@@ -25,6 +27,7 @@
   </p>
   {{end}}
 </form>
-<p><a href="/admin/users">{{T "common.cancel"}}</a></p>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin/users">{{T "common.cancel"}}</a></p></nav>
+</main>
 </body>
 </html>

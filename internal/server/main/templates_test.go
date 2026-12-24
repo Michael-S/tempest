@@ -2,6 +2,8 @@ package servermain
 
 import (
 	"html/template"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -47,6 +49,56 @@ func TestTemplatesEmbeddedAndParse(t *testing.T) {
 	for name, tmpl := range vars {
 		if tmpl == nil {
 			t.Fatalf("template var for %s is nil", name)
+		}
+	}
+}
+
+func TestTemplatesAccessibilityBasics(t *testing.T) {
+	entries, err := templateFS.ReadDir("templates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 17 {
+		t.Fatalf("embedded template count = %d, want 17", len(entries))
+	}
+	thTag := regexp.MustCompile(`(?s)<th\b[^>]*>`)
+	for _, e := range entries {
+		name := e.Name()
+		tmplName := strings.TrimSuffix(name, ".html")
+		src := templateSource(tmplName)
+
+		if !strings.Contains(src, `<html lang="en">`) {
+			t.Errorf("%s: missing <html lang=\"en\">", name)
+		}
+		if !strings.Contains(src, `class="skip-link"`) {
+			t.Errorf("%s: missing skip link class", name)
+		}
+		if !strings.Contains(src, `href="#main"`) {
+			t.Errorf("%s: skip link does not target #main", name)
+		}
+		if !strings.Contains(src, `id="main"`) || !strings.Contains(src, "<main") {
+			t.Errorf("%s: missing <main id=\"main\"> landmark", name)
+		}
+		if !strings.Contains(src, "</main>") {
+			t.Errorf("%s: missing closing </main>", name)
+		}
+		for _, tag := range thTag.FindAllString(src, -1) {
+			if !strings.Contains(tag, `scope="col"`) {
+				t.Errorf("%s: th missing scope=\"col\": %s", name, tag)
+			}
+		}
+		skip := strings.Index(src, `class="skip-link"`)
+		if skip < 0 {
+			continue
+		}
+		main := strings.Index(src, "<main")
+		if main < 0 || skip > main {
+			t.Errorf("%s: skip link must precede <main", name)
+		}
+		for _, marker := range []string{"<form", "<table", "<h1"} {
+			if idx := strings.Index(src, marker); idx >= 0 && skip > idx {
+				t.Errorf("%s: skip link must precede first %s", name, marker)
+			}
 		}
 	}
 }

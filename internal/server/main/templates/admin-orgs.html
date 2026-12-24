@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,8 +7,10 @@
 <title>{{T "nav.organizations"}}</title>
 </head>
 <body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
 <h1>{{T "nav.organizations"}}</h1>
-<p><a href="/admin">{{T "nav.administration"}}</a></p>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin">{{T "nav.administration"}}</a></p></nav>
 <p>{{T "admin.orgs.explain"}}</p>
 
 <h2>{{T "admin.orgs.create_title"}}</h2>
@@ -21,7 +23,7 @@
 
 <h2>{{T "admin.orgs.existing"}}</h2>
 <table>
-<thead><tr><th></th><th>{{T "common.name"}}</th><th>{{T "admin.org.field.domain"}}</th><th>{{T "admin.org.col.members"}}</th><th>{{T "admin.org.col.outside"}}</th></tr></thead>
+<thead><tr><th scope="col"></th><th scope="col">{{T "common.name"}}</th><th scope="col">{{T "admin.org.field.domain"}}</th><th scope="col">{{T "admin.org.col.members"}}</th><th scope="col">{{T "admin.org.col.outside"}}</th></tr></thead>
 <tbody>
 {{range .Orgs}}
 <tr>
@@ -36,5 +38,6 @@
 {{end}}
 </tbody>
 </table>
+</main>
 </body>
 </html>
