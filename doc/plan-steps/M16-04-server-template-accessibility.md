@@ -400,7 +400,8 @@ DoD: `go test ./internal/server/main -run 'TestTemplates' -count=1`,
 `GOFLAGS=-timeout=30m make check` (exit 0, including `make build` and the e2e
 suite) all pass. No database or `.capnp` schema change, so the legacy importer
 and `M7-05a` parity table are untouched. No design questions or blockers came
-up. **`M16-05` is next in plan order** (`M16-06` also depends on `M16-05`).
+up. **`M16-05` is implemented (below in the index); `M16-06` is next in plan
+order** (all of its dependencies are now implemented).
 Post-step test lines: `templates_test.go` `TestTemplatesAccessibilityBasics`
 starts at line 56; all 17 template files grew by 2-4 lines each plus the
 `scope="col"` attributes.

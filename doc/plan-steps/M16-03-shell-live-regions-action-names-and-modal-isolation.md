@@ -471,4 +471,4 @@ committed keys), `intlgen -check`, `go test ./internal/browser/intl/... -count=1
 `./scripts/doc-check.sh` and `GOFLAGS=-timeout=30m make check` pass. No
 database or `.capnp` schema change, so the legacy importer and `M7-05a` parity
 table are untouched. No design questions or blockers came up. **`M16-04` is
-implemented; `M16-05` is next in plan order.**
+implemented; `M16-05` is implemented and `M16-06` is next in plan order.**

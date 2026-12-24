@@ -5,7 +5,7 @@ Plan item: M16.5 (accessibility review finding 8)
 Depends on: M16-01
 Blocks: M16-06
 Size: half a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -245,4 +245,24 @@ untouched.
 
 ## Implementation notes
 
-(written by the implementing session)
+- Light border tokens (`--input-border-color`, `--button-border-color`)
+  changed from `hsl(270 8% 78%)`/`hsl(270 8% 80%)` to `hsl(270 8% 52%)`;
+  dark tokens from `hsl(270 8% 32%)` to `hsl(270 8% 55%)` (R1 values).
+- Added the `input::placeholder, textarea::placeholder` rule with
+  `color: var(--muted-color); opacity: 1;` after the base input rule.
+- `contrast_test.go`: added `{"muted-color", "input-bgcolor"}` to the 4.5:1
+  `pairs` list (22 text pairs now) and `TestNonTextContrastRatios` with the 13
+  R3 pairs at >= 3:1 in both themes. All pass with the new tokens.
+- RED proof: restoring the old light/dark border tokens makes
+  `TestNonTextContrastRatios` fail on 16 pairs (1.38:1 to 2.16:1); restored the
+  file afterwards and confirmed it byte-identical (`cmp`).
+- DoD: `go test ./internal/server/embed -run
+  'TestContrastRatios|TestNonTextContrastRatios' -count=1`, `go test
+  ./internal/server/embed -count=1`, `./scripts/run-js-tests.sh` (163 pass),
+  `./scripts/doc-check.sh` and `GOFLAGS=-timeout=30m make check` all pass.
+  No database or `.capnp` schema change, so the legacy importer and `M7-05a`
+  parity table are untouched. No design questions or blockers came up.
+  **`M16-06` is next in plan order** (all of its dependencies are implemented).
+  Post-step lines: `style.css` light border tokens at lines 153/156, dark at
+  197/200, placeholder rule at lines 333-337; `TestNonTextContrastRatios`
+  starts at `contrast_test.go:82`.

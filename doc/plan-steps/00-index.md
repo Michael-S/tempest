@@ -190,7 +190,7 @@ name; look the table up in the migration that creates it.
 | `M16-02` | implemented |
 | `M16-03` | implemented |
 | `M16-04` | implemented |
-| `M16-05` | planned |
+| `M16-05` | implemented |
 | `M16-06` | planned |
 
 Update this table in the same commit as the step.
@@ -3030,7 +3030,8 @@ Ordering and coordination notes:
   literals allowlisted. No schema change; importer and `M7-05a` parity table
   untouched. `./scripts/run-js-tests.sh`, `intlgen -check`, the named Go tests,
   `./scripts/doc-check.sh` and `make check` pass. **`M16-03` is implemented
-  (below), `M16-04` is implemented and `M16-05` is next in plan order.** See
+  (below), `M16-04` is implemented, `M16-05` is implemented and `M16-06` is
+  next in plan order.** See
   `M16-02`'s Implementation notes.
 - `M16-03` (shell live regions, action names and modal isolation) is
   implemented. Global errors in `views/shell.js` are reconciled by a signature
@@ -3049,8 +3050,8 @@ Ordering and coordination notes:
   and `M7-05a` parity table are untouched. `./scripts/run-js-tests.sh` (163
   pass), `intlgen -check`, the named Go tests, `./scripts/doc-check.sh` and
   `make check` pass; RED was proven by four mutations. **`M16-04` is
-  implemented (below); `M16-05` is next in plan order.** See `M16-03`'s
-  Implementation notes.
+  implemented (below); `M16-05` is implemented and `M16-06` is next in plan
+  order.** See `M16-03`'s Implementation notes.
 - `M16-04` (server-rendered admin and login page accessibility) is
   implemented. All 17 templates under `internal/server/main/templates/` now
   declare `<html lang="en">`, start `<body>` with the
@@ -3070,8 +3071,24 @@ Ordering and coordination notes:
   `admin-resources`/`admin-grain-resources` are in separate navs labelled by
   destination title (avoiding two same-labelled landmarks, no new keys), and
   `admin-audit`'s whole back-link paragraph is inside its nav to keep layout
-  and valid HTML. **`M16-05` is next in plan order** (`M16-06` waits on both
-  `M16-04` and `M16-05`). See `M16-04`'s Implementation notes.
+  and valid HTML. **`M16-05` is implemented (below); `M16-06` is next in plan
+  order** (all of its dependencies are now implemented). See `M16-04`'s
+  Implementation notes.
+- `M16-05` (non-text contrast and contrast gate) is implemented. Light
+  `--input-border-color`/`--button-border-color` are now `hsl(270 8% 52%)`
+  (from `hsl(270 8% 78%)`/`hsl(270 8% 80%)`), dark both are
+  `hsl(270 8% 55%)` (from `hsl(270 8% 32%)`), so input/button boundaries
+  meet WCAG 1.4.11 3:1 on every surface they delineate; `input::placeholder`
+  and `textarea::placeholder` use `var(--muted-color)` at `opacity: 1`.
+  `contrast_test.go` adds `TestNonTextContrastRatios` (13 control-border/focus
+  pairs at >= 3:1 in both themes) and the `muted-color`/`input-bgcolor` text
+  pair to `TestContrastRatios` (22 pairs now). No JS/catalog, database or
+  `.capnp` schema change, so the legacy importer and `M7-05a` parity table are
+  untouched. `go test ./internal/server/embed -count=1`,
+  `./scripts/run-js-tests.sh` (163 pass), `./scripts/doc-check.sh` and
+  `GOFLAGS=-timeout=30m make check` pass; RED was proven by restoring the old
+  border tokens (16 pairs fail below 3:1). No design questions or blockers came
+  up. **`M16-06` is next in plan order.** See `M16-05`'s Implementation notes.
 
 ## M14 security audit follow-ups
 
