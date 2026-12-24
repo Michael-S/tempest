@@ -729,7 +729,7 @@ test("match sends the opaque query and renders grain, network and empty candidat
       ],
     })
   );
-  const { root, window, render } = setup({ bridge, grains: grains() });
+  const { document, root, window, render } = setup({ bridge, grains: grains() });
   const source = makeSource();
   window.dispatchEvent(
     messageEvent({
@@ -788,6 +788,17 @@ test("match sends the opaque query and renders grain, network and empty candidat
   assert.equal(
     hostsInput.getAttribute("placeholder"),
     tr("powerbox.network_placeholder")
+  );
+  assert.equal(
+    hostsInput.getAttribute("aria-label"),
+    tr("powerbox.network_hosts_label")
+  );
+  const hostsHelpId = hostsInput.getAttribute("aria-describedby");
+  assert.equal(hostsHelpId, "powerbox-network-explain");
+  assert.equal(
+    document.getElementById(hostsHelpId),
+    network.querySelector(".powerbox-request__network-explain"),
+    "aria-describedby points at the explanation in the rendered dialog"
   );
   const grant = network.querySelector(".powerbox-request__grant");
   assert.equal(grant.textContent, tr("powerbox.grant_network"));

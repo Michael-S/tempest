@@ -1066,6 +1066,10 @@ test("share dialog view renders not-run, form, people and link states", async ()
     dialog.querySelector("#share-add-person").getAttribute("placeholder"),
     tr("share.add_placeholder"),
   );
+  assert.equal(
+    dialog.querySelector("#share-add-person").getAttribute("aria-label"),
+    tr("share.add_label"),
+  );
 
   await settle();
   node = renderRoute("share-grain", { id: ID_A });
@@ -1227,6 +1231,7 @@ test("share dialog view renders not-run, form, people and link states", async ()
   );
   const linkInput = dialog.querySelector(".share-link__url");
   assert.equal(linkInput.getAttribute("value"), state.share.link);
+  assert.equal(linkInput.getAttribute("aria-label"), tr("share.link_url_label"));
   assert.ok(linkInput.hasAttribute("readonly"));
   assert.equal(dialog.querySelector(".share-link__copy").textContent, tr("share.copy_link"));
   assert.equal(

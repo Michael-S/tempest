@@ -392,6 +392,7 @@ export function createMarketView() {
   const globalInput = el("input", {
     type: "checkbox",
     name: "market-install-global",
+    id: "market-install-global",
   });
 
   let mode = null;

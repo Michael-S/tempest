@@ -236,6 +236,7 @@ function createProfileView() {
     id: "profile-display-name",
     name: "displayName",
     maxlength: "64",
+    autocomplete: "name",
   });
   displayInput.addEventListener("input", () => {
     dispatch({
@@ -254,6 +255,7 @@ function createProfileView() {
     id: "profile-handle",
     name: "handle",
     maxlength: "32",
+    autocomplete: "username",
   });
   handleInput.addEventListener("input", () => {
     dispatch({

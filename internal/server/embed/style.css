@@ -1251,6 +1251,11 @@ label {
 .shell-login-form button {
 	align-self: flex-start;
 }
+.shell-login-form .login-help {
+	margin: 0;
+	color: var(--muted-color);
+	font-size: var(--font-size-sm);
+}
 
 /* Rows and controls whose text sits directly next to a button get one
  * character-width of breathing room instead of touching it. */

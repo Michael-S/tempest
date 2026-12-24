@@ -207,51 +207,78 @@ export function createShellView(root, options = {}) {
   const loginForm = el("div", { class: "shell-login-form" });
   const devForm = el("form", { action: "/login/dev", method: "post" });
   const devLabel = el("label", { for: "name" });
-  const devInput = el("input", { name: "name" });
+  const devInput = el("input", {
+    id: "name",
+    name: "name",
+    autocomplete: "username",
+  });
   const devSubmit = el("button", { type: "submit" });
   devForm.appendChild(devLabel);
   devForm.appendChild(devInput);
   devForm.appendChild(devSubmit);
 
-  const emailSection = el("div", { class: "login-email" });
+  function submitEmail() {
+    const address = emailInput.value || "";
+    if (!address.includes("@")) {
+      return;
+    }
+    if (typeof actions.sendLoginEmail === "function") {
+      const result = actions.sendLoginEmail(address);
+      if (result && typeof result.catch === "function") {
+        result.catch((err) => dispatch({ type: "AddError", error: err }));
+      }
+    }
+  }
+  const emailSection = el("form", { class: "login-email" });
   const emailLabel = el("label", { for: "address" });
-  const emailInput = el("input", { name: "address", type: "email" });
-  const sendButton = el("button", {
-    type: "button",
-    onclick: () => {
-      const address = emailInput.value || "";
-      if (!address.includes("@")) {
-        return;
-      }
-      if (typeof actions.sendLoginEmail === "function") {
-        const result = actions.sendLoginEmail(address);
-        if (result && typeof result.catch === "function") {
-          result.catch((err) => dispatch({ type: "AddError", error: err }));
-        }
-      }
-    },
+  const emailInput = el("input", {
+    id: "address",
+    name: "address",
+    type: "email",
+    autocomplete: "email",
+    "aria-describedby": "login-email-help",
+  });
+  const emailHelp = el("p", {
+    class: "login-help",
+    id: "login-email-help",
+  });
+  const sendButton = el("button", { type: "submit" });
+  emailSection.addEventListener("submit", (event) => {
+    if (event && typeof event.preventDefault === "function") {
+      event.preventDefault();
+    }
+    submitEmail();
   });
   emailInput.addEventListener("input", () => {
     dispatch({ type: "LoginEmailInput", value: emailInput.value || "" });
   });
   emailSection.appendChild(emailLabel);
   emailSection.appendChild(emailInput);
+  emailSection.appendChild(emailHelp);
   emailSection.appendChild(sendButton);
 
-  const tokenSection = el("div", { class: "login-token" });
+  function submitToken() {
+    const token = tokenInput.value || "";
+    if (token === "") {
+      return;
+    }
+    if (typeof actions.navigateToLoginToken === "function") {
+      actions.navigateToLoginToken(token);
+    }
+  }
+  const tokenSection = el("form", { class: "login-token" });
   const tokenLabel = el("label", { for: "token" });
-  const tokenInput = el("input", { name: "token" });
-  const loginButton = el("button", {
-    type: "button",
-    onclick: () => {
-      const token = tokenInput.value || "";
-      if (token === "") {
-        return;
-      }
-      if (typeof actions.navigateToLoginToken === "function") {
-        actions.navigateToLoginToken(token);
-      }
-    },
+  const tokenInput = el("input", {
+    id: "token",
+    name: "token",
+    autocomplete: "one-time-code",
+  });
+  const loginButton = el("button", { type: "submit" });
+  tokenSection.addEventListener("submit", (event) => {
+    if (event && typeof event.preventDefault === "function") {
+      event.preventDefault();
+    }
+    submitToken();
   });
   tokenInput.addEventListener("input", () => {
     dispatch({ type: "LoginTokenInput", value: tokenInput.value || "" });
@@ -310,10 +337,14 @@ export function createShellView(root, options = {}) {
     if (tokenInput.value !== lf.tokenInput) {
       tokenInput.value = lf.tokenInput;
     }
+    const address = String(lf.emailInput || "");
+    const invalid = address !== "" && !address.includes("@");
+    setText(emailHelp, t(invalid ? "login.email_invalid" : "login.email_help"));
+    setAttr(emailInput, "aria-invalid", invalid ? "true" : false);
     setHidden(emailSection, !!lf.tokenSent);
     setHidden(tokenSection, !lf.tokenSent);
     setHidden(devForm, !st.devLoginEnabled);
-    setAttr(sendButton, "disabled", !String(lf.emailInput || "").includes("@"));
+    setAttr(sendButton, "disabled", !address.includes("@"));
     setAttr(loginButton, "disabled", (lf.tokenInput || "") === "");
   }
 

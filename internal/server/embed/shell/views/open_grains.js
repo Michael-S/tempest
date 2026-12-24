@@ -255,6 +255,11 @@ function updateOpenGrainRow(row, grain, st, ctx, options) {
 
   const renamePlaceholder = t("grain.rename_placeholder");
   setAttr(row.renameInput, "placeholder", renamePlaceholder);
+  setAttr(
+    row.renameInput,
+    "aria-label",
+    t("grain.rename_for", title !== "" ? title : id)
+  );
   const draft =
     grain && typeof grain.renameInput === "string" ? grain.renameInput : "";
   if (row.renameInput.value !== draft) {

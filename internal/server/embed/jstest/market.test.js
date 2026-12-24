@@ -529,10 +529,11 @@ test("market admin checkbox shares installGlobal and only admins send global", a
   const box = page.querySelector('input[name="market-install-global"]');
   assert.ok(box, "admins get the install-global checkbox");
   assert.equal(box.getAttribute("type"), "checkbox");
-  assert.equal(
-    page.querySelector('label[for="market-install-global"]').textContent,
-    "Install for everyone"
-  );
+  assert.equal(box.getAttribute("id"), "market-install-global");
+  assert.equal(page.querySelector("#market-install-global"), box);
+  const boxLabel = page.querySelector('label[for="market-install-global"]');
+  assert.equal(boxLabel.getAttribute("for"), box.getAttribute("id"));
+  assert.equal(boxLabel.textContent, "Install for everyone");
   box.checked = true;
   box.dispatchEvent({ type: "change" });
   await settle();

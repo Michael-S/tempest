@@ -304,7 +304,7 @@ test("shell landmarks, skip link, route announcer and document language", () => 
 });
 
 test("login form: dev form, email token flow and token login", async () => {
-  const { root } = setup();
+  const { document, root } = setup();
   const calls = [];
   configureAPI({
     csrf: "csrf-token",
@@ -334,26 +334,58 @@ test("login form: dev form, email token flow and token login", async () => {
   assert.equal(devForm.getAttribute("method"), "post");
   const devInput = devForm.querySelector("input[name='name']");
   assert.ok(devInput);
+  assert.equal(devInput.getAttribute("id"), "name");
+  assert.equal(devInput.getAttribute("autocomplete"), "username");
+  assert.equal(document.getElementById("name"), devInput);
+  assert.ok(document.querySelector('label[for="name"]'));
   const devButton = devForm.querySelector("button");
   assert.equal(devButton.getAttribute("type"), "submit");
   assert.equal(devButton.textContent, "Submit");
 
   const emailSection = root.querySelector(".login-email");
   const tokenSection = root.querySelector(".login-token");
+  assert.equal(emailSection.tagName, "FORM");
+  assert.equal(tokenSection.tagName, "FORM");
   assert.equal(emailSection.hasAttribute("hidden"), false);
   assert.equal(tokenSection.hasAttribute("hidden"), true);
 
   const emailInput = emailSection.querySelector("input[name='address']");
   const sendButton = emailSection.querySelector("button");
+  assert.equal(emailInput.getAttribute("id"), "address");
+  assert.equal(emailInput.getAttribute("autocomplete"), "email");
+  assert.equal(emailInput.getAttribute("aria-describedby"), "login-email-help");
+  assert.equal(document.getElementById("address"), emailInput);
+  assert.ok(document.querySelector('label[for="address"]'));
+  const emailHelp = document.getElementById("login-email-help");
+  assert.ok(emailHelp, "the described-by help paragraph exists");
+  assert.equal(
+    emailHelp.textContent,
+    "Enter your email address and we will send you a login link."
+  );
+  assert.equal(emailInput.hasAttribute("aria-invalid"), false);
+  assert.equal(sendButton.getAttribute("type"), "submit");
   assert.equal(sendButton.textContent, "Send token");
+  assert.equal(sendButton.hasAttribute("disabled"), true);
+
+  // A non-empty address without @ explains the problem and marks the input invalid.
+  emailInput.value = "alice";
+  emailInput.dispatchEvent({ type: "input" });
+  flushRender();
+  assert.equal(emailInput.getAttribute("aria-invalid"), "true");
+  assert.equal(emailHelp.textContent, "Enter a valid email address.");
   assert.equal(sendButton.hasAttribute("disabled"), true);
 
   emailInput.value = "alice@example.com";
   emailInput.dispatchEvent({ type: "input" });
   flushRender();
+  assert.equal(emailInput.hasAttribute("aria-invalid"), false);
+  assert.equal(
+    emailHelp.textContent,
+    "Enter your email address and we will send you a login link."
+  );
   assert.equal(sendButton.hasAttribute("disabled"), false);
 
-  sendButton.click();
+  emailSection.submit();
   await new Promise((resolve) => setTimeout(resolve, 0));
   flushRender();
 
@@ -373,6 +405,11 @@ test("login form: dev form, email token flow and token login", async () => {
   assert.equal(tokenSection.hasAttribute("hidden"), false);
   const tokenInput = tokenSection.querySelector("input[name='token']");
   const loginButton = tokenSection.querySelector("button");
+  assert.equal(tokenInput.getAttribute("id"), "token");
+  assert.equal(tokenInput.getAttribute("autocomplete"), "one-time-code");
+  assert.equal(document.getElementById("token"), tokenInput);
+  assert.ok(document.querySelector('label[for="token"]'));
+  assert.equal(loginButton.getAttribute("type"), "submit");
   assert.equal(tokenInput.value, "");
   assert.equal(loginButton.textContent, "Log In");
   assert.equal(loginButton.hasAttribute("disabled"), true);
@@ -382,7 +419,7 @@ test("login form: dev form, email token flow and token login", async () => {
   flushRender();
   assert.equal(loginButton.hasAttribute("disabled"), false);
 
-  loginButton.click();
+  tokenSection.submit();
   assert.equal(navigatedTo, "tok-123");
 
   resetAPI();
@@ -462,11 +499,11 @@ test("login email failure appends an error and keeps the address form", async ()
   view.update(state);
 
   const emailInput = root.querySelector(".login-email input[name='address']");
-  const sendButton = root.querySelector(".login-email button");
+  const emailSection = root.querySelector(".login-email");
   emailInput.value = "bad@example.com";
   emailInput.dispatchEvent({ type: "input" });
   flushRender();
-  sendButton.click();
+  emailSection.submit();
   await new Promise((resolve) => setTimeout(resolve, 0));
   flushRender();
 

@@ -653,6 +653,7 @@ test("focused open-grain tab renders the menu and rename form and renames in pla
   const renameInput = tabs[0].querySelector("input[name='title']");
   const renameButton = tabs[0].querySelector(".rename-grain-form button");
   assert.equal(renameInput.getAttribute("placeholder"), "New title");
+  assert.equal(renameInput.getAttribute("aria-label"), "Rename Old title");
   assert.equal(renameButton.hasAttribute("disabled"), true);
 
   renameInput.value = "Renamed ";
@@ -674,6 +675,12 @@ test("focused open-grain tab renders the menu and rename form and renames in pla
   await settle();
   assert.equal(state.grains[ID_A].title, "Renamed");
   assert.equal(state.grains[ID_A].renameInput, "");
+  render(view);
+  assert.equal(
+    tabs[0].querySelector("input[name='title']").getAttribute("aria-label"),
+    "Rename Renamed",
+    "the rename label follows the grain title"
+  );
   assert.equal(
     server.calls.filter(
       (c) => c.method === "GET" && c.path === "/shell/api/grains"

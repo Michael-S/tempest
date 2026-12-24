@@ -198,6 +198,8 @@ function buildNetworkCandidate(candidate, req, ctx) {
     name: "hosts",
     value: req.hosts || "",
     placeholder: t("powerbox.network_placeholder"),
+    "aria-label": t("powerbox.network_hosts_label"),
+    "aria-describedby": "powerbox-network-explain",
   });
   input.addEventListener("input", () => {
     dispatch({ type: "EditPowerboxHosts", value: input.value || "" });
@@ -223,7 +225,10 @@ function buildNetworkCandidate(candidate, req, ctx) {
       el("p", { class: "powerbox-request__network-title" }, t("powerbox.network_title")),
       el(
         "p",
-        { class: "powerbox-request__network-explain" },
+        {
+          class: "powerbox-request__network-explain",
+          id: "powerbox-network-explain",
+        },
         t("powerbox.network_explain")
       ),
       input,

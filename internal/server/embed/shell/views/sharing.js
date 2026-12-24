@@ -81,6 +81,7 @@ function createPeopleSection() {
     setText(loading, t("common.loading"));
     setText(empty, t("share.no_people"));
     setAttr(addInput, "placeholder", t("share.add_placeholder"));
+    setAttr(addInput, "aria-label", t("share.add_label"));
     const query =
       dialog.addQuery === null || dialog.addQuery === undefined
         ? ""
@@ -507,6 +508,7 @@ export function createShareDialogView() {
                 readonly: true,
                 class: "share-link__url",
                 value: link,
+                "aria-label": t("share.link_url_label"),
               }),
               copyButton,
             ]),

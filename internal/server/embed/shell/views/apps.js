@@ -152,7 +152,10 @@ function makeAppCard() {
       // One control creates a grain from the newest installed version, using
       // the action selected in the dropdown.
       if (actions.length > 0) {
-        const select = el("select", { class: "app-card__action" });
+        const select = el("select", {
+          class: "app-card__action",
+          "aria-label": t("apps.action_select_for", title),
+        });
         for (let i = 0; i < actions.length; i++) {
           const action = actions[i];
           const attrs = { value: String(action.index) };
@@ -247,9 +250,13 @@ function createAppsView() {
   const heading = el("h2");
   const visitorNotice = el("div", { class: "visitor-notice" });
   const uploadLabel = el("label", { for: "package" });
-  const fileInput = el("input", { type: "file", name: "package" });
+  const fileInput = el("input", { type: "file", name: "package", id: "package" });
   const globalLabel = el("label", { for: "install-global" });
-  const globalInput = el("input", { type: "checkbox", name: "install-global" });
+  const globalInput = el("input", {
+    type: "checkbox",
+    name: "install-global",
+    id: "install-global",
+  });
   const loading = el("p", { class: "app-list-loading" });
   const list = el("ul", { class: "app-list" });
   const cards = new Map();

@@ -516,12 +516,14 @@ test("profile page loads on route enter and renders the exact fields, options an
   const display = page.querySelector("#profile-display-name");
   assert.equal(display.getAttribute("name"), "displayName");
   assert.equal(display.getAttribute("maxlength"), "64");
+  assert.equal(display.getAttribute("autocomplete"), "name");
   assert.equal(display.value, "Alice");
   assert.ok(page.querySelector('label[for="profile-display-name"]'));
 
   const handle = page.querySelector("#profile-handle");
   assert.equal(handle.getAttribute("name"), "handle");
   assert.equal(handle.getAttribute("maxlength"), "32");
+  assert.equal(handle.getAttribute("autocomplete"), "username");
   assert.equal(handle.value, "alice_1");
   assert.ok(page.querySelector('label[for="profile-handle"]'));
 

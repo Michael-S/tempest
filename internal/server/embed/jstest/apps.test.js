@@ -273,6 +273,7 @@ test("apps page renders loading, warnings, cards, icons and action labels", asyn
 
   const select = writer.querySelector("select.app-card__action");
   assert.ok(select);
+  assert.equal(select.getAttribute("aria-label"), "Action for Writer");
   const options = select.querySelectorAll("option");
   assert.deepEqual(
     options.map((option) => option.textContent),
@@ -501,11 +502,20 @@ test("upload sends the raw file, admin-only global flag, reloads and clears", as
   const page = renderApps();
   const fileInput = page.querySelector('input[type="file"]');
   assert.equal(fileInput.getAttribute("name"), "package");
+  assert.equal(fileInput.getAttribute("id"), "package");
+  assert.equal(page.querySelector("#package"), fileInput);
   const uploadLabel = page.querySelector('label[for="package"]');
+  assert.equal(uploadLabel.getAttribute("for"), fileInput.getAttribute("id"));
   assert.equal(uploadLabel.textContent, "upload new app");
   const globalInput = page.querySelector('input[name="install-global"]');
   assert.ok(globalInput, "admins get the install-global checkbox");
   assert.equal(globalInput.getAttribute("type"), "checkbox");
+  assert.equal(globalInput.getAttribute("id"), "install-global");
+  assert.equal(page.querySelector("#install-global"), globalInput);
+  assert.equal(
+    page.querySelector('label[for="install-global"]').getAttribute("for"),
+    globalInput.getAttribute("id")
+  );
   assert.equal(
     page.querySelector('label[for="install-global"]').textContent,
     "Install for everyone"
