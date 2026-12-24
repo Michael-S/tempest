@@ -110,8 +110,17 @@ export function createShellView(root, options = {}) {
   clear(root);
   setClass(root, "main-ui");
 
+  // Skip link and route announcer (M16-01). Both must exist before the main UI
+  // so the skip link is the first focusable element in DOM order.
+  const skipLink = el("a", { class: "skip-link", href: "#main" });
+  const routeAnnouncer = el("div", {
+    class: "route-announcer visually-hidden",
+    role: "status",
+    "aria-live": "polite",
+  });
+
   // Sidebar structure.
-  const sidebar = el("div", { class: "main-ui__sidebar" });
+  const sidebar = el("aside", { class: "main-ui__sidebar" });
   const titleLink = el("a", { href: "#" });
   const header = el("div", { class: "main-ui__sidebar-header" }, [
     el("h1", null, titleLink),
@@ -162,7 +171,7 @@ export function createShellView(root, options = {}) {
   sidebar.appendChild(sidebarNav);
 
   // Content: banners, the page area, and error notices below the main block.
-  const content = el("div", { class: "main-ui__content" });
+  const content = el("main", { id: "main", class: "main-ui__content" });
   const demoBanner = el("div", { class: "demo-banner", role: "status" });
   const guestBanner = el("div", { class: "guest-banner", role: "status" });
   const guestBannerText = el("span");
@@ -181,6 +190,8 @@ export function createShellView(root, options = {}) {
   content.appendChild(pageArea);
 
   const mainEl = el("div", { class: "main-ui__main" }, [sidebar, content]);
+  root.appendChild(skipLink);
+  root.appendChild(routeAnnouncer);
   root.appendChild(mainEl);
 
   // Open-grain sidebar tabs and iframe slots (M12-06). The iframe host
@@ -261,6 +272,26 @@ export function createShellView(root, options = {}) {
   let pageNode = null;
   let placeholderText = null;
   let errorNodes = [];
+  let lastRouteName = null;
+  let lastAnnouncedTitle = "";
+
+  // announceRoute reveals the new page title through the polite live region
+  // only when the focused route changed, never on same-route re-renders.
+  function announceRoute(st, title) {
+    const name = (st.focus && st.focus.name) || "grains";
+    if (lastRouteName === null) {
+      lastRouteName = name;
+      return;
+    }
+    if (name === lastRouteName) {
+      return;
+    }
+    lastRouteName = name;
+    if (title !== lastAnnouncedTitle) {
+      lastAnnouncedTitle = title;
+      setText(routeAnnouncer, title);
+    }
+  }
 
   function updateLoginForm(st, t) {
     const lf = st.loginForm || { emailInput: "", tokenInput: "", tokenSent: false };
@@ -487,8 +518,10 @@ export function createShellView(root, options = {}) {
     const t = st.l10n.t;
 
     setText(titleLink, t("common.tempest"));
+    setText(skipLink, t("nav.skip_to_main"));
+    setAttr(topNav, "aria-label", t("nav.primary"));
+    setAttr(activeNav, "aria-label", t("nav.active_grains"));
     setText(navToggle, t("nav.menu"));
-    setAttr(navToggle, "aria-label", t("nav.toggle_label"));
     setAttr(navToggle, "aria-expanded", String(!st.sidebarCollapsed));
     setClass(
       sidebar,
@@ -517,6 +550,8 @@ export function createShellView(root, options = {}) {
       if (doc.title !== title) {
         doc.title = title;
       }
+      setAttr(doc.documentElement, "lang", String(st.locale || "en"));
+      announceRoute(st, title);
     }
   }
 

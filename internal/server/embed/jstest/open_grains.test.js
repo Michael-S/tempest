@@ -578,6 +578,10 @@ test("focused open-grain tab renders the menu and rename form and renames in pla
   const close = tabs[0].querySelector(".close-button");
   assert.equal(close.getAttribute("aria-label"), "Close Grain");
   assert.equal(close.textContent, "Close Grain");
+  assert.equal(
+    tabs[0].querySelector("nav").getAttribute("aria-label"),
+    "Actions for Old title"
+  );
 
   const share = tabs[0].querySelector(".open-grain-menu-share-item");
   assert.equal(share.getAttribute("href"), "#/share-grain/" + ID_A);

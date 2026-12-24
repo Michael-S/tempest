@@ -226,6 +226,83 @@ test("sidebar, banners, errors and role-gated links", () => {
   assert.equal(document.title, "Tempest - Trash");
 });
 
+test("shell landmarks, skip link, route announcer and document language", () => {
+  const { document, root } = setup();
+  const view = createShellView(root, { dispatch, actions: {} });
+  setRenderer((st) => view.update(st));
+
+  state.session = {
+    hasUser: true,
+    isAdmin: false,
+    isAnonymous: false,
+    locale: "en",
+  };
+  state.focus = { name: "grains", params: {} };
+  view.update(state);
+
+  // The skip link is the first element child of the shell root and targets
+  // the main landmark.
+  const skip = root.children[0];
+  assert.equal(skip.tagName, "A");
+  assert.equal(skip.getAttribute("href"), "#main");
+  assert.ok(skip.classList.contains("skip-link"));
+  assert.equal(skip.textContent, "Skip to main content");
+
+  const main = root.querySelector("main");
+  assert.ok(main, "content is a <main> landmark");
+  assert.equal(main.getAttribute("id"), "main");
+  assert.ok(main.classList.contains("main-ui__content"));
+  const sidebar = root.querySelector(".main-ui__sidebar");
+  assert.equal(sidebar.tagName, "ASIDE");
+
+  const navs = root.querySelectorAll(".main-ui__sidebar-nav nav");
+  assert.equal(navs.length, 2);
+  assert.equal(navs[0].getAttribute("aria-label"), "Primary");
+  assert.equal(navs[1].getAttribute("aria-label"), "Active grains");
+  assert.notEqual(
+    navs[0].getAttribute("aria-label"),
+    navs[1].getAttribute("aria-label")
+  );
+
+  // The route announcer is a polite status region that starts empty and only
+  // announces actual route changes.
+  const announcer = root.querySelector(".route-announcer");
+  assert.ok(announcer);
+  assert.ok(announcer.classList.contains("visually-hidden"));
+  assert.equal(announcer.getAttribute("role"), "status");
+  assert.equal(announcer.getAttribute("aria-live"), "polite");
+  assert.equal(announcer.textContent, "");
+
+  // Same-route re-render does not announce.
+  view.update(state);
+  assert.equal(announcer.textContent, "");
+
+  state.focus = { name: "trash", params: {} };
+  view.update(state);
+  assert.equal(announcer.textContent, "Tempest - Trash");
+
+  // Same route again (a polling/state re-render) leaves the announcement.
+  state.unreadActivity = 4;
+  view.update(state);
+  assert.equal(announcer.textContent, "Tempest - Trash");
+
+  // The document language follows the active locale.
+  assert.equal(document.documentElement.getAttribute("lang"), "en");
+  state.locale = "fr";
+  view.update(state);
+  assert.equal(document.documentElement.getAttribute("lang"), "fr");
+
+  // The Menu toggle is named by its visible text (no aria-label) and still
+  // exposes its expanded state.
+  const toggle = root.querySelector(".nav-toggle");
+  assert.equal(toggle.hasAttribute("aria-label"), false);
+  assert.equal(toggle.textContent, "Menu");
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  toggle.click();
+  flushRender();
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+});
+
 test("login form: dev form, email token flow and token login", async () => {
   const { root } = setup();
   const calls = [];

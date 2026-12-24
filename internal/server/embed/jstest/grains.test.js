@@ -190,7 +190,9 @@ test("grain snapshot renders a sorted list with badges and loading state", async
   const { window } = setup(server);
 
   const before = renderRoute("grains");
-  assert.equal(before.textContent, "Loading...");
+  assert.equal(before.querySelector("h2").textContent, "Grains");
+  assert.equal(before.querySelector("nav").getAttribute("aria-label"), "Grains");
+  assert.equal(before.textContent, "GrainsLoading...");
   assert.equal(before.querySelector(".grain-list-loading").hasAttribute("hidden"), false);
   assert.equal(before.querySelector("nav").hasAttribute("hidden"), true);
 

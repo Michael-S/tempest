@@ -21,6 +21,9 @@ func TestShellIndexServesJSDocument(t *testing.T) {
 	jsDoc, err := embed.Content.ReadFile("index.html")
 	require.NoError(t, err)
 	require.Contains(t, string(jsDoc), `<script type="module" src="shell/main.js"></script>`)
+	// M16-01: the document declares its language and a responsive viewport.
+	require.Contains(t, string(jsDoc), `<html lang="en">`)
+	require.Contains(t, string(jsDoc), `<meta name="viewport" content="width=device-width, initial-scale=1">`)
 
 	srv, _ := newTestServerWithHTTP(t, db, HTTPConfig{RootDomain: "example.com"})
 	for _, path := range []string{"/", "/index.html"} {

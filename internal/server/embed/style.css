@@ -241,6 +241,38 @@ body {
 	outline-offset: var(--sz-2);
 }
 
+/* Accessibility utilities (M16-01). .visually-hidden keeps content in the
+ * accessibility tree while removing it from the visual layout (no
+ * display: none). .skip-link is off-screen until focused, then shows above
+ * the shell at the top-left without shifting layout when unfocused. */
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+	border: 0;
+}
+
+.skip-link {
+	position: absolute;
+	top: var(--sz-8);
+	left: var(--sz-8);
+	z-index: 100;
+	transform: translateY(-200%);
+	padding: var(--sz-8) var(--sz-12);
+	border-radius: var(--radius-md);
+	background-color: var(--card-bgcolor);
+	color: var(--default-content-color);
+	text-decoration: none;
+}
+.skip-link:focus {
+	transform: none;
+}
+
 /* Base element styling: the shell renders a few bare links, buttons, inputs,
  * headings and lists; style them once here so every view inherits a consistent
  * type and control language instead of the browser defaults. */

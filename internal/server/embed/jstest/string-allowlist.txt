@@ -60,6 +60,7 @@
 "#/share-grain/"
 "#/sharing"
 "#/trash"
+"#main"
 "."
 "/"
 "/#/shared/"
@@ -135,6 +136,7 @@
 # HTML element tag names
 # Element names passed to el()/createElement.
 "a"
+"aside"
 "button"
 "code"
 "div"
@@ -147,6 +149,7 @@
 "input"
 "label"
 "li"
+"main"
 "nav"
 "option"
 "p"
@@ -181,6 +184,7 @@
 "aria-expanded"
 "aria-hidden"
 "aria-label"
+"aria-live"
 "aria-modal"
 "button, a[href], input, select, textarea, [tabindex]"
 "change"
@@ -196,6 +200,7 @@
 "hidden"
 "href"
 "keydown"
+"lang"
 "maxlength"
 "message"
 "method"
@@ -427,6 +432,7 @@
 "published-sites__warning"
 "rename-grain-form"
 "restore-backup-form"
+"route-announcer visually-hidden"
 "sandstorm-reload"
 "sandstorm-sid"
 "sandstorm-tab"
@@ -470,6 +476,7 @@
 "shell-login-form"
 "shell-page"
 "shell-placeholder"
+"skip-link"
 "tempest-backup-download-"
 "tempest-open-grains"
 "tempest-tab-id"
@@ -483,6 +490,7 @@
 "up-to-date"
 "update-app"
 "visitor-notice"
+"visually-hidden"
 
 # Shell message and action type names
 # Message type strings dispatched/registered in the JS shell state machine.
@@ -686,6 +694,7 @@
 "page"
 "path"
 "permissions"
+"polite"
 "post"
 "powerbox:"
 "pronouns"

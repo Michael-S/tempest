@@ -173,6 +173,11 @@ function updateOpenGrainRow(row, grain, st, ctx, options) {
   const title = grain && grain.title ? grain.title : "";
   setText(row.link, title);
   setAttr(row.link, "href", "#/grain/" + id);
+  setAttr(
+    row.menuNav,
+    "aria-label",
+    t("nav.grain_actions", title !== "" ? title : id)
+  );
   setText(row.closeButton, t("grain.close"));
   setAttr(row.closeButton, "aria-label", t("grain.close"));
 

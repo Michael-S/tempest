@@ -220,6 +220,7 @@ test("apps page renders loading, warnings, cards, icons and action labels", asyn
   setup(server);
 
   const before = renderApps();
+  assert.equal(before.querySelector("h2").textContent, "Apps");
   assert.equal(before.querySelector(".app-list-loading").textContent, "Loading...");
   assert.equal(
     before.querySelector(".app-list-loading").hasAttribute("hidden"),
@@ -358,6 +359,7 @@ test("visitor sees the notice with no request; a 403 is not retried", async () =
   setup(server, { hasUser: false, isAdmin: false });
 
   const page = renderApps();
+  assert.equal(page.querySelector("h2").textContent, "Apps");
   assert.equal(page.querySelector(".visitor-notice").textContent,
     "Your account is a visitor; ask an admin to grant the user role before installing or creating apps.");
   assert.equal(page.querySelector(".app-card"), null);

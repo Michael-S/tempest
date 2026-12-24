@@ -162,6 +162,7 @@ function makeGrainRow() {
 
 function createGrainListView() {
   const root = el("div");
+  const heading = el("h2");
   const loading = el("p", { class: "grain-list-loading" });
   const nav = el("nav");
   const list = el("ul", { class: "nav-links" });
@@ -176,6 +177,7 @@ function createGrainListView() {
   });
   restoreForm.appendChild(restoreLabel);
   restoreForm.appendChild(restoreInput);
+  root.appendChild(heading);
   root.appendChild(loading);
   root.appendChild(nav);
   const rows = new Map();
@@ -195,6 +197,8 @@ function createGrainListView() {
   function update(st, ctx) {
     const t = ctx.t;
     currentCtx = ctx;
+    setText(heading, t("nav.grains"));
+    setAttr(nav, "aria-label", t("nav.grains"));
     setText(restoreLabel, t("grains.restore_placeholder"));
     const hasUser = !!(st.session && st.session.hasUser);
     if (hasUser && restoreForm.parentNode !== root) {

@@ -244,6 +244,7 @@ function makeAppCard() {
 
 function createAppsView() {
   const root = el("div");
+  const heading = el("h2");
   const visitorNotice = el("div", { class: "visitor-notice" });
   const uploadLabel = el("label", { for: "package" });
   const fileInput = el("input", { type: "file", name: "package" });
@@ -273,10 +274,11 @@ function createAppsView() {
   function update(st, ctx) {
     const t = ctx.t;
     const hasUser = !!(st.session && st.session.hasUser);
+    setText(heading, t("nav.apps"));
     if (!hasUser || st.appsForbidden) {
       setText(visitorNotice, t("apps.visitor_notice"));
-      if (root.firstChild !== visitorNotice) {
-        replaceChildren(root, [visitorNotice]);
+      if (currentMode !== "visitor") {
+        replaceChildren(root, [heading, visitorNotice]);
       }
       currentMode = "visitor";
       return;
@@ -291,7 +293,7 @@ function createAppsView() {
     const mode = isAdmin ? "admin" : "user";
     if (currentMode !== mode) {
       currentMode = mode;
-      const children = [uploadLabel, fileInput];
+      const children = [heading, uploadLabel, fileInput];
       if (isAdmin) {
         children.push(globalLabel, globalInput);
       }
