@@ -49,6 +49,7 @@ func TestContrastRatios(t *testing.T) {
 		{"default-content-color", "input-bgcolor"},
 		{"default-content-color", "card-bgcolor"},
 		{"muted-color", "card-bgcolor"},
+		{"muted-color", "input-bgcolor"},
 	}
 	themes := []struct {
 		name string
@@ -70,6 +71,60 @@ func TestContrastRatios(t *testing.T) {
 			ratio := contrastRatio(fg, bg)
 			if ratio < 4.5 {
 				t.Errorf("%s: %s on %s has contrast %.2f:1, want >= 4.5:1", theme.name, p.fg, p.bg, ratio)
+			}
+		}
+	}
+}
+
+// TestNonTextContrastRatios is the M16-05 WCAG 1.4.11 gate: control
+// boundaries (input/button borders) and the focus ring need 3:1 non-text
+// contrast against the surfaces they delineate in both themes.
+func TestNonTextContrastRatios(t *testing.T) {
+	css, err := os.ReadFile("style.css")
+	if err != nil {
+		t.Fatalf("reading style.css: %v", err)
+	}
+	light, dark, err := parseThemes(string(css))
+	if err != nil {
+		t.Fatalf("parsing style.css themes: %v", err)
+	}
+	pairs := []struct {
+		fg, bg string
+	}{
+		{"input-border-color", "input-bgcolor"},
+		{"input-border-color", "default-content-bgcolor"},
+		{"input-border-color", "card-bgcolor"},
+		{"input-border-color", "modal-content-bgcolor"},
+		{"button-border-color", "button-bgcolor"},
+		{"button-border-color", "button-hover-bgcolor"},
+		{"button-border-color", "default-content-bgcolor"},
+		{"button-border-color", "card-bgcolor"},
+		{"focus-color", "default-content-bgcolor"},
+		{"focus-color", "card-bgcolor"},
+		{"focus-color", "button-bgcolor"},
+		{"focus-color", "sidebar-bgcolor"},
+		{"focus-color", "modal-content-bgcolor"},
+	}
+	themes := []struct {
+		name string
+		vars map[string]string
+	}{
+		{"light", light},
+		{"dark", dark},
+	}
+	for _, theme := range themes {
+		for _, p := range pairs {
+			fg, err := resolveColor(theme.vars, p.fg)
+			if err != nil {
+				t.Fatalf("%s: %s: %v", theme.name, p.fg, err)
+			}
+			bg, err := resolveColor(theme.vars, p.bg)
+			if err != nil {
+				t.Fatalf("%s: %s: %v", theme.name, p.bg, err)
+			}
+			if ratio := contrastRatio(fg, bg); ratio < 3.0 {
+				t.Errorf("%s: %s on %s has contrast %.2f:1, want >= 3.0:1",
+					theme.name, p.fg, p.bg, ratio)
 			}
 		}
 	}

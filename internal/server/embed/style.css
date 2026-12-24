@@ -150,10 +150,10 @@
 	--card-bgcolor: hsl(0 0% 100%);
 	--card-border-color: hsl(270 12% 88%);
 	--input-bgcolor: hsl(0 0% 100%);
-	--input-border-color: hsl(270 8% 78%);
+	--input-border-color: hsl(270 8% 52%);
 	--button-bgcolor: hsl(0 0% 100%);
 	--button-color: var(--grey-1);
-	--button-border-color: hsl(270 8% 80%);
+	--button-border-color: hsl(270 8% 52%);
 	--button-hover-bgcolor: hsl(270 20% 93%);
 
 	--shadow-color: hsla(270 20% 20% / 12%);
@@ -194,10 +194,10 @@
 		--card-bgcolor: hsl(270 10% 15%);
 		--card-border-color: hsl(270 10% 24%);
 		--input-bgcolor: hsl(270 10% 11%);
-		--input-border-color: hsl(270 8% 32%);
+		--input-border-color: hsl(270 8% 55%);
 		--button-bgcolor: hsl(270 10% 18%);
 		--button-color: var(--grey-9);
-		--button-border-color: hsl(270 8% 32%);
+		--button-border-color: hsl(270 8% 55%);
 		--button-hover-bgcolor: hsl(270 12% 24%);
 
 		--shadow-color: hsla(0 0% 0% / 40%);
@@ -327,6 +327,13 @@ textarea {
 	border-radius: var(--radius-md);
 	background-color: var(--input-bgcolor);
 	color: var(--default-content-color);
+}
+/* M16-05: placeholder text uses the explicit muted token at full opacity so
+ * Firefox's default placeholder opacity does not drop it below 4.5:1. */
+input::placeholder,
+textarea::placeholder {
+	color: var(--muted-color);
+	opacity: 1;
 }
 input[type="checkbox"],
 input[type="radio"] {
