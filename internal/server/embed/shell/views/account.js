@@ -115,7 +115,11 @@ function createSessionRow(sess, t) {
   }
   const revoke = el(
     "button",
-    { type: "button", class: "account-session__revoke" },
+    {
+      type: "button",
+      class: "account-session__revoke",
+      "aria-label": t("sessions.revoke_label", String(sess.idPrefix ?? "")),
+    },
     t("common.revoke")
   );
   revoke.addEventListener("click", () => {
@@ -135,6 +139,7 @@ function createSessionsView() {
   const help = el("p", { class: "account-sessions__help" });
   const errorNotice = el("div", {
     class: "error-notice account-sessions__error",
+    role: "alert",
   });
   const visitorNotice = el("div", { class: "visitor-notice" });
   const list = el("ul", { class: "account-sessions__list" });
@@ -142,8 +147,8 @@ function createSessionsView() {
     type: "button",
     class: "account-sessions__revoke-all",
   });
-  // Old view renders bare text nodes for loading/empty.
-  const loadingText = doc.createTextNode("");
+  // Loading is an element so it can carry a status role.
+  const loadingText = el("p", { role: "status" });
   const emptyText = doc.createTextNode("");
   let currentT = (key, ...args) => key;
 
@@ -215,16 +220,19 @@ function pronounText(t, value) {
 }
 
 function createProfileView() {
-  const doc = globalThis.document;
   const root = el("div", { class: "account-profile" });
   const header = el("h2");
   const headerRow = el("div", { class: "account-profile__header" });
-  const loadingText = doc.createTextNode("");
+  const loadingText = el("p", { role: "status" });
   const visitorNotice = el("div", { class: "visitor-notice" });
   const errorNotice = el("div", {
     class: "error-notice account-profile__error",
+    role: "alert",
   });
-  const savedNode = el("div", { class: "account-profile__saved" });
+  const savedNode = el("div", {
+    class: "account-profile__saved",
+    role: "status",
+  });
   const avatar = el("img", {
     class: "account-profile__avatar",
     width: "64",

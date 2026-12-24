@@ -163,7 +163,7 @@ function makeGrainRow() {
 function createGrainListView() {
   const root = el("div");
   const heading = el("h2");
-  const loading = el("p", { class: "grain-list-loading" });
+  const loading = el("p", { class: "grain-list-loading", role: "status" });
   const nav = el("nav");
   const list = el("ul", { class: "nav-links" });
   nav.appendChild(list);
@@ -292,7 +292,7 @@ function makeTrashedGrainRow() {
 function createTrashView() {
   const root = el("div", { class: "trash-grain-list" });
   const heading = el("h2");
-  const loading = el("p", { class: "trash-loading" });
+  const loading = el("p", { class: "trash-loading", role: "status" });
   const empty = el("p", { class: "trash-empty" });
   const help = el("p", { class: "trash-help" });
   const list = el("ul", { class: "nav-links" });

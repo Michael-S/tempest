@@ -450,6 +450,7 @@ test("market refresh succeeds and failure keeps the cached list with an error", 
   assert.equal(state.market.error, "refresh exploded");
   page = renderMarket();
   assert.equal(page.querySelector(".market-error").textContent, "refresh exploded");
+  assert.equal(page.querySelector(".market-error").getAttribute("role"), "alert");
   assert.equal(page.querySelectorAll(".market-card").length, 2);
 });
 
@@ -508,6 +509,10 @@ test("market offline mode hides URL install controls and the admin checkbox", as
   assert.equal(
     page.querySelector(".offline-notice.market-offline").textContent,
     "Offline mode is enabled; installing from the market is disabled. Upload an .spk file on the Apps page instead."
+  );
+  assert.equal(
+    page.querySelector(".offline-notice.market-offline").getAttribute("role"),
+    "status"
   );
   assert.equal(page.querySelector('input[name="market-install-global"]'), null);
   assert.equal(page.querySelector(".app-card__actions"), null);

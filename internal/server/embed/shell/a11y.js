@@ -218,6 +218,55 @@ export function modalKey(st) {
 
 const modalFocusStates = new WeakMap();
 
+let lastInert = [];
+
+// applyBackgroundInert marks every sibling of the modal's ancestor chain as
+// inert so screen readers and keyboard focus stay inside the dialog. Restore
+// removes only the attributes this helper added.
+export function applyBackgroundInert(modal, active, doc = globalThis.document) {
+  if (!doc) {
+    return;
+  }
+  if (!active) {
+    for (const node of lastInert) {
+      if (node && typeof node.removeAttribute === "function") {
+        node.removeAttribute("inert");
+      }
+    }
+    lastInert = [];
+    return;
+  }
+  if (!modal) {
+    return;
+  }
+  const marked = [];
+  let child = modal;
+  let parent = modal.parentNode;
+  while (parent && parent !== doc.body && parent !== doc.documentElement) {
+    if (parent.children && typeof parent.children.length === "number") {
+      for (const sibling of Array.from(parent.children)) {
+        if (sibling === child) {
+          continue;
+        }
+        if (!sibling || typeof sibling.setAttribute !== "function") {
+          continue;
+        }
+        if (
+          typeof sibling.hasAttribute === "function" &&
+          sibling.hasAttribute("inert")
+        ) {
+          continue;
+        }
+        sibling.setAttribute("inert", "");
+        marked.push(sibling);
+      }
+    }
+    child = parent;
+    parent = parent.parentNode;
+  }
+  lastInert = marked;
+}
+
 // syncModalFocus mirrors the wasm shell's syncModalFocus: called after every
 // render, it detects the topmost dialog opening (records the trigger and moves
 // focus inside) and closing (releases the FocusTrap and restores focus to the
@@ -236,6 +285,9 @@ export function syncModalFocus(doc = globalThis.document, key = "") {
   if (st.key === nextKey) {
     return;
   }
+  // Restore any previous background inert state before closing or switching
+  // dialogs, independent of whether the focus trigger still exists.
+  applyBackgroundInert(null, false, doc);
   if (nextKey === "") {
     st.key = "";
     const closed = st.trap.close();
@@ -262,6 +314,7 @@ export function syncModalFocus(doc = globalThis.document, key = "") {
   if (!modal) {
     return;
   }
+  applyBackgroundInert(modal, true, doc);
   const focusables = focusableElements(modal);
   st.trap.open(nextKey, focusables.length);
   if (focusables.length > 0) {

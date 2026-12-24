@@ -223,6 +223,10 @@ test("apps page renders loading, warnings, cards, icons and action labels", asyn
   assert.equal(before.querySelector("h2").textContent, "Apps");
   assert.equal(before.querySelector(".app-list-loading").textContent, "Loading...");
   assert.equal(
+    before.querySelector(".app-list-loading").getAttribute("role"),
+    "status"
+  );
+  assert.equal(
     before.querySelector(".app-list-loading").hasAttribute("hidden"),
     false
   );
@@ -239,6 +243,7 @@ test("apps page renders loading, warnings, cards, icons and action labels", asyn
   const items = list.querySelectorAll("li");
   assert.equal(items.length, 4, "one warning item plus three app cards");
   assert.equal(items[0].className, "error-notice app-warning");
+  assert.equal(items[0].getAttribute("role"), "alert");
   assert.equal(
     items[0].textContent,
     "package pkgBad has an unreadable manifest; skipped"
@@ -292,6 +297,14 @@ test("apps page renders loading, warnings, cards, icons and action labels", asyn
   assert.deepEqual(
     uninstallButtons.map((button) => button.textContent),
     ["Uninstall version 2", "Uninstall version 1"]
+  );
+  assert.equal(
+    uninstallButtons[0].getAttribute("aria-label"),
+    "Uninstall Writer version 2"
+  );
+  assert.equal(
+    uninstallButtons[1].getAttribute("aria-label"),
+    "Uninstall Writer version 1"
   );
 
   // Unknown app: placeholder title, single-version wording, no create row.
@@ -471,6 +484,7 @@ test("uninstall refuses inline without refreshing and refreshes on success", asy
   const errorNode = afterRefusal.querySelector(".app-uninstall-error");
   assert.ok(errorNode);
   assert.equal(errorNode.textContent, reason);
+  assert.equal(errorNode.getAttribute("role"), "alert");
   assert.equal(state.errors.length, 0, "refusal is inline, not a top-level error");
 
   // Success: clears the error and reloads; the removed package's button and

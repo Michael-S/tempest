@@ -139,7 +139,14 @@ function createAPITokenRow(tok, t) {
   );
   const revoke = el(
     "button",
-    { type: "button", class: "api-tokens__revoke" },
+    {
+      type: "button",
+      class: "api-tokens__revoke",
+      "aria-label": t(
+        "apitokens.revoke_label",
+        String(tok.label ?? "") || String(tok.hashPrefix ?? "")
+      ),
+    },
     t("common.revoke")
   );
   revoke.addEventListener("click", () => {
@@ -159,16 +166,20 @@ function createAPITokensView() {
   const help = el("p", { class: "api-tokens__help" });
   const errorNotice = el("div", {
     class: "error-notice api-tokens__error",
+    role: "alert",
   });
   const visitorText = doc.createTextNode("");
-  const loadingText = doc.createTextNode("");
+  const loadingText = el("p", { role: "status" });
   const emptyNode = el("p", { class: "api-tokens__empty" });
   const list = el("ul", { class: "api-tokens__list" });
 
   // Show-once token box.
   const shownBox = el("div", { class: "api-tokens__shown" });
-  const copyNow = el("p");
-  const tokenCode = el("code", { class: "api-tokens__token" });
+  const copyNow = el("p", { role: "status" });
+  const tokenCode = el("code", {
+    class: "api-tokens__token",
+    role: "status",
+  });
   const dismissButton = el("button", {
     type: "button",
     class: "api-tokens__dismiss",

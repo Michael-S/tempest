@@ -141,3 +141,32 @@ test("focus trap wraps Tab/Shift+Tab, Escape dispatches, focus restores to trigg
   // Closing releases the trap and restores focus to the recorded trigger.
   assert.equal(document.activeElement, trigger);
 });
+
+test("opening a modal marks background siblings inert and restores them on close", () => {
+  const { document } = installDOM();
+  const app = el("div", { class: "app" });
+  document.body.appendChild(app);
+  const background = el("button", { type: "button" }, "Background");
+  const already = el("button", { type: "button" }, "Authored inert");
+  already.setAttribute("inert", "");
+  app.appendChild(background);
+  app.appendChild(already);
+  const modal = el("div", { class: "modal-dialog", role: "dialog" }, [
+    el("button", { type: "button" }, "Inside"),
+  ]);
+  app.appendChild(modal);
+
+  syncModalFocus(document, "share:g1");
+  assert.equal(background.hasAttribute("inert"), true);
+  assert.equal(already.hasAttribute("inert"), true);
+  assert.equal(modal.hasAttribute("inert"), false);
+  assert.equal(app.hasAttribute("inert"), false);
+
+  // Closing restores only the nodes this helper marked; an authored inert
+  // attribute stays in place.
+  app.removeChild(modal);
+  syncModalFocus(document, "");
+  assert.equal(background.hasAttribute("inert"), false);
+  assert.equal(already.hasAttribute("inert"), true);
+  assert.equal(app.hasAttribute("inert"), false);
+});

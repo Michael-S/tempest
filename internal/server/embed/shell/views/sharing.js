@@ -58,7 +58,7 @@ function expiryOptionLabel(t, seconds) {
 function createPeopleSection() {
   const node = el("div", { class: "share-people" });
   const heading = el("h3", { class: "share-people__heading" });
-  const loading = el("p", { class: "share-people__loading" });
+  const loading = el("p", { class: "share-people__loading", role: "status" });
   const empty = el("p", { class: "share-people__empty" });
   const list = el("ul", { class: "share-people__list" });
   const addInput = el("input", { id: "share-add-person", name: "share-add-person" });
@@ -116,7 +116,11 @@ function createPeopleSection() {
           rows.map((row) => {
             const remove = el(
               "button",
-              { type: "button", class: "share-people__remove" },
+              {
+                type: "button",
+                class: "share-people__remove",
+                "aria-label": t("share.remove_label", row.label),
+              },
               t("common.remove")
             );
             remove.addEventListener("click", () => {
@@ -642,7 +646,11 @@ export function createSharedLinksView() {
             : "";
         const revoke = el(
           "button",
-          { type: "button", class: "shared-link__revoke" },
+          {
+            type: "button",
+            class: "shared-link__revoke",
+            "aria-label": t("share.revoke_link_label", note, created),
+          },
           t("common.revoke")
         );
         revoke.addEventListener("click", () => {

@@ -45,7 +45,11 @@ function createPublishedRow(grain, site, st, t) {
     kids.push(el("p", { class: "published-sites__status" }, status));
     const unpublish = el(
       "button",
-      { type: "button", class: "published-sites__unpublish" },
+      {
+        type: "button",
+        class: "published-sites__unpublish",
+        "aria-label": t("publish.unpublish_label", title),
+      },
       t("publish.unpublish")
     );
     unpublish.addEventListener("click", () => {
@@ -71,7 +75,11 @@ function createPublishedRow(grain, site, st, t) {
   kids.push(el("label", null, [checkbox, t("publish.allow_scripts")]));
   const publish = el(
     "button",
-    { type: "button", class: "published-sites__publish" },
+    {
+      type: "button",
+      class: "published-sites__publish",
+      "aria-label": t("publish.publish_label", title),
+    },
     t("publish.publish")
   );
   publish.addEventListener("click", () => {
@@ -90,7 +98,7 @@ function createPublishedView() {
   const header = el("h2");
   const warning = el("p", { class: "published-sites__warning" });
   const visitorText = doc.createTextNode("");
-  const loadingText = doc.createTextNode("");
+  const loadingText = el("p", { role: "status" });
   const emptyText = doc.createTextNode("");
   const list = el("ul", { class: "published-sites__list" });
 

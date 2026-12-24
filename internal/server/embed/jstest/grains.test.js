@@ -194,6 +194,10 @@ test("grain snapshot renders a sorted list with badges and loading state", async
   assert.equal(before.querySelector("nav").getAttribute("aria-label"), "Grains");
   assert.equal(before.textContent, "GrainsLoading...");
   assert.equal(before.querySelector(".grain-list-loading").hasAttribute("hidden"), false);
+  assert.equal(
+    before.querySelector(".grain-list-loading").getAttribute("role"),
+    "status"
+  );
   assert.equal(before.querySelector("nav").hasAttribute("hidden"), true);
 
   await loadGrains();
@@ -249,6 +253,11 @@ test("trash page shows the empty message and populated row buttons", async () =>
   const server = makeFakeServer({});
   const { window } = setup(server);
 
+  const loadingTrash = renderRoute("trash");
+  assert.equal(
+    loadingTrash.querySelector(".trash-loading").getAttribute("role"),
+    "status"
+  );
   await loadGrains();
   const first = renderRoute("trash");
   assert.equal(first.querySelector("h2").textContent, "Trash");

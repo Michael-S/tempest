@@ -213,7 +213,15 @@ function makeAppCard() {
         const pkgID = pkg.id;
         const button = el(
           "button",
-          { type: "button", class: "app-uninstall" },
+          {
+            type: "button",
+            class: "app-uninstall",
+            "aria-label": t(
+              "apps.uninstall_app_version",
+              title,
+              versionText(pkg.version)
+            ),
+          },
           t("apps.uninstall_version", versionText(pkg.version))
         );
         button.addEventListener("click", () => {
@@ -232,7 +240,7 @@ function makeAppCard() {
           children.push(
             el(
               "div",
-              { class: "error-notice app-uninstall-error" },
+              { class: "error-notice app-uninstall-error", role: "alert" },
               errors[i]
             )
           );
@@ -257,7 +265,7 @@ function createAppsView() {
     name: "install-global",
     id: "install-global",
   });
-  const loading = el("p", { class: "app-list-loading" });
+  const loading = el("p", { class: "app-list-loading", role: "status" });
   const list = el("ul", { class: "app-list" });
   const cards = new Map();
   let currentMode = null;
@@ -335,7 +343,7 @@ function createAppsView() {
     const items = [];
     for (const warning of warnings) {
       items.push(
-        el("li", { class: "error-notice app-warning" }, String(warning))
+        el("li", { class: "error-notice app-warning", role: "alert" }, String(warning))
       );
     }
     const seen = new Set();

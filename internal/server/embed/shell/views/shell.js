@@ -199,7 +199,7 @@ export function createShellView(root, options = {}) {
   const openGrainSidebar = createOpenGrainSidebar(activeNavList, { dispatch });
   const grainFrames = createGrainFrames(content, { dispatch });
 
-  const loadingNode = el("div", { class: "shell-loading" });
+  const loadingNode = el("div", { class: "shell-loading", role: "status" });
   // The grain page's own page area is empty while its iframe is showing.
   const grainPageEmpty = el("div", { class: "dummy-node" });
 
@@ -299,6 +299,7 @@ export function createShellView(root, options = {}) {
   let pageNode = null;
   let placeholderText = null;
   let errorNodes = [];
+  let errorSig = "";
   let lastRouteName = null;
   let lastAnnouncedTitle = "";
 
@@ -515,20 +516,27 @@ export function createShellView(root, options = {}) {
   }
 
   function updateErrors(st) {
+    const texts = (st.errors || []).map((entry) => {
+      if (entry && typeof entry.message === "string") {
+        return entry.message;
+      }
+      return String(entry === null || entry === undefined ? "" : entry);
+    });
+    const sig = JSON.stringify(texts);
+    if (sig === errorSig) {
+      return;
+    }
+    errorSig = sig;
     for (const node of errorNodes) {
       if (node.parentNode) {
         node.parentNode.removeChild(node);
       }
     }
-    errorNodes = (st.errors || []).map((entry) => {
-      const text =
-        entry && typeof entry.message === "string"
-          ? entry.message
-          : String(entry === null || entry === undefined ? "" : entry);
-      return el("div", { class: "error-notice" }, text);
-    });
+    errorNodes = texts.map((text) =>
+      el("div", { class: "error-notice", role: "alert" }, text)
+    );
     for (const node of errorNodes) {
-      root.appendChild(node);
+      content.appendChild(node);
     }
   }
 

@@ -856,3 +856,64 @@ test("visitors get the notice with no request, stale rows/profile are cleared an
   assert.equal(await revokeAccountSession("x"), false);
   assert.equal(bridge.calls.length, 0);
 });
+
+test("account pages expose alert/status roles and named revoke actions", () => {
+  const bridge = makeBridge();
+  const { root, view } = setup(bridge);
+  state.session = userSession();
+
+  state.focus = { name: "account/sessions", params: {} };
+  state.accountSessionsLoaded = false;
+  state.accountSessionsError = "";
+  view.update(state);
+  let page = root.querySelector(".account-sessions");
+  let loading = page.querySelector("[role='status']");
+  assert.ok(loading);
+  assert.equal(loading.tagName, "P");
+  assert.equal(loading.textContent, tr("common.loading"));
+
+  state.accountSessionsError = "could not list sessions";
+  view.update(state);
+  const sessionsError = page.querySelector(".account-sessions__error");
+  assert.equal(sessionsError.getAttribute("role"), "alert");
+
+  state.accountSessionsError = "";
+  state.accountSessionsLoaded = true;
+  state.accountSessions = [
+    sessionRow("CURRENT-FULL-ID-123", "CURRENT-", { current: true }),
+    sessionRow("OTHER-FULL-ID-456", "OTHER-FU", { current: false }),
+  ];
+  view.update(state);
+  const revoke = page.querySelector("button.account-session__revoke");
+  assert.equal(
+    revoke.getAttribute("aria-label"),
+    tr("sessions.revoke_label", "OTHER-FU")
+  );
+
+  state.focus = { name: "account/profile", params: {} };
+  state.accountProfileLoaded = false;
+  state.accountProfileError = "";
+  view.update(state);
+  page = root.querySelector(".account-profile");
+  loading = page.querySelector("[role='status']");
+  assert.ok(loading);
+  assert.equal(loading.tagName, "P");
+  assert.equal(loading.textContent, tr("common.loading"));
+
+  state.accountProfileError = "profile read failed";
+  view.update(state);
+  assert.equal(
+    page.querySelector(".account-profile__error").getAttribute("role"),
+    "alert"
+  );
+
+  state.accountProfileError = "";
+  state.accountProfileLoaded = true;
+  state.accountProfile = { ...PROFILE };
+  state.accountProfileSaved = true;
+  view.update(state);
+  assert.equal(
+    page.querySelector(".account-profile__saved").getAttribute("role"),
+    "status"
+  );
+});

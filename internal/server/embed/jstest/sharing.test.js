@@ -1063,6 +1063,10 @@ test("share dialog view renders not-run, form, people and link states", async ()
   );
   assert.ok(dialog.querySelector(".share-people__loading"));
   assert.equal(
+    dialog.querySelector(".share-people__loading").getAttribute("role"),
+    "status"
+  );
+  assert.equal(
     dialog.querySelector("#share-add-person").getAttribute("placeholder"),
     tr("share.add_placeholder"),
   );
@@ -1090,6 +1094,14 @@ test("share dialog view renders not-run, form, people and link states", async ()
   assert.equal(
     peopleRows[0].querySelector(".share-people__remove").textContent,
     tr("common.remove")
+  );
+  assert.equal(
+    peopleRows[0].querySelector(".share-people__remove").getAttribute("aria-label"),
+    tr("share.remove_label", "Alice")
+  );
+  assert.equal(
+    peopleRows[1].querySelector(".share-people__remove").getAttribute("aria-label"),
+    tr("share.remove_label", "bob")
   );
 
   // Removing the first grant posts its account id and reloads the list.
@@ -1376,6 +1388,10 @@ test("shared links page groups links, summarizes permissions and revokes locally
     tr("share.created_at", "2024-05-06")
   );
   assert.equal(
+    alphaRows[0].querySelector(".shared-link__revoke").getAttribute("aria-label"),
+    tr("share.revoke_link_label", "Design team", "2024-05-06")
+  );
+  assert.equal(
     alphaRows[1].querySelector(".shared-link__note").textContent,
     tr("share.no_note")
   );
@@ -1396,6 +1412,10 @@ test("shared links page groups links, summarizes permissions and revokes locally
   assert.equal(
     betaRow.querySelector(".shared-link__revoke").textContent,
     tr("common.revoke")
+  );
+  assert.equal(
+    betaRow.querySelector(".shared-link__revoke").getAttribute("aria-label"),
+    tr("share.revoke_link_label", "Beta link", tr("common.unknown"))
   );
 
   // The h3 falls back to the local grain title when the server title is empty.

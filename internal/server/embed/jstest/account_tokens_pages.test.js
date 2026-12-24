@@ -265,6 +265,7 @@ test("published sites page loads on route enter and renders grains, links, statu
   const unpub = g1.querySelector("button.published-sites__unpublish");
   assert.ok(unpub);
   assert.equal(unpub.textContent, tr("publish.unpublish"));
+  assert.equal(unpub.getAttribute("aria-label"), tr("publish.unpublish_label", "Alpha"));
 
   // g2: empty title falls back to the grain id; scripts allowed status.
   const g2 = rows[1];
@@ -293,6 +294,7 @@ test("published sites page loads on route enter and renders grains, links, statu
   const pub = g3.querySelector("button.published-sites__publish");
   assert.ok(pub);
   assert.equal(pub.textContent, tr("publish.publish"));
+  assert.equal(pub.getAttribute("aria-label"), tr("publish.publish_label", "Gamma"));
 
   // g4: a row with no URL renders no link at all (but still shows status).
   const g4 = rows[3];
@@ -315,6 +317,10 @@ test("published page shows loading/empty states and a visitor notice without req
   let page = root.querySelector(".published-sites");
   assert.equal(page.querySelector("h2").textContent, tr("nav.published_sites"));
   assert.match(page.textContent, new RegExp(tr("common.loading")));
+  const loading = page.querySelector("[role='status']");
+  assert.ok(loading);
+  assert.equal(loading.tagName, "P");
+  assert.equal(loading.textContent, tr("common.loading"));
 
   state.publishedOwnedGrains = [];
   state.publishedSites = [];
@@ -573,6 +579,14 @@ test("API tokens page loads, renders list metadata and formats times like the wa
     scoped.querySelector("button.api-tokens__revoke").textContent,
     tr("common.revoke")
   );
+  assert.equal(
+    scoped.querySelector("button.api-tokens__revoke").getAttribute("aria-label"),
+    tr("apitokens.revoke_label", "Grain token")
+  );
+  assert.equal(
+    rows[0].querySelector("button.api-tokens__revoke").getAttribute("aria-label"),
+    tr("apitokens.revoke_label", "Wide")
+  );
   // The list only renders metadata, never a plaintext token.
   assert.ok(!page.querySelector(".api-tokens__list").textContent.includes("PASS"));
 });
@@ -806,8 +820,10 @@ test("API token account-wide create shows the token once, dismisses it and reloa
     shown.querySelector("p").textContent,
     tr("apitokens.copy_now")
   );
+  assert.equal(shown.querySelector("p").getAttribute("role"), "status");
   const code = shown.querySelector("code.api-tokens__token");
   assert.equal(code.textContent, "PLAINTEXT-ONE-TIME");
+  assert.equal(code.getAttribute("role"), "status");
   assert.equal(
     shown.querySelector("button.api-tokens__dismiss").textContent,
     tr("apitokens.copied")
@@ -898,6 +914,10 @@ test("API token create sends grain permissions, validates expiry and supports de
     assert.equal(
       page.querySelector(".error-notice.api-tokens__error").textContent,
       tr("apitokens.expiry_invalid")
+    );
+    assert.equal(
+      page.querySelector(".error-notice.api-tokens__error").getAttribute("role"),
+      "alert"
     );
   }
   // Editing a field clears the inline error.

@@ -203,6 +203,7 @@
 "hidden"
 "href"
 "id"
+"inert"
 "keydown"
 "lang"
 "maxlength"

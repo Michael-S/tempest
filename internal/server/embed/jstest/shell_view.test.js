@@ -547,3 +547,51 @@ test("dispatch catches handler errors and never throws", () => {
   assert.doesNotThrow(() => dispatch({ type: "NoSuchMessage" }));
   assert.doesNotThrow(() => dispatch(null));
 });
+
+test("global error notices are live alerts reconciled in place inside main", () => {
+  const { root } = setup();
+  const view = createShellView(root, { dispatch, actions: {} });
+  setRenderer((st) => view.update(st));
+  state.session = {
+    hasUser: true,
+    isAdmin: false,
+    isAnonymous: false,
+    locale: "en",
+  };
+
+  state.errors = ["first problem"];
+  view.update(state);
+  const main = root.querySelector("main");
+  assert.ok(main);
+  const notices = main.querySelectorAll(".error-notice");
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].getAttribute("role"), "alert");
+  assert.equal(notices[0].textContent, "first problem");
+
+  // Re-rendering with the same errors keeps the exact node identity.
+  view.update(state);
+  assert.equal(root.querySelector(".error-notice"), notices[0]);
+
+  // Changing the error list replaces the notice.
+  state.errors = ["second problem"];
+  view.update(state);
+  const changed = root.querySelectorAll(".error-notice");
+  assert.equal(changed.length, 1);
+  assert.equal(changed[0].getAttribute("role"), "alert");
+  assert.equal(changed[0].textContent, "second problem");
+  assert.notEqual(changed[0], notices[0]);
+
+  // Clearing the list removes every notice.
+  state.errors = [];
+  view.update(state);
+  assert.equal(root.querySelectorAll(".error-notice").length, 0);
+
+  // The page-loading placeholder is a status region.
+  state.session = null;
+  state.sessionFailed = false;
+  state.showLogin = false;
+  view.update(state);
+  const loading = root.querySelector(".shell-loading");
+  assert.ok(loading);
+  assert.equal(loading.getAttribute("role"), "status");
+});

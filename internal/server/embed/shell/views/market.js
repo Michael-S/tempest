@@ -372,8 +372,12 @@ export function createMarketView() {
   const actions = el("div", { class: "market-actions" }, [refreshButton]);
   const offlineNotice = el("p", {
     class: "offline-notice market-offline",
+    role: "status",
   });
-  const errorNotice = el("div", { class: "error-notice market-error" });
+  const errorNotice = el("div", {
+    class: "error-notice market-error",
+    role: "alert",
+  });
   const controls = el("div", { class: "market-controls" });
   const searchLabel = el("label", { for: "market-search" });
   const searchInput = el("input", {
