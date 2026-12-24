@@ -189,7 +189,7 @@ name; look the table up in the migration that creates it.
 | `M16-01` | implemented |
 | `M16-02` | implemented |
 | `M16-03` | implemented |
-| `M16-04` | planned |
+| `M16-04` | implemented |
 | `M16-05` | planned |
 | `M16-06` | planned |
 
@@ -3030,8 +3030,8 @@ Ordering and coordination notes:
   literals allowlisted. No schema change; importer and `M7-05a` parity table
   untouched. `./scripts/run-js-tests.sh`, `intlgen -check`, the named Go tests,
   `./scripts/doc-check.sh` and `make check` pass. **`M16-03` is implemented
-  (below); `M16-04` is next in plan order.** See `M16-02`'s Implementation
-  notes.
+  (below), `M16-04` is implemented and `M16-05` is next in plan order.** See
+  `M16-02`'s Implementation notes.
 - `M16-03` (shell live regions, action names and modal isolation) is
   implemented. Global errors in `views/shell.js` are reconciled by a signature
   of their texts, created as `role="alert"` and appended inside `<main>`
@@ -3048,8 +3048,30 @@ Ordering and coordination notes:
   allowlisted. No database or `.capnp` schema change, so the legacy importer
   and `M7-05a` parity table are untouched. `./scripts/run-js-tests.sh` (163
   pass), `intlgen -check`, the named Go tests, `./scripts/doc-check.sh` and
-  `make check` pass; RED was proven by four mutations. **`M16-04` is next in
-  plan order.** See `M16-03`'s Implementation notes.
+  `make check` pass; RED was proven by four mutations. **`M16-04` is
+  implemented (below); `M16-05` is next in plan order.** See `M16-03`'s
+  Implementation notes.
+- `M16-04` (server-rendered admin and login page accessibility) is
+  implemented. All 17 templates under `internal/server/main/templates/` now
+  declare `<html lang="en">`, start `<body>` with the
+  `a.skip-link[href="#main"]` skip link and wrap the remaining content in
+  `<main id="main">`. Admin navigation links are wrapped in labelled `<nav>`
+  elements (`nav.administration`; `admin-home` wraps its list and back link in
+  one nav), every `<th>` carries `scope="col"`, `admin-settings` inputs and
+  the `admin-users` role select have `aria-label`s, and repeated row actions
+  (uninstall, set role, enable, disable, delete, save, remove, revoke) carry
+  `<span class="visually-hidden">` row context; `admin-grains` label text uses
+  the existing `admin.grains.*` catalog keys. No new catalog keys, no schema
+  change (importer and `M7-05a` table untouched). `TestTemplatesAccessibilityBasics`
+  in `templates_test.go` enforces the invariants (count stays 17). `./scripts/run-tests.sh
+  -count=1`, `intlgen -check`, `./scripts/run-js-tests.sh` (163 pass),
+  `./scripts/doc-check.sh` and `GOFLAGS=-timeout=30m make check` pass; RED was
+  proven by three mutations. Deviations: the bottom cross-links on
+  `admin-resources`/`admin-grain-resources` are in separate navs labelled by
+  destination title (avoiding two same-labelled landmarks, no new keys), and
+  `admin-audit`'s whole back-link paragraph is inside its nav to keep layout
+  and valid HTML. **`M16-05` is next in plan order** (`M16-06` waits on both
+  `M16-04` and `M16-05`). See `M16-04`'s Implementation notes.
 
 ## M14 security audit follow-ups
 

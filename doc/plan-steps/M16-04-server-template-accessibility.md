@@ -5,7 +5,7 @@ Plan item: M16.4 (accessibility review findings 1, 3, 4, 7 and 12)
 Depends on: M16-01
 Blocks: M16-06
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -339,4 +339,68 @@ untouched.
 
 ## Implementation notes
 
-(written by the implementing session)
+Implemented as specified. Summary of the change:
+
+- All 17 templates under `internal/server/main/templates/` now declare
+  `<html lang="en">`, open `<body>` with
+  `<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>` followed by
+  `<main id="main">`, and close `</main>` before `</body>`. `body` keeps its
+  `admin-page` class; every existing `for`/`id` pair, wrapping label, hidden
+  CSRF input, form action and visible translated text is unchanged.
+- Navigation links are wrapped in labelled `<nav>` elements: the back link on
+  `admin-apps`, `admin-audit`, `admin-delete`, `admin-grain-resources`,
+  `admin-grains`, `admin-orgs`, `admin-org`, `admin-resources`,
+  `admin-settings`, `admin-smtp-test`, `admin-users` and the back-to-Tempest
+  link on `invites` use `aria-label="{{T "nav.administration"}}"`;
+  `admin-home` wraps its `<ul>` of admin pages and the final back link in one
+  `nav.administration` nav. `login-dev`, `signup`, `login-email` and
+  `login-error` have no nav, per R2.
+- Every `<th>` (including empty header cells) carries `scope="col"`.
+- Field labels / row context: `admin-settings` password and text inputs gained
+  `aria-label="{{.Name}}"`; `admin-users` `<select name="role">` gained
+  `aria-label="{{T "share.role"}} {{.DisplayName}}"` and its Set role, Enable,
+  Disable buttons plus the Delete link carry
+  `<span class="visually-hidden"> {{.DisplayName}}</span>`; `admin-apps`
+  Uninstall, `admin-grains` Save and `admin-org` Remove carry the matching
+  hidden row value; `admin-grains` labels now use
+  `{{T "admin.grains.memory_max"}}`, `{{T "admin.grains.cpu_max"}}` and
+  `{{T "admin.grains.disk_quota"}}` (same visible text as the old hard-coded
+  strings) with the grain title in a hidden span; `invites` Revoke carries
+  `{{.IDPrefix}}`.
+- No catalog keys were added or removed; `intlgen -check` passes with no diff.
+- `TestTemplatesAccessibilityBasics` added in
+  `internal/server/main/templates_test.go` (count stays 17; asserts `lang`,
+  skip link class/href, `<main id="main">`/`</main>`, `scope="col"` on every
+  `<th>` via `(?s)<th\b[^>]*>`, and that the skip link precedes `<main>` and
+  the first `<form`/`<table`/`<h1`). RED proven by three temporary mutations,
+  each restored: dropping a `scope="col"`, dropping `lang="en"` on
+  `login-dev`, and moving the skip link below the heading on `admin-users`.
+
+Deviations:
+
+1. `admin-resources.html` and `admin-grain-resources.html` each have links
+   spread over two places (top back link to `/admin`, bottom cross-links).
+   R2 asked for one nav rather than nested/duplicate navs, but wrapping both
+   blocks in `nav.administration` would create two identically-labelled
+   landmarks on one page (`landmark-unique`). The top link keeps the
+   `nav.administration` nav; the bottom cross-link(s) are wrapped in separate
+   navs labelled with the destination's existing page-title key
+   (`admin.resources.title` on `admin-grain-resources`,
+   `admin.grains.title` on both pages). Source order and visual output are
+   unchanged and no new keys were needed.
+2. On `admin-audit.html` the back link shares its `<p>` with the
+   "newest N" sentence; to keep valid HTML and identical layout the whole
+   paragraph is inside the `nav.administration` nav rather than splitting the
+   sentence out of the paragraph.
+
+DoD: `go test ./internal/server/main -run 'TestTemplates' -count=1`,
+`./scripts/run-tests.sh -count=1` (exit 0), `go generate
+./internal/browser/intl/...` (no diff), `intlgen -root . -check`,
+`./scripts/run-js-tests.sh` (163 pass), `./scripts/doc-check.sh` and
+`GOFLAGS=-timeout=30m make check` (exit 0, including `make build` and the e2e
+suite) all pass. No database or `.capnp` schema change, so the legacy importer
+and `M7-05a` parity table are untouched. No design questions or blockers came
+up. **`M16-05` is next in plan order** (`M16-06` also depends on `M16-05`).
+Post-step test lines: `templates_test.go` `TestTemplatesAccessibilityBasics`
+starts at line 56; all 17 template files grew by 2-4 lines each plus the
+`scope="col"` attributes.
