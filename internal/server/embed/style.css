@@ -1095,6 +1095,113 @@ label {
 	margin-left: auto;
 }
 
+/* Account profile page: an identity header with the avatar, one card of
+ * labelled fields, and a primary save action with an inline saved notice. */
+.account-profile {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sz-24);
+	max-width: 44rem;
+}
+.account-profile__header {
+	display: flex;
+	align-items: center;
+	gap: var(--sz-16);
+}
+.account-profile__header h2 {
+	margin: 0;
+}
+.account-profile__avatar {
+	width: var(--sz-64);
+	height: var(--sz-64);
+	flex: none;
+	border: var(--sz-1) solid var(--card-border-color);
+	border-radius: 50%;
+	background-color: var(--card-bgcolor);
+	box-shadow: 0 var(--sz-1) var(--sz-2) var(--shadow-color);
+	object-fit: cover;
+}
+.account-profile__card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sz-16);
+	padding: var(--sz-24);
+	border: var(--sz-1) solid var(--card-border-color);
+	border-radius: var(--radius-lg);
+	background-color: var(--card-bgcolor);
+	box-shadow: 0 var(--sz-1) var(--sz-2) var(--shadow-color);
+}
+.account-profile__field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sz-4);
+	min-width: 0;
+}
+.account-profile__field > label {
+	color: var(--muted-color);
+	font-size: var(--font-size-sm);
+	font-weight: var(--font-weight-semibold);
+}
+.account-profile__field input:not([type="checkbox"]):not([type="file"]),
+.account-profile__field select {
+	width: 100%;
+}
+.account-profile__field input[type="file"] {
+	width: 100%;
+	max-width: 100%;
+}
+.account-profile__field--checkbox {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	align-items: center;
+	column-gap: var(--sz-8);
+	row-gap: var(--sz-4);
+}
+.account-profile__field--checkbox > label {
+	grid-column: 2;
+	grid-row: 1;
+	color: var(--default-content-color);
+	font-size: var(--font-size-md);
+	font-weight: var(--font-weight-normal);
+	cursor: pointer;
+}
+.account-profile__field--checkbox > input {
+	grid-column: 1;
+	grid-row: 1;
+	margin: 0;
+}
+.account-profile__field--checkbox > .account-profile__help {
+	grid-column: 2;
+	grid-row: 2;
+}
+.account-profile .account-profile__help {
+	margin: 0;
+	color: var(--muted-color);
+	font-size: var(--font-size-sm);
+}
+.account-profile__actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sz-16);
+}
+.account-profile__save {
+	border-color: var(--nav-active-bgcolor);
+	background-color: var(--nav-active-bgcolor);
+	color: var(--nav-active-color);
+}
+.account-profile__save:hover {
+	border-color: var(--nav-active-hover-bgcolor);
+	background-color: var(--nav-active-hover-bgcolor);
+}
+.account-profile__saved {
+	padding: var(--sz-4) var(--sz-12);
+	border-radius: var(--radius-md);
+	background-color: var(--success-bgcolor);
+	color: var(--success-color);
+	font-size: var(--font-size-sm);
+	font-weight: var(--font-weight-medium);
+}
+
 /* Login form: stacked sections with comfortable spacing. */
 .shell-login-form {
 	display: flex;

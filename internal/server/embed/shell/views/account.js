@@ -218,6 +218,7 @@ function createProfileView() {
   const doc = globalThis.document;
   const root = el("div", { class: "account-profile" });
   const header = el("h2");
+  const headerRow = el("div", { class: "account-profile__header" });
   const loadingText = doc.createTextNode("");
   const visitorNotice = el("div", { class: "visitor-notice" });
   const errorNotice = el("div", {
@@ -304,11 +305,9 @@ function createProfileView() {
     });
   });
   const emailHelp = el("p", { class: "account-profile__help" });
-  const emailField = el("div", { class: "account-profile__field" }, [
-    emailLabel,
-    emailInput,
-    emailHelp,
-  ]);
+  const emailField = el("div", {
+    class: "account-profile__field account-profile__field--checkbox",
+  }, [emailLabel, emailInput, emailHelp]);
 
   const avatarLabel = el("label", { for: "profile-avatar" });
   const avatarInput = el("input", {
@@ -339,23 +338,35 @@ function createProfileView() {
   saveButton.addEventListener("click", () => {
     void saveAccountProfile();
   });
+  const fieldsCard = el("div", { class: "account-profile__card" }, [
+    displayField,
+    handleField,
+    pronounsField,
+    emailField,
+    avatarField,
+  ]);
+  const actions = el("div", { class: "account-profile__actions" }, [
+    saveButton,
+  ]);
 
   function update(st, ctx) {
     const t = ctx.t;
     setText(header, t("nav.account_profile"));
     if (!hasUserSession(st)) {
       setText(visitorNotice, t("errors.visitor_role"));
-      syncChildren(root, [header, visitorNotice]);
+      syncChildren(headerRow, [header]);
+      syncChildren(root, [headerRow, visitorNotice]);
       return;
     }
     const error = String(st.accountProfileError ?? "");
     if (!st.accountProfileLoaded) {
+      syncChildren(headerRow, [header]);
       if (error !== "") {
         setText(errorNotice, error);
-        syncChildren(root, [header, errorNotice]);
+        syncChildren(root, [headerRow, errorNotice]);
       } else {
         setText(loadingText, t("common.loading"));
-        syncChildren(root, [header, loadingText]);
+        syncChildren(root, [headerRow, loadingText]);
       }
       return;
     }
@@ -393,29 +404,27 @@ function createProfileView() {
     setAttr(emailInput, "checked", emailNotifications);
     emailInput.checked = emailNotifications;
 
-    const children = [header];
-    if (error !== "") {
-      setText(errorNotice, error);
-      children.push(errorNotice);
-    }
-    if (st.accountProfileSaved) {
-      setText(savedNode, t("profile.saved"));
-      children.push(savedNode);
-    }
     const src = avatarSrc(avatarUrl, st.avatarVersion);
     if (src !== "") {
       setAttr(avatar, "src", src);
       setAttr(avatar, "alt", displayName);
-      children.push(avatar);
+      syncChildren(headerRow, [avatar, header]);
+    } else {
+      syncChildren(headerRow, [header]);
     }
-    children.push(
-      displayField,
-      handleField,
-      pronounsField,
-      emailField,
-      avatarField,
-      saveButton
-    );
+    const children = [headerRow];
+    if (error !== "") {
+      setText(errorNotice, error);
+      children.push(errorNotice);
+    }
+    children.push(fieldsCard);
+    if (st.accountProfileSaved) {
+      setText(savedNode, t("profile.saved"));
+      syncChildren(actions, [saveButton, savedNode]);
+    } else {
+      syncChildren(actions, [saveButton]);
+    }
+    children.push(actions);
     syncChildren(root, children);
   }
 
