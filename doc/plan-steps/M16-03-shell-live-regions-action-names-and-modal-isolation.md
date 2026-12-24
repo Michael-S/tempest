@@ -5,7 +5,7 @@ Plan item: M16.3 (accessibility review findings 5, 7 and 11)
 Depends on: M16-02
 Blocks: M16-06
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -387,4 +387,88 @@ untouched.
 
 ## Implementation notes
 
-(written by the implementing session)
+Implemented on `step/M16-03-live-regions-action-names-modal`.
+
+Changed files and post-step map:
+
+- `internal/server/embed/shell/views/shell.js`: `loadingNode` carries
+  `role="status"` (`shell.js:202`). `updateErrors` (`shell.js:518`) builds a
+  JSON signature of the error texts, returns early when `sig === errorSig`
+  (`shell.js:526`), removes the previous nodes, and appends new
+  `div.error-notice[role="alert"]` nodes to `content` (inside `<main>`) rather
+  than `root`.
+- `internal/server/embed/shell/views/account.js`: session/profile
+  `errorNotice`s are `role="alert"`; `account-profile__saved` is `role="status"`
+  (`account.js:232`); both loading placeholders are `<p role="status">`
+  (`account.js:151`, `account.js:226`); the session revoke button gets
+  `aria-label` from `sessions.revoke_label` with `idPrefix` (`account.js:121`).
+  The now-unused `doc` local in `createProfileView` was removed.
+- `internal/server/embed/shell/views/apitokens.js`: error notice `role="alert"`;
+  loading placeholder is `<p role="status">` (`apitokens.js:172`); `copyNow` and
+  the token `<code>` are `role="status"` (the dismiss button stays outside both
+  live regions); token revoke `aria-label` uses `apitokens.revoke_label` with
+  the label or hash prefix.
+- `internal/server/embed/shell/views/market.js`: `offlineNotice` `role="status"`,
+  `errorNotice` `role="alert"`.
+- `internal/server/embed/shell/views/apps.js`: loading `<p>` `role="status"`,
+  `.app-warning` and `.app-uninstall-error` `role="alert"`, uninstall button
+  `aria-label` from `apps.uninstall_app_version` (app title + version text).
+- `internal/server/embed/shell/views/grains.js`: grain-list and trash loading
+  `<p>` elements `role="status"`.
+- `internal/server/embed/shell/views/sharing.js`: share-people loading `<p>`
+  `role="status"`, person remove `aria-label` from `share.remove_label`, shared
+  link revoke `aria-label` from `share.revoke_link_label` with note and created
+  date.
+- `internal/server/embed/shell/views/published.js`: loading placeholder is
+  `<p role="status">` (`published.js:101`); publish/unpublish buttons get
+  `publish.publish_label`/`publish.unpublish_label` with the grain title.
+- `internal/server/embed/shell/a11y.js`: new exported
+  `applyBackgroundInert(modal, active, doc)` (`a11y.js:226`) walks from the
+  modal up to `doc.body`/`doc.documentElement`, marks every sibling off the path
+  `inert` while skipping siblings that already had `inert`, and records only the
+  nodes it marked. `syncModalFocus` (`a11y.js:275`) restores the previous
+  background first (`a11y.js:290`, including close and modal-to-modal switches)
+  and applies inert for the new topmost modal (`a11y.js:317`). Restore is
+  independent of focus restoration.
+- `internal/browser/intl/locales/en.json`: seven keys added
+  (`sessions.revoke_label`, `apitokens.revoke_label`, `share.remove_label`,
+  `share.revoke_link_label`, `publish.unpublish_label`, `publish.publish_label`,
+  `apps.uninstall_app_version`); `go generate ./internal/browser/intl/...`
+  produced no extra diff and `intlgen -check` passes.
+- `internal/server/embed/jstest/string-allowlist.txt`: `"inert"` added to the
+  DOM attributes group.
+
+Tests added/extended:
+
+- `shell_view.test.js`: new test for alert role, node identity on unchanged
+  errors, replacement on changed errors, removal on clear, notices inside
+  `<main>`, and `.shell-loading` status role.
+- `account_pages.test.js`: new test for session/profile error alerts, loading
+  `<p role="status">` elements, saved status role, and session revoke
+  `aria-label`.
+- `account_tokens_pages.test.js`: token list revoke `aria-label` assertions,
+  show-once `copyNow`/token status roles, api-token error alert role, published
+  publish/unpublish `aria-label`s and published loading status element.
+- `apps.test.js`: loading status role, warning/uninstall error alert roles,
+  uninstall `aria-label`s with title and version.
+- `market.test.js`: offline notice status role and error notice alert role.
+- `sharing.test.js`: people loading status role, remove `aria-label`s and
+  shared-link revoke `aria-label`s with note/created date.
+- `grains.test.js`: grain-list and trash loading status roles.
+- `a11y_gate.test.js`: new test opening/closing a modal marks background
+  siblings `inert`, preserves a pre-existing authored `inert`, and leaves the
+  modal and ancestors untouched.
+
+RED proof: four temporary mutations were run and restored from backups —
+disabling the `errorSig` guard in `shell.js`, removing the
+`applyBackgroundInert(modal, true, doc)` call in `a11y.js`, removing the
+session revoke `aria-label` in `account.js`, and removing the shared-link
+revoke `aria-label` in `sharing.js`; each made its named JS test fail.
+
+DoD: `go generate ./internal/browser/intl/...` (no extra diff beyond the
+committed keys), `intlgen -check`, `go test ./internal/browser/intl/... -count=1`,
+`./scripts/run-js-tests.sh` (163 pass), `go test ./internal/server/embed -count=1`,
+`./scripts/doc-check.sh` and `GOFLAGS=-timeout=30m make check` pass. No
+database or `.capnp` schema change, so the legacy importer and `M7-05a` parity
+table are untouched. No design questions or blockers came up. **`M16-04` is
+next in plan order.**

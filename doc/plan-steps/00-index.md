@@ -188,7 +188,7 @@ name; look the table up in the migration that creates it.
 | `M15-03` | implemented |
 | `M16-01` | implemented |
 | `M16-02` | implemented |
-| `M16-03` | planned |
+| `M16-03` | implemented |
 | `M16-04` | planned |
 | `M16-05` | planned |
 | `M16-06` | planned |
@@ -3029,8 +3029,27 @@ Ordering and coordination notes:
   the hosts input to its explanation. Seven catalog keys added and new
   literals allowlisted. No schema change; importer and `M7-05a` parity table
   untouched. `./scripts/run-js-tests.sh`, `intlgen -check`, the named Go tests,
-  `./scripts/doc-check.sh` and `make check` pass. **`M16-03` is next in plan
-  order.** See `M16-02`'s Implementation notes.
+  `./scripts/doc-check.sh` and `make check` pass. **`M16-03` is implemented
+  (below); `M16-04` is next in plan order.** See `M16-02`'s Implementation
+  notes.
+- `M16-03` (shell live regions, action names and modal isolation) is
+  implemented. Global errors in `views/shell.js` are reconciled by a signature
+  of their texts, created as `role="alert"` and appended inside `<main>`
+  instead of `root`; every view's error notice is `role="alert"`, loading
+  placeholders are `<p role="status">` elements (including the former bare
+  text nodes in account, API tokens and published), and saved/copy feedback is
+  `role="status"` (the show-once token box keeps its dismiss button outside
+  the live regions). Repeated row actions (session/token/people revoke/remove,
+  shared-link revoke, publish/unpublish, uninstall version) gained row-specific
+  `aria-label`s from seven new catalog keys. `shell/a11y.js` adds
+  `applyBackgroundInert` and `syncModalFocus` marks sibling branches off the
+  modal's ancestor path `inert`, restoring only nodes it marked and preserving
+  authored `inert`; switching or closing dialogs restores first. `"inert"` is
+  allowlisted. No database or `.capnp` schema change, so the legacy importer
+  and `M7-05a` parity table are untouched. `./scripts/run-js-tests.sh` (163
+  pass), `intlgen -check`, the named Go tests, `./scripts/doc-check.sh` and
+  `make check` pass; RED was proven by four mutations. **`M16-04` is next in
+  plan order.** See `M16-03`'s Implementation notes.
 
 ## M14 security audit follow-ups
 

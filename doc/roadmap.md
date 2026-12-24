@@ -8,8 +8,8 @@ whenever a plan step lands or is added.
 
 All milestones in `doc/plan-steps/` through M15 are implemented except the
 items listed under "Remaining and deferred" below. The M16 accessibility audit
-fix series (`M16-01` through `M16-06`) is in progress (`M16-01` and `M16-02`
-implemented; `M16-03` through `M16-06` planned): it covers the accessibility review of
+fix series (`M16-01` through `M16-06`) is in progress (`M16-01` through `M16-03`
+implemented; `M16-04` through `M16-06` planned): it covers the accessibility review of
 commit `763b228` (document language/viewport, landmarks and headings, form
 labels, live regions and action names, modal isolation, admin-template
 accessibility, non-text contrast and regression gates). The M12 JavaScript web client
