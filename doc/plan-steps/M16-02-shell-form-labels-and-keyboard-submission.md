@@ -5,7 +5,7 @@ Plan item: M16.2 (accessibility review finding 3 and 10)
 Depends on: M16-01
 Blocks: M16-03
 Size: one day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -359,4 +359,82 @@ untouched.
 
 ## Implementation notes
 
-(written by the implementing session)
+Implemented as specified. Summary of the change:
+
+- `internal/server/embed/shell/views/shell.js`: `devInput`, `emailInput` and
+  `tokenInput` gained matching `id`s (`name`, `address`, `token`) and
+  `autocomplete` values (`username`, `email`, `one-time-code`). The email and
+  token sections are now `<form>` elements with one `submit` listener each
+  (`preventDefault` then `submitEmail()` / `submitToken()`), and their buttons
+  are `type="submit"`; the old click listeners are gone, so a browser Enter or
+  button click submits exactly once. The email form has a `p.login-help`
+  (`id="login-email-help"`), the input references it with
+  `aria-describedby`, and `updateLoginForm` sets the help text to
+  `login.email_help` or `login.email_invalid` and toggles `aria-invalid`
+  (`"true"` only for a non-empty address without `@`).
+- `internal/server/embed/shell/views/apps.js`: `fileInput`/`globalInput` ids
+  `package`/`install-global`, and the per-card action `<select>` gets
+  `aria-label` `t("apps.action_select_for", title)`.
+- `internal/server/embed/shell/views/market.js`: `globalInput` id
+  `market-install-global`.
+- `internal/server/embed/shell/views/open_grains.js`: `updateOpenGrainRow` sets
+  the rename input `aria-label` to `t("grain.rename_for", title || id)` while
+  keeping the placeholder.
+- `internal/server/embed/shell/views/sharing.js`: people search input
+  `aria-label` `share.add_label` in the section update (where the placeholder
+  is set); readonly share link input `aria-label` `share.link_url_label`.
+- `internal/server/embed/shell/views/powerbox.js`: network explanation
+  paragraph gets `id="powerbox-network-explain"`, hosts input gets
+  `aria-label` `powerbox.network_hosts_label` and `aria-describedby` pointing at
+  it.
+- `internal/server/embed/shell/views/account.js`: profile display name and
+  handle inputs get `autocomplete="name"` / `autocomplete="username"`.
+- `internal/server/embed/style.css`: `.shell-login-form .login-help` rule
+  (`margin: 0`, muted color, small type).
+- `internal/browser/intl/locales/en.json`: added `apps.action_select_for`,
+  `grain.rename_for`, `login.email_help`, `login.email_invalid`,
+  `powerbox.network_hosts_label`, `share.add_label`, `share.link_url_label`;
+  generator re-run with no further diff.
+- `internal/server/embed/jstest/string-allowlist.txt`: added `aria-describedby`,
+  `aria-invalid`, `autocomplete`, `id`, `one-time-code`, `username`,
+  `login-help`, `login-email-help` and `powerbox-network-explain` in their
+  matching groups.
+- Tests: `shell_view.test.js` asserts label-to-id resolution for all three
+  login inputs, autocomplete/described-by attributes and the help target,
+  `<form>` elements and `type="submit"` buttons, invalid/valid help text and
+  `aria-invalid`, and submits through `form.submit()` (existing request payload
+  assertions kept); `apps.test.js` asserts the package/global ids and label
+  resolution plus the select `aria-label` (`Action for Writer`);
+  `market.test.js` asserts the checkbox id resolves from its label;
+  `open_grains.test.js` asserts the rename `aria-label` before and after a
+  rename; `sharing.test.js` asserts `Add a person` on the search input and
+  `Share link` on the link input; `powerbox.test.js` asserts the hosts label
+  and that `aria-describedby` resolves to the rendered explanation;
+  `account_pages.test.js` asserts the two autocomplete values. Each new
+  assertion was proven RED by a temporary mutation of the corresponding code
+  (13 mutations: removed ids, form tag, labels, describedby and autocomplete
+  values, plus forcing `invalid` false).
+
+Notes and deviations:
+
+1. The email help paragraph uses `margin: 0` (matching the other help
+   paragraphs in the stylesheet) instead of the browser default paragraph
+   margin, so the login form's flex `gap` controls the spacing.
+2. In the app/market tests the route node is not attached to the test
+   document body, so label resolution is asserted with the matching `for`/`id`
+   pair and an in-page `#id` lookup rather than `document.getElementById`;
+   the shell login test does use `document.getElementById` because the shell
+   root is attached.
+3. Post-step line map for the next M16 steps: in `shell.js`, `loginForm` is
+   line 207 (unchanged), new `submitEmail` 220, `emailSection` 232,
+   `tokenSection` 269, `updateLoginForm` 323, `updateErrors` 517, `update`
+   548; in `style.css`, `.shell-login-form .login-help` is 1254 and later
+   rules are +5; in `apps.js`, `select` 155, `fileInput` 253, `globalInput`
+   255.
+
+No database schema change, so the legacy importer and the `M7-05a` parity
+table are untouched. `go generate ./internal/browser/intl/...` produces no
+diff, `intlgen -check`, `go test ./internal/browser/intl/...`,
+`./scripts/run-js-tests.sh`, `go test ./internal/server/embed`,
+`./scripts/doc-check.sh` and `make check` pass; no design questions or
+blockers came up.

@@ -187,7 +187,7 @@ name; look the table up in the migration that creates it.
 | `M15-02` | implemented |
 | `M15-03` | implemented |
 | `M16-01` | implemented |
-| `M16-02` | planned |
+| `M16-02` | implemented |
 | `M16-03` | planned |
 | `M16-04` | planned |
 | `M16-05` | planned |
@@ -3014,8 +3014,23 @@ Ordering and coordination notes:
   change. No database schema change, so the legacy importer and `M7-05a`
   parity table are untouched. `./scripts/run-js-tests.sh`, the named Go tests,
   `intlgen -check`, `./scripts/doc-check.sh` and `make check` pass; no
-  design questions or blockers came up. **`M16-02` is next in plan order.**
+  design questions or blockers came up. **`M16-02` is implemented (below).**
   See `M16-01`'s Implementation notes.
+- `M16-02` (shell form labels and keyboard submission) is implemented. The
+  login dev/email/token inputs gained `id`s, `autocomplete` values and
+  (for the email field) an `aria-describedby` help paragraph; the email and
+  token sections are now `<form>` elements with one `submit` listener and
+  `type="submit"` buttons, so Enter and button click submit once, and an
+  invalid non-empty email shows `login.email_invalid` and `aria-invalid`.
+  Apps package/global controls, the market global checkbox, the per-card
+  action select, the open-grain rename input, the share people/link inputs,
+  the powerbox network hosts input and the profile display-name/handle inputs
+  received matching `id`s or `aria-label`s; `powerbox-network-explain` links
+  the hosts input to its explanation. Seven catalog keys added and new
+  literals allowlisted. No schema change; importer and `M7-05a` parity table
+  untouched. `./scripts/run-js-tests.sh`, `intlgen -check`, the named Go tests,
+  `./scripts/doc-check.sh` and `make check` pass. **`M16-03` is next in plan
+  order.** See `M16-02`'s Implementation notes.
 
 ## M14 security audit follow-ups
 
