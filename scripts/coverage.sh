@@ -80,6 +80,7 @@ else
         ./pkg/... \
         ./cmd/tempest/... \
         ./cmd/tempest-make-invite/... \
+        ./cmd/tempest-dev-login/... \
         ./cmd/tempest-release-key/...
 fi
 

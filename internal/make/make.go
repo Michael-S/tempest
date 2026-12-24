@@ -415,6 +415,7 @@ func buildGo(r *BuildRecord) error {
 		{"tempest", false},
 		{"tempest-make-user", false},
 		{"tempest-make-invite", false},
+		{"tempest-dev-login", false},
 		{"tempest-grain-agent", true},
 		{"test-app", true},
 		{"tempest-release-key", false},
