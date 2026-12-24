@@ -77,6 +77,22 @@ signs in through the email login link; for dev accounts, through `/login/dev`
 with the same name. The binary is built into `_build/` by `make` and is not
 installed by `make install`.
 
+For manual testing, `tempest-dev-login` (also built into `_build/`, not
+installed) lists accounts with their roles and login credentials, and mints a
+login link or session cookie for a chosen account:
+
+```sh
+./_build/tempest-dev-login list
+./_build/tempest-dev-login token alice@example.com
+./_build/tempest-dev-login token -cookie id_bob
+```
+
+`token` prints a single-use `/login/email/<token>` link when the account has
+an email login credential; otherwise (or with `-cookie`) it inserts a live
+session and prints the `sandstorm-user-session` cookie value. The `ACCOUNT`
+argument may be an account id, email address, login credential name (such as
+a dev name), display name, or handle.
+
 ## Administering users
 
 Admins use `/admin` (linked from the shell's Administration nav item):
