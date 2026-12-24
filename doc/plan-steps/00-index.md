@@ -191,7 +191,7 @@ name; look the table up in the migration that creates it.
 | `M16-03` | implemented |
 | `M16-04` | implemented |
 | `M16-05` | implemented |
-| `M16-06` | planned |
+| `M16-06` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -3031,7 +3031,7 @@ Ordering and coordination notes:
   untouched. `./scripts/run-js-tests.sh`, `intlgen -check`, the named Go tests,
   `./scripts/doc-check.sh` and `make check` pass. **`M16-03` is implemented
   (below), `M16-04` is implemented, `M16-05` is implemented and `M16-06` is
-  next in plan order.** See
+  implemented (below).** See
   `M16-02`'s Implementation notes.
 - `M16-03` (shell live regions, action names and modal isolation) is
   implemented. Global errors in `views/shell.js` are reconciled by a signature
@@ -3050,8 +3050,8 @@ Ordering and coordination notes:
   and `M7-05a` parity table are untouched. `./scripts/run-js-tests.sh` (163
   pass), `intlgen -check`, the named Go tests, `./scripts/doc-check.sh` and
   `make check` pass; RED was proven by four mutations. **`M16-04` is
-  implemented (below); `M16-05` is implemented and `M16-06` is next in plan
-  order.** See `M16-03`'s Implementation notes.
+  implemented (below); `M16-05` is implemented and `M16-06` is implemented
+  (below).** See `M16-03`'s Implementation notes.
 - `M16-04` (server-rendered admin and login page accessibility) is
   implemented. All 17 templates under `internal/server/main/templates/` now
   declare `<html lang="en">`, start `<body>` with the
@@ -3071,8 +3071,8 @@ Ordering and coordination notes:
   `admin-resources`/`admin-grain-resources` are in separate navs labelled by
   destination title (avoiding two same-labelled landmarks, no new keys), and
   `admin-audit`'s whole back-link paragraph is inside its nav to keep layout
-  and valid HTML. **`M16-05` is implemented (below); `M16-06` is next in plan
-  order** (all of its dependencies are now implemented). See `M16-04`'s
+  and valid HTML. **`M16-05` is implemented (below); `M16-06` is implemented
+  (below)** (all of its dependencies are now implemented). See `M16-04`'s
   Implementation notes.
 - `M16-05` (non-text contrast and contrast gate) is implemented. Light
   `--input-border-color`/`--button-border-color` are now `hsl(270 8% 52%)`
@@ -3088,7 +3088,33 @@ Ordering and coordination notes:
   `./scripts/run-js-tests.sh` (163 pass), `./scripts/doc-check.sh` and
   `GOFLAGS=-timeout=30m make check` pass; RED was proven by restoring the old
   border tokens (16 pairs fail below 3:1). No design questions or blockers came
-  up. **`M16-06` is next in plan order.** See `M16-05`'s Implementation notes.
+  up. **`M16-06` is implemented (below), closing the M16 series and the
+  documented plan.** See `M16-05`'s Implementation notes.
+- `M16-06` (accessibility regression gates and audit record) is implemented and
+  closed the M16 series. `a11y_gate.test.js` gained two source-scan gates: every
+  label `for` literal in the shell must have a same-module `id` declaration
+  (`id: "..."`, `["id", "..."]` or `setAttr(..., "id", "...")`), asserting at
+  least 20 labels checked (21 today, all resolve); and every module registering
+  a route must create an `h2` heading (`el("h2"`), asserting at least 9 route
+  modules checked (9 today). The heading gate matches a `registerRoute(` call
+  at the start of a statement rather than any mention, so `state.js`'s
+  definition is not counted as a route module (the step's sketch would have
+  flagged it). Both gates were proven RED by temporary mutations (removing the
+  `address` id in `shell.js`; replacing `el("h2")` in `activity.js`) and
+  restored byte-identical; JS suite 165 pass. `doc/develop/accessibility.md`
+  gained rows for the new gates and the M16-01..05 tests, updated shell
+  behaviour sections, and a dated audit record (axe-core 4.10.2 at `763b228`:
+  `html-has-lang`, `landmark-one-main`, `landmark-unique`, `region` on every
+  guest route; authenticated pages reviewed from source; post-fix live
+  axe/Lighthouse, keyboard-only and screen-reader checks not run and recorded
+  as pending). `doc/roadmap.md` now says all milestones through M16 are
+  implemented and summarizes M16-01..06; `doc/develop/i18n.md` notes M16 ARIA
+  labels live in `en.json` and non-UI literals in `string-allowlist.txt`. No
+  database or `.capnp` schema change, so the legacy importer and `M7-05a`
+  parity table are untouched. `./scripts/run-js-tests.sh` (165 pass), the
+  named Go tests, `intlgen -check`, `./scripts/doc-check.sh` and
+  `GOFLAGS=-timeout=30m make check` pass. No design questions or blockers came
+  up; `M16-06` was the last planned step.
 
 ## M14 security audit follow-ups
 

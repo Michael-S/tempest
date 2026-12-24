@@ -5,7 +5,7 @@ Plan item: M16.6 (accessibility review gate additions and audit record)
 Depends on: M16-01, M16-02, M16-03, M16-04, M16-05
 Blocks: nothing
 Size: half a day
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -347,4 +347,57 @@ untouched.
 
 ## Implementation notes
 
-(written by the implementing session)
+Implemented on `step/M16-06-accessibility-gates-audit-record` as the closing
+step of the M16 series.
+
+- `internal/server/embed/jstest/a11y_gate.test.js` gained two source-scan
+  tests reusing the existing `jsFilesUnder` helper:
+  - "shell labels reference ids defined in the same module": scans every
+    `for:` object-literal key under `shell/`, requires a same-module id
+    declaration (`id: "..."`, `["id", "..."]` or `setAttr(..., "id", "...")`),
+    fails with a `rel: label for "id" has no id` list, and asserts at least 20
+    labels checked (21 today, all resolve).
+  - "shell route view modules declare an h2 page heading": scans files
+    containing a `registerRoute(` call and requires `el("h2"`, reporting
+    offending files, and asserts at least 9 route modules (9 today).
+- Deviation 1: the heading gate matches a route-registration **call**
+  (`/^\s*registerRoute\(/m`) rather than any substring occurrence, because
+  `shell/state.js` defines `export function registerRoute(...)` and the
+  step's sketch (`source.includes("registerRoute(")`) would count it as a
+  route module with no heading. With the call-anchored match,
+  `state.js` is excluded and exactly the 9 route modules are checked.
+- RED proof: removing `id: "address",` from `shell/views/shell.js` made the
+  label gate fail with `views/shell.js: label for "address" has no id
+  "address" in this module`; replacing `el("h2")` with `el("div")` in
+  `shell/views/activity.js` made the heading gate fail with
+  `views/activity.js`. Both files were restored byte-identical and the test
+  reran green in the same harness.
+- `doc/develop/accessibility.md`: automated-checks table gained rows for live
+  regions/modal isolation, form labels/keyboard submission, shell
+  headings/landmarks, the new label/heading source gates, document metadata
+  (`TestShellIndexServesJSDocument`), template accessibility
+  (`TestTemplatesAccessibilityBasics`) and non-text contrast
+  (`TestNonTextContrastRatios`); the "What the shell does" bullets were
+  updated for landmarks/live region/labels/live regions+inert/non-text
+  contrast, the removed `nav.toggle_label` reference was corrected, and the
+  manual audit record now carries a dated entry for the accessibility review
+  at commit `763b228` (axe-core 4.10.2 on the guest shell routes and login
+  view: `html-has-lang`, `landmark-one-main`, `landmark-unique`, `region` on
+  every route; authenticated pages source-reviewed only because dev-login was
+  disabled) and states plainly that the post-fix live axe rerun, manual
+  keyboard-only pass, screen-reader smoke test and Lighthouse pass were not
+  run (the running instance served a pre-fix build; automated gates pass;
+  manual checks still pending). No "not yet recorded" text remains.
+- `doc/roadmap.md`: "Current status" now says all milestones through M16 are
+  implemented and summarizes the M16-01..06 fixes.
+- `doc/develop/i18n.md`: the Accessibility section notes M16 ARIA label strings
+  live in `en.json` and non-UI ARIA/attribute literals go in
+  `string-allowlist.txt`.
+- Test/DoD results: `./scripts/run-js-tests.sh` passes (165 tests, up from
+  163); `go test ./internal/server/embed -count=1`, `go test
+  ./internal/server/main -run 'TestTemplates|TestShellIndex' -count=1`,
+  `go generate ./internal/browser/intl/...` (no diff), `intlgen -check`,
+  `./scripts/doc-check.sh` and `GOFLAGS=-timeout=30m make check` pass. No
+  database or `.capnp` schema change, so the legacy importer and `M7-05a`
+  parity table are untouched. No design questions or blockers came up.
+  `M16-06` was the last planned step in `doc/plan-steps/`.
