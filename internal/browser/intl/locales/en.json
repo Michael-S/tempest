@@ -388,6 +388,7 @@
   "market.update": "Update",
   "market.visitor_notice": "Your account is a visitor; ask an admin to grant the user role before installing apps.",
   "nav.account_profile": "Account profile",
+  "nav.active_grains": "Active grains",
   "nav.active_sessions": "Active sessions",
   "nav.activity_count": "Activity ({0})",
   "nav.administration": "Administration",

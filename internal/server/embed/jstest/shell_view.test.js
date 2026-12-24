@@ -104,6 +104,12 @@ test("sidebar, banners, errors and role-gated links", () => {
   assert.equal(logout.getAttribute("action"), "/logout");
   assert.equal(logout.getAttribute("method"), "post");
   assert.equal(logout.hasAttribute("hidden"), false);
+  // A signed-in user is not a guest: no Log In button on the left.
+  assert.equal(root.querySelector(".login-link").hasAttribute("hidden"), true);
+  assert.equal(
+    root.querySelector(".main-ui__sidebar-nav h2").textContent,
+    "Active grains"
+  );
 
   const demo = root.querySelector(".demo-banner");
   assert.equal(demo.hasAttribute("hidden"), false);

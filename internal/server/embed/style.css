@@ -668,6 +668,14 @@ label {
 	border-color: var(--sidebar-border-color);
 	box-shadow: 0 var(--sz-1) var(--sz-2) var(--shadow-color);
 }
+/* Line up the grain title and rename field with the menu items below them
+ * (menu items have 8px horizontal padding; the tab itself has no padding
+ * because the sidebar's direct-child rule resets it). */
+.open-grain-tab__title-row,
+.rename-grain-form {
+	padding-left: var(--sz-8);
+	padding-right: var(--sz-8);
+}
 .open-grain-tab .nav-links {
 	display: flex;
 	flex-direction: column;

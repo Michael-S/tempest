@@ -362,7 +362,13 @@ export function createShellView(root, options = {}) {
       }
     }
 
-    const showGuest = !!(st.session && st.session.isAnonymous);
+    // Only an anonymous guest session gets a Log In affordance; a signed-in
+    // user must not see it on the left (or in the guest banner).
+    const showGuest = !!(
+      st.session &&
+      st.session.isAnonymous &&
+      !st.session.hasUser
+    );
     setHidden(guestBanner, !showGuest);
     setText(guestBannerText, showGuest ? t("guest.banner") : "");
     setText(guestBannerLoginButton, t("login.log_in"));
@@ -494,7 +500,7 @@ export function createShellView(root, options = {}) {
 
     setText(logoutButton, t("auth.logout"));
     setHidden(logoutForm, !st.session);
-    setText(grainsHeading, t("nav.grains"));
+    setText(grainsHeading, t("nav.active_grains"));
 
     updateBanners(st, t);
     updateNotificationStrip(st, { dispatch, actions, t });
