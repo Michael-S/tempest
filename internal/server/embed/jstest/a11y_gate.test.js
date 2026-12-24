@@ -76,6 +76,66 @@ test("no shell module creates a close-button literal outside dom.js", () => {
   );
 });
 
+test("shell labels reference ids defined in the same module", () => {
+  const shellDir = fileURLToPath(new URL("../shell/", import.meta.url));
+  const offenders = [];
+  let checked = 0;
+  for (const file of jsFilesUnder(shellDir)) {
+    const rel = path.relative(shellDir, file).split(path.sep).join("/");
+    const source = fs.readFileSync(file, "utf8");
+    for (const match of source.matchAll(/for:\s*["']([^"']+)["']/g)) {
+      checked++;
+      const id = match[1];
+      const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const hasId =
+        new RegExp(`id:\\s*["']${escaped}["']`).test(source) ||
+        new RegExp(`["']id["']\\s*,\\s*["']${escaped}["']`).test(source) ||
+        new RegExp(
+          `setAttr\\([^)]*["']id["']\\s*,\\s*["']${escaped}["']`
+        ).test(source);
+      if (!hasId) {
+        offenders.push(`${rel}: label for "${id}" has no id "${id}" in this module`);
+      }
+    }
+  }
+  assert.ok(
+    checked >= 20,
+    `expected at least 20 label for literals, checked ${checked}`
+  );
+  assert.deepEqual(
+    offenders,
+    [],
+    `labels must target a same-module id:\n${offenders.join("\n")}`
+  );
+});
+
+test("shell route view modules declare an h2 page heading", () => {
+  const shellDir = fileURLToPath(new URL("../shell/", import.meta.url));
+  const offenders = [];
+  let routeModules = 0;
+  for (const file of jsFilesUnder(shellDir)) {
+    const source = fs.readFileSync(file, "utf8");
+    // Match a route registration call at the start of a statement, not the
+    // registerRoute() definition/export in state.js or prose mentions.
+    if (!/^\s*registerRoute\(/m.test(source)) {
+      continue;
+    }
+    routeModules++;
+    if (!/el\(\s*["']h2["']/.test(source)) {
+      offenders.push(path.relative(shellDir, file).split(path.sep).join("/"));
+    }
+  }
+  assert.ok(
+    routeModules >= 9,
+    `expected at least 9 route modules, found ${routeModules}`
+  );
+  assert.deepEqual(
+    offenders,
+    [],
+    `route modules must create an h2 heading:\n${offenders.join("\n")}`
+  );
+});
+
 test("focus trap wraps Tab/Shift+Tab, Escape dispatches, focus restores to trigger", () => {
   const { document } = installDOM();
   const trigger = el("button", { type: "button" }, "Open dialog");
