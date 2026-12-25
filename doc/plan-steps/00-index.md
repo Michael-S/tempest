@@ -192,7 +192,7 @@ name; look the table up in the migration that creates it.
 | `M16-04` | implemented |
 | `M16-05` | implemented |
 | `M16-06` | implemented |
-| `M17-01` | planned |
+| `M17-01` | implemented |
 | `M17-02` | planned |
 | `M17-03` | planned |
 | `M17-04` | planned |
@@ -3416,7 +3416,10 @@ Ordering notes:
 
 - The identity-provider steps are independent after M3-04; run them in the
   listed order so shared provider conventions settle before SAML. M17-03
-  depends on M17-01 only for provider conventions.
+  depends on M17-01 only for provider conventions. `M17-01` is implemented
+  (generic OIDC provider with lazy discovery/JWKS cache, PKCE, nonce in the
+  sealed state cookie, issuer-scoped credentials, shell/signup buttons via the
+  bootstrap `providers` list); next in plan order is `M17-02` (LDAP login).
 - Inbound mail is split into data, delivery, and UI; do not start M17-05 until
   M17-04's migration and storage semantics are merged.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol

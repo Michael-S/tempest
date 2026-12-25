@@ -7,7 +7,8 @@ whenever a plan step lands or is added.
 # Current status
 
 The M17 Sandstorm parity completion series (`M17-01` through `M17-29`) is
-planned in `doc/plan-steps/` and is not implemented yet. It covers the remaining
+planned in `doc/plan-steps/`; `M17-01` (generic OpenID Connect login provider)
+is implemented and the rest is not implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
 powerbox create-new/publish/cross-grain/attenuation/shareCap, Identity
@@ -67,7 +68,8 @@ Implemented app-facing platform features (see `doc/develop/api-compat.md`):
 - Sharing: link sharing tokens, named account grants, visitor sessions,
   permission resolution/enforcement, organizations and domain policy.
 - Identity/session: profile fields, identity IDs, tab IDs, session revocation,
-  logout, email login, OAuth (Google/GitHub), invites and signup.
+  logout, email login, OAuth (Google/GitHub), generic OIDC login, invites and
+  signup.
 - Powerbox: offer path, request path over keyring grains, platform IP network
   capability request, saved capability view/revoke on the grain settings page.
 - Capability lifecycle: open/close/save/restore/drop/deleted views, `shareView`.
