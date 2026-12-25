@@ -9,6 +9,7 @@ nav:
   - Users: users.md
   - Sharing: sharing.md
   - Backup: backup.md
+  - Transfers: transfers.md
   - Upgrade: upgrade.md
   - Migrate from Sandstorm: migrate-from-sandstorm.md
   - Demo: demo.md

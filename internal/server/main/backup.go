@@ -203,21 +203,34 @@ func (s *server) authorizeGrainBackup(w http.ResponseWriter, grainID types.Grain
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return "", nil, false
 	}
-	metaBytes, err = encodeGrainBackupMetadata(tx, info)
+	metaBytes, err = encodeGrainBackupMetadataForFormat(tx, info, format)
 	if err != nil {
 		s.log.Error("backup: encoding metadata", "error", err, "grain", grainID)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return "", nil, false
 	}
+	return info.Title, metaBytes, true
+}
+
+// encodeGrainBackupMetadataForFormat builds the metadata bytes for format:
+// the legacy canonical unframed GrainInfo, or the same message with the
+// Sandstorm stream framing wrapped around it (M17-07).
+func encodeGrainBackupMetadataForFormat(
+	tx database.Tx,
+	info database.GrainInfo,
+	format grainBackupFormat,
+) ([]byte, error) {
+	metaBytes, err := encodeGrainBackupMetadata(tx, info)
+	if err != nil {
+		return nil, err
+	}
 	if format == grainBackupFormatSandstorm {
 		metaBytes, err = frameGrainBackupMetadata(metaBytes)
 		if err != nil {
-			s.log.Error("backup: framing metadata", "error", err, "grain", grainID)
-			http.Error(w, "internal server error", http.StatusInternalServerError)
-			return "", nil, false
+			return nil, err
 		}
 	}
-	return info.Title, metaBytes, true
+	return metaBytes, nil
 }
 
 // encodeGrainBackupMetadata builds the canonical GrainInfo stored at the root

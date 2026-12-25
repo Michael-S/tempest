@@ -541,4 +541,40 @@ const adminSettings: List(Setting) = [
     type = (text = void),
     default = (text = ""),
   ),
+
+  ( # Enable server-to-server grain transfers (M17-08). When false, outgoing
+    # token creation and incoming pulls are refused. Read live.
+    name = "TRANSFERS_ENABLED",
+    type = (bool = void),
+    default = (bool = true),
+  ),
+  ( # Allow grain transfers to contact private addresses (RFC 1918 and IPv6
+    # unique-local, fc00::/7). Off by default and separate from
+    # ALLOW_PRIVATE_NETWORK; loopback, link-local, multicast, unspecified,
+    # the limited broadcast address and the server's own addresses are
+    # always refused. Read live.
+    name = "TRANSFERS_ALLOW_PRIVATE",
+    type = (bool = void),
+    default = (bool = false),
+  ),
+  ( # Maximum size in bytes of one transferred grain backup (M17-08).
+    # Default is 2 GiB. Read live; an invalid value falls back to the default
+    # with a warning.
+    name = "TRANSFERS_MAX_BYTES",
+    type = (text = void),
+    default = (text = "2147483648"),
+  ),
+  ( # Maximum number of concurrent incoming transfers per account (M17-08).
+    # Default is 1. Read live; an invalid value falls back to the default.
+    name = "TRANSFERS_MAX_ACTIVE",
+    type = (text = void),
+    default = (text = "1"),
+  ),
+  ( # Optional comma-separated allowlist of transfer peer hosts (host or
+    # host:port, case-insensitive). Empty allows any host the SSRF policy
+    # permits. Applies to incoming sources and outgoing destinations.
+    name = "TRANSFERS_ALLOWED_HOSTS",
+    type = (text = void),
+    default = (text = ""),
+  ),
 ];

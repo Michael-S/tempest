@@ -156,6 +156,10 @@ an appId that is not installed is rejected with 409; a backup from a newer
 appVersion than the installed one is rejected with 409). The response is
 `{"id": "<new grain id>"}` with status 201.
 
+For moving selected grains between two Tempest servers over the network, see
+[Grain transfers](transfers.md); that flow uses the Sandstorm-format layout as
+its wire format and the same restore validation.
+
 ## Automatic pre-update grain backups
 
 When a user updates a grain to a newer version of its app (`UpdateApp`), the

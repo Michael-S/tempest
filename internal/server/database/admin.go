@@ -362,6 +362,12 @@ func (tx Tx) DeleteAccount(accountID types.AccountID) error {
 		// account-wide tokens); they must not outlive it. Grain-scoped rows
 		// are also removed by PermanentlyDeleteGrain when their grain goes.
 		{`DELETE FROM apiTokens WHERE accountId = ?`, []any{accountID}},
+		// M17-08: an account's transfers are its own bookkeeping (outgoing
+		// token hashes and incoming pulls); they must not keep the account
+		// alive as a foreign key. Grain rows go explicitly (cascade might be
+		// off in a plain test DSN).
+		{`DELETE FROM transferGrains WHERE transferId IN (SELECT id FROM transfers WHERE accountId = ?)`, []any{accountID}},
+		{`DELETE FROM transfers WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM sturdyRefs WHERE ownerType = 'userkeyring' AND owner = ?`, []any{accountID}},
 		{`DELETE FROM credentials WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM sessions WHERE accountId = ?`, []any{accountID}},

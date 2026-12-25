@@ -99,6 +99,11 @@ type server struct {
 	installURLHTTPOnce sync.Once
 	installURLHTTP     *http.Transport
 
+	// transferHTTP is the server's cached SSRF-policy transport for outgoing
+	// transfer fetches (M17-08), same pattern as installURLHTTP.
+	transferHTTPOnce sync.Once
+	transferHTTP     *http.Transport
+
 	// sessionValidator caches "this session is live" answers so that static
 	// assets and the shell's polling do not query the sessions table on every
 	// request. Its database fallback is lookupSession (sessions.go).
@@ -268,6 +273,16 @@ type server struct {
 	// deliveries and released when the container stops (M17-05 R8).
 	hackMailMu       sync.Mutex
 	hackMailSessions map[types.GrainID]*hackMailSession
+
+	// Incoming grain transfers (M17-08). transferCtx is cancelled by Release
+	// so running workers stop before the database closes; transferWG lets
+	// Release wait for them. transferMu guards transferCancels, the per-run
+	// cancel funcs the cancel route calls.
+	transferCtx     context.Context
+	transferStop    context.CancelFunc
+	transferMu      sync.Mutex
+	transferCancels map[string]context.CancelFunc
+	transferWG      sync.WaitGroup
 }
 
 // Server state that requires synchronization when accessed by multiple goroutines;
@@ -425,6 +440,10 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	resCtx, resCancel := context.WithCancel(context.Background())
 	s.grainResourcesCancel = resCancel
 	go s.grainResourceLoop(resCtx)
+	// M17-08: incoming transfer workers derive from transferCtx; Release
+	// cancels it and waits for transferWG before closing the database.
+	s.transferCtx, s.transferStop = context.WithCancel(context.Background())
+	s.transferCancels = make(map[string]context.CancelFunc)
 	return s
 }
 
@@ -849,6 +868,28 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/mail/{messageId}").Methods("DELETE").
 		HandlerFunc(s.handleGrainMailDelete)
 
+	// Server-to-server grain transfers (M17-08). The /transfers/list and
+	// /transfers/backup/{grainId} routes authenticate with an outgoing
+	// transfer's Bearer token (dispatchBearerToken lets /transfers/ through
+	// instead of treating it as an API token); the rest are session + CSRF
+	// JSON routes for their owner.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/outgoing").Methods("POST").
+		HandlerFunc(s.handleTransferOutgoingCreate)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/list").Methods("GET").
+		HandlerFunc(s.handleTransferList)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/backup/{grainId}").Methods("GET").
+		HandlerFunc(s.handleTransferBackup)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/incoming").Methods("POST").
+		HandlerFunc(s.handleTransferIncoming)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers").Methods("GET").
+		HandlerFunc(s.handleTransfersList)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/{id}").Methods("GET").
+		HandlerFunc(s.handleTransferGet)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/incoming/{id}/cancel").Methods("POST").
+		HandlerFunc(s.handleTransferCancel(database.TransferDirectionIncoming))
+	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/outgoing/{id}/cancel").Methods("POST").
+		HandlerFunc(s.handleTransferCancel(database.TransferDirectionOutgoing))
+
 	// API tokens (M6-03a): the shell's API tokens page lists the caller's
 	// tokens, creates one (the plaintext token is returned once) and revokes
 	// by the token hash id. Serving requests with a token is M6-03b.
@@ -1054,6 +1095,14 @@ func (s *server) dispatchBearerToken(next http.Handler) http.Handler {
 		}
 		_, host := s.cfg.HTTP.externalRequest(req)
 		if !strings.EqualFold(host, s.cfg.HTTP.RootDomain) {
+			next.ServeHTTP(w, req)
+			return
+		}
+		// M17-08: the transfer pull routes authenticate their own outgoing
+		// transfer tokens by hash; an Authorization: Bearer header on them
+		// must not be dispatched to API token serving (which would hide the
+		// route behind a 403 for the unknown API token).
+		if strings.HasPrefix(req.URL.Path, "/transfers/") {
 			next.ServeHTTP(w, req)
 			return
 		}
@@ -1518,6 +1567,12 @@ func (s *server) Release() {
 	}
 	s.stayAwakes.close()
 	s.powerbox.releaseAll()
+	// Stop incoming transfer workers before the database closes: they update
+	// transfer rows, restore grains and may use the temp directory.
+	if s.transferStop != nil {
+		s.transferStop()
+	}
+	s.transferWG.Wait()
 	// Connections still open at shutdown get their audit row now, while the
 	// database is open (M4-09b: a connection that never closes must not leak
 	// its "open" state forever).

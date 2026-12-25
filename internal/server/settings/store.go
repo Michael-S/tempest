@@ -393,6 +393,22 @@ func validateValue(name, value string) error {
 			return cgroup.ValidatePidsMax(value)
 		case "DISK_QUOTA_BYTES":
 			return diskquota.ValidateQuota(value)
+		case "TRANSFERS_MAX_BYTES":
+			if value == "" {
+				return nil
+			}
+			if n, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64); err != nil || n == 0 {
+				return fmt.Errorf("settings: TRANSFERS_MAX_BYTES must be a positive byte count, got %q", value)
+			}
+			return nil
+		case "TRANSFERS_MAX_ACTIVE":
+			if value == "" {
+				return nil
+			}
+			if n, err := strconv.Atoi(strings.TrimSpace(value)); err != nil || n <= 0 {
+				return fmt.Errorf("settings: TRANSFERS_MAX_ACTIVE must be a positive integer, got %q", value)
+			}
+			return nil
 		}
 		return nil
 	case schema.Type_Which_bool:

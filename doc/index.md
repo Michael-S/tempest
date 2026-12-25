@@ -18,6 +18,7 @@ This directory is the operator and developer documentation. Start with
 | [Users](users.md) | invites, login providers, roles, disabling/deleting, organizations |
 | [Sharing](sharing.md) | share links, named grants, API tokens, revocation, guest identities |
 | [Backup](backup.md) | server backup/restore, archive layout, grain backup/restore |
+| [Transfers](transfers.md) | server-to-server grain transfers, tokens, policy, reachability |
 | [Upgrade](upgrade.md) | release channels, update checks, atomic updates, rollback |
 | [Migrate from Sandstorm](migrate-from-sandstorm.md) | the import tool, MongoDB 7, what maps and what does not |
 | [Demo](demo.md) | periodic-reset demo instances |

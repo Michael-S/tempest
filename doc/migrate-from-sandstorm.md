@@ -143,6 +143,7 @@ read time.
 | inbound mailboxes (`mailboxes`) | no source mapping: Sandstorm has no durable mailbox table in the snapshot, so imported grains start with no address and the table starts empty. | Imported grains start with no inbound address; create or rotate one from the grain settings after migrating. |
 | inbound mail messages (`mailMessages`) | no source mapping: Sandstorm has no durable mailbox/message table in the snapshot, so imported grains start with no messages and the table starts empty (the table is present in a migrated target). | Imported grains start with no inbound messages; old mail is not carried over. |
 | grain data directories and Sandstorm-format backup zips | grain data directories from an imported Sandstorm install are already on disk, and a Sandstorm grain backup zip (`data/` plus stream-framed metadata) can be restored with `POST /grain/restore` without a database import; sharing is not restored | Sharing is not restored from a backup zip; the restoring caller becomes the sole owner. |
+| grain transfers (`incomingTransfers`/`outgoingTransfers`) | no source mapping: Sandstorm snapshots carry no exportable transfer records and raw transfer tokens are never imported, so the `transfers`/`transferGrains` tables start empty (created by migration 22) | Any in-flight transfer tokens from the old Sandstorm server must be re-created in Tempest after migrating. |
 
 After import, check the admin users list and a few grains, re-create share
 links, configure SMTP/OAuth/TLS in Tempest, and ask users to log in once.

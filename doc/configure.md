@@ -115,6 +115,23 @@ start.
 | `CPU_MAX` | text | `50000 100000` | no | Default cgroup v2 `cpu.max` per grain: `<quota> <period>` (default 50% of one CPU), `max <period>`, or `max`. Read when a container starts; applies to grains started afterwards. Do not set it too low: some apps take 10-20 seconds to boot. |
 | `PIDS_MAX` | text | `512` | no | Default cgroup v2 `pids.max` per grain: a positive integer or `max`. Read when a container starts; applies to grains started afterwards. |
 | `DISK_QUOTA_BYTES` | text | `1073741824` | no | Default per-grain disk quota in bytes, or `max` for unlimited (default 1 GiB). A per-grain override on `/admin/grains` wins. The quota is enforced with a filesystem project quota when the grains filesystem is mounted with project quota support; otherwise the server measures every grain every 5 minutes and refuses new sessions and non-read app requests once usage reaches the limit. See [Disk quotas](#disk-quotas-and-the-filesystem). |
+| `TRANSFERS_ENABLED` | bool | `true` | no | Enable server-to-server grain transfers. When false, outgoing token creation and incoming pulls are refused. Read live. See [Grain transfers](transfers.md). |
+| `TRANSFERS_ALLOW_PRIVATE` | bool | `false` | no | Let transfer peers reach RFC 1918 / IPv6 unique-local addresses. Separate from `ALLOW_PRIVATE_NETWORK`; loopback, link-local, multicast, unspecified, broadcast, and the server's own addresses are always refused. Read live. |
+| `TRANSFERS_MAX_BYTES` | text | `2147483648` | no | Maximum size of one transferred grain backup in bytes (default 2 GiB). An invalid value falls back to the default with a warning. Read live. |
+| `TRANSFERS_MAX_ACTIVE` | text | `1` | no | Maximum concurrent incoming transfers per account. Further requests answer 429. An invalid value falls back to the default. Read live. |
+| `TRANSFERS_ALLOWED_HOSTS` | text | empty | no | Optional comma-separated allowlist of transfer peer hosts (`host` or `host:port`, case-insensitive) for incoming sources and outgoing destinations. Empty allows any host the transfer SSRF policy permits. Read live. |
+
+## Grain transfers
+
+Server-to-server grain transfers use short-lived bearer tokens and the
+Sandstorm-compatible grain backup layout. `TRANSFERS_ENABLED` is the master
+switch; `TRANSFERS_ALLOWED_HOSTS`, `TRANSFERS_ALLOW_PRIVATE`,
+`TRANSFERS_MAX_BYTES` and `TRANSFERS_MAX_ACTIVE` bound who can be contacted and
+how much can move. Tokens are shown once, stored only as a SHA-256 hash
+(outgoing) or sealed under the session key (incoming), and never logged. Both
+servers need compatible app packages installed; transfers do not import
+sharing. See [Grain transfers](transfers.md) for the protocol, firewall and
+reachability notes, and audit actions.
 
 ## Disk quotas and the filesystem
 

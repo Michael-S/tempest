@@ -52,6 +52,61 @@ var migrations = []Migration{
 	{Version: 19, Description: "grains.diskQuota/diskUsed/diskOverQuota/projectId", Up: upgradeGrainDiskQuota},
 	{Version: 20, Description: "groupRoleMap", Up: upgradeGroupRoleMap},
 	{Version: 21, Description: "mailboxes", Up: upgradeMailboxes},
+	{Version: 22, Description: "transfers", Up: upgradeTransfers},
+}
+
+// upgradeTransfers creates the server-to-server transfer tables (M17-08).
+//
+// transfers holds one row per transfer operation. direction is "outgoing"
+// (a short-lived bearer token another server may use to list and pull the
+// caller's selected grains) or "incoming" (a pull this server performs from a
+// remote source). An outgoing token is stored only as its sha256 hash
+// (tokenHash); the plaintext is returned once at creation. An incoming row
+// needs the remote bearer token again for its download, so it is stored sealed
+// under the session key (tokenSealed), like sturdyRefs.token; a database leak
+// alone cannot use it. transferGrains records the selected grains and, for an
+// incoming transfer, the per-grain progress/status, reason and the restored
+// local grain id.
+func upgradeTransfers(tx *sql.Tx) error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS transfers (
+			id TEXT PRIMARY KEY NOT NULL,
+			direction TEXT NOT NULL,
+			accountId TEXT NOT NULL REFERENCES accounts(id),
+			tokenHash BLOB,
+			tokenSealed BLOB,
+			remoteUrl TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL,
+			createdAt INTEGER NOT NULL,
+			expiresAt INTEGER NOT NULL,
+			completedAt INTEGER,
+			cancelledAt INTEGER,
+			error TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS transfers_account ON transfers(accountId, createdAt)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS transfers_token_hash
+			ON transfers(tokenHash) WHERE tokenHash IS NOT NULL`,
+		`CREATE TABLE IF NOT EXISTS transferGrains (
+			transferId TEXT NOT NULL REFERENCES transfers(id) ON DELETE CASCADE,
+			grainId TEXT NOT NULL,
+			title TEXT NOT NULL DEFAULT '',
+			appId TEXT NOT NULL DEFAULT '',
+			appVersion INTEGER NOT NULL DEFAULT 0,
+			packageId TEXT NOT NULL DEFAULT '',
+			size INTEGER NOT NULL DEFAULT 0,
+			lastUsed INTEGER NOT NULL DEFAULT 0,
+			status TEXT NOT NULL,
+			reason TEXT NOT NULL DEFAULT '',
+			localGrainId TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (transferId, grainId)
+		)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // upgradeMailboxes creates the inbound-mail tables (M17-04).

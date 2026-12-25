@@ -35,6 +35,9 @@ func (s *server) purgeLoop(ctx context.Context) {
 			s.purgeSessionsBefore(now.Add(-sessionPurgeRetention))
 			s.purgeActivityBefore(now.Add(-activityRetention))
 			s.purgePublishedSitesBefore(now.Add(-publishedSiteRetention))
+			// M17-08: expire stale outgoing transfer tokens and delete old
+			// finished transfer history.
+			s.expireAndCleanupTransfers(now)
 			// stayAwake handles the app never dropped (M4-05) are
 			// released here; the registry logs each one at warning
 			// level, since a held handle is an app bug.

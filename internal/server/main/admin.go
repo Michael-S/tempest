@@ -89,6 +89,14 @@ const (
 	// setting name and the detail carries old/new values (never secrets, and
 	// never message bodies or sender addresses).
 	auditActionMailPolicy = "mail.policy"
+
+	// M17-08: server-to-server grain transfers. Targets are transfer ids
+	// (never tokens) or grain ids; details carry counts and host names only.
+	auditActionTransferOutgoingCreate = "transfer.outgoing.create"
+	auditActionTransferIncomingCreate = "transfer.incoming.create"
+	auditActionTransferComplete       = "transfer.complete"
+	auditActionTransferCancel         = "transfer.cancel"
+	auditActionTransferBackup         = "transfer.backup"
 )
 
 type adminUserRow struct {
