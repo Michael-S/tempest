@@ -54,9 +54,11 @@ func (s *server) requireBackupCSRF(w http.ResponseWriter, req *http.Request, ses
 	return true
 }
 
-// handleGrainBackup streams a grain backup as a zip containing a canonical
-// grain.GrainInfo at "metadata" and the contents of the grain's sandbox under
-// "var/".
+// handleGrainBackup streams a grain backup as a zip containing a
+// grain.GrainInfo at "metadata" and the contents of the grain's sandbox. The
+// default Tempest format uses "var/" and unframed canonical metadata; the
+// optional ?format=sandstorm (or form field format=sandstorm) selects the
+// Sandstorm-compatible layout: "data/" plus stream-framed metadata.
 //
 // The grain is stopped before anything is read and left stopped: a running
 // app may be writing to its sandbox, and there is no way to take a consistent
@@ -87,7 +89,13 @@ func (s *server) handleGrainBackup(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	title, metaBytes, ok := s.authorizeGrainBackup(w, grainID, sess)
+	format, err := grainBackupFormatFromRequest(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	title, metaBytes, ok := s.authorizeGrainBackup(w, grainID, sess, format)
 	if !ok {
 		return
 	}
@@ -109,7 +117,7 @@ func (s *server) handleGrainBackup(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
 	sandboxDir := filepath.Join(s.grainsDir(), string(grainID), "sandbox")
-	if err := writeGrainBackup(w, metaBytes, sandboxDir); err != nil {
+	if err := writeGrainBackupWithFormat(w, metaBytes, sandboxDir, format); err != nil {
 		// At least one byte has already gone to the client, so the status is
 		// committed; a dropped connection or a read error mid-stream is a
 		// normal outcome, not a panic.
@@ -127,7 +135,7 @@ func (s *server) handleGrainBackup(w http.ResponseWriter, req *http.Request) {
 // The database transaction is always rolled back before returning: this is a
 // read-only operation and must not take a write lock or create an account for
 // an unknown credential (see database.Tx.CredentialAccountID).
-func (s *server) authorizeGrainBackup(w http.ResponseWriter, grainID types.GrainID, sess session.UserSession) (title string, metaBytes []byte, ok bool) {
+func (s *server) authorizeGrainBackup(w http.ResponseWriter, grainID types.GrainID, sess session.UserSession, format grainBackupFormat) (title string, metaBytes []byte, ok bool) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		s.log.Error("backup: beginning transaction", "error", err, "grain", grainID)
@@ -200,6 +208,14 @@ func (s *server) authorizeGrainBackup(w http.ResponseWriter, grainID types.Grain
 		s.log.Error("backup: encoding metadata", "error", err, "grain", grainID)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return "", nil, false
+	}
+	if format == grainBackupFormatSandstorm {
+		metaBytes, err = frameGrainBackupMetadata(metaBytes)
+		if err != nil {
+			s.log.Error("backup: framing metadata", "error", err, "grain", grainID)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return "", nil, false
+		}
 	}
 	return info.Title, metaBytes, true
 }
@@ -315,16 +331,28 @@ func backupFilename(title string) string {
 	return name + ".zip"
 }
 
-// writeGrainBackup writes metadata and the sandbox tree to w as a zip stream.
-// Directory entries are included so empty directories survive a restore.
-// Sockets, FIFOs and devices are skipped; they are not part of a grain's
-// persistent data and cannot be recreated usefully.
+// writeGrainBackup writes a legacy Tempest-format backup.
 func writeGrainBackup(w io.Writer, metaBytes []byte, sandboxDir string) error {
+	return writeGrainBackupWithFormat(w, metaBytes, sandboxDir, grainBackupFormatTempest)
+}
+
+// writeGrainBackupWithFormat writes metadata and the sandbox tree to w as a
+// zip stream in the requested format. The metadata bytes must already be
+// encoded for that format (canonical unframed for Tempest, stream-framed for
+// Sandstorm). Directory entries are included so empty directories survive a
+// restore. Sockets, FIFOs and devices are skipped; they are not part of a
+// grain's persistent data and cannot be recreated usefully.
+func writeGrainBackupWithFormat(w io.Writer, metaBytes []byte, sandboxDir string, format grainBackupFormat) error {
 	zw := zip.NewWriter(w)
 
+	method := zip.Store
+	if format == grainBackupFormatSandstorm {
+		// Sandstorm shells out to `zip` with its default deflate compression.
+		method = zip.Deflate
+	}
 	meta, err := zw.CreateHeader(&zip.FileHeader{
 		Name:     "metadata",
-		Method:   zip.Store,
+		Method:   method,
 		Modified: time.Now(),
 	})
 	if err != nil {
@@ -334,7 +362,7 @@ func writeGrainBackup(w io.Writer, metaBytes []byte, sandboxDir string) error {
 		return err
 	}
 
-	if err := addSandboxToZip(zw, sandboxDir); err != nil {
+	if err := addSandboxToZip(zw, sandboxDir, format); err != nil {
 		return err
 	}
 	return zw.Close()
@@ -353,7 +381,26 @@ func writeGrainBackupToFile(path string, metaBytes []byte, sandboxDir string) er
 	return nil
 }
 
-func addSandboxToZip(zw *zip.Writer, sandboxDir string) error {
+func addSandboxToZip(zw *zip.Writer, sandboxDir string, format grainBackupFormat) error {
+	prefix := format.dataPrefix()
+	method := zip.Store
+	if format == grainBackupFormatSandstorm {
+		method = zip.Deflate
+	}
+
+	// Always include the sandbox root directory entry, even when the grain
+	// has never started and the directory does not exist, so the archive's
+	// format is detectable and an empty sandbox round-trips.
+	rootHdr := &zip.FileHeader{
+		Name:     prefix,
+		Method:   method,
+		Modified: time.Now(),
+	}
+	rootHdr.SetMode(fs.ModeDir | 0755)
+	if _, err := zw.CreateHeader(rootHdr); err != nil {
+		return err
+	}
+
 	// The walk is shared with the whole-server backup (M5-04): both archives
 	// must agree on what a grain's data is, including which entry kinds are
 	// skipped. A grain that has never started has no sandbox; its backup is
@@ -363,11 +410,13 @@ func addSandboxToZip(zw *zip.Writer, sandboxDir string) error {
 		mode := info.Mode()
 
 		// The launcher mounts the sandbox's *contents* at /var inside the
-		// app's image, so that is the prefix the archive uses.
-		name := "var/" + e.Rel
+		// app's image; Sandstorm's backup tool archives the same tree under
+		// data/.
+		name := prefix + e.Rel
 
 		hdr := &zip.FileHeader{
 			Name:     name,
+			Method:   method,
 			Modified: info.ModTime(),
 		}
 		// Keep permissions simple: the sandbox runs as the server's uid, and

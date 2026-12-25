@@ -97,7 +97,12 @@ func buildRestoreZip(t *testing.T, entries ...zipEntry) []byte {
 // validBackupZip is the common case: metadata plus a var/ tree.
 func validBackupZip(t *testing.T, title string, appVersion uint32, files map[string]string) []byte {
 	t.Helper()
-	entries := []zipEntry{{name: "metadata", body: restoreMetadata(t, title, "app123", appVersion)}}
+	entries := []zipEntry{
+		{name: "metadata", body: restoreMetadata(t, title, "app123", appVersion)},
+		// The legacy format is identified by a var/ tree; even an empty
+		// sandbox carries the root directory entry.
+		{name: "var/", mode: fs.ModeDir | 0755},
+	}
 	for name, body := range files {
 		entries = append(entries, zipEntry{name: "var/" + name, body: []byte(body)})
 	}
@@ -303,6 +308,7 @@ func TestRestoreUnknownAppId(t *testing.T) {
 
 	archive := buildRestoreZip(t,
 		zipEntry{name: "metadata", body: restoreMetadata(t, "Test grain", "no-such-app", 1)},
+		zipEntry{name: "var/", mode: fs.ModeDir | 0755},
 	)
 	rec := restoreRequest(t, srv, store, cred, archive)
 	assert.Equal(t, http.StatusConflict, rec.Code)
@@ -348,6 +354,7 @@ func TestRestoreRejectsMissingAppId(t *testing.T) {
 
 	archive := buildRestoreZip(t,
 		zipEntry{name: "metadata", body: restoreMetadata(t, "Old backup", "", 1)},
+		zipEntry{name: "var/", mode: fs.ModeDir | 0755},
 	)
 	rec := restoreRequest(t, srv, store, cred, archive)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)

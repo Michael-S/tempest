@@ -629,6 +629,9 @@ test("focused open-grain tab renders the menu and rename form and renames in pla
     assert.ok(csrfInput, "form carries a csrf field");
     assert.equal(csrfInput.getAttribute("type"), "hidden");
     assert.equal(csrfInput.getAttribute("value"), "csrf-token");
+    const formatInput = form.querySelector("input[name='format']");
+    assert.ok(formatInput, "form carries a format field");
+    assert.equal(formatInput.getAttribute("value"), "tempest");
     assert.equal(form.parentNode, null, "the form is removed after submit");
     assert.ok(frame.parentNode, "the iframe stays attached while the download starts");
 

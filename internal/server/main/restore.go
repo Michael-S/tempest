@@ -14,8 +14,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"capnproto.org/go/capnp/v3"
-	"zenhack.net/go/tempest/capnp/grain"
 	"zenhack.net/go/tempest/internal/common/safepath"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
@@ -126,7 +124,7 @@ func (s *server) handleGrainRestore(w http.ResponseWriter, req *http.Request) {
 	}
 	defer func() { _ = os.Remove(archivePath) }()
 
-	meta, err := readGrainBackupMetadata(archivePath)
+	meta, format, err := readGrainBackupMetadata(archivePath)
 	if err != nil {
 		s.respondRestoreError(w, err)
 		return
@@ -145,7 +143,7 @@ func (s *server) handleGrainRestore(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	newID, err := s.restoreGrainData(accountID, pkg, title, archivePath)
+	newID, err := s.restoreGrainData(accountID, pkg, title, archivePath, format)
 	if err != nil {
 		s.respondRestoreError(w, err)
 		return
@@ -228,62 +226,41 @@ func (s *server) receiveRestoreUpload(w http.ResponseWriter, req *http.Request) 
 	return path, nil
 }
 
-// readGrainBackupMetadata opens the archive and decodes its single `metadata`
-// entry. The metadata is a raw canonical capnp message (M1-03a): one segment
-// with no stream framing, read through a single-segment Message rather than
-// capnp.Unmarshal.
-func readGrainBackupMetadata(archivePath string) (grainBackupMetadata, error) {
+// readGrainBackupMetadata opens the archive, detects its format (Tempest
+// legacy var/ + unframed metadata, or Sandstorm data/ + stream-framed
+// metadata), and decodes the single `metadata` entry into a GrainInfo.
+func readGrainBackupMetadata(archivePath string) (grainBackupMetadata, grainBackupFormat, error) {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
-		return grainBackupMetadata{}, restoreErr(http.StatusBadRequest,
+		return grainBackupMetadata{}, "", restoreErr(http.StatusBadRequest,
 			"backup is not a zip archive: %v", err)
 	}
 	defer func() { _ = zr.Close() }()
 
-	var (
-		metaBytes []byte
-		found     bool
-	)
-	for _, f := range zr.File {
-		if normalizeZipName(f.Name) != "metadata" {
-			continue
-		}
-		if found {
-			return grainBackupMetadata{}, restoreErr(http.StatusBadRequest,
-				"backup has more than one metadata entry")
-		}
-		found = true
-		metaBytes, err = readZipEntry(f, maxRestoreMetadataBytes)
-		if err != nil {
-			return grainBackupMetadata{}, err
-		}
-	}
-	if !found {
-		return grainBackupMetadata{}, restoreErr(http.StatusBadRequest,
-			"backup has no metadata entry")
-	}
-
-	msg := &capnp.Message{Arena: capnp.SingleSegment(metaBytes)}
-	info, err := grain.ReadRootGrainInfo(msg)
+	format, metaBytes, err := inspectGrainBackup(&zr.Reader)
 	if err != nil {
-		return grainBackupMetadata{}, restoreErr(http.StatusBadRequest,
+		return grainBackupMetadata{}, "", err
+	}
+	info, err := decodeGrainBackupMetadata(format, metaBytes)
+	if err != nil {
+		return grainBackupMetadata{}, "", restoreErr(http.StatusBadRequest,
 			"backup metadata is not a grain.GrainInfo: %v", err)
 	}
 	title, err := info.Title()
 	if err != nil {
-		return grainBackupMetadata{}, restoreErr(http.StatusBadRequest,
+		return grainBackupMetadata{}, "", restoreErr(http.StatusBadRequest,
 			"reading backup title: %v", err)
 	}
 	appID, err := info.AppId()
 	if err != nil {
-		return grainBackupMetadata{}, restoreErr(http.StatusBadRequest,
+		return grainBackupMetadata{}, "", restoreErr(http.StatusBadRequest,
 			"reading backup app id: %v", err)
 	}
 	if appID == "" {
 		// Backups made before M1-06, or of a package whose app id could not be
 		// recovered, cannot be matched to an installed app. Say which field is
 		// missing instead of failing later on an empty lookup.
-		return grainBackupMetadata{}, restoreErr(http.StatusBadRequest,
+		return grainBackupMetadata{}, "", restoreErr(http.StatusBadRequest,
 			"backup metadata has no app id; it was made before app identity "+
 				"was recorded (or the package's app id could not be recovered), "+
 				"so it cannot be matched to an installed app")
@@ -292,7 +269,7 @@ func readGrainBackupMetadata(archivePath string) (grainBackupMetadata, error) {
 		Title:      title,
 		AppID:      appID,
 		AppVersion: info.AppVersion(),
-	}, nil
+	}, format, nil
 }
 
 // packageForRestore finds the installed package a backup belongs to and
@@ -419,6 +396,7 @@ func (s *server) restoreGrainData(
 	pkg database.Package,
 	title string,
 	archivePath string,
+	format grainBackupFormat,
 ) (types.GrainID, error) {
 	if err := os.MkdirAll(s.grainsDir(), 0700); err != nil {
 		return "", err
@@ -431,7 +409,7 @@ func (s *server) restoreGrainData(
 	// place, and cleans up after any failure before that.
 	defer func() { _ = os.RemoveAll(staging) }()
 
-	if err := extractGrainBackup(archivePath, staging); err != nil {
+	if err := extractGrainBackup(archivePath, staging, format); err != nil {
 		return "", err
 	}
 
@@ -476,9 +454,10 @@ func (s *server) restoreGrainData(
 	return newID, nil
 }
 
-// extractGrainBackup writes the archive's var/ tree into dest. Entries outside
-// var/ are ignored (the backup format only defines var/ and metadata), and
-// metadata itself is not extracted: it is read separately.
+// extractGrainBackup writes the archive's sandbox tree (var/ for the legacy
+// Tempest format, data/ for Sandstorm format) into dest. Entries outside the
+// tree are ignored (the backup format defines only metadata and the tree),
+// and metadata itself is not extracted: it is read separately.
 //
 // Every path is checked after cleaning: absolute names, ".." components and
 // symlinks that resolve outside dest are rejected. Modes are taken from the
@@ -486,31 +465,33 @@ func (s *server) restoreGrainData(
 // setuid/setgid/sticky flag: zip.FileHeader.Mode's permission bits cannot
 // carry them, and they are never set explicitly). Directory modes are not
 // trusted: directories are created 0755.
-func extractGrainBackup(archivePath, dest string) error {
+func extractGrainBackup(archivePath, dest string, format grainBackupFormat) error {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return restoreErr(http.StatusBadRequest, "backup is not a zip archive: %v", err)
 	}
 	defer func() { _ = zr.Close() }()
 
+	prefix := format.dataPrefix()
+	rootName := strings.TrimSuffix(prefix, "/")
 	var total uint64
 	for _, f := range zr.File {
 		name := normalizeZipName(f.Name)
 		if name == "metadata" {
 			continue
 		}
-		if name == "" || name == "." || name == "var" {
+		if name == "" || name == "." || name == rootName {
 			continue
 		}
 		if filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
 			return restoreErr(http.StatusBadRequest, "%v: %q", errZipSlip, f.Name)
 		}
-		if !strings.HasPrefix(name, "var/") {
-			// The archive format defines only metadata and var/; anything else
-			// is not part of a grain's data.
+		if !strings.HasPrefix(name, prefix) {
+			// The archive format defines only metadata and its tree; anything
+			// else is not part of a grain's data.
 			continue
 		}
-		rel := strings.TrimPrefix(name, "var/")
+		rel := strings.TrimPrefix(name, prefix)
 		dst := filepath.Join(dest, filepath.FromSlash(rel))
 		if !safepath.PathWithin(dest, dst) {
 			return restoreErr(http.StatusBadRequest, "%v: %q", errZipSlip, f.Name)

@@ -142,6 +142,7 @@ read time.
 | per-grain disk quota (`grains.diskQuota`, `diskUsed`, `diskOverQuota`, `projectId`) | not imported: `grains.diskQuota` stays NULL (the server-wide `DISK_QUOTA_BYTES` default applies), `diskUsed`/`diskOverQuota` start at 0, and `projectId` stays NULL until the disk-quota pass assigns one | Imported grains use the server-wide disk quota; per-grain overrides can be set on `/admin/grains`. |
 | inbound mailboxes (`mailboxes`) | no source mapping: Sandstorm has no durable mailbox table in the snapshot, so imported grains start with no address and the table starts empty. | Imported grains start with no inbound address; create or rotate one from the grain settings after migrating. |
 | inbound mail messages (`mailMessages`) | no source mapping: Sandstorm has no durable mailbox/message table in the snapshot, so imported grains start with no messages and the table starts empty (the table is present in a migrated target). | Imported grains start with no inbound messages; old mail is not carried over. |
+| grain data directories and Sandstorm-format backup zips | grain data directories from an imported Sandstorm install are already on disk, and a Sandstorm grain backup zip (`data/` plus stream-framed metadata) can be restored with `POST /grain/restore` without a database import; sharing is not restored | Sharing is not restored from a backup zip; the restoring caller becomes the sole owner. |
 
 After import, check the admin users list and a few grains, re-create share
 links, configure SMTP/OAuth/TLS in Tempest, and ask users to log in once.

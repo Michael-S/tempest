@@ -2062,6 +2062,13 @@ export async function downloadBackup(id) {
   input.setAttribute("name", "csrf");
   input.setAttribute("value", token);
   form.appendChild(input);
+  // The default download format stays Tempest's legacy format; selecting the
+  // Sandstorm-compatible layout is a server option (?format= / form field).
+  const formatInput = document.createElement("input");
+  formatInput.setAttribute("type", "hidden");
+  formatInput.setAttribute("name", "format");
+  formatInput.setAttribute("value", "tempest");
+  form.appendChild(formatInput);
   document.body.appendChild(form);
   form.submit();
   if (typeof form.remove === "function") {
