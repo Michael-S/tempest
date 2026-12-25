@@ -1182,25 +1182,25 @@ func TestImportTwiceRefused(t *testing.T) {
 }
 
 // TestImportReportsUnknownCredentialService covers M7-05a R6: a credential
-// whose Sandstorm service has no Tempest provider (here LDAP) is skipped and
+// whose Sandstorm service has no Tempest provider (here SAML) is skipped and
 // reported by name, and the report carries no credential secret.
 func TestImportReportsUnknownCredentialService(t *testing.T) {
 	snapshotDir := t.TempDir()
 	writeCollection(t, snapshotDir, "users",
 		bson.M{
-			"_id":              "acc_ldap",
+			"_id":              "acc_saml",
 			"type":             "account",
 			"signupKey":        true,
-			"profile":          bson.M{"name": "Ldap User", "handle": "ldapuser"},
-			"loginCredentials": []bson.M{{"id": "cred_ldap"}},
+			"profile":          bson.M{"name": "Saml User", "handle": "samluser"},
+			"loginCredentials": []bson.M{{"id": "cred_saml"}},
 		},
 		bson.M{
-			"_id":  "cred_ldap",
+			"_id":  "cred_saml",
 			"type": "credential",
 			"services": bson.M{
-				"ldap": bson.M{
-					"id":    "secret-ldap-dn",
-					"email": "ldapuser@example.com",
+				"saml": bson.M{
+					"id":    "secret-saml-id",
+					"email": "samluser@example.com",
 				},
 			},
 		},
@@ -1214,11 +1214,62 @@ func TestImportReportsUnknownCredentialService(t *testing.T) {
 	assert.Equal(t, 1, summary.Accounts)
 	assert.Zero(t, summary.Credentials, "an unsupported credential must not be imported")
 	require.Len(t, summary.Warnings, 1)
-	assert.Contains(t, summary.Warnings[0], "ldap")
-	assert.NotContains(t, summary.Warnings[0], "secret-ldap-dn",
+	assert.Contains(t, summary.Warnings[0], "saml")
+	assert.NotContains(t, summary.Warnings[0], "secret-saml-id",
 		"the summary must not leak credential material")
-	assert.NotContains(t, summary.Warnings[0], "ldapuser@example.com",
+	assert.NotContains(t, summary.Warnings[0], "samluser@example.com",
 		"the summary must not leak credential material")
+
+	db, err := database.OpenPath(sqlitePath)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	creds, err := tx.LoginCredentials("acc_saml")
+	require.NoError(t, err)
+	assert.Empty(t, creds)
+}
+
+// TestImportLDAPCredential covers M17-02's legacy-import parity mapping:
+// Sandstorm's services.ldap.id (the user's directory DN) lands in credentials
+// as type ldap with the same scoped id, so the migrated account logs in with
+// its next LDAP bind. Nothing else from the service document is stored, and
+// the summary carries no identifier or secret.
+func TestImportLDAPCredential(t *testing.T) {
+	snapshotDir := t.TempDir()
+	const dn = "uid=ldapuser,ou=people,dc=example,dc=com"
+	writeCollection(t, snapshotDir, "users",
+		bson.M{
+			"_id":              "acc_ldap",
+			"type":             "account",
+			"signupKey":        true,
+			"profile":          bson.M{"name": "Ldap User", "handle": "ldapuser"},
+			"loginCredentials": []bson.M{{"id": "cred_ldap"}},
+		},
+		bson.M{
+			"_id":  "cred_ldap",
+			"type": "credential",
+			"services": bson.M{
+				"ldap": bson.M{
+					"id":    dn,
+					"email": "ldapuser@example.com",
+				},
+			},
+		},
+	)
+	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "grains")
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	summary, err := Import(sqlitePath, snapshotDir, Options{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Accounts)
+	assert.Equal(t, 1, summary.Credentials)
+	assert.Equal(t, 1, summary.CredentialTypes[types.LDAPCredential])
+	assert.Empty(t, summary.Warnings)
+	assert.NotContains(t, summary.Format(false), dn)
+	assert.NotContains(t, summary.Format(false), "ldapuser@example.com")
 
 	db, err := database.OpenPath(sqlitePath)
 	require.NoError(t, err)
@@ -1228,7 +1279,8 @@ func TestImportReportsUnknownCredentialService(t *testing.T) {
 	defer tx.Rollback()
 	creds, err := tx.LoginCredentials("acc_ldap")
 	require.NoError(t, err)
-	assert.Empty(t, creds)
+	require.Len(t, creds, 1)
+	assert.Equal(t, types.Credential{Type: types.LDAPCredential, ScopedID: dn}, creds[0])
 }
 
 // TestImportDoesNotStartContainers covers the M7-05a pitfall that import must

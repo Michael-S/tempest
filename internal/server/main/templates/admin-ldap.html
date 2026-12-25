@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="/style.css" />
+<title>{{T "admin.ldap.title"}}</title>
+</head>
+<body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
+<h1>{{T "admin.ldap.title"}}</h1>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin">{{T "nav.administration"}}</a></p></nav>
+<p>{{T "admin.ldap.explain"}}</p>
+<p>{{if .Enabled}}{{T "admin.ldap.enabled"}}{{else}}{{T "admin.ldap.disabled"}}{{end}}
+{{if .ProviderRegistered}}{{T "admin.ldap.registered"}}{{end}}
+{{T "admin.ldap.tls_mode" .TLSMode}}
+{{if .Insecure}}<strong>{{T "admin.ldap.insecure_warning"}}</strong>{{end}}</p>
+
+<h2>{{T "admin.ldap.add_title"}}</h2>
+<form action="/admin/ldap/mappings" method="post">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  <p><label for="group">{{T "admin.ldap.group"}}</label> <input id="group" name="group" required maxlength="1024" /></p>
+  <p><label for="role">{{T "admin.ldap.role"}}</label>
+    <select id="role" name="role">
+    {{range .Roles}}<option value="{{.}}">{{.}}</option>{{end}}
+    </select>
+  </p>
+  <p><button type="submit">{{T "admin.ldap.add_button"}}</button></p>
+</form>
+
+<h2>{{T "admin.ldap.existing"}}</h2>
+<p>{{T "admin.ldap.pending_note"}}</p>
+<table>
+<thead><tr>
+  <th scope="col">{{T "admin.ldap.group"}}</th>
+  <th scope="col">{{T "admin.ldap.role"}}</th>
+  <th scope="col">{{T "admin.col.status"}}</th>
+  <th scope="col">{{T "admin.col.actions"}}</th>
+</tr></thead>
+<tbody>
+{{range .Mappings}}
+<tr>
+  <td><code>{{.Group}}</code></td>
+  <td>{{.Role}}</td>
+  <td>{{if .Pending}}{{T "admin.ldap.pending"}}{{else}}{{T "admin.ldap.confirmed"}}{{end}}</td>
+  <td>
+    {{if .Pending}}
+    <form action="/admin/ldap/mappings/confirm" method="post" style="display:inline">
+      <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
+      <input type="hidden" name="group" value="{{.Group}}" />
+      <input type="hidden" name="role" value="{{.Role}}" />
+      <button type="submit">{{T "admin.ldap.confirm"}}</button>
+    </form>
+    {{end}}
+    <form action="/admin/ldap/mappings/delete" method="post" style="display:inline">
+      <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
+      <input type="hidden" name="group" value="{{.Group}}" />
+      <input type="hidden" name="role" value="{{.Role}}" />
+      <button type="submit">{{T "admin.ldap.remove"}}</button>
+    </form>
+  </td>
+</tr>
+{{else}}
+<tr><td colspan="4">{{T "admin.ldap.empty"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</main>
+</body>
+</html>

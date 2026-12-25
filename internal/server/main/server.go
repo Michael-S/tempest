@@ -119,6 +119,11 @@ type server struct {
 	loginEmailAddressLimiter *rateLimiter
 	loginEmailSourceLimiter  *rateLimiter
 
+	// ldapSourceLimiter and ldapAccountLimiter bound LDAP form login attempts
+	// (M17-02): 20/minute per source IP and 10/minute per submitted name.
+	ldapSourceLimiter  *rateLimiter
+	ldapAccountLimiter *rateLimiter
+
 	// publicSiteLimiter and publicIPLimiter bound the web-publishing host
 	// (M6-02 R8): 1000 requests/minute per public id and 100/minute per
 	// client IP. In-memory for the same reason as the limiters above.
@@ -351,6 +356,8 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	s.smtpLimiter = newRateLimiter(adminSMTPTestLimit, adminSMTPTestWindow)
 	s.loginEmailAddressLimiter = newRateLimiter(loginEmailAddressLimit, loginEmailAddressWindow)
 	s.loginEmailSourceLimiter = newRateLimiter(loginEmailSourceLimit, loginEmailSourceWindow)
+	s.ldapSourceLimiter = newRateLimiter(ldapSourceLimit, ldapSourceWindow)
+	s.ldapAccountLimiter = newRateLimiter(ldapAccountLimit, ldapAccountWindow)
 	s.emailMinuteLimiter = newRateLimiter(emailPerMinuteLimit, emailMinuteWindow)
 	s.emailHourlyLimiter = newRateLimiter(emailPerHourLimit, emailHourWindow)
 	s.publicSiteLimiter = newRateLimiter(publicSitePerMinuteLimit, publicSiteRateWindow)
@@ -939,6 +946,17 @@ func (s *server) Handler() http.Handler {
 		HandlerFunc(s.handleAdminRemoveOrgMember)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs/{id}/delete").Methods("POST").
 		HandlerFunc(s.handleAdminDeleteOrg)
+
+	// LDAP group-to-role mappings (M17-02). Admin-only, CSRF-protected forms,
+	// audited like the other admin mutations.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/ldap").Methods("GET").
+		HandlerFunc(s.handleAdminLDAP)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/ldap/mappings").Methods("POST").
+		HandlerFunc(s.handleAdminLDAPAdd)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/ldap/mappings/delete").Methods("POST").
+		HandlerFunc(s.handleAdminLDAPDelete)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/ldap/mappings/confirm").Methods("POST").
+		HandlerFunc(s.handleAdminLDAPConfirm)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/org/logo").Methods("GET").
 		HandlerFunc(s.handleOrgLogo)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/org/splash").Methods("GET").

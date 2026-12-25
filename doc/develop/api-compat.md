@@ -124,7 +124,8 @@ it is not a claim that the third-party package was run end to end here.
 | Activity `users[].identity` mentions | partial | Resolved only once an app is handed an `Identity` capability; nothing does today. Owner and `backgroundActivity` paths work. |
 | Renamed grain title in the app | not visible | Matches upstream Sandstorm's open TODO; the app keeps the title it was given at session start. |
 | Inbound email (`M6-04`) | not implemented | Conditional plan item skipped; outbound email from apps and digests work. |
-| LDAP/SAML login (`M3-06`) | deferred | Email links, Google OAuth, GitHub OAuth and generic OpenID Connect (`M17-01`) are available. |
+| LDAP login (`M17-02`) | implemented | `/login/ldap` form login over `ldaps://`/StartTLS with `/admin/ldap` group-to-role mappings (admin mappings need confirmation; roles refresh each login). |
+| SAML login (`M3-06`, `M17-03`) | deferred | Email links, Google/GitHub OAuth, generic OpenID Connect (`M17-01`) and LDAP (`M17-02`) are available. |
 | `ApiSession` capability | stub | Unimplemented; `HackSessionContext.obsolete*` methods (and the schema's token-creating stubs) report removal. API tokens are managed over the shell's HTTP JSON routes instead. |
 | `getUdpPort` on `IpNetwork` | not implemented | Reports `Unimplemented`; TCP only. |
 | Guest identity conversion | not implemented | `M2-05` R5 (`convertAnonymous`/`mergeAccounts`) was skipped; an anonymous visitor can redeem a link but cannot become a named account. |

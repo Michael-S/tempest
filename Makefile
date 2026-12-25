@@ -6,6 +6,7 @@ update-deps:
 	# Update the versions of the direct dependencies in go.mod.
 	go get capnproto.org/go/capnp/v3@latest
 	go get github.com/go-acme/lego/v4@latest
+	go get github.com/go-ldap/ldap/v3@latest
 	go get github.com/gobwas/ws@latest
 	go get github.com/gorilla/mux@latest
 	go get github.com/mattn/go-sqlite3@latest

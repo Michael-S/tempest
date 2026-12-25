@@ -50,6 +50,26 @@ var migrations = []Migration{
 	{Version: 17, Description: "apiTokens", Up: upgradeAPITokens},
 	{Version: 18, Description: "grains.memoryMax/cpuMax", Up: upgradeGrainLimits},
 	{Version: 19, Description: "grains.diskQuota/diskUsed/diskOverQuota/projectId", Up: upgradeGrainDiskQuota},
+	{Version: 20, Description: "groupRoleMap", Up: upgradeGroupRoleMap},
+}
+
+// upgradeGroupRoleMap creates the LDAP group-to-role mapping table (M17-02).
+//
+// One row per (group, role) pair; a group may map to several roles and the
+// highest matching role wins at login. "group" is a SQL keyword, so it is
+// always quoted. confirmedAt/confirmedBy record the admin confirmation a
+// mapping to role 'admin' needs before it takes effect (NULL = pending); they
+// are cleared by deleting the mapping, so re-adding it requires a new
+// confirmation.
+func upgradeGroupRoleMap(tx *sql.Tx) error {
+	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS groupRoleMap (
+		"group" TEXT NOT NULL,
+		role TEXT NOT NULL,
+		confirmedAt INTEGER,
+		confirmedBy TEXT REFERENCES accounts(id),
+		PRIMARY KEY ("group", role)
+	)`)
+	return err
 }
 
 // upgradeGrainDiskQuota adds the per-grain disk quota and measurement columns

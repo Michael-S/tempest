@@ -65,6 +65,18 @@ start.
 | `OIDC_USERINFO_ENDPOINT` | text | empty | yes | Optional explicit OIDC userinfo endpoint; when empty it is read from the issuer's discovery document. Only `http`/`https` URLs are accepted. |
 | `OIDC_JWKS_ENDPOINT` | text | empty | yes | Optional explicit OIDC JWKS endpoint; when empty it is read from the issuer's discovery document. ID-token signatures are verified against these keys. Only `http`/`https` URLs are accepted. |
 | `OIDC_DISPLAY_NAME` | text | empty | yes | Label shown on the OIDC login and signup buttons. Defaults to `OpenID Connect` when empty. |
+| `LDAP_ENABLED` | bool | `false` | yes | Enable the LDAP login provider. Requires `LDAP_URL` and `LDAP_BASE_DN` (plus `LDAP_BIND_PASSWORD` when `LDAP_BIND_DN` is set). Disabled or invalid settings log one startup warning and install no `/login/ldap` route. |
+| `LDAP_URL` | text | empty | yes | Directory URL, `ldap://host[:port]` or `ldaps://host[:port]`. A plain `ldap://` URL is refused unless `LDAP_STARTTLS=true` or `LDAP_ALLOW_INSECURE=true` is set. Certificates are checked against the system roots. |
+| `LDAP_STARTTLS` | bool | `false` | yes | Request StartTLS on an `ldap://` connection before binding. Ignored for `ldaps://`. |
+| `LDAP_ALLOW_INSECURE` | bool | `false` | yes | Permit a plaintext bind on `ldap://` without StartTLS. Off by default; enabling it logs one startup warning because passwords cross the network unencrypted. |
+| `LDAP_BIND_DN` | text | empty | yes | Optional service-account DN used to search for the user entry before binding as that user. Empty means a direct bind as `<LDAP_UID_ATTR>=<username>,<LDAP_BASE_DN>`. |
+| `LDAP_BIND_PASSWORD` | text | empty | yes | Password for `LDAP_BIND_DN`. Write-only; never logged. |
+| `LDAP_BASE_DN` | text | empty | yes | Base DN for user and attribute searches. |
+| `LDAP_USER_FILTER` | text | empty | yes | User search filter. Must contain `{{username}}`, replaced with the submitted name escaped as an LDAP filter value (raw input is never spliced in). Empty means `(<LDAP_UID_ATTR>={{username}})`. |
+| `LDAP_UID_ATTR` | text | `uid` | yes | Attribute holding the login name (also used for direct binds). |
+| `LDAP_EMAIL_ATTR` | text | `mail` | yes | Attribute holding the user's email address. Over a TLS-protected bind (or with `LDAP_ALLOW_INSECURE=true`) a matching address may link to an existing account. |
+| `LDAP_DISPLAY_NAME_ATTR` | text | `cn` | yes | Attribute holding the user's display name. |
+| `LDAP_GROUPS_ATTR` | text | `memberOf` | yes | Multi-valued attribute listing the user's groups. Values are matched exactly against the `/admin/ldap` group-to-role mappings. |
 | `ACME_DIRECTORY_URL` | text | `https://acme-v02.api.letsencrypt.org/directory` | yes | ACME directory for automatic certificates. Defaults to Let's Encrypt production. |
 | `ACME_DNS_PROVIDER` | text | empty | yes | lego DNS provider name for DNS-01. Setting it enables ACME (with `ACME_EMAIL` and the directory). Provider credentials are read from the process environment, not the database. See [TLS](tls.md). |
 | `ACME_EMAIL` | text | empty | yes | Contact address for ACME expiry notices. An empty value logs a warning when ACME is enabled. |

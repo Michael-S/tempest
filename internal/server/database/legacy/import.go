@@ -224,6 +224,11 @@ type user struct {
 		Github struct {
 			ID string
 		}
+		// LDAP is Sandstorm's LDAP service. Its `id` is the credential's
+		// scoped id, the user's directory DN (M17-02).
+		LDAP struct {
+			ID string
+		}
 	}
 
 	LoginCredentials    []string
@@ -337,10 +342,19 @@ func decodeUser(raw bson.Raw) (user, error) {
 								ret.Services.Github.ID = bsonIDString(ge.Value())
 							}
 						}
+					case "ldap":
+						lelts, err := se.Value().Document().Elements()
+						throw(err)
+						for _, le := range lelts {
+							switch le.Key() {
+							case "id":
+								ret.Services.LDAP.ID = bsonIDString(le.Value())
+							}
+						}
 					default:
-						// Other Sandstorm services (ldap, saml, ...) stay
-						// out of scope; see decision 5. Record the name so
-						// importUsers can report the skipped credential.
+						// Other Sandstorm services (saml, ...) stay out of
+						// scope; record the name so importUsers can report
+						// the skipped credential.
 						ret.UnknownServices = append(ret.UnknownServices, se.Key())
 					}
 				}
@@ -463,6 +477,15 @@ func importUsers(snapshotDir string, tx database.Tx, summary *Summary) error {
 				entry.Credential = types.Credential{
 					Type:     types.GitHubCredential,
 					ScopedID: u.Services.Github.ID,
+				}
+			} else if u.Services.LDAP.ID != "" {
+				// M17-02: Sandstorm's LDAP credential carries the user's
+				// directory DN as `id`; Tempest's LDAP provider keys the
+				// credential by the same DN, so the next bind lands on this
+				// account. No password (or email address) is imported.
+				entry.Credential = types.Credential{
+					Type:     types.LDAPCredential,
+					ScopedID: u.Services.LDAP.ID,
 				}
 			} else {
 				if len(u.UnknownServices) > 0 {

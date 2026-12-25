@@ -356,4 +356,78 @@ const adminSettings: List(Setting) = [
     name = "OIDC_DISPLAY_NAME",
     type = (text = void),
   ),
+
+  ( # Enable the LDAP login provider (M17-02). Off by default. Requires
+    # LDAP_URL and LDAP_BASE_DN; LDAP_BIND_DN/LDAP_BIND_PASSWORD add a
+    # service-account search before the user bind. All LDAP settings are
+    # restart-required: the provider is built at startup.
+    name = "LDAP_ENABLED",
+    type = (bool = void),
+    default = (bool = false),
+  ),
+  ( # Directory URL, ldap://host[:port] or ldaps://host[:port]. Plain ldap://
+    # requires LDAP_STARTTLS=true unless LDAP_ALLOW_INSECURE=true is set.
+    # Credentials are never sent without TLS unless that explicit override is
+    # enabled (which logs one startup warning).
+    name = "LDAP_URL",
+    type = (text = void),
+  ),
+  ( # Request StartTLS on an ldap:// connection before binding. Ignored for
+    # ldaps://, which is TLS from the first byte.
+    name = "LDAP_STARTTLS",
+    type = (bool = void),
+    default = (bool = false),
+  ),
+  ( # Allow a plaintext LDAP bind when LDAP_URL is ldap:// and StartTLS is
+    # off. Off by default; enabling it logs one startup warning because the
+    # user's password crosses the network unencrypted.
+    name = "LDAP_ALLOW_INSECURE",
+    type = (bool = void),
+    default = (bool = false),
+  ),
+  ( # Optional service-account bind DN used to search for the user before
+    # binding as them. Empty means a direct bind as
+    # <LDAP_UID_ATTR>=<username>,<LDAP_BASE_DN>.
+    name = "LDAP_BIND_DN",
+    type = (text = void),
+  ),
+  ( # Password for LDAP_BIND_DN. Write-only; never logged.
+    name = "LDAP_BIND_PASSWORD",
+    type = (text = void),
+  ),
+  ( # Base DN for user and attribute lookup searches.
+    name = "LDAP_BASE_DN",
+    type = (text = void),
+  ),
+  ( # LDAP search filter for the user entry. Must contain the placeholder
+    # {{username}}, which is replaced with the submitted name escaped as an
+    # LDAP filter value (user input is never spliced into the filter raw).
+    # Empty means (<LDAP_UID_ATTR>={{username}}).
+    name = "LDAP_USER_FILTER",
+    type = (text = void),
+  ),
+  ( # Attribute holding the login name (also used for direct binds as
+    # <uid>=<username>,<base DN>).
+    name = "LDAP_UID_ATTR",
+    type = (text = void),
+    default = (text = "uid"),
+  ),
+  ( # Attribute holding the user's email address. A directory email is
+    # authoritative for account linking only over a TLS-protected bind (or
+    # when LDAP_ALLOW_INSECURE=true).
+    name = "LDAP_EMAIL_ATTR",
+    type = (text = void),
+    default = (text = "mail"),
+  ),
+  ( # Attribute holding the user's display name.
+    name = "LDAP_DISPLAY_NAME_ATTR",
+    type = (text = void),
+    default = (text = "cn"),
+  ),
+  ( # Attribute listing the user's groups (multi-valued, e.g. memberOf).
+    # Values are matched exactly against the admin group-role mapping table.
+    name = "LDAP_GROUPS_ATTR",
+    type = (text = void),
+    default = (text = "memberOf"),
+  ),
 ];

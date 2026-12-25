@@ -332,6 +332,9 @@ func (tx Tx) DeleteAccount(accountID types.AccountID) error {
 		// the audit trail; only the attribution is cleared.
 		{`UPDATE auditLog SET actorId = NULL WHERE actorId = ?`, []any{accountID}},
 		{`UPDATE settings SET updatedBy = NULL WHERE updatedBy = ?`, []any{accountID}},
+		// M17-02: an admin's confirmation of a group-to-admin mapping stays
+		// but loses its attribution, like the audit rows above.
+		{`UPDATE groupRoleMap SET confirmedBy = NULL WHERE confirmedBy = ?`, []any{accountID}},
 		{`UPDATE invites SET createdBy = NULL WHERE createdBy = ?`, []any{accountID}},
 		{`UPDATE invites SET usedBy = NULL WHERE usedBy = ?`, []any{accountID}},
 		{`DELETE FROM grants WHERE grantorId = ?`, []any{accountID}},

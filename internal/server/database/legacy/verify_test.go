@@ -184,18 +184,18 @@ func TestSummaryRedactsSecrets(t *testing.T) {
 	secretSnap := t.TempDir()
 	writeCollection(t, secretSnap, "users",
 		bson.M{
-			"_id":              "acc_ldap",
+			"_id":              "acc_saml",
 			"type":             "account",
 			"signupKey":        true,
-			"profile":          bson.M{"name": "Ldap User", "handle": "ldapuser"},
-			"loginCredentials": []bson.M{{"id": "cred_ldap"}},
+			"profile":          bson.M{"name": "Saml User", "handle": "samluser"},
+			"loginCredentials": []bson.M{{"id": "cred_saml"}},
 		},
 		bson.M{
-			"_id":  "cred_ldap",
+			"_id":  "cred_saml",
 			"type": "credential",
-			"services": bson.M{"ldap": bson.M{
-				"id":    "secret-ldap-dn",
-				"email": "ldapuser@example.com",
+			"services": bson.M{"saml": bson.M{
+				"id":    "secret-saml-id",
+				"email": "samluser@example.com",
 			}},
 		},
 	)
@@ -208,9 +208,9 @@ func TestSummaryRedactsSecrets(t *testing.T) {
 	require.Len(t, summary.Warnings, 1)
 	out = summary.Format(false)
 	assert.Contains(t, out, "warnings: 1")
-	assert.Contains(t, out, "ldap")
-	assert.NotContains(t, out, "secret-ldap-dn")
-	assert.NotContains(t, out, "ldapuser@example.com")
+	assert.Contains(t, out, "saml")
+	assert.NotContains(t, out, "secret-saml-id")
+	assert.NotContains(t, out, "samluser@example.com")
 }
 
 // TestVerificationComparesEveryCount exercises the summary fields the

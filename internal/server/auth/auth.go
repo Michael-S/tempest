@@ -64,6 +64,11 @@ type Result struct {
 	Credential  types.Credential
 	DisplayName string
 	Email       string
+
+	// Groups are the directory groups the provider found for the user
+	// (LDAP). The server maps them to a role on every login; providers
+	// without a group concept leave this nil.
+	Groups []string
 }
 
 // A Provider is one login protocol. Implementations must be safe for
@@ -90,6 +95,30 @@ type Provider interface {
 // provider type when a provider does not implement it.
 type DisplayNamer interface {
 	DisplayName() string
+}
+
+// A FormProvider is an optional Provider extension for a login protocol that
+// is submitted through an HTML form instead of a redirect (LDAP). The
+// framework installs GET /login/<type> to render the form and POST
+// FormAction() to validate it; redirect providers are unchanged.
+type FormProvider interface {
+	Provider
+
+	// FormAction is the local path the login form posts to, e.g.
+	// "/login/ldap". It must start with "/".
+	FormAction() string
+
+	// HandleForm validates a submitted form (for LDAP, the username and
+	// password the user entered) and returns the credential plus profile
+	// data. A returned *ProviderError's Message is shown to the user.
+	HandleForm(r *http.Request, state State) (Result, error)
+}
+
+// A StartupWarner is an optional Provider that logs one warning when it is
+// registered, for a configuration that works but weakens security (LDAP
+// without TLS). Registry.Load calls it once after registering the provider.
+type StartupWarner interface {
+	LogStartupWarning(lg *slog.Logger)
 }
 
 // Registry is the set of providers whose routes are installed. It is safe for
@@ -185,6 +214,9 @@ func (r *Registry) Load(src settings.Source, lg *slog.Logger, factories ...Facto
 			continue
 		}
 		r.Register(p)
+		if w, ok := p.(StartupWarner); ok {
+			w.LogStartupWarning(lg)
+		}
 	}
 }
 

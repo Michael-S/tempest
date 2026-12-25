@@ -61,6 +61,10 @@ const (
 	// OIDCCredential is the generic OpenID Connect login provider (M17-01).
 	OIDCCredential CredentialType = "oidc"
 
+	// LDAPCredential is the LDAP login provider (M17-02). The scoped id is
+	// the user's distinguished name; no password is ever stored.
+	LDAPCredential CredentialType = "ldap"
+
 	// Anonymous credential, minted by the server for a visitor who has no
 	// login (M2-05). Its scoped id is a random 128-bit token stored in the
 	// session cookie. The account behind it has role visitor and the

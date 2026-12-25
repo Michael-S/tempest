@@ -118,6 +118,10 @@ func TestRestartRequiredSetting(t *testing.T) {
 		"OIDC_ENABLED", "OIDC_ISSUER_URL", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET",
 		"OIDC_SCOPES", "OIDC_AUTHORIZATION_ENDPOINT", "OIDC_TOKEN_ENDPOINT",
 		"OIDC_USERINFO_ENDPOINT", "OIDC_JWKS_ENDPOINT", "OIDC_DISPLAY_NAME",
+		// M17-02: the LDAP provider is built at startup too.
+		"LDAP_ENABLED", "LDAP_URL", "LDAP_STARTTLS", "LDAP_ALLOW_INSECURE",
+		"LDAP_BIND_DN", "LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER",
+		"LDAP_UID_ATTR", "LDAP_EMAIL_ATTR", "LDAP_DISPLAY_NAME_ATTR", "LDAP_GROUPS_ATTR",
 	} {
 		if !RestartRequired(name) {
 			t.Errorf("RestartRequired(%q) = false, want true", name)

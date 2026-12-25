@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="/style.css" />
+<title>{{T "login_page.log_in"}}</title>
+</head>
+<body>
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
+{{if .DemoBanner}}<div role="status" class="demo-banner"><strong>{{.DemoBanner}}</strong></div>{{end}}
+{{if .DemoNotice}}<div role="status" class="demo-banner">{{.DemoNotice}}</div>{{end}}
+<h1>{{T "login_page.log_in"}}</h1>
+<form action="{{.Action}}" method="post">
+  <input type="hidden" name="state" value="{{.State}}" />
+  <p><label for="username">{{T "login_page.username"}}</label> <input id="username" name="username" autocomplete="username" autocapitalize="none" required /></p>
+  <p><label for="password">{{T "login_page.password"}}</label> <input id="password" name="password" type="password" autocomplete="current-password" required /></p>
+  <p><button type="submit">{{T "common.submit"}}</button></p>
+</form>
+<p><a href="/">{{T "common.back_to_tempest"}}</a></p>
+</main>
+</body>
+</html>

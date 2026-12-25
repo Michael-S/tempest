@@ -20,11 +20,142 @@ import (
 func installAuthRoutes(r *mux.Router, root string, reg *auth.Registry, s *server) {
 	for _, p := range reg.All() {
 		t := p.Type()
+		if fp, ok := p.(auth.FormProvider); ok {
+			// A form provider owns GET (render) and POST (submit) on its
+			// form path; there is no redirect callback.
+			r.Host(root).Path("/login/" + t).Methods("GET").
+				HandlerFunc(s.beginFormAuth(fp))
+			r.Host(root).Path(fp.FormAction()).Methods("POST").
+				HandlerFunc(s.finishFormAuth(fp))
+			continue
+		}
 		r.Host(root).Path("/login/" + t).Methods("GET").
 			HandlerFunc(s.beginAuth(p))
 		r.Host(root).Path("/login/" + t + "/callback").Methods("GET").
 			HandlerFunc(s.finishAuth(p))
 	}
+}
+
+// beginFormAuth renders a form provider's login page and sets its sealed
+// state cookie (carrying any invite token), the same way beginAuth does for a
+// redirect provider.
+func (s *server) beginFormAuth(p auth.FormProvider) http.HandlerFunc {
+	t := p.Type()
+	return func(w http.ResponseWriter, req *http.Request) {
+		l10n := requestL10N(req)
+		inviteToken := req.URL.Query().Get("invite")
+		st, err := auth.NewState(inviteToken)
+		if err != nil {
+			s.log.Error("auth: generating login state", "provider", t, "error", err)
+			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.start_failed"))
+			return
+		}
+		if err := auth.WriteStateCookie(
+			s.sessionStore, w, t, st, time.Now(), s.cfg.HTTP.isHTTPS(req),
+		); err != nil {
+			s.log.Error("auth: writing state cookie", "provider", t, "error", err)
+			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.start_failed"))
+			return
+		}
+		banner, notice := s.demoPageBanner()
+		s.renderHTML(req, w, http.StatusOK, loginLDAPTmpl, loginLDAPData{
+			Action:     p.FormAction(),
+			State:      st.Value,
+			DemoBanner: banner,
+			DemoNotice: notice,
+		})
+	}
+}
+
+// finishFormAuth validates a submitted form-provider login and starts the
+// session. It checks the sealed state cookie before doing any directory I/O
+// and rate limits attempts per source and per submitted name.
+func (s *server) finishFormAuth(p auth.FormProvider) http.HandlerFunc {
+	t := p.Type()
+	return func(w http.ResponseWriter, req *http.Request) {
+		l10n := requestL10N(req)
+		now := time.Now()
+		isHTTPS := s.cfg.HTTP.isHTTPS(req)
+
+		req.Body = http.MaxBytesReader(w, req.Body, formAuthBodyLimit)
+		if err := req.ParseForm(); err != nil {
+			s.authErrorPage(req, w, http.StatusBadRequest, l10n.T("login_error.failed"))
+			return
+		}
+		st, issuedAt, err := auth.ReadStateCookie(s.sessionStore, req, t)
+		if err != nil {
+			s.log.Debug("auth: form login without state cookie", "provider", t, "error", err)
+			s.authErrorPage(req, w, http.StatusBadRequest, err.Error())
+			return
+		}
+		auth.ClearStateCookie(w, t, isHTTPS)
+		if err := auth.CheckState(st, issuedAt, req.FormValue("state"), now); err != nil {
+			s.log.Debug("auth: form login state check failed", "provider", t, "error", err)
+			s.authErrorPage(req, w, http.StatusBadRequest, err.Error())
+			return
+		}
+		// Key the account limiter by the submitted name only (lowercased), so
+		// spraying many names from one IP is caught by the source limiter and
+		// hammering one account from many IPs is caught by this one.
+		username := strings.TrimSpace(req.FormValue("username"))
+		if !s.ldapSourceLimiter.Allow(remoteIP(req)) ||
+			!s.ldapAccountLimiter.Allow(strings.ToLower(username)) {
+			s.log.Debug("auth: form login rate limited", "provider", t, "remoteAddr", req.RemoteAddr)
+			s.authErrorPage(req, w, http.StatusTooManyRequests, l10n.T("login_error.too_many"))
+			return
+		}
+
+		res, err := p.HandleForm(req, st)
+		if err != nil {
+			s.log.Debug("auth: form provider rejected login", "provider", t, "error", err)
+			var pe *auth.ProviderError
+			if errors.As(err, &pe) && pe.Cause != nil {
+				s.log.Debug("auth: form provider detail", "provider", t, "cause", pe.Cause)
+			}
+			s.authErrorPage(req, w, http.StatusUnauthorized, l10n.T("login_error.failed_detail", err.Error()))
+			return
+		}
+		if string(res.Credential.Type) != t || res.Credential.ScopedID == "" {
+			s.log.Error("auth: form provider returned a malformed credential",
+				"provider", t,
+				"hasScopedId", res.Credential.ScopedID != "",
+			)
+			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.failed"))
+			return
+		}
+
+		sess, err := s.completeLogin(req, res, st.InviteToken)
+		if err != nil {
+			var le *loginError
+			if errors.As(err, &le) {
+				s.log.Debug("auth: login refused", "provider", t, "error", le.msg)
+				s.authErrorPage(req, w, le.status, le.msg)
+				return
+			}
+			if errors.Is(err, errAccountDisabled) {
+				s.log.Debug("auth: login refused, account disabled", "provider", t)
+				s.authErrorPage(req, w, http.StatusForbidden, err.Error())
+				return
+			}
+			s.log.Error("auth: recording login", "provider", t, "error", err)
+			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.complete_failed"))
+			return
+		}
+		if err := session.WriteCookie(s.sessionStore, w, sess, isHTTPS); err != nil {
+			s.log.Error("auth: writing session cookie", "provider", t, "error", err)
+			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.complete_failed"))
+			return
+		}
+		http.Redirect(w, req, "/", http.StatusSeeOther)
+	}
+}
+
+// loginLDAPData is the form-provider login page's template data.
+type loginLDAPData struct {
+	Action     string
+	State      string
+	DemoBanner string
+	DemoNotice string
 }
 
 // beginAuth starts a login: it mints state, stores it in the provider's
@@ -200,9 +331,19 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 		return session.UserSession{}, err
 	}
 	if existing != "" {
-		// Read-only so far; release the transaction before startSession
-		// writes.
-		if err := tx.Rollback(); err != nil {
+		if res.Credential.Type == types.LDAPCredential {
+			// Refresh the directory-managed role before the session opens,
+			// in this transaction so the audit row and the change commit
+			// together.
+			if err := s.applyLDAPRole(tx, existing, res); err != nil {
+				return session.UserSession{}, err
+			}
+			if err := tx.Commit(); err != nil {
+				return session.UserSession{}, err
+			}
+		} else if err := tx.Rollback(); err != nil {
+			// Read-only so far; release the transaction before startSession
+			// writes.
 			return session.UserSession{}, err
 		}
 		return s.finishLogin(req, res)
@@ -242,6 +383,11 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 			if err := fillEmptyProfile(tx, accountIDs[0], res); err != nil {
 				return session.UserSession{}, err
 			}
+			if res.Credential.Type == types.LDAPCredential {
+				if err := s.applyLDAPRole(tx, accountIDs[0], res); err != nil {
+					return session.UserSession{}, err
+				}
+			}
 			if err := tx.Commit(); err != nil {
 				return session.UserSession{}, err
 			}
@@ -263,7 +409,11 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 	if err != nil {
 		return session.UserSession{}, err
 	}
-	_, err = createAccount(tx, types.RoleVisitor, profile, res.Credential)
+	role, _, err := ldapCreationRole(tx, res, types.RoleVisitor)
+	if err != nil {
+		return session.UserSession{}, err
+	}
+	accountID, err := createAccount(tx, role, profile, res.Credential)
 	if errors.Is(err, errCredentialTaken) {
 		if err := tx.Rollback(); err != nil {
 			return session.UserSession{}, err
@@ -272,6 +422,12 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 	}
 	if err != nil {
 		return session.UserSession{}, err
+	}
+	if role != types.RoleVisitor {
+		if err := s.writeAudit(tx, "", auditActionLDAPRole, string(accountID),
+			"from=none to="+string(role)+" group-mapping"); err != nil {
+			return session.UserSession{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return session.UserSession{}, err
@@ -299,7 +455,11 @@ func (s *server) loginWithInvite(
 	if err != nil {
 		return session.UserSession{}, err
 	}
-	accountID, err := createAccount(tx, inv.Role, profile, res.Credential)
+	role, _, err := ldapCreationRole(tx, res, inv.Role)
+	if err != nil {
+		return session.UserSession{}, err
+	}
+	accountID, err := createAccount(tx, role, profile, res.Credential)
 	if errors.Is(err, errCredentialTaken) {
 		// Another request linked this credential between our check and
 		// insert; its account wins and the invite stays unused.
@@ -310,6 +470,12 @@ func (s *server) loginWithInvite(
 	}
 	if err != nil {
 		return session.UserSession{}, err
+	}
+	if role != inv.Role {
+		if err := s.writeAudit(tx, "", auditActionLDAPRole, string(accountID),
+			"from="+string(inv.Role)+" to="+string(role)+" group-mapping"); err != nil {
+			return session.UserSession{}, err
+		}
 	}
 	if _, err := tx.RedeemInvite(tokenHash, accountID, now); err != nil {
 		switch {
@@ -362,6 +528,8 @@ func (s *server) authErrorPage(req *http.Request, w http.ResponseWriter, status 
 }
 
 var loginErrorTmpl = parsePage("login-error", templateSource("login-error"))
+
+var loginLDAPTmpl = parsePage("login-ldap", templateSource("login-ldap"))
 
 // devLoginEnabled reports the live DEV_LOGIN_ENABLED setting. It defaults
 // to false: /login/dev is a passwordless login and must be turned on

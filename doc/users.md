@@ -42,8 +42,36 @@ visitor accounts with no login credential (see [Sharing](sharing.md)).
   stored. `OIDC_DISPLAY_NAME` sets the button label. All OIDC settings are
   restart-required; missing or invalid settings disable the provider with one
   startup warning.
+- **LDAP** when `LDAP_ENABLED=true` and `LDAP_URL`, `LDAP_BASE_DN` (plus the
+  other `LDAP_*` settings) are configured: `/login/ldap` (linked from the login
+  and signup pages) renders a username/password form. Each login binds to the
+  directory with the submitted password and discards it; only the user's DN is
+  stored as a `ldap` credential. TLS is mandatory (`ldaps://` or
+  `LDAP_STARTTLS=true`) unless `LDAP_ALLOW_INSECURE=true` is set explicitly,
+  which logs one startup warning; certificates are verified against the system
+  roots. A directory outage prevents LDAP login (the failure is generic and
+  does not reveal directory errors). All LDAP settings are restart-required;
+  missing or invalid settings disable the provider with one startup warning.
 
-See [Configure](configure.md) for the SMTP and OAuth settings.
+### LDAP group-to-role mapping
+
+`/admin/ldap` edits mappings from directory group values (`LDAP_GROUPS_ATTR`
+values, matched exactly, often full DNs) to Tempest roles. Precedence:
+
+- The highest matching role wins.
+- A mapping to `admin` is **not** effective until an admin confirms it once on
+  `/admin/ldap`; deleting or re-adding the mapping requires a new confirmation.
+  Confirmations and every directory-driven role change are written to the
+  audit log.
+- Group membership is refreshed at every LDAP login. A login with no matching
+  mapping sets the account's role to `visitor`, so removing a user from a
+  directory group demotes them on their next login. The last enabled admin is
+  never demoted automatically: the login succeeds and keeps the `admin` role,
+  with a warning and an audit row.
+- An invite's role is used on creation (a mapped role may raise it, never
+  lower it); unmapped new accounts get the invite's role or `visitor`.
+
+See [Configure](configure.md) for the SMTP, OAuth and LDAP settings.
 
 ## Invites
 

@@ -72,6 +72,14 @@ const (
 	// request per token, R6). The target is the token's full hash hex and the
 	// detail is the request method and path, never the token or a header.
 	auditActionAPITokenUse = "apitoken.use"
+
+	// M17-02: LDAP group-to-role mappings and directory-driven role changes.
+	// The mapping actions carry the group in the target and the role in the
+	// detail; ldap.role carries the account id in the target.
+	auditActionLDAPMappingAdd     = "ldap.mapping.add"
+	auditActionLDAPMappingRemove  = "ldap.mapping.remove"
+	auditActionLDAPMappingConfirm = "ldap.mapping.confirm"
+	auditActionLDAPRole           = "ldap.role"
 )
 
 type adminUserRow struct {
@@ -566,6 +574,8 @@ func (s *server) redirectAdminUsers(w http.ResponseWriter, req *http.Request) {
 }
 
 var adminHomeTmpl = parsePage("admin-home", templateSource("admin-home"))
+
+var adminLDAPTmpl = parsePage("admin-ldap", templateSource("admin-ldap"))
 
 var adminUsersTmpl = parsePage("admin-users", templateSource("admin-users"))
 

@@ -234,6 +234,20 @@ var restartRequiredSettings = map[string]bool{
 	"OIDC_USERINFO_ENDPOINT":      true,
 	"OIDC_JWKS_ENDPOINT":          true,
 	"OIDC_DISPLAY_NAME":           true,
+	// LDAP provider settings (M17-02) are read when the provider is built at
+	// startup too.
+	"LDAP_ENABLED":           true,
+	"LDAP_URL":               true,
+	"LDAP_STARTTLS":          true,
+	"LDAP_ALLOW_INSECURE":    true,
+	"LDAP_BIND_DN":           true,
+	"LDAP_BIND_PASSWORD":     true,
+	"LDAP_BASE_DN":           true,
+	"LDAP_USER_FILTER":       true,
+	"LDAP_UID_ATTR":          true,
+	"LDAP_EMAIL_ATTR":        true,
+	"LDAP_DISPLAY_NAME_ATTR": true,
+	"LDAP_GROUPS_ATTR":       true,
 	// Demo mode (M5-07): the reset job is started at startup and reads its
 	// interval then. OFFLINE_MODE is read per check, though ACME also reads
 	// it during startup TLS setup (a change applies on the next restart).
