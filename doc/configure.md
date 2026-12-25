@@ -212,8 +212,13 @@ unread activity row. Access it through the session-authenticated routes:
 
 Messages and addresses are part of the configured `INBOUND_EMAIL_MAX_*`
 storage limits; the oldest messages are evicted first. A grain owner can
-create, rotate, or disable the address through the owner-only routes
-`/grain/{id}/mailbox` (see [Sharing](sharing.md)).
+create, rotate, or disable the address from the grain's **Settings** page in
+the shell (the **Inbound email** panel) or through the owner-only routes
+`/grain/{id}/mailbox` (see [Sharing](sharing.md)). Admins can inspect listener
+status, storage counts, TLS mode and the last start/stop records, and change
+the enable flag or storage caps, on `/admin/mail`. Disabling inbound mail there
+stops the listener immediately; changing the domain, bind address or TLS files
+still requires a restart.
 
 ## Environment file format
 

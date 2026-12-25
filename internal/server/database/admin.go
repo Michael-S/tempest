@@ -433,6 +433,38 @@ func (tx Tx) WriteAudit(e AuditEntry) error {
 	return exc.WrapError("WriteAudit", err)
 }
 
+// LatestAuditForAction returns the newest audit row with the given action.
+// ok is false when no row has that action yet.
+func (tx Tx) LatestAuditForAction(action string) (AuditEntry, bool, error) {
+	var (
+		id     int64
+		at     int64
+		actor  sql.NullString
+		target string
+		detail string
+		found  string
+	)
+	err := tx.sqlTx.QueryRow(
+		`SELECT id, at, actorId, action, target, detail
+		FROM auditLog WHERE action = ? ORDER BY at DESC, id DESC LIMIT 1`,
+		action,
+	).Scan(&id, &at, &actor, &found, &target, &detail)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AuditEntry{}, false, nil
+	}
+	if err != nil {
+		return AuditEntry{}, false, exc.WrapError("LatestAuditForAction", err)
+	}
+	return AuditEntry{
+		ID:     id,
+		At:     time.Unix(at, 0),
+		Actor:  types.AccountID(actor.String),
+		Action: found,
+		Target: target,
+		Detail: detail,
+	}, true, nil
+}
+
 // ListAudit returns the newest limit audit rows.
 func (tx Tx) ListAudit(limit int) ([]AuditEntry, error) {
 	if limit <= 0 {

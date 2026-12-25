@@ -23,6 +23,17 @@ func (s *server) mailStore() *mail.Store {
 	return mail.NewStore(s.db, s.mailDir())
 }
 
+// inboundEmailEnabledFlag resolves INBOUND_EMAIL_ENABLED against its schema
+// default: left unset it means "enabled iff a domain is configured", while an
+// explicit stored or env false keeps inbound mail off even with a domain.
+func (s *server) inboundEmailEnabledFlag(domain string) bool {
+	enabled := s.settings.GetBool("INBOUND_EMAIL_ENABLED")
+	if s.settings.Origin("INBOUND_EMAIL_ENABLED") == settings.OriginDefault {
+		enabled = domain != ""
+	}
+	return enabled
+}
+
 // inboundMailConfig reads the live inbound-mail settings.
 //
 // INBOUND_EMAIL_ENABLED defaults to false unless INBOUND_MAIL_DOMAIN is set:
@@ -31,10 +42,7 @@ func (s *server) mailStore() *mail.Store {
 // domain always disables all inbound mail (R1, R6).
 func (s *server) inboundMailConfig() mail.Config {
 	domain := strings.TrimSpace(s.settings.GetString("INBOUND_MAIL_DOMAIN"))
-	enabled := s.settings.GetBool("INBOUND_EMAIL_ENABLED")
-	if s.settings.Origin("INBOUND_EMAIL_ENABLED") == settings.OriginDefault {
-		enabled = domain != ""
-	}
+	enabled := s.inboundEmailEnabledFlag(domain)
 	maxMessages := mail.DefaultMaxMessages
 	if n := s.settings.GetInt("INBOUND_EMAIL_MAX_MESSAGES"); n > 0 {
 		maxMessages = n
@@ -80,8 +88,8 @@ func (s *server) mailboxStateJSON(mailboxes []database.Mailbox, cfg mail.Config)
 	}
 	for _, mb := range mailboxes {
 		row := mailboxAddressJSON{
-			ID:        mb.ID,
-			Address:   cfg.Address(mb.ID),
+			ID:          mb.ID,
+			Address:     cfg.Address(mb.ID),
 			CreatedAt:   mb.CreatedAt.UTC().Format(time.RFC3339),
 			RotatedFrom: mb.RotatedFrom,
 		}

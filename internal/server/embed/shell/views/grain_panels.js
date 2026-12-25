@@ -8,6 +8,7 @@
 
 import {
   closeButton,
+  confirmMessage,
   el,
   replaceChildren,
   setAttr,
@@ -314,6 +315,157 @@ export function createDebugLogPanel() {
   }
 
   return { node: root, update };
+}
+
+// mailboxStatusText translates a known mailbox status key with literal t()
+// calls so the i18n extractor sees every key.
+function mailboxStatusText(key, t) {
+  if (key === "mailbox.rotated") {
+    return t("mailbox.rotated");
+  }
+  if (key === "mailbox.enabled_status") {
+    return t("mailbox.enabled_status");
+  }
+  if (key === "mailbox.disabled_status") {
+    return t("mailbox.disabled_status");
+  }
+  return "";
+}
+
+// buildMailboxSection renders the grain's inbound-mail controls (M17-06 R1/R2):
+// the current address with a copy button and accessible live status, rotate
+// (with confirmation), and disable/enable. Shared viewers who cannot manage
+// the mailbox only see the owner-only notice; when inbound mail is disabled
+// server-wide the controls are replaced by an explanation.
+function buildMailboxSection(mb, grainId, t, dispatch) {
+  const section = el("section", {
+    class: "grain-settings__section grain-settings__mailbox",
+  });
+  section.appendChild(el("h3", null, t("mailbox.title")));
+  const state = mb || {};
+
+  if (state.forbidden) {
+    section.appendChild(
+      el("p", { class: "mailbox__owner-only" }, t("mailbox.owner_only"))
+    );
+    return section;
+  }
+  if (state.loadFailed) {
+    const message =
+      typeof state.error === "string" && state.error !== ""
+        ? state.error
+        : t("mailbox.load_failed");
+    section.appendChild(
+      el("p", { class: "mailbox__error", role: "alert" }, message)
+    );
+    return section;
+  }
+  if (!state.loaded) {
+    section.appendChild(el("p", { class: "mailbox__loading" }, t("common.loading")));
+    return section;
+  }
+  if (!state.enabled) {
+    section.appendChild(
+      el("p", { class: "mailbox__disabled" }, t("mailbox.disabled_server"))
+    );
+    return section;
+  }
+
+  section.appendChild(
+    el("p", { class: "mailbox__help" }, t("mailbox.explanation"))
+  );
+  if (typeof state.error === "string" && state.error !== "") {
+    section.appendChild(
+      el("p", { class: "mailbox__error", role: "alert" }, state.error)
+    );
+  }
+  if (typeof state.statusKey === "string" && state.statusKey !== "") {
+    section.appendChild(
+      el(
+        "p",
+        {
+          class: "mailbox__status",
+          role: "status",
+          "aria-live": "polite",
+        },
+        mailboxStatusText(state.statusKey, t)
+      )
+    );
+  }
+
+  if (!state.active || state.address === "") {
+    section.appendChild(
+      el("p", { class: "mailbox__none" }, t("mailbox.no_address"))
+    );
+    const enable = el(
+      "button",
+      { type: "button", class: "mailbox__enable" },
+      t("mailbox.enable")
+    );
+    enable.addEventListener("click", () => {
+      dispatch({ type: "EnableMailbox", id: grainId });
+    });
+    section.appendChild(enable);
+    return section;
+  }
+
+  const address = String(state.address);
+  const row = el("div", { class: "mailbox__address-row" }, [
+    el("code", { class: "mailbox__address" }, address),
+  ]);
+  const copyStatus = el("p", {
+    class: "mailbox__copy-status",
+    role: "status",
+    "aria-live": "polite",
+  });
+  const copy = el(
+    "button",
+    {
+      type: "button",
+      class: "mailbox__copy",
+      "aria-label": t("mailbox.copy_aria", address),
+    },
+    t("mailbox.copy")
+  );
+  copy.addEventListener("click", () => {
+    const ok = copyTextToClipboard(address);
+    setText(copyStatus, t(ok ? "mailbox.copied" : "mailbox.copy_failed"));
+  });
+  row.appendChild(copy);
+  row.appendChild(copyStatus);
+  section.appendChild(row);
+
+  const actions = el("div", { class: "mailbox__actions" });
+  const rotate = el(
+    "button",
+    {
+      type: "button",
+      class: "mailbox__rotate",
+      "aria-label": t("mailbox.rotate_aria", address),
+    },
+    t("mailbox.rotate")
+  );
+  rotate.addEventListener("click", () => {
+    if (confirmMessage(t("mailbox.rotate_confirm"))) {
+      dispatch({ type: "RotateMailbox", id: grainId });
+    }
+  });
+  const disable = el(
+    "button",
+    {
+      type: "button",
+      class: "mailbox__disable",
+      "aria-label": t("mailbox.disable_aria", address),
+    },
+    t("mailbox.disable")
+  );
+  disable.addEventListener("click", () => {
+    dispatch({ type: "DisableMailbox", id: grainId });
+  });
+  actions.appendChild(rotate);
+  actions.appendChild(disable);
+  section.appendChild(actions);
+  return section;
 }
 
 function buildOfferedSection(offered, t) {
@@ -675,6 +827,7 @@ export function createGrainSettingsView() {
         )
       );
     }
+    kids.push(buildMailboxSection(gs.mailbox, grainId, t, dispatch));
     if (!gs.loaded) {
       kids.push(t("common.loading"));
     } else if (!gs.loadFailed) {

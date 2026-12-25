@@ -132,6 +132,14 @@ function makeFakeServer(initial = {}) {
     usageSequence: initial.usageSequence || null,
     debugLog: initial.debugLog || new Map(),
     capabilitiesError: null,
+    mailbox: initial.mailbox || {
+      enabled: true,
+      domain: "mail.example.com",
+      active: false,
+      address: "",
+      addresses: [],
+    },
+    mailboxError: null,
     revoke: [],
     revokeMutates: true,
   };
@@ -189,6 +197,16 @@ function makeFakeServer(initial = {}) {
         });
       }
       return response(200, capabilities);
+    }
+
+    match = path.match(/^\/grain\/([^/]+)\/mailbox$/);
+    if (method === "GET" && match) {
+      if (opts.mailboxError) {
+        return response(opts.mailboxError.status, {
+          error: opts.mailboxError.error,
+        });
+      }
+      return response(200, opts.mailbox);
     }
 
     match = path.match(/^\/shell\/api\/grains\/([^/]+)\/capabilities\/revoke$/);
@@ -926,17 +944,21 @@ test("grain settings loads capabilities, renders offered/saved tables and empty/
   node = renderRoute("grain-settings");
   assert.match(node.textContent, /Settings for Alpha/);
   const sections = node.querySelectorAll(".grain-settings__section");
-  assert.equal(sections.length, 2);
+  assert.equal(sections.length, 3);
   assert.equal(
     sections[0].querySelector("h3").textContent,
-    "Offered capabilities"
+    "Inbound email"
   );
   assert.equal(
     sections[1].querySelector("h3").textContent,
+    "Offered capabilities"
+  );
+  assert.equal(
+    sections[2].querySelector("h3").textContent,
     "Saved capabilities"
   );
 
-  const offeredTable = sections[0].querySelector(".capabilities-table");
+  const offeredTable = sections[1].querySelector(".capabilities-table");
   assert.ok(offeredTable);
   const offeredRows = offeredTable.querySelectorAll("tbody tr");
   assert.equal(offeredRows.length, 4);
@@ -969,7 +991,7 @@ test("grain settings loads capabilities, renders offered/saved tables and empty/
   // No decoded details placeholder.
   assert.match(offeredRows[3].textContent, /No decoded details/);
 
-  const savedTable = sections[1].querySelector(".capabilities-table");
+  const savedTable = sections[2].querySelector(".capabilities-table");
   const savedRows = savedTable.querySelectorAll("tbody tr");
   assert.equal(savedRows.length, 3);
   const headers = savedTable.querySelectorAll("th").map((th) => th.textContent);

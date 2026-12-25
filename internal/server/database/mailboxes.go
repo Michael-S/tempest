@@ -332,6 +332,34 @@ func (tx Tx) MailMessagesForMailbox(mailboxID string) ([]MailMessage, error) {
 	return out, rows.Err()
 }
 
+// MailStats summarizes every stored inbound mailbox and message, for the
+// admin mail page (M17-06 R4). ActiveMailboxes counts rows with revokedAt
+// NULL; Mailboxes includes revoked history rows. Bytes is the sum of stored
+// message sizes.
+type MailStats struct {
+	Mailboxes       int
+	ActiveMailboxes int
+	Messages        int
+	Bytes           int64
+}
+
+// MailStats reports server-wide mailbox and message counts.
+func (tx Tx) MailStats() (MailStats, error) {
+	var stats MailStats
+	if err := tx.sqlTx.QueryRow(
+		`SELECT COUNT(*), COALESCE(SUM(CASE WHEN revokedAt IS NULL THEN 1 ELSE 0 END), 0)
+		FROM mailboxes`,
+	).Scan(&stats.Mailboxes, &stats.ActiveMailboxes); err != nil {
+		return MailStats{}, err
+	}
+	if err := tx.sqlTx.QueryRow(
+		`SELECT COUNT(*), COALESCE(SUM(size), 0) FROM mailMessages`,
+	).Scan(&stats.Messages, &stats.Bytes); err != nil {
+		return MailStats{}, err
+	}
+	return stats, nil
+}
+
 // MailboxMessageStats reports the number of stored messages and their total
 // byte size for a mailbox.
 func (tx Tx) MailboxMessageStats(mailboxID string) (count int, bytes int64, err error) {

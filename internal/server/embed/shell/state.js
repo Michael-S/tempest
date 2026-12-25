@@ -46,6 +46,37 @@ export function initialShareDialog() {
   };
 }
 
+// initialMailboxState is the grain settings page's inbound-mail panel (M17-06).
+export function initialMailboxState() {
+  return {
+    loaded: false,
+    loading: false,
+    loadFailed: false,
+    forbidden: false,
+    enabled: false,
+    domain: "",
+    active: false,
+    address: "",
+    addresses: [],
+    error: "",
+    statusKey: "",
+  };
+}
+
+function initialGrainSettings() {
+  return {
+    grainId: "",
+    loaded: false,
+    loadFailed: false,
+    loading: false,
+    error: "",
+    offered: [],
+    saved: [],
+    confirm: null,
+    mailbox: initialMailboxState(),
+  };
+}
+
 function initialState() {
   return {
     session: null,
@@ -122,16 +153,7 @@ function initialState() {
     powerboxRequest: null,
     // Grain settings page (M12-10): offered/saved capabilities and the revoke
     // confirmation modal.
-    grainSettings: {
-      grainId: "",
-      loaded: false,
-      loadFailed: false,
-      loading: false,
-      error: "",
-      offered: [],
-      saved: [],
-      confirm: null,
-    },
+    grainSettings: initialGrainSettings(),
     apiTokenShown: "",
     // Activity feed, unread bell and ongoing-notification strip (M12-15).
     activityFeed: [],
@@ -929,6 +951,174 @@ registerMessage("CapabilityRevokeResult", (st, msg) => {
   void loadCapabilities(msg.id);
 });
 
+// --- Inbound mailbox panel (M17-06) ----------------------------------------
+
+function applyMailboxState(mb, data) {
+  const raw = data || {};
+  mb.enabled = raw.enabled === true;
+  mb.domain = typeof raw.domain === "string" ? raw.domain : "";
+  mb.active = raw.active === true;
+  mb.address = typeof raw.address === "string" ? raw.address : "";
+  mb.addresses = Array.isArray(raw.addresses) ? raw.addresses : [];
+}
+
+export async function loadMailbox(id) {
+  if (!id) {
+    return false;
+  }
+  const gs = state.grainSettings;
+  if (!gs || gs.grainId !== id) {
+    return false;
+  }
+  const mb = gs.mailbox || initialMailboxState();
+  gs.mailbox = mb;
+  mb.loading = true;
+  const path = `/grain/${encodeURIComponent(String(id))}/mailbox`;
+  try {
+    const data = await apiFetch(path);
+    dispatch({ type: "MailboxLoaded", id, mailbox: data });
+    return true;
+  } catch (err) {
+    if (err && err.status === 403) {
+      dispatch({ type: "MailboxForbidden", id, error: err });
+      return false;
+    }
+    dispatch({ type: "MailboxLoadFailed", id, error: err });
+    return false;
+  }
+}
+
+async function postMailbox(id, action) {
+  if (!id) {
+    return false;
+  }
+  const gs = state.grainSettings;
+  if (!gs || gs.grainId !== id) {
+    return false;
+  }
+  const mb = gs.mailbox || initialMailboxState();
+  gs.mailbox = mb;
+  mb.loading = true;
+  mb.error = "";
+  const path = `/grain/${encodeURIComponent(String(id))}/mailbox/${action}`;
+  try {
+    const data = await apiFetch(path, { method: "POST" });
+    dispatch({ type: "MailboxUpdated", id, action, mailbox: data });
+    return true;
+  } catch (err) {
+    dispatch({ type: "MailboxActionFailed", id, error: err });
+    return false;
+  }
+}
+
+export function rotateMailbox(id) {
+  return postMailbox(id, "rotate");
+}
+
+export function enableMailbox(id) {
+  return postMailbox(id, "enable");
+}
+
+export function disableMailbox(id) {
+  return postMailbox(id, "disable");
+}
+
+registerMessage("MailboxLoaded", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  const mb = gs.mailbox || (gs.mailbox = initialMailboxState());
+  applyMailboxState(mb, msg.mailbox);
+  mb.loading = false;
+  mb.loaded = true;
+  mb.loadFailed = false;
+  mb.forbidden = false;
+  mb.error = "";
+});
+
+registerMessage("MailboxForbidden", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  const mb = gs.mailbox || (gs.mailbox = initialMailboxState());
+  mb.loading = false;
+  mb.loaded = true;
+  mb.loadFailed = false;
+  mb.forbidden = true;
+  mb.error = "";
+});
+
+registerMessage("MailboxLoadFailed", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  const mb = gs.mailbox || (gs.mailbox = initialMailboxState());
+  mb.loading = false;
+  mb.loaded = true;
+  mb.loadFailed = true;
+  mb.forbidden = false;
+  mb.error = errorText(msg.error, "");
+});
+
+function mailboxStatusKey(action) {
+  if (action === "rotate") {
+    return "mailbox.rotated";
+  }
+  if (action === "enable") {
+    return "mailbox.enabled_status";
+  }
+  return "mailbox.disabled_status";
+}
+
+registerMessage("MailboxUpdated", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  const mb = gs.mailbox || (gs.mailbox = initialMailboxState());
+  applyMailboxState(mb, msg.mailbox);
+  mb.loading = false;
+  mb.loaded = true;
+  mb.loadFailed = false;
+  mb.forbidden = false;
+  mb.error = "";
+  mb.statusKey = mailboxStatusKey(msg.action);
+});
+
+registerMessage("MailboxActionFailed", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  const mb = gs.mailbox || (gs.mailbox = initialMailboxState());
+  mb.loading = false;
+  mb.error = errorText(msg.error, "");
+});
+
+registerMessage("RotateMailbox", (st, msg) => {
+  const gs = st.grainSettings;
+  if (gs && gs.grainId === msg.id) {
+    void rotateMailbox(msg.id);
+  }
+});
+
+registerMessage("EnableMailbox", (st, msg) => {
+  const gs = st.grainSettings;
+  if (gs && gs.grainId === msg.id) {
+    void enableMailbox(msg.id);
+  }
+});
+
+registerMessage("DisableMailbox", (st, msg) => {
+  const gs = st.grainSettings;
+  if (gs && gs.grainId === msg.id) {
+    void disableMailbox(msg.id);
+  }
+});
+
 // --- Share dialog and shared-links page (M12-12) ---------------------------
 //
 // The share dialog state lives in state.share (one dialog at a time). Opening
@@ -1538,17 +1728,10 @@ registerMessage("Navigate", (st, msg) => {
       st.focusedGrain = id;
       st.focus = focus;
       if (focus.name === "grain-settings") {
-        st.grainSettings = {
-          grainId: id,
-          loaded: false,
-          loadFailed: false,
-          loading: false,
-          error: "",
-          offered: [],
-          saved: [],
-          confirm: null,
-        };
+        st.grainSettings = initialGrainSettings();
+        st.grainSettings.grainId = id;
         void loadCapabilities(id);
+        void loadMailbox(id);
       }
       if (focus.name === "share-grain") {
         openShareDialogOn(st, id);
@@ -1959,6 +2142,17 @@ registerMessage("GrainsLoaded", (st, msg) => {
     !st.grainSettings.loading
   ) {
     void loadCapabilities(st.grainSettings.grainId);
+  }
+  if (
+    st.focus &&
+    st.focus.name === "grain-settings" &&
+    st.grainSettings &&
+    st.grainSettings.grainId &&
+    st.grainSettings.mailbox &&
+    !st.grainSettings.mailbox.loaded &&
+    !st.grainSettings.mailbox.loading
+  ) {
+    void loadMailbox(st.grainSettings.grainId);
   }
 });
 

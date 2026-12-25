@@ -950,6 +950,14 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/smtp-test").Methods("POST").
 		HandlerFunc(s.handleAdminSMTPTest)
 
+	// Inbound mail status and policy (M17-06). Same admin guard, CSRF form
+	// and audit trail as the other admin pages; never shows message bodies
+	// or sender addresses.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/mail").Methods("GET").
+		HandlerFunc(s.handleAdminMail)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/mail").Methods("POST").
+		HandlerFunc(s.handleAdminMailSave)
+
 	// Per-grain cgroup overrides (M6-05a R4). Like /admin/apps, one page plus
 	// one POST per grain; failures are rendered, mutations are audited.
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/grains").Methods("GET").

@@ -1642,6 +1642,37 @@ label {
 	margin-top: 1em;
 }
 
+/* M17-06: inbound mailbox panel on the grain settings page. */
+.mailbox__address-row,
+.mailbox__actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sz-8);
+	margin: var(--sz-8) 0;
+}
+
+.mailbox__address {
+	padding: var(--sz-4) var(--sz-8);
+	border: 1px solid var(--card-border-color);
+	border-radius: var(--radius-sm);
+	overflow-wrap: anywhere;
+}
+
+.mailbox__copy-status,
+.mailbox__status {
+	margin: 0;
+	color: var(--muted-color);
+}
+
+.mailbox__disabled {
+	color: var(--muted-color);
+}
+
+.mailbox__error {
+	color: var(--error-color);
+}
+
 @media (max-width: 640px) {
 	.grain-settings__table-scroll {
 		max-width: 100%;

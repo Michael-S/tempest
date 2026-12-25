@@ -281,7 +281,12 @@ source install.
 - **Inbound SMTP connection refused or 550/451:** check `INBOUND_MAIL_DOMAIN`
   is set and `INBOUND_EMAIL_ENABLED` is not explicitly false; the listener binds
   `INBOUND_SMTP_LISTEN` (default `127.0.0.1:2525`) and only starts at server
-  start, so restart after changing the domain, bind address, or TLS files. A
+  start, so restart after changing the domain, bind address, or TLS files. The
+  admin **Inbound mail** page (`/admin/mail`) shows the configured and bound
+  listener address, TLS mode, whether the listener is running, the last
+  start/stop records and any TLS configuration error. Disabling inbound mail on
+  that page stops the listener immediately; enabling it starts the listener
+  with the current settings. A
   550 means the recipient domain is not served or the local part is unknown,
   revoked, or disabled (all indistinguishable); a 451 is temporary (rate limit
   or storage failure) and the upstream MTA should retry. 552 is the 25 MiB or

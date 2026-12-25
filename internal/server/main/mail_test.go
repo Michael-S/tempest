@@ -1,6 +1,7 @@
 package servermain
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -143,4 +144,112 @@ func TestMailboxDisabledWhenDomainUnset(t *testing.T) {
 	cfg := srv.inboundMailConfig()
 	assert.Equal(t, "mail.example.com", cfg.Domain)
 	assert.False(t, cfg.Active(), "explicit false keeps inbound mail off")
+}
+
+// TestGrainMailboxOwnerCanRotateDisable covers M17-06 R1/R2 at the server
+// seam: the grain owner can rotate (revoking the old address immediately),
+// disable and re-enable the address.
+func TestGrainMailboxOwnerCanRotateDisable(t *testing.T) {
+	t.Setenv("INBOUND_MAIL_DOMAIN", "mail.example.com")
+	t.Setenv("INBOUND_EMAIL_ENABLED", "")
+	srv, alice, _ := mailboxFixture(t)
+	csrf := csrfFor(t, srv, alice)
+
+	rec := mailboxJSONRequest(t, srv, alice, "POST", "/grain/grain123/mailbox/rotate", csrf)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var state mailboxResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &state))
+	require.True(t, state.Active)
+	first := state.Address
+	require.NotEmpty(t, first)
+
+	store := srv.mailStore()
+	cfg := srv.inboundMailConfig()
+	_, ok, err := store.ResolveAddress(context.Background(), cfg, first)
+	require.NoError(t, err)
+	assert.True(t, ok, "the active address resolves")
+
+	rec = mailboxJSONRequest(t, srv, alice, "POST", "/grain/grain123/mailbox/rotate", csrf)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &state))
+	require.True(t, state.Active)
+	second := state.Address
+	require.NotEqual(t, first, second)
+	_, ok, err = store.ResolveAddress(context.Background(), cfg, first)
+	require.NoError(t, err)
+	assert.False(t, ok, "the rotated-away address stops resolving immediately")
+	_, ok, err = store.ResolveAddress(context.Background(), cfg, second)
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	rec = mailboxJSONRequest(t, srv, alice, "POST", "/grain/grain123/mailbox/disable", csrf)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &state))
+	assert.False(t, state.Active)
+	assert.Empty(t, state.Address)
+	_, ok, err = store.ResolveAddress(context.Background(), cfg, second)
+	require.NoError(t, err)
+	assert.False(t, ok, "a disabled address stops resolving")
+
+	rec = mailboxJSONRequest(t, srv, alice, "POST", "/grain/grain123/mailbox/enable", csrf)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &state))
+	assert.True(t, state.Active)
+	assert.NotEqual(t, second, state.Address)
+}
+
+// TestGrainMailboxNonOwnerRefused covers M17-06 R2's default owner-only rule:
+// a shared user with a named grant can read the grain's mail list but cannot
+// view or mutate its mailbox address.
+func TestGrainMailboxNonOwnerRefused(t *testing.T) {
+	t.Setenv("INBOUND_MAIL_DOMAIN", "mail.example.com")
+	t.Setenv("INBOUND_EMAIL_ENABLED", "")
+	srv, _, bob := mailboxFixture(t)
+	tx, err := srv.db.Begin()
+	require.NoError(t, err)
+	require.NoError(t, tx.AddGrant(database.Grant{
+		GrainID:     "grain123",
+		GranteeID:   "id_bob",
+		GrantorID:   "id_alice",
+		Permissions: []bool{true},
+	}))
+	require.NoError(t, tx.Commit())
+
+	rec := mailboxJSONRequest(t, srv, bob, "GET", "/grain/grain123/mailbox", "")
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), "only the grain owner")
+	for _, path := range []string{
+		"/grain/grain123/mailbox/rotate",
+		"/grain/grain123/mailbox/enable",
+		"/grain/grain123/mailbox/disable",
+	} {
+		rec = mailboxJSONRequest(t, srv, bob, "POST", path, csrfFor(t, srv, bob))
+		assert.Equal(t, http.StatusForbidden, rec.Code, "POST %s", path)
+	}
+}
+
+// TestMailboxMutationRequiresCSRF covers M17-06 R3: mutations without the
+// session's CSRF header, or with a different session's token, are refused and
+// change nothing.
+func TestMailboxMutationRequiresCSRF(t *testing.T) {
+	t.Setenv("INBOUND_MAIL_DOMAIN", "mail.example.com")
+	t.Setenv("INBOUND_EMAIL_ENABLED", "")
+	srv, alice, bob := mailboxFixture(t)
+	wrongToken := csrfFor(t, srv, bob)
+
+	rec := mailboxJSONRequest(t, srv, alice, "POST", "/grain/grain123/mailbox/rotate", "")
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	rec = mailboxJSONRequest(t, srv, alice, "POST", "/grain/grain123/mailbox/enable", "")
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	rec = mailboxJSONRequest(t, srv, alice, "POST", "/grain/grain123/mailbox/disable", "")
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	rec = mailboxJSONRequest(t, srv, alice, "POST", "/grain/grain123/mailbox/rotate", wrongToken)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	tx, err := srv.db.Begin()
+	require.NoError(t, err)
+	mailboxes, err := tx.MailboxesForGrain("grain123")
+	require.NoError(t, err)
+	require.NoError(t, tx.Rollback())
+	assert.Empty(t, mailboxes, "refused mutations must not create an address")
 }

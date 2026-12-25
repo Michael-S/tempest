@@ -84,6 +84,11 @@ const (
 	// role-change and configuration-failure actions (M17-03 R5).
 	auditActionSAMLRole   = "saml.role"
 	auditActionSAMLConfig = "saml.config"
+
+	// M17-06: inbound-mail policy changes from /admin/mail. The target is the
+	// setting name and the detail carries old/new values (never secrets, and
+	// never message bodies or sender addresses).
+	auditActionMailPolicy = "mail.policy"
 )
 
 type adminUserRow struct {

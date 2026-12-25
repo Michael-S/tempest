@@ -190,6 +190,19 @@ func (s *server) inboundSMTPAddress() (addr string, tlsOn, running bool) {
 	return s.inboundSMTPAddr, s.inboundSMTPTLS, s.inboundSMTP != nil
 }
 
+// inboundSMTPStats returns the listener state and the live accepted/rejected
+// counters since the current listener started. Counters are zero when the
+// listener is not running (the last stop record in the audit log has the
+// final counts).
+func (s *server) inboundSMTPStats() (addr string, tlsOn, running bool, accepted, rejected int64) {
+	s.inboundSMTPMu.Lock()
+	defer s.inboundSMTPMu.Unlock()
+	if s.inboundSMTP != nil {
+		accepted, rejected = s.inboundSMTP.Stats()
+	}
+	return s.inboundSMTPAddr, s.inboundSMTPTLS, s.inboundSMTP != nil, accepted, rejected
+}
+
 // deliverInboundMessage stores one accepted message for each mailbox and
 // creates the unread activity notification. Any failure rolls back every
 // stored copy so the SMTP layer can return a temporary error without leaving

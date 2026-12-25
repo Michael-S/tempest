@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="/style.css" />
+<title>{{T "admin.mail.title"}}</title>
+</head>
+<body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
+<h1>{{T "admin.mail.title"}}</h1>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin">{{T "nav.administration"}}</a></p></nav>
+<p>{{T "admin.mail.explain"}}</p>
+
+<h2>{{T "admin.mail.status_title"}}</h2>
+<p>{{if .Active}}{{T "admin.mail.active"}}{{else}}{{T "admin.mail.inactive"}}{{end}}</p>
+<ul>
+  <li>
+    {{T "admin.mail.domain_label"}}
+    {{if .DomainConfigured}}<code>{{.Domain}}</code> ({{T "admin.mail.domain_source" .DomainOrigin}}){{if .DomainRestart}} — {{T "admin.mail.domain_restart"}}{{end}}
+    {{else}}{{T "admin.mail.domain_missing"}}{{end}}
+  </li>
+  <li>
+    {{T "admin.mail.listener_label"}} <code>{{.ListenerAddress}}</code>
+    {{if .ListenerRunning}}{{T "admin.mail.listener_running"}}{{else}}{{T "admin.mail.listener_stopped"}}{{end}}
+  </li>
+  <li>{{T "admin.mail.tls_label"}} {{.TLSMode}}
+    {{if .TLSError}}<strong role="alert">{{.TLSError}}</strong>{{end}}
+  </li>
+  {{if .ListenerNonLocal}}<li><strong>{{T "admin.mail.non_loopback"}}</strong></li>{{end}}
+</ul>
+
+<h2>{{T "admin.mail.diagnostics_title"}}</h2>
+<p>{{T "admin.mail.diagnostics_note"}}</p>
+
+<h2>{{T "admin.mail.counts_title"}}</h2>
+<p>{{T "admin.mail.counts" .ActiveMailboxes .Mailboxes .Messages .Bytes .BytesDisplay}}</p>
+<p>{{T "admin.mail.live_counts" .Accepted .Rejected}}</p>
+
+<h2>{{T "admin.mail.history_title"}}</h2>
+<table>
+<thead><tr>
+  <th scope="col">{{T "admin.mail.event"}}</th>
+  <th scope="col">{{T "admin.col.time"}}</th>
+  <th scope="col">{{T "admin.col.detail"}}</th>
+</tr></thead>
+<tbody>
+<tr>
+  <td>{{T "admin.mail.last_start"}}</td>
+  <td>{{if .LastStartAt}}{{.LastStartAt}}{{else}}{{T "admin.mail.never"}}{{end}}</td>
+  <td>{{if .LastStartAt}}<code>{{.LastStartTarget}}</code> {{.LastStartDetail}}{{end}}</td>
+</tr>
+<tr>
+  <td>{{T "admin.mail.last_stop"}}</td>
+  <td>{{if .LastStopAt}}{{.LastStopAt}}{{else}}{{T "admin.mail.never"}}{{end}}</td>
+  <td>{{if .LastStopAt}}{{.LastStopDetail}}{{end}}</td>
+</tr>
+</tbody>
+</table>
+
+<h2>{{T "admin.mail.policy_title"}}</h2>
+<p>{{T "admin.mail.policy_explain"}}</p>
+<form action="/admin/mail" method="post">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  <p>
+    <label for="mail-enabled">{{T "admin.mail.policy_enabled"}}</label>
+    <input id="mail-enabled" type="checkbox" name="enabled" value="true" {{if .PolicyEnabled}}checked{{end}} />
+  </p>
+  <p>
+    <label for="mail-max-messages">{{T "admin.mail.policy_max_messages"}}</label>
+    <input id="mail-max-messages" type="text" inputmode="numeric" name="max_messages" value="{{.MaxMessages}}" />
+    <small>{{T "admin.mail.policy_default" .DefaultMaxMessages}}</small>
+  </p>
+  <p>
+    <label for="mail-max-bytes">{{T "admin.mail.policy_max_bytes"}}</label>
+    <input id="mail-max-bytes" type="text" inputmode="numeric" name="max_bytes" value="{{.MaxBytes}}" />
+    <small>{{T "admin.mail.policy_default" .DefaultMaxBytes}}</small>
+  </p>
+  <p><button type="submit">{{T "admin.mail.policy_save"}}</button></p>
+</form>
+</main>
+</body>
+</html>

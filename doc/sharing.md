@@ -76,6 +76,26 @@ permission set. Refer to the implementation notes in `doc/plan-steps/` for the
 exact residual gap around capabilities handed to an already-open capnp
 connection.
 
+## Inbound email addresses
+
+When inbound mail is enabled by an administrator, each grain owner can give a
+grain a public email address. Open the grain's **Settings** page and use the
+**Inbound email** panel to:
+
+- copy the current address (`<random>@<INBOUND_MAIL_DOMAIN>`);
+- **Rotate address** to revoke it and create a new one — the old address stops
+  resolving immediately and cannot be restored;
+- **Disable address** to stop accepting mail, and **Enable address** to create
+  a fresh one later.
+
+The address is owner-only: shared viewers (named grants and link redeemers) do
+not see the panel, and the owner-only routes `/grain/{id}/mailbox` (GET) and
+`/grain/{id}/mailbox/rotate`, `/enable`, `/disable` (POST with the session's
+`X-Tempest-CSRF` header) return 403 for anyone else. When an administrator has
+disabled inbound mail server-wide, the panel explains that instead of showing
+controls. Messages delivered to the address appear in the grain's inbox; see
+[Configure](configure.md) for the SMTP listener and limits.
+
 ## Guest identities
 
 A visitor who opens a share link without logging in is given a temporary
