@@ -14,12 +14,22 @@ import (
 	"zenhack.net/go/tempest/internal/server/session"
 )
 
+// providerCallbackBodyLimit bounds a POST provider callback body (SAML's
+// base64 SAMLResponse can be large with several certificates and attributes).
+const providerCallbackBodyLimit int64 = 4 << 20
+
 // installAuthRoutes installs /login/{type} and /login/{type}/callback for
 // every registered provider. Registration happens once at startup, so adding
 // a provider adds routes and nothing else.
 func installAuthRoutes(r *mux.Router, root string, reg *auth.Registry, s *server) {
 	for _, p := range reg.All() {
 		t := p.Type()
+		if mp, ok := p.(auth.MetadataProvider); ok {
+			// Metadata is public, but only on the root host: an app
+			// subdomain must not answer for the platform's SP metadata.
+			r.Host(root).Path(mp.MetadataPath()).Methods(http.MethodGet).
+				HandlerFunc(mp.ServeMetadata)
+		}
 		if fp, ok := p.(auth.FormProvider); ok {
 			// A form provider owns GET (render) and POST (submit) on its
 			// form path; there is no redirect callback.
@@ -29,9 +39,13 @@ func installAuthRoutes(r *mux.Router, root string, reg *auth.Registry, s *server
 				HandlerFunc(s.finishFormAuth(fp))
 			continue
 		}
+		callbackMethod := http.MethodGet
+		if cmp, ok := p.(auth.CallbackMethodProvider); ok && cmp.CallbackMethod() != "" {
+			callbackMethod = cmp.CallbackMethod()
+		}
 		r.Host(root).Path("/login/" + t).Methods("GET").
 			HandlerFunc(s.beginAuth(p))
-		r.Host(root).Path("/login/" + t + "/callback").Methods("GET").
+		r.Host(root).Path("/login/" + t + "/callback").Methods(callbackMethod).
 			HandlerFunc(s.finishAuth(p))
 	}
 }
@@ -207,7 +221,14 @@ func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 			return
 		}
 		auth.ClearStateCookie(w, t, isHTTPS)
-		if err := auth.CheckState(st, issuedAt, req.URL.Query().Get("state"), now); err != nil {
+		callbackState := req.URL.Query().Get("state")
+		if csp, ok := p.(auth.CallbackStateProvider); ok {
+			if req.Method == http.MethodPost {
+				req.Body = http.MaxBytesReader(w, req.Body, providerCallbackBodyLimit)
+			}
+			callbackState = csp.CallbackState(req)
+		}
+		if err := auth.CheckState(st, issuedAt, callbackState, now); err != nil {
 			s.log.Debug("auth: state check failed", "provider", t, "error", err)
 			s.authErrorPage(req, w, http.StatusBadRequest, err.Error())
 			return
@@ -330,12 +351,27 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 	if err != nil {
 		return session.UserSession{}, err
 	}
+	if existing == "" && res.Credential.Type == types.SAMLCredential {
+		// Legacy import (M7-05a) stored Sandstorm's bare services.saml.id,
+		// which has no issuer prefix. Accept that credential once the
+		// issuer-scoped lookup misses so a migrated SAML account still logs
+		// in on its IdP.
+		if legacy := samlLegacyScopedID(res.Credential.ScopedID); legacy != "" {
+			existing, err = tx.CredentialAccountID(types.Credential{
+				Type:     types.SAMLCredential,
+				ScopedID: legacy,
+			})
+			if err != nil {
+				return session.UserSession{}, err
+			}
+		}
+	}
 	if existing != "" {
-		if res.Credential.Type == types.LDAPCredential {
-			// Refresh the directory-managed role before the session opens,
-			// in this transaction so the audit row and the change commit
-			// together.
-			if err := s.applyLDAPRole(tx, existing, res); err != nil {
+		if groupMappedCredentialType(res.Credential.Type) {
+			// Refresh the directory/IdP-managed role before the session
+			// opens, in this transaction so the audit row and the change
+			// commit together.
+			if err := s.applyMappedRole(tx, existing, res); err != nil {
 				return session.UserSession{}, err
 			}
 			if err := tx.Commit(); err != nil {
@@ -383,8 +419,8 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 			if err := fillEmptyProfile(tx, accountIDs[0], res); err != nil {
 				return session.UserSession{}, err
 			}
-			if res.Credential.Type == types.LDAPCredential {
-				if err := s.applyLDAPRole(tx, accountIDs[0], res); err != nil {
+			if groupMappedCredentialType(res.Credential.Type) {
+				if err := s.applyMappedRole(tx, accountIDs[0], res); err != nil {
 					return session.UserSession{}, err
 				}
 			}
@@ -409,7 +445,7 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 	if err != nil {
 		return session.UserSession{}, err
 	}
-	role, _, err := ldapCreationRole(tx, res, types.RoleVisitor)
+	role, _, err := creationRole(tx, res, types.RoleVisitor)
 	if err != nil {
 		return session.UserSession{}, err
 	}
@@ -424,7 +460,7 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 		return session.UserSession{}, err
 	}
 	if role != types.RoleVisitor {
-		if err := s.writeAudit(tx, "", auditActionLDAPRole, string(accountID),
+		if err := s.writeAudit(tx, "", roleAuditAction(res.Credential.Type), string(accountID),
 			"from=none to="+string(role)+" group-mapping"); err != nil {
 			return session.UserSession{}, err
 		}
@@ -455,7 +491,7 @@ func (s *server) loginWithInvite(
 	if err != nil {
 		return session.UserSession{}, err
 	}
-	role, _, err := ldapCreationRole(tx, res, inv.Role)
+	role, _, err := creationRole(tx, res, inv.Role)
 	if err != nil {
 		return session.UserSession{}, err
 	}
@@ -472,7 +508,7 @@ func (s *server) loginWithInvite(
 		return session.UserSession{}, err
 	}
 	if role != inv.Role {
-		if err := s.writeAudit(tx, "", auditActionLDAPRole, string(accountID),
+		if err := s.writeAudit(tx, "", roleAuditAction(res.Credential.Type), string(accountID),
 			"from="+string(inv.Role)+" to="+string(role)+" group-mapping"); err != nil {
 			return session.UserSession{}, err
 		}

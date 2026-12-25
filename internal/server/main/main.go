@@ -8,7 +8,6 @@ import (
 	"syscall"
 
 	"zenhack.net/go/tempest/internal/config"
-	"zenhack.net/go/tempest/internal/server/auth"
 	"zenhack.net/go/tempest/internal/server/cgroup"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/logging"
@@ -79,9 +78,8 @@ func Main() {
 
 	// Login providers whose client settings are present install their
 	// /login/{type} routes here; a missing pair logs one warning and
-	// disables that provider. No route code is added by M3-05: the framework
-	// installs one pair per registered provider.
-	srv.authRegistry.Load(srv.settings, lg, auth.GoogleFactory(), auth.GitHubFactory(), auth.OIDCFactory(), auth.LDAPFactory())
+	// disables that provider.
+	srv.loadLoginProviders(lg)
 
 	// Demo mode (M5-07): start the periodic reset job only when explicitly
 	// enabled. startDemoReset logs a warning so a demo instance is loud.

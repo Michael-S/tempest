@@ -149,6 +149,7 @@ var providerLabels = map[string]string{
 	string(types.GoogleCredential): "Google",
 	string(types.GitHubCredential): "GitHub",
 	string(types.LDAPCredential):   "LDAP",
+	string(types.SAMLCredential):   "SAML",
 }
 
 // signupProviders lists the configured providers in registry order.

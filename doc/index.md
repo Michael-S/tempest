@@ -43,8 +43,6 @@ This directory is the operator and developer documentation. Start with
 Do not expect these in this release; they are tracked in
 `doc/plan-steps/`:
 
-- SAML login (`M17-03` is planned; LDAP login is implemented, and email,
-  Google, GitHub OAuth and generic OpenID Connect are implemented).
 - Inbound email (`M6-04`). Web publishing (`M6-02`) is implemented: apps write
   static files to `/var/www` in their sandbox, the owner publishes the grain
   from the shell's **Published sites** page (`#/published`), and

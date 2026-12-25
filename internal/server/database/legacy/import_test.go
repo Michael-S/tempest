@@ -1182,25 +1182,25 @@ func TestImportTwiceRefused(t *testing.T) {
 }
 
 // TestImportReportsUnknownCredentialService covers M7-05a R6: a credential
-// whose Sandstorm service has no Tempest provider (here SAML) is skipped and
-// reported by name, and the report carries no credential secret.
+// whose Sandstorm service has no Tempest provider (here password) is skipped
+// and reported by name, and the report carries no credential secret.
 func TestImportReportsUnknownCredentialService(t *testing.T) {
 	snapshotDir := t.TempDir()
 	writeCollection(t, snapshotDir, "users",
 		bson.M{
-			"_id":              "acc_saml",
+			"_id":              "acc_pw",
 			"type":             "account",
 			"signupKey":        true,
-			"profile":          bson.M{"name": "Saml User", "handle": "samluser"},
-			"loginCredentials": []bson.M{{"id": "cred_saml"}},
+			"profile":          bson.M{"name": "Password User", "handle": "pwuser"},
+			"loginCredentials": []bson.M{{"id": "cred_pw"}},
 		},
 		bson.M{
-			"_id":  "cred_saml",
+			"_id":  "cred_pw",
 			"type": "credential",
 			"services": bson.M{
-				"saml": bson.M{
-					"id":    "secret-saml-id",
-					"email": "samluser@example.com",
+				"password": bson.M{
+					"id":    "secret-pw-id",
+					"email": "pwuser@example.com",
 				},
 			},
 		},
@@ -1214,10 +1214,10 @@ func TestImportReportsUnknownCredentialService(t *testing.T) {
 	assert.Equal(t, 1, summary.Accounts)
 	assert.Zero(t, summary.Credentials, "an unsupported credential must not be imported")
 	require.Len(t, summary.Warnings, 1)
-	assert.Contains(t, summary.Warnings[0], "saml")
-	assert.NotContains(t, summary.Warnings[0], "secret-saml-id",
+	assert.Contains(t, summary.Warnings[0], "password")
+	assert.NotContains(t, summary.Warnings[0], "secret-pw-id",
 		"the summary must not leak credential material")
-	assert.NotContains(t, summary.Warnings[0], "samluser@example.com",
+	assert.NotContains(t, summary.Warnings[0], "pwuser@example.com",
 		"the summary must not leak credential material")
 
 	db, err := database.OpenPath(sqlitePath)
@@ -1226,7 +1226,7 @@ func TestImportReportsUnknownCredentialService(t *testing.T) {
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	defer tx.Rollback()
-	creds, err := tx.LoginCredentials("acc_saml")
+	creds, err := tx.LoginCredentials("acc_pw")
 	require.NoError(t, err)
 	assert.Empty(t, creds)
 }
@@ -1281,6 +1281,58 @@ func TestImportLDAPCredential(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, creds, 1)
 	assert.Equal(t, types.Credential{Type: types.LDAPCredential, ScopedID: dn}, creds[0])
+}
+
+// TestImportSAMLCredential covers M17-03's legacy-import parity mapping:
+// Sandstorm's services.saml.id (the assertion NameID) lands in credentials as
+// type saml with the same bare scoped id; the SAML provider accepts that
+// legacy bare id as a fallback on the next login. Nothing else from the
+// service document is stored, and the summary carries no identifier or secret.
+func TestImportSAMLCredential(t *testing.T) {
+	snapshotDir := t.TempDir()
+	const nameID = "saml-user-123@example.com"
+	writeCollection(t, snapshotDir, "users",
+		bson.M{
+			"_id":              "acc_saml",
+			"type":             "account",
+			"signupKey":        true,
+			"profile":          bson.M{"name": "Saml User", "handle": "samluser"},
+			"loginCredentials": []bson.M{{"id": "cred_saml"}},
+		},
+		bson.M{
+			"_id":  "cred_saml",
+			"type": "credential",
+			"services": bson.M{
+				"saml": bson.M{
+					"id":    nameID,
+					"email": "samluser@example.com",
+				},
+			},
+		},
+	)
+	writeCollection(t, snapshotDir, "packages")
+	writeCollection(t, snapshotDir, "grains")
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	summary, err := Import(sqlitePath, snapshotDir, Options{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Accounts)
+	assert.Equal(t, 1, summary.Credentials)
+	assert.Equal(t, 1, summary.CredentialTypes[types.SAMLCredential])
+	assert.Empty(t, summary.Warnings)
+	assert.NotContains(t, summary.Format(false), nameID)
+	assert.NotContains(t, summary.Format(false), "samluser@example.com")
+
+	db, err := database.OpenPath(sqlitePath)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	creds, err := tx.LoginCredentials("acc_saml")
+	require.NoError(t, err)
+	require.Len(t, creds, 1)
+	assert.Equal(t, types.Credential{Type: types.SAMLCredential, ScopedID: nameID}, creds[0])
 }
 
 // TestImportDoesNotStartContainers covers the M7-05a pitfall that import must

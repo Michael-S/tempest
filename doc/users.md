@@ -52,26 +52,54 @@ visitor accounts with no login credential (see [Sharing](sharing.md)).
   roots. A directory outage prevents LDAP login (the failure is generic and
   does not reveal directory errors). All LDAP settings are restart-required;
   missing or invalid settings disable the provider with one startup warning.
+- **SAML 2.0** when `SAML_ENABLED=true` and the IdP configuration is complete
+  (`SAML_IDP_METADATA_URL`/`SAML_IDP_METADATA_FILE`, or the explicit
+  `SAML_IDP_ENTITY_ID` + `SAML_IDP_SSO_URL` + `SAML_IDP_CERT` triple):
+  `/login/saml` starts an SP-initiated, signed AuthnRequest and the IdP posts
+  the response to `<BASE_URL>/login/saml/callback`. The SP metadata document
+  is served at `<BASE_URL>/saml/metadata` on the root host only; register it
+  with the IdP. The SP signing key and certificate are persisted at
+  `<localstatedir>/sandstorm/saml-sp.key` (mode 0600) so the metadata stays
+  stable across restarts. Only the HTTP-Redirect SSO endpoint is used.
+  Signatures are mandatory: the Response and its single Assertion are checked,
+  an unsigned assertion is rejected even when the Response is signed, and
+  encrypted assertions are not supported. `Destination`, `InResponseTo`,
+  `Audience`, `Issuer`, `NotBefore`/`NotOnOrAfter`, and `IssueInstant` are
+  validated; clock skew is bounded at 2 minutes and the maximum issue delay is
+  5 minutes. Each AuthnRequest ID is stored server-side for 10 minutes and
+  consumed once before validation, so a replayed response is refused. The
+  `RelayState` must equal the sealed state value; the invite token comes only
+  from that sealed state cookie, never from an IdP-supplied `RelayState` or
+  form field. Credentials are stored as `saml` with the scoped id
+  `<IdP entityID>|<subject id>`, where the subject id is `SAML_NAMEID_ATTR` or
+  the assertion's NameID (transient NameIDs are rejected). A signed
+  assertion's email attribute is authoritative for account linking. All SAML
+  settings are restart-required; missing or invalid settings disable the
+  provider with one startup warning, and an enabled configuration or metadata
+  failure writes a `saml.config` audit row and log entry (never a certificate
+  or private key).
 
-### LDAP group-to-role mapping
+### Group-to-role mapping (LDAP and SAML)
 
-`/admin/ldap` edits mappings from directory group values (`LDAP_GROUPS_ATTR`
-values, matched exactly, often full DNs) to Tempest roles. Precedence:
+`/admin/ldap` edits mappings from directory/IdP group values (`LDAP_GROUPS_ATTR`
+or `SAML_GROUPS_ATTR` values, matched exactly, often full DNs) to Tempest
+roles. Precedence:
 
 - The highest matching role wins.
 - A mapping to `admin` is **not** effective until an admin confirms it once on
   `/admin/ldap`; deleting or re-adding the mapping requires a new confirmation.
-  Confirmations and every directory-driven role change are written to the
-  audit log.
-- Group membership is refreshed at every LDAP login. A login with no matching
+  Confirmations and every directory/IdP-driven role change are written to the
+  audit log (`ldap.role` or `saml.role`).
+- Group membership is refreshed at every login. A login with no matching
   mapping sets the account's role to `visitor`, so removing a user from a
-  directory group demotes them on their next login. The last enabled admin is
-  never demoted automatically: the login succeeds and keeps the `admin` role,
-  with a warning and an audit row.
+  directory/IdP group demotes them on their next login. The last enabled admin
+  is never demoted automatically: the login succeeds and keeps the `admin`
+  role, with a warning and an audit row.
 - An invite's role is used on creation (a mapped role may raise it, never
   lower it); unmapped new accounts get the invite's role or `visitor`.
 
-See [Configure](configure.md) for the SMTP, OAuth and LDAP settings.
+See [Configure](configure.md) for the SMTP, OAuth, OIDC, LDAP and SAML
+settings.
 
 ## Invites
 
@@ -97,10 +125,11 @@ an unused invite makes its link stop working; an already-used invite is marked
 used.
 
 An invite link accepts a dev name on the signup form, or the invitee can
-continue with a configured login provider (Google, GitHub, or generic OIDC)
-with `?invite=` carried through the login state. An existing account signing in with a provider is linked by a
-verified email address when the email matches another credential; otherwise a
-new account is created with the invite's role.
+continue with a configured login provider (Google, GitHub, generic OIDC, LDAP,
+or SAML) with `?invite=` carried through the login state. An existing account
+signing in with a provider is linked by a verified email address when the email
+matches another credential; otherwise a new account is created with the
+invite's role.
 
 ## Creating an account directly
 

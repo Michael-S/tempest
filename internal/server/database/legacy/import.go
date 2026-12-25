@@ -229,13 +229,19 @@ type user struct {
 		LDAP struct {
 			ID string
 		}
+		// SAML is Sandstorm's SAML service. Its `id` is the assertion
+		// NameID (M17-03); Tempest stores it as the legacy bare scoped id,
+		// which the provider accepts as a fallback for migrated accounts.
+		SAML struct {
+			ID string
+		}
 	}
 
 	LoginCredentials    []string
 	NonloginCredentials []string
 
 	// UnknownServices names services.<name> entries that no Tempest login
-	// provider maps (ldap, saml, ...). Report them rather than silently
+	// provider maps (password, ...). Report them rather than silently
 	// dropping the credential (M7-05a R6).
 	UnknownServices []string
 }
@@ -351,9 +357,18 @@ func decodeUser(raw bson.Raw) (user, error) {
 								ret.Services.LDAP.ID = bsonIDString(le.Value())
 							}
 						}
+					case "saml":
+						selts, err := se.Value().Document().Elements()
+						throw(err)
+						for _, sel := range selts {
+							switch sel.Key() {
+							case "id":
+								ret.Services.SAML.ID = bsonIDString(sel.Value())
+							}
+						}
 					default:
-						// Other Sandstorm services (saml, ...) stay out of
-						// scope; record the name so importUsers can report
+						// Other Sandstorm services (password, ...) stay out
+						// of scope; record the name so importUsers can report
 						// the skipped credential.
 						ret.UnknownServices = append(ret.UnknownServices, se.Key())
 					}
@@ -486,6 +501,15 @@ func importUsers(snapshotDir string, tx database.Tx, summary *Summary) error {
 				entry.Credential = types.Credential{
 					Type:     types.LDAPCredential,
 					ScopedID: u.Services.LDAP.ID,
+				}
+			} else if u.Services.SAML.ID != "" {
+				// M17-03: Sandstorm's SAML credential carries the assertion
+				// NameID as `id`. Import it as the legacy bare scoped id;
+				// the provider's issuer-scoped login falls back to it so a
+				// migrated SAML account still lands on the same account.
+				entry.Credential = types.Credential{
+					Type:     types.SAMLCredential,
+					ScopedID: u.Services.SAML.ID,
 				}
 			} else {
 				if len(u.UnknownServices) > 0 {

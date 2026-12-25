@@ -193,6 +193,8 @@ func expectedCounts(snapshotDir string) (Summary, error) {
 					s.countCredential(types.GitHubCredential)
 				case u.Services.LDAP.ID != "":
 					s.countCredential(types.LDAPCredential)
+				case u.Services.SAML.ID != "":
+					s.countCredential(types.SAMLCredential)
 				}
 			}
 			return nil

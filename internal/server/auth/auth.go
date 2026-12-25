@@ -114,6 +114,45 @@ type FormProvider interface {
 	HandleForm(r *http.Request, state State) (Result, error)
 }
 
+// A CallbackMethodProvider is an optional Provider extension for a protocol
+// whose callback arrives as an HTTP POST rather than a GET redirect (SAML's
+// HTTP-POST binding). installAuthRoutes registers /login/<type>/callback with
+// this method instead of GET.
+type CallbackMethodProvider interface {
+	Provider
+
+	// CallbackMethod is the HTTP method the callback route accepts (for
+	// example http.MethodPost). Empty means GET.
+	CallbackMethod() string
+}
+
+// A CallbackStateProvider is an optional Provider extension for a protocol
+// whose callback carries the CSRF state value somewhere other than the query
+// string (SAML carries it in the RelayState form field). The value is still
+// compared against the sealed state cookie by CheckState.
+type CallbackStateProvider interface {
+	Provider
+
+	// CallbackState returns the state value from the callback request. It
+	// may parse the form; the framework wraps POST bodies in a size limit
+	// before calling it.
+	CallbackState(r *http.Request) string
+}
+
+// A MetadataProvider is an optional Provider extension for a protocol with a
+// public metadata document (SAML SP metadata). installAuthRoutes registers
+// MetadataPath() on the root host and serves it with ServeMetadata.
+type MetadataProvider interface {
+	Provider
+
+	// MetadataPath is the local path of the metadata document, e.g.
+	// "/saml/metadata". It must start with "/".
+	MetadataPath() string
+
+	// ServeMetadata writes the provider's metadata document.
+	ServeMetadata(w http.ResponseWriter, r *http.Request)
+}
+
 // A StartupWarner is an optional Provider that logs one warning when it is
 // registered, for a configuration that works but weakens security (LDAP
 // without TLS). Registry.Load calls it once after registering the provider.

@@ -430,4 +430,69 @@ const adminSettings: List(Setting) = [
     type = (text = void),
     default = (text = "memberOf"),
   ),
+
+  ( # Enable the SAML 2.0 login provider (M17-03). Off by default. Configure
+    # either SAML_IDP_METADATA_URL/SAML_IDP_METADATA_FILE or the explicit
+    # SAML_IDP_ENTITY_ID + SAML_IDP_SSO_URL + SAML_IDP_CERT triple. All SAML
+    # settings are restart-required: the provider is built at startup.
+    # Signatures are mandatory; there is no allow-unsigned switch.
+    name = "SAML_ENABLED",
+    type = (bool = void),
+    default = (bool = false),
+  ),
+  ( # URL of the IdP's SAML metadata XML (http or https, no credentials).
+    # Fetched lazily on the first login and cached for one hour. Mutually
+    # exclusive with SAML_IDP_METADATA_FILE and with the explicit triple.
+    name = "SAML_IDP_METADATA_URL",
+    type = (text = void),
+  ),
+  ( # Path to a local file holding the IdP's SAML metadata XML. Read lazily
+    # on the first login and cached for one hour. Mutually exclusive with
+    # SAML_IDP_METADATA_URL and with the explicit triple.
+    name = "SAML_IDP_METADATA_FILE",
+    type = (text = void),
+  ),
+  ( # The IdP's entityID. Required in explicit mode; with metadata it is
+    # optional and, when set, must equal the metadata's entityID.
+    name = "SAML_IDP_ENTITY_ID",
+    type = (text = void),
+  ),
+  ( # Explicit IdP Single Sign-On URL (HTTP-Redirect binding). Used only in
+    # explicit mode, together with SAML_IDP_ENTITY_ID and SAML_IDP_CERT.
+    name = "SAML_IDP_SSO_URL",
+    type = (text = void),
+  ),
+  ( # Explicit IdP signing certificate in PEM or base64 DER form. Used only
+    # in explicit mode. Public certificate only, never a private key.
+    name = "SAML_IDP_CERT",
+    type = (text = void),
+  ),
+  ( # The SP's entityID. Empty defaults to <BASE_URL>/saml/metadata, which is
+    # also the metadata route. The ACS callback is <BASE_URL>/login/saml/callback.
+    name = "SAML_SP_ENTITY_ID",
+    type = (text = void),
+  ),
+  ( # Attribute carrying the stable subject identifier. Empty uses the
+    # assertion's Subject NameID (transient NameIDs are rejected). The stored
+    # credential's scoped id is always <IdP entityID>|<this value>.
+    name = "SAML_NAMEID_ATTR",
+    type = (text = void),
+  ),
+  ( # Attribute carrying the user's email address. A signed assertion's
+    # address is authoritative for account linking (like a TLS LDAP bind).
+    name = "SAML_EMAIL_ATTR",
+    type = (text = void),
+    default = (text = "email"),
+  ),
+  ( # Attribute carrying the user's display name.
+    name = "SAML_DISPLAY_NAME_ATTR",
+    type = (text = void),
+    default = (text = "displayName"),
+  ),
+  ( # Attribute listing the user's groups (multi-valued). Values are matched
+    # exactly against the shared group-to-role mapping table in /admin/ldap.
+    name = "SAML_GROUPS_ATTR",
+    type = (text = void),
+    default = (text = "groups"),
+  ),
 ];

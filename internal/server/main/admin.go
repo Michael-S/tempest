@@ -80,6 +80,10 @@ const (
 	auditActionLDAPMappingRemove  = "ldap.mapping.remove"
 	auditActionLDAPMappingConfirm = "ldap.mapping.confirm"
 	auditActionLDAPRole           = "ldap.role"
+	// SAML uses the same groupRoleMap mechanism as LDAP but records its own
+	// role-change and configuration-failure actions (M17-03 R5).
+	auditActionSAMLRole   = "saml.role"
+	auditActionSAMLConfig = "saml.config"
 )
 
 type adminUserRow struct {

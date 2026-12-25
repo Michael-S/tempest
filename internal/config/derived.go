@@ -46,6 +46,10 @@ var (
 	// IndexDir holds the verified app-index cache (index.json, index.meta.json)
 	// and proxied icons (icons/<appId>.png; M6-01a).
 	IndexDir = Localstatedir + "/sandstorm/index"
+
+	// SAMLSPKeyFile holds the SAML SP signing key and certificate (M17-03),
+	// persisted so the SP certificate an IdP imported survives a restart.
+	SAMLSPKeyFile = Localstatedir + "/sandstorm/saml-sp.key"
 )
 
 // SetLocalstatedir replaces Localstatedir and recomputes every derived
@@ -66,4 +70,5 @@ func SetLocalstatedir(dir string) {
 	CertsDir = dir + "/sandstorm/certs"
 	AcmeDir = dir + "/sandstorm/acme"
 	IndexDir = dir + "/sandstorm/index"
+	SAMLSPKeyFile = dir + "/sandstorm/saml-sp.key"
 }

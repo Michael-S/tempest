@@ -122,6 +122,11 @@ func TestRestartRequiredSetting(t *testing.T) {
 		"LDAP_ENABLED", "LDAP_URL", "LDAP_STARTTLS", "LDAP_ALLOW_INSECURE",
 		"LDAP_BIND_DN", "LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER",
 		"LDAP_UID_ATTR", "LDAP_EMAIL_ATTR", "LDAP_DISPLAY_NAME_ATTR", "LDAP_GROUPS_ATTR",
+		// M17-03: the SAML provider is built at startup too.
+		"SAML_ENABLED", "SAML_IDP_METADATA_URL", "SAML_IDP_METADATA_FILE",
+		"SAML_IDP_ENTITY_ID", "SAML_IDP_SSO_URL", "SAML_IDP_CERT",
+		"SAML_SP_ENTITY_ID", "SAML_NAMEID_ATTR", "SAML_EMAIL_ATTR",
+		"SAML_DISPLAY_NAME_ATTR", "SAML_GROUPS_ATTR",
 	} {
 		if !RestartRequired(name) {
 			t.Errorf("RestartRequired(%q) = false, want true", name)

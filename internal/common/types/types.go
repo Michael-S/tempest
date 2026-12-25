@@ -65,6 +65,11 @@ const (
 	// the user's distinguished name; no password is ever stored.
 	LDAPCredential CredentialType = "ldap"
 
+	// SAMLCredential is the SAML 2.0 login provider (M17-03). The scoped id
+	// is <IdP entityID>|<stable subject id> (the assertion NameID or the
+	// configured SAML_NAMEID_ATTR value); no provider tokens are stored.
+	SAMLCredential CredentialType = "saml"
+
 	// Anonymous credential, minted by the server for a visitor who has no
 	// login (M2-05). Its scoped id is a random 128-bit token stored in the
 	// session cookie. The account behind it has role visitor and the

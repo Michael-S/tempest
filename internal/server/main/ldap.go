@@ -1,6 +1,7 @@
 package servermain
 
 import (
+	"strings"
 	"time"
 
 	"zenhack.net/go/tempest/internal/common/types"
@@ -23,13 +24,41 @@ const (
 	ldapAccountWindow = time.Minute
 )
 
-// ldapCreationRole picks the role for a newly created LDAP account. The base
-// role is the invite's role (or visitor without an invite). A directory
-// mapping may raise it (highest matching role wins), but it never lowers the
+// groupMappedCredentialType reports whether the provider reports groups that
+// are mapped through the shared groupRoleMap table (LDAP groups, SAML
+// attributes).
+func groupMappedCredentialType(t types.CredentialType) bool {
+	return t == types.LDAPCredential || t == types.SAMLCredential
+}
+
+// samlLegacyScopedID returns the bare NameID part of an issuer-scoped SAML
+// credential, or "" when there is no issuer prefix. Imported Sandstorm SAML
+// credentials have no issuer, so the fallback matches them without breaking
+// the issuer-scoped key new logins write.
+func samlLegacyScopedID(scopedID string) string {
+	i := strings.IndexByte(scopedID, '|')
+	if i <= 0 || i == len(scopedID)-1 {
+		return ""
+	}
+	return scopedID[i+1:]
+}
+
+// roleAuditAction is the audit action for a group-mapped role change, named
+// after the provider that decided it.
+func roleAuditAction(t types.CredentialType) string {
+	if t == types.SAMLCredential {
+		return auditActionSAMLRole
+	}
+	return auditActionLDAPRole
+}
+
+// creationRole picks the role for a newly created group-mapped account. The
+// base role is the invite's role (or visitor without an invite). A mapped
+// role may raise it (highest matching role wins), but it never lowers the
 // invite's role on creation; the next login refreshes the role from the
-// directory like any other LDAP login.
-func ldapCreationRole(tx database.Tx, res auth.Result, base types.Role) (types.Role, bool, error) {
-	if res.Credential.Type != types.LDAPCredential {
+// directory like any other login.
+func creationRole(tx database.Tx, res auth.Result, base types.Role) (types.Role, bool, error) {
+	if !groupMappedCredentialType(res.Credential.Type) {
 		return base, false, nil
 	}
 	mapped, ok, err := tx.EffectiveLDAPRole(res.Groups)
@@ -45,16 +74,18 @@ func ldapCreationRole(tx database.Tx, res auth.Result, base types.Role) (types.R
 	return base, true, nil
 }
 
-// applyLDAPRole refreshes an existing LDAP account's role from the directory
-// groups reported on this login (M17-02 R5/R6). With no matching mapping the
-// role becomes visitor; a demotion of the last enabled admin is refused (the
-// admin role is kept and the event audited) so the directory cannot lock the
-// instance out of administration. Every actual change and the last-admin
-// override write one audit row with no acting account (the directory decided).
-func (s *server) applyLDAPRole(tx database.Tx, accountID types.AccountID, res auth.Result) error {
-	if res.Credential.Type != types.LDAPCredential {
+// applyMappedRole refreshes an existing group-mapped account's role from the
+// directory/IdP groups reported on this login (M17-02 R5/R6, shared by SAML
+// M17-03 R4). With no matching mapping the role becomes visitor; a demotion
+// of the last enabled admin is refused (the admin role is kept and the
+// event audited) so the provider cannot lock the instance out of
+// administration. Every actual change and the last-admin override write one
+// audit row with no acting account (the provider decided).
+func (s *server) applyMappedRole(tx database.Tx, accountID types.AccountID, res auth.Result) error {
+	if !groupMappedCredentialType(res.Credential.Type) {
 		return nil
 	}
+	action := roleAuditAction(res.Credential.Type)
 	desired, mapped, err := tx.EffectiveLDAPRole(res.Groups)
 	if err != nil {
 		return err
@@ -76,16 +107,16 @@ func (s *server) applyLDAPRole(tx database.Tx, accountID types.AccountID, res au
 		}
 		if others == 0 {
 			if s.log != nil {
-				s.log.Warn("ldap: keeping the last admin instead of demoting to the mapped role",
-					"account", accountID, "mappedRole", desired)
+				s.log.Warn("group mapping: keeping the last admin instead of demoting to the mapped role",
+					"provider", res.Credential.Type, "account", accountID, "mappedRole", desired)
 			}
-			return s.writeAudit(tx, "", auditActionLDAPRole, string(accountID),
+			return s.writeAudit(tx, "", action, string(accountID),
 				"kept=admin from="+string(current)+" to="+string(desired)+" reason=last-admin")
 		}
 	}
 	if err := tx.SetAccountRole(accountID, desired); err != nil {
 		return err
 	}
-	return s.writeAudit(tx, "", auditActionLDAPRole, string(accountID),
+	return s.writeAudit(tx, "", action, string(accountID),
 		"from="+string(current)+" to="+string(desired))
 }

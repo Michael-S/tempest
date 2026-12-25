@@ -125,7 +125,7 @@ it is not a claim that the third-party package was run end to end here.
 | Renamed grain title in the app | not visible | Matches upstream Sandstorm's open TODO; the app keeps the title it was given at session start. |
 | Inbound email (`M6-04`) | not implemented | Conditional plan item skipped; outbound email from apps and digests work. |
 | LDAP login (`M17-02`) | implemented | `/login/ldap` form login over `ldaps://`/StartTLS with `/admin/ldap` group-to-role mappings (admin mappings need confirmation; roles refresh each login). |
-| SAML login (`M3-06`, `M17-03`) | deferred | Email links, Google/GitHub OAuth, generic OpenID Connect (`M17-01`) and LDAP (`M17-02`) are available. |
+| SAML login (`M3-06`, `M17-03`) | implemented | SP-initiated SAML 2.0 at `/login/saml` with SP metadata at `/saml/metadata`, signed AuthnRequests, mandatory assertion signatures and one-time request IDs; groups share `/admin/ldap` role mappings (no auto-admin). |
 | `ApiSession` capability | stub | Unimplemented; `HackSessionContext.obsolete*` methods (and the schema's token-creating stubs) report removal. API tokens are managed over the shell's HTTP JSON routes instead. |
 | `getUdpPort` on `IpNetwork` | not implemented | Reports `Unimplemented`; TCP only. |
 | Guest identity conversion | not implemented | `M2-05` R5 (`convertAnonymous`/`mergeAccounts`) was skipped; an anonymous visitor can redeem a link but cannot become a named account. |

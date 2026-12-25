@@ -77,6 +77,17 @@ start.
 | `LDAP_EMAIL_ATTR` | text | `mail` | yes | Attribute holding the user's email address. Over a TLS-protected bind (or with `LDAP_ALLOW_INSECURE=true`) a matching address may link to an existing account. |
 | `LDAP_DISPLAY_NAME_ATTR` | text | `cn` | yes | Attribute holding the user's display name. |
 | `LDAP_GROUPS_ATTR` | text | `memberOf` | yes | Multi-valued attribute listing the user's groups. Values are matched exactly against the `/admin/ldap` group-to-role mappings. |
+| `SAML_ENABLED` | bool | `false` | yes | Enable the SAML 2.0 login provider. Configure either IdP metadata (`SAML_IDP_METADATA_URL` or `SAML_IDP_METADATA_FILE`) or the explicit `SAML_IDP_ENTITY_ID` + `SAML_IDP_SSO_URL` + `SAML_IDP_CERT` triple. Disabled, incomplete or invalid settings log one startup warning and install no `/login/saml` route (an enabled configuration failure is also audited as `saml.config`). Signatures are mandatory; there is no allow-unsigned switch. |
+| `SAML_IDP_METADATA_URL` | text | empty | yes | IdP metadata XML URL (`http`/`https`, no URL credentials). Fetched lazily on the first login and cached for one hour. Mutually exclusive with `SAML_IDP_METADATA_FILE` and with the explicit triple. |
+| `SAML_IDP_METADATA_FILE` | text | empty | yes | Local path to the IdP metadata XML. Read lazily on the first login and cached for one hour. Mutually exclusive with `SAML_IDP_METADATA_URL` and with the explicit triple. |
+| `SAML_IDP_ENTITY_ID` | text | empty | yes | The IdP's entityID. Required in explicit mode; with metadata it is optional and, when set, must equal the metadata's entityID. |
+| `SAML_IDP_SSO_URL` | text | empty | yes | Explicit IdP Single Sign-On URL (HTTP-Redirect binding), used only in explicit mode. |
+| `SAML_IDP_CERT` | text | empty | yes | Explicit IdP signing certificate (PEM or base64 DER), used only in explicit mode. Public certificate only. |
+| `SAML_SP_ENTITY_ID` | text | empty | yes | The SP's entityID. Empty defaults to `<BASE_URL>/saml/metadata`, which is also the SP metadata route. The ACS callback is `<BASE_URL>/login/saml/callback`. |
+| `SAML_NAMEID_ATTR` | text | empty | yes | Attribute carrying the stable subject identifier. Empty uses the assertion's Subject NameID (transient NameIDs are rejected). Credentials are scoped as `<IdP entityID>|<value>`. |
+| `SAML_EMAIL_ATTR` | text | `email` | yes | Attribute carrying the user's email address. A signed assertion's address is authoritative for account linking (like a TLS LDAP bind). |
+| `SAML_DISPLAY_NAME_ATTR` | text | `displayName` | yes | Attribute carrying the user's display name. |
+| `SAML_GROUPS_ATTR` | text | `groups` | yes | Multi-valued attribute listing the user's groups. Values are matched exactly against the shared `/admin/ldap` group-to-role mappings. |
 | `ACME_DIRECTORY_URL` | text | `https://acme-v02.api.letsencrypt.org/directory` | yes | ACME directory for automatic certificates. Defaults to Let's Encrypt production. |
 | `ACME_DNS_PROVIDER` | text | empty | yes | lego DNS provider name for DNS-01. Setting it enables ACME (with `ACME_EMAIL` and the directory). Provider credentials are read from the process environment, not the database. See [TLS](tls.md). |
 | `ACME_EMAIL` | text | empty | yes | Contact address for ACME expiry notices. An empty value logs a warning when ACME is enabled. |

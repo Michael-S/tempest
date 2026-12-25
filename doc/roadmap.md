@@ -7,9 +7,9 @@ whenever a plan step lands or is added.
 # Current status
 
 The M17 Sandstorm parity completion series (`M17-01` through `M17-29`) is
-planned in `doc/plan-steps/`; `M17-01` (generic OpenID Connect login provider)
-and `M17-02` (LDAP login and group-to-role mapping) are implemented and the
-rest is not implemented yet. It covers the remaining
+planned in `doc/plan-steps/`; `M17-01` (generic OpenID Connect login provider),
+`M17-02` (LDAP login and group-to-role mapping) and `M17-03` (SAML 2.0 login)
+are implemented and the rest is not implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
 powerbox create-new/publish/cross-grain/attenuation/shareCap, Identity
@@ -69,8 +69,8 @@ Implemented app-facing platform features (see `doc/develop/api-compat.md`):
 - Sharing: link sharing tokens, named account grants, visitor sessions,
   permission resolution/enforcement, organizations and domain policy.
 - Identity/session: profile fields, identity IDs, tab IDs, session revocation,
-  logout, email login, OAuth (Google/GitHub), generic OIDC login, invites and
-  signup.
+  logout, email login, OAuth (Google/GitHub), generic OIDC login, LDAP login,
+  SAML 2.0 login, invites and signup.
 - Powerbox: offer path, request path over keyring grains, platform IP network
   capability request, saved capability view/revoke on the grain settings page.
 - Capability lifecycle: open/close/save/restore/drop/deleted views, `shareView`.
@@ -126,8 +126,8 @@ branding, audit log.
 
 # Remaining and deferred
 
-- M3-06 SAML login: deferred (LDAP login is implemented in M17-02; email links,
-  Google/GitHub OAuth and generic OIDC exist).
+- M3-06 LDAP/SAML login: both implemented (LDAP in M17-02, SAML 2.0 in
+  M17-03; email links, Google/GitHub OAuth and generic OIDC also exist).
 - M6-04 inbound email: conditional plan item, not implemented.
 - M6-07 payments / hosted market / Oasis: out of scope.
 - M7-02 hosted CI workflows: postponed; local `make check`, `scripts/ci-lint.sh`

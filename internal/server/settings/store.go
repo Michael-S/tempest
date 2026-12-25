@@ -248,6 +248,19 @@ var restartRequiredSettings = map[string]bool{
 	"LDAP_EMAIL_ATTR":        true,
 	"LDAP_DISPLAY_NAME_ATTR": true,
 	"LDAP_GROUPS_ATTR":       true,
+	// SAML provider settings (M17-03) are also read when the login providers
+	// are built at startup.
+	"SAML_ENABLED":           true,
+	"SAML_IDP_METADATA_URL":  true,
+	"SAML_IDP_METADATA_FILE": true,
+	"SAML_IDP_ENTITY_ID":     true,
+	"SAML_IDP_SSO_URL":       true,
+	"SAML_IDP_CERT":          true,
+	"SAML_SP_ENTITY_ID":      true,
+	"SAML_NAMEID_ATTR":       true,
+	"SAML_EMAIL_ATTR":        true,
+	"SAML_DISPLAY_NAME_ATTR": true,
+	"SAML_GROUPS_ATTR":       true,
 	// Demo mode (M5-07): the reset job is started at startup and reads its
 	// interval then. OFFLINE_MODE is read per check, though ACME also reads
 	// it during startup TLS setup (a change applies on the next restart).
