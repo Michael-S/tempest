@@ -193,7 +193,7 @@ name; look the table up in the migration that creates it.
 | `M16-05` | implemented |
 | `M16-06` | implemented |
 | `M17-01` | implemented |
-| `M17-02` | planned |
+| `M17-02` | implemented |
 | `M17-03` | planned |
 | `M17-04` | planned |
 | `M17-05` | planned |
@@ -3419,7 +3419,13 @@ Ordering notes:
   depends on M17-01 only for provider conventions. `M17-01` is implemented
   (generic OIDC provider with lazy discovery/JWKS cache, PKCE, nonce in the
   sealed state cookie, issuer-scoped credentials, shell/signup buttons via the
-  bootstrap `providers` list); next in plan order is `M17-02` (LDAP login).
+  bootstrap `providers` list). `M17-02` is implemented (LDAP form login via a
+  new optional `auth.FormProvider`, `go-ldap/ldap/v3`, mandatory TLS with the
+  explicit insecure override and one startup warning, credentials keyed by DN
+  with no password stored, migration 20 `groupRoleMap` with admin confirmation
+  in `/admin/ldap`, per-login role refresh with the last-admin guard, audit
+  actions `ldap.mapping.*`/`ldap.role`, legacy LDAP credential import);
+  next in plan order is `M17-03` (SAML login).
 - Inbound mail is split into data, delivery, and UI; do not start M17-05 until
   M17-04's migration and storage semantics are merged.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
@@ -3512,9 +3518,10 @@ step is reopened.
   this is a recorded implementation difference, not a required change. If
   Tempest ever consumes Sandstorm's release bundles directly, GPG
   verification would be a new step.
-- **M3-06 (LDAP/SAML, deferred).** When scheduled, LDAP login must reject an
-  empty password before binding (`22611cde3`), covering R4's TLS/plaintext
-  rule. Add this to the LDAP provider requirements at that time.
+- **M3-06 (LDAP/SAML, deferred).** LDAP login was implemented in **M17-02**
+  (including rejecting empty/blank/NUL passwords before binding and the TLS
+  rules). SAML remains deferred and planned as **M17-03**; keep the empty-
+  password/TLS constraints for any future SAML-adjacent work.
 - **M6-04 (inbound email, conditional).** When scheduled, include Sandstorm
   `dev`'s mailing-list/group address parsing (`90d4e6768`) and handling of
   `undisclosed-recipients` (`8eff5cc97`) in the SMTP receive/parser

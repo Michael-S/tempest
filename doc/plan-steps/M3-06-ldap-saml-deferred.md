@@ -9,10 +9,10 @@ Blocks: nothing
 
 ## Why this file exists
 
-The plan lists LDAP and SAML as M3 work. They are **not** in the first release:
-email + Google + GitHub OAuth cover the target deployments, and LDAP/SAML add
-config UI, attribute mapping, group-to-role mapping, and a dependency with a
-history of CVEs.
+The plan lists LDAP and SAML as M3 work. LDAP was deferred out of the first
+release (decision 5) and later implemented as **M17-02**; SAML remains deferred
+and is planned as **M17-03**. This file keeps the original design constraints
+and the library notes for SAML.
 
 This file records the design constraints so that when the work is scheduled it
 does not require re-deriving them, and so nobody implements it early by mistake.

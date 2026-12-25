@@ -36,6 +36,8 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | disabled/suspended accounts | `accounts.disabledAt` stays NULL: Sandstorm deletes users outright (they are absent from the export), and its `suspended` object is not mapped (Tempest has no suspension state) | negative mapping; covered by `TestImportLeavesAccountsEnabled` | M3-07b |
 | dev/email credentials | `credentials` | done | baseline |
 | OAuth credentials (google/github) | `credentials` (from `services.google.id` (string) and `services.github.id` (numeric, formatted as decimal text); same scoped ids the providers use, so a migrated user re-links) | done | M3-05 |
+| LDAP credentials | `credentials` (`type='ldap'`, `scopedId` = `services.ldap.id`, the user's directory DN; no password or email is imported, so the next LDAP bind lands on the same account) | done; covered by `TestImportLDAPCredential` | M17-02 |
+| LDAP group-to-role mappings (`groupRoleMap`) | no source data: Sandstorm has no group-role admin mapping table, so the table starts empty and every migrated LDAP user's role is refreshed from the directory on their next login | not imported | M17-02 |
 | packages (manifest, ready) | `packages` | done | baseline |
 | package `appId` | `packages.appId` (Sandstorm base32 text, copied verbatim) | done | M1-06 |
 | package `appVersion` | `packages.appVersion` (from the manifest) | done | M1-06 |
