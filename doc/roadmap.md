@@ -8,9 +8,10 @@ whenever a plan step lands or is added.
 
 The M17 Sandstorm parity completion series (`M17-01` through `M17-29`) is
 planned in `doc/plan-steps/`; `M17-01` (generic OpenID Connect login provider),
-`M17-02` (LDAP login and group-to-role mapping), `M17-03` (SAML 2.0 login) and
-`M17-04` (inbound email addresses and mailbox model)
-are implemented and the rest is not implemented yet. It covers the remaining
+`M17-02` (LDAP login and group-to-role mapping), `M17-03` (SAML 2.0 login),
+`M17-04` (inbound email addresses and mailbox model) and `M17-05` (inbound
+SMTP delivery and grain mail routes) are implemented and the rest is not
+implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
 powerbox create-new/publish/cross-grain/attenuation/shareCap, Identity
@@ -129,7 +130,9 @@ branding, audit log.
 
 - M3-06 LDAP/SAML login: both implemented (LDAP in M17-02, SAML 2.0 in
   M17-03; email links, Google/GitHub OAuth and generic OIDC also exist).
-- M6-04 inbound email: conditional plan item, not implemented.
+- M6-04 inbound email: implemented through M17-04 (addresses/storage) and
+  M17-05 (SMTP delivery, MIME parsing, fetch/read/delete routes, and
+  `HackEmailSession` delivery); M17-06 adds the shell and admin controls.
 - M6-07 payments / hosted market / Oasis: out of scope.
 - M7-02 hosted CI workflows: postponed; local `make check`, `scripts/ci-lint.sh`
   and the privileged/e2e scripts remain.

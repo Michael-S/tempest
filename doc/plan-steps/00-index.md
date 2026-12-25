@@ -196,7 +196,7 @@ name; look the table up in the migration that creates it.
 | `M17-02` | implemented |
 | `M17-03` | implemented |
 | `M17-04` | implemented |
-| `M17-05` | planned |
+| `M17-05` | implemented |
 | `M17-06` | planned |
 | `M17-07` | planned |
 | `M17-08` | planned |
@@ -3437,9 +3437,16 @@ Ordering notes:
   storage/eviction helper, and owner JSON routes `GET
   /grain/{id}/mailbox` plus `/rotate`, `/enable`, `/disable` with CSRF; legacy
   import has no source mapping and `TestImportDoesNotCreateMailboxes` asserts
-  empty tables). Next in plan order is `M17-05` (inbound SMTP delivery).
-- Inbound mail is split into data, delivery, and UI; do not start M17-05 until
-  M17-04's migration and storage semantics are merged.
+  empty tables). `M17-05` is implemented (go-smtp listener with STARTTLS and
+  rate/size/recipient/session limits, MIME parsing with address-group and
+  undisclosed-recipient support and envelope-sender recording, transactional
+  storage rollback, unread activity rows, `HackEmailSession` receive delivery
+  cached per grain, and session-authenticated `/grain/{id}/mail` fetch/read/
+  delete routes; `INBOUND_SMTP_LISTEN`/`INBOUND_SMTP_TLS_*` and
+  `INBOUND_MAIL_DOMAIN` are restart-required). Next in plan order is `M17-06`
+  (inbound email shell and admin controls).
+- Inbound mail is split into data, delivery, and UI; `M17-04` and `M17-05`
+  are merged, so `M17-06` may build its shell/admin surfaces on them.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
   before the reader/writer and format detector exist.
 - Powerbox create-new/publish is the shared prerequisite for cross-grain

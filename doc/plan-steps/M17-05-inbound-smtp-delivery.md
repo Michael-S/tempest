@@ -5,7 +5,7 @@ Plan item: M17.5
 Depends on: M17-04
 Blocks: M17-06
 Size: 3-4 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -135,3 +135,87 @@ public network.
   stale client, and release it rather than leaking refs across restarts.
 - Do not make read/delete possible through the unauthenticated fetch URL; both
   operations require the grain session and CSRF rules.
+
+## Implementation notes
+
+Implemented with `github.com/emersion/go-smtp v0.26.0` (new direct dependency;
+`go.mod`/`go.sum` updated).
+
+Files and surfaces:
+
+- `capnp/settings.capnp` appends `INBOUND_SMTP_LISTEN` (default
+  `127.0.0.1:2525`), `INBOUND_SMTP_TLS_CERT_FILE` and
+  `INBOUND_SMTP_TLS_KEY_FILE`. The listener bind/TLS settings and
+  `INBOUND_MAIL_DOMAIN` are in `restartRequiredSettings`
+  (`internal/server/settings/store.go`); `INBOUND_EMAIL_ENABLED` stays live and
+  the recipient resolver reads the live config, so an explicit false stops
+  accepting recipients without a restart.
+- `internal/server/mail/parse.go` parses RFC 5322 headers with `net/mail`
+  (address groups and `undisclosed-recipients` both work), a recursive MIME
+  walker (quoted-printable/base64, multipart, attachment/text/html split,
+  16-level/1000-part/32 MiB decoded caps) and records the **envelope** sender
+  as `ParsedMessage.Sender`; the From header is kept separately for the
+  `EmailMessage.From` value.
+- `internal/server/mail/inbound.go` owns the listener. It enforces 25 MiB per
+  message (552), 100 recipients (552), 5 concurrent sessions (451), one
+  message/second per envelope sender (451), rejects other recipient domains,
+  unknown/revoked/disabled local parts and envelope senders at
+  `INBOUND_MAIL_DOMAIN` with one generic 550, accepts STARTTLS when both TLS
+  files are configured (AUTH is never advertised), and returns 554 for
+  malformed MIME. `Close(ctx)` closes the listener itself as well as go-smtp's
+  copy: `Serve` registers its listener in a goroutine, so stopping
+  immediately after `ListenAndServe` otherwise raced past `Shutdown` and left
+  `Accept` blocked.
+- `internal/server/main/inbound.go` starts/stops the listener from
+  `Main`/`Release`, writes `inbound_smtp.start`/`inbound_smtp.stop` audit rows
+  (the stop row carries `accepted=N rejected=M`), and writes
+  `inbound_smtp.reject` rows carrying only a short reason (never addresses,
+  headers or bodies). Binding a non-loopback address logs a warning because
+  Tempest does no SPF/DKIM/DMARC checks.
+- Storage rolls back the whole message on any failure: every stored copy is
+  deleted via `Store.DeleteMessage` (row + `.eml`) before returning a
+  temporary 451 to SMTP. Successful messages create one unread `activity` row
+  for the grain owner with path `/mail/<messageId>`, title
+  `New email: <subject>` (one folded/truncated line) and body `From <sender>`;
+  the raw body is never copied into the notification.
+- `HackEmailSession` delivery calls `UiView.newSession` with session type
+  `hacksession.HackEmailSession_TypeID` and the grain owner's `UserInfo` /
+  `SessionContext`, then invokes `EmailSendPort.send` with the parsed
+  `EmailMessage`. The capability is cached per grain and reused; it is released
+  by `dropGrainRuntime` and on `Release`, and a failed send drops the cached
+  capability so the next delivery re-opens it. Any start/session/send failure
+  is logged (sanitized) and never rejects the SMTP transaction; the stored
+  message remains fetchable.
+- HTTP routes are root-host, session-authenticated: `GET /grain/{id}/mail`
+  (metadata list), `GET /grain/{id}/mail/{messageId}` (raw `message/rfc822`,
+  `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`,
+  `Content-Security-Policy: default-src 'none'; sandbox`, never mutates read
+  state), `POST /grain/{id}/mail/{messageId}/read` and
+  `DELETE /grain/{id}/mail/{messageId}` (both require `X-Tempest-CSRF`).
+  `Store.MessagesForGrain` was added; message lookups verify the message's
+  `grainId` matches the route grain, and trashed grains answer 410.
+- No database schema change beyond M17-04's migration 21, so no new legacy
+  import mapping and no `import.go` change.
+
+Tests added (`internal/server/main/inbound_test.go`; all pass, plus a
+restart-persistence case):
+
+- `TestInboundSMTPRejectsUnknownAddressWith550` (including a revoked address)
+- `TestInboundSMTPRejectsOtherDomainNoRelay`
+- `TestInboundSMTPRejectsOwnDomainSender`
+- `TestInboundSMTPMessageSizeAndRecipientLimits`
+- `TestInboundSMTPGroupedAndUndisclosedRecipients`
+- `TestInboundSMTPStoresCancelledOnFailure`
+- `TestInboundSMTPStopsWithServerShutdown`
+- `TestInboundSMTPDeliversToHackEmailSession`
+- `TestInboundSMTPHackEmailSessionFailureDoesNotRejectMail`
+- `TestInboundMailFetchRequiresGrainSessionAndIsAttachment`
+- `TestInboundMailReadAndDeleteRequireSessionAndCSRF`
+- `TestInboundSMTPMessageSurvivesRestart`
+
+Definition of done: `make build`, `./scripts/run-tests.sh`, and
+`./scripts/doc-check.sh` pass. The manual browser/DoD walkthrough was not run;
+loopback listener tests cover the SMTP, storage, HTTP and capability seams. The
+listener is started only at server startup, so enabling/changing
+`INBOUND_MAIL_DOMAIN`, `INBOUND_SMTP_LISTEN` or the TLS file pair requires a
+restart (documented in `doc/configure.md` and `doc/troubleshoot.md`).
