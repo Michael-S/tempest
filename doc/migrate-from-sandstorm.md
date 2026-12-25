@@ -140,6 +140,8 @@ read time.
 | grain public ids and published sites | `publishedSites` rows from `grains.publicId` (same 22-character id, owner as account, path empty, published, scripts allowed) | — |
 | per-grain cgroup overrides (`grains.memoryMax`, `grains.cpuMax`) | not imported: `grains.memoryMax` and `grains.cpuMax` stay NULL and use the server-wide `MEMORY_MAX`/`CPU_MAX` defaults | Imported grains run under the server-wide memory and CPU limits until an admin sets a per-grain override on `/admin/grains`. |
 | per-grain disk quota (`grains.diskQuota`, `diskUsed`, `diskOverQuota`, `projectId`) | not imported: `grains.diskQuota` stays NULL (the server-wide `DISK_QUOTA_BYTES` default applies), `diskUsed`/`diskOverQuota` start at 0, and `projectId` stays NULL until the disk-quota pass assigns one | Imported grains use the server-wide disk quota; per-grain overrides can be set on `/admin/grains`. |
+| inbound mailboxes (`mailboxes`) | no source mapping: Sandstorm has no durable mailbox table in the snapshot, so imported grains start with no address and the table starts empty. | Imported grains start with no inbound address; create or rotate one from the grain settings after migrating. |
+| inbound mail messages (`mailMessages`) | no source mapping: Sandstorm has no durable mailbox/message table in the snapshot, so imported grains start with no messages and the table starts empty (the table is present in a migrated target). | Imported grains start with no inbound messages; old mail is not carried over. |
 
 After import, check the admin users list and a few grains, re-create share
 links, configure SMTP/OAuth/TLS in Tempest, and ask users to log in once.

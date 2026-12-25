@@ -8,7 +8,8 @@ whenever a plan step lands or is added.
 
 The M17 Sandstorm parity completion series (`M17-01` through `M17-29`) is
 planned in `doc/plan-steps/`; `M17-01` (generic OpenID Connect login provider),
-`M17-02` (LDAP login and group-to-role mapping) and `M17-03` (SAML 2.0 login)
+`M17-02` (LDAP login and group-to-role mapping), `M17-03` (SAML 2.0 login) and
+`M17-04` (inbound email addresses and mailbox model)
 are implemented and the rest is not implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,

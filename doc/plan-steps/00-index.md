@@ -195,7 +195,7 @@ name; look the table up in the migration that creates it.
 | `M17-01` | implemented |
 | `M17-02` | implemented |
 | `M17-03` | implemented |
-| `M17-04` | planned |
+| `M17-04` | implemented |
 | `M17-05` | planned |
 | `M17-06` | planned |
 | `M17-07` | planned |
@@ -3430,8 +3430,14 @@ Ordering notes:
   assertion and request-id replay protection, lazy IdP metadata, shared
   `groupRoleMap` mappings with `saml.role`/`saml.config` audit rows, persisted
   SP signing key at `<localstatedir>/sandstorm/saml-sp.key`, legacy bare
-  `services.saml.id` import with a login fallback). Next in plan order is
-  `M17-04` (inbound email addresses).
+  `services.saml.id` import with a login fallback). `M17-04` is implemented
+  (inbound email addresses: four `INBOUND_*` settings, migration 21
+  `mailboxes`/`mailMessages` with one-active-address unique index,
+  `internal/server/database/mailboxes.go` queries, `internal/server/mail`
+  storage/eviction helper, and owner JSON routes `GET
+  /grain/{id}/mailbox` plus `/rotate`, `/enable`, `/disable` with CSRF; legacy
+  import has no source mapping and `TestImportDoesNotCreateMailboxes` asserts
+  empty tables). Next in plan order is `M17-05` (inbound SMTP delivery).
 - Inbound mail is split into data, delivery, and UI; do not start M17-05 until
   M17-04's migration and storage semantics are merged.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
