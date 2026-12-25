@@ -198,7 +198,7 @@ name; look the table up in the migration that creates it.
 | `M17-04` | implemented |
 | `M17-05` | implemented |
 | `M17-06` | implemented |
-| `M17-07` | planned |
+| `M17-07` | implemented |
 | `M17-08` | planned |
 | `M17-09` | planned |
 | `M17-10` | planned |
@@ -3448,9 +3448,18 @@ Ordering notes:
   live status, owner-only policy, disabled-server explanation; `/admin/mail`
   status/counts/TLS diagnostics/last start-stop history and policy form for
   the enable flag and per-grain message/byte caps, audited as `mail.policy`;
-  new `MailStats`/`LatestAuditForAction` queries). Next in plan order is
-  `M17-07` (Sandstorm-compatible grain backup format); M17-07's dependencies
-  (M1-03a, M1-03b) are merged.
+  new `MailStats`/`LatestAuditForAction` queries). `M17-07` is implemented
+  (Sandstorm-compatible grain backup format: `internal/server/main/
+  grain_backup_format.go` detects `data/` + stream-framed metadata versus
+  legacy `var/` + unframed metadata and rejects ambiguous/mismatched archives;
+  `writeGrainBackupWithFormat` writes `data/` with deflate and a framed
+  `GrainInfo`, the download route accepts `format=tempest|sandstorm` (default
+  tempest, shell form sends `format=tempest`), and restore auto-detects the
+  format; the legacy writer now always emits its `var/` root entry so empty
+  sandboxes stay detectable; no SQL schema change, the M7-05a parity row and
+  `doc/backup.md` were updated). Next in plan order is `M17-08` (grain
+  transfer protocol); its dependencies (`M17-07`, `M2-01`, `M5-01`) are
+  merged.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol

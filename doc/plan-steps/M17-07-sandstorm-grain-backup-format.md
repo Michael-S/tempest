@@ -5,7 +5,7 @@ Plan item: M17.7
 Depends on: M1-03a, M1-03b
 Blocks: M17-08
 Size: 2-3 days
-Status: planned
+Status: implemented (2026-12-25); see Implementation notes.
 
 ## Context
 
@@ -94,3 +94,53 @@ Fixtures are small, generated in the test, and contain no secrets.
   stopping a grain.
 - Sandstorm's metadata framing is not the same as unframed canonical bytes;
   a byte test is required rather than a comment.
+
+## Implementation notes
+
+Implemented 2026-12-25. New file `internal/server/main/grain_backup_format.go`
+holds `grainBackupFormat`, `parseGrainBackupFormat`,
+`grainBackupFormatFromRequest`, `frameGrainBackupMetadata`,
+`decodeGrainBackupMetadata`, `hasStreamFraming`, `detectGrainBackupFormat` and
+`inspectGrainBackup`. `backup.go` gains `writeGrainBackupWithFormat` and a
+`format` parameter on `authorizeGrainBackup`; `restore.go`'s
+`readGrainBackupMetadata` now returns the detected format, and
+`extractGrainBackup`/`restoreGrainData` take that format and use the matching
+`var/` or `data/` prefix.
+
+- Framing matches Sandstorm's `capnp::writeMessage`: standard stream framing
+  (segment table padded to 8 bytes, then the segment). `frameGrainBackupMetadata`
+  wraps the existing canonical unframed metadata through `capnp.NewEncoder`,
+  so the payload is byte-identical to the legacy metadata. The sandstorm
+  fixture test asserts the header words and that `metadata[8:]` equals the
+  legacy metadata.
+- Writer (`R2`): sandstorm archives use `data/`, `zip.Deflate` for metadata
+  and data entries (matching Sandstorm's `zip -qy@ -` default), and preserve
+  symlinks and permission clearing exactly like the legacy writer. A root
+  `data/` entry is always written. The legacy writer also always writes a
+  `var/` root entry now, so a never-started grain's metadata-only backup stays
+  identifiable; a truly tree-less archive is ambiguous and rejected per R1.
+- Detector (`R1`): requires exactly one of `data/` or `var/` and matching
+  metadata framing; both trees, neither tree, and a tree/framing mismatch are
+  rejected with 400 "ambiguous".
+- Routes (`R4`): `POST /grain/{id}/backup` accepts `?format=` or a form field
+  `format` (`tempest` default, `sandstorm`, anything else 400) under the same
+  CSRF gate; `POST /grain/restore` auto-detects. The shell download form now
+  carries a hidden `format=tempest` field; there is no format picker yet
+  (default retained per R4).
+- Reader (`R3`): metadata/appId/appVersion validation and extraction limits
+  are shared with the legacy path; owner becomes the restoring caller and
+  sharing is not recreated. Metadata is fully decoded before any grain
+  directory or DB row is touched.
+- Tests (`R5`): `TestDetectGrainBackupFormat` (legacy, sandstorm, both trees,
+  no tree, both framing mismatches), `TestSandstormBackupRoundTrip`,
+  `TestSandstormBackupRejectsTraversalAndUnsupportedEntries` (traversal,
+  absolute path, symlink escape, device entry ignored, FIFO skipped on
+  backup, missing metadata, unframed metadata with data/),
+  `TestSandstormBackupPreservesSymlinkAndPermissions`,
+  `TestRestoreSandstormZipRequiresAppInstalled` (unknown app, missing app id,
+  newer app version); JS test extended for the form's format field. Existing
+  restore test fixtures gained an explicit `var/` root entry because a
+  tree-less archive is now ambiguous.
+- No SQL schema change; the M7-05a parity table and
+  `doc/migrate-from-sandstorm.md` gained the matching row and `doc/backup.md`
+  documents both formats and what is not restored (sharing, owner transfer).
