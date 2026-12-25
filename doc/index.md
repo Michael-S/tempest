@@ -43,7 +43,7 @@ This directory is the operator and developer documentation. Start with
 Do not expect these in this release; they are tracked in
 `doc/plan-steps/`:
 
-- Inbound email (`M6-04`). Web publishing (`M6-02`) is implemented: apps write
+- Web publishing (`M6-02`) is implemented: apps write
   static files to `/var/www` in their sandbox, the owner publishes the grain
   from the shell's **Published sites** page (`#/published`), and
   `<publicId>.<BASE_URL host>` serves them without a session. API tokens

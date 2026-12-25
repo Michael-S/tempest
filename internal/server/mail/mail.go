@@ -281,6 +281,17 @@ func (s *Store) MessageByID(ctx context.Context, id string) (database.MailMessag
 	return tx.MailMessageByID(id)
 }
 
+// MessagesForGrain lists every stored message for a grain (newest first), used
+// by the grain-scoped mail listing route (M17-05 R6).
+func (s *Store) MessagesForGrain(ctx context.Context, grainID types.GrainID) ([]database.MailMessage, error) {
+	tx, err := s.db.BeginTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	return tx.MailMessagesForGrain(grainID)
+}
+
 // MarkMessageRead marks a message read.
 func (s *Store) MarkMessageRead(ctx context.Context, id string, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx)

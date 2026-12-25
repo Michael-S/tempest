@@ -211,6 +211,13 @@ var restartRequiredSettings = map[string]bool{
 	"HTTPS_KEY_FILE":  true,
 	// HTTP/3 binds its UDP listener at startup (M15-01).
 	"HTTP3_ENABLED": true,
+	// The inbound SMTP listener is started at startup when a domain is
+	// configured (M17-05); changing the bind address or TLS files needs a
+	// restart. The domain itself is also read at startup for the listener.
+	"INBOUND_MAIL_DOMAIN":        true,
+	"INBOUND_SMTP_LISTEN":        true,
+	"INBOUND_SMTP_TLS_CERT_FILE": true,
+	"INBOUND_SMTP_TLS_KEY_FILE":  true,
 	// ACME config feeds certificate acquisition, which happens at startup.
 	"ACME_DIRECTORY_URL": true,
 	"ACME_DNS_PROVIDER":  true,

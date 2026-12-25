@@ -29,6 +29,7 @@ import (
 	"zenhack.net/go/tempest/internal/server/diskquota"
 	"zenhack.net/go/tempest/internal/server/embed"
 	"zenhack.net/go/tempest/internal/server/logging"
+	"zenhack.net/go/tempest/internal/server/mail"
 	"zenhack.net/go/tempest/internal/server/market"
 	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/tempest/internal/server/settings"
@@ -255,6 +256,18 @@ type server struct {
 	// eventsCloseOnce makes closing idempotent across listeners.
 	eventStreamsClosed chan struct{}
 	eventsCloseOnce    sync.Once
+
+	// Inbound SMTP listener (M17-05). inboundSMTP is nil when disabled;
+	// stopInboundSMTP is called by Release before the database closes.
+	inboundSMTPMu   sync.Mutex
+	inboundSMTP     *mail.InboundServer
+	inboundSMTPAddr string
+	inboundSMTPTLS  bool
+
+	// Cached HackEmailSession capabilities, one per grain, reused across
+	// deliveries and released when the container stops (M17-05 R8).
+	hackMailMu       sync.Mutex
+	hackMailSessions map[types.GrainID]*hackMailSession
 }
 
 // Server state that requires synchronization when accessed by multiple goroutines;
@@ -824,6 +837,18 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/mailbox/disable").Methods("POST").
 		HandlerFunc(s.handleGrainMailboxDisable)
 
+	// Inbound mail (M17-05): the grain-scoped listing and raw fetch plus the
+	// session+CSRF read/delete operations. The fetch route never changes
+	// read state; it always answers as a raw attachment.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/mail").Methods("GET").
+		HandlerFunc(s.handleGrainMailList)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/mail/{messageId}").Methods("GET").
+		HandlerFunc(s.handleGrainMailFetch)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/mail/{messageId}/read").Methods("POST").
+		HandlerFunc(s.handleGrainMailRead)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/mail/{messageId}").Methods("DELETE").
+		HandlerFunc(s.handleGrainMailDelete)
+
 	// API tokens (M6-03a): the shell's API tokens page lists the caller's
 	// tokens, creates one (the plaintext token is returned once) and revokes
 	// by the token hash id. Serving requests with a token is M6-03b.
@@ -1337,6 +1362,9 @@ func (s *server) grainTrashed(grainID types.GrainID) (bool, error) {
 func (s *server) dropGrainRuntime(grainID types.GrainID) (container.Container, bool) {
 	var killed container.Container
 	found := false
+	// The email receive capability belongs to the container that is about to
+	// die; a restarted container gets a fresh session (M17-05 R8).
+	s.releaseInboundMailSession(grainID)
 	s.state.With(func(st *serverState) {
 		if c, ok := st.containers.containersByGrainID[grainID]; ok {
 			killed = c
@@ -1429,6 +1457,10 @@ func (s *server) closeEventStreams() {
 }
 
 func (s *server) Release() {
+	// Stop inbound SMTP first so in-flight deliveries finish while the
+	// database is still open, and write the stop audit row.
+	s.stopInboundSMTP()
+	s.releaseAllInboundMailSessions()
 	// Stop the purge first and wait for it: a purge in flight uses the
 	// database, which is closed below.
 	if s.purgeCancel != nil {

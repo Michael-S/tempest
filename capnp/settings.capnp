@@ -522,4 +522,23 @@ const adminSettings: List(Setting) = [
     type = (text = void),
     default = (text = "536870912"),
   ),
+  ( # Address and port the inbound SMTP listener binds (M17-05). Loopback by
+    # default; binding a non-loopback address logs a warning because Tempest
+    # does not perform SPF/DKIM/DMARC checks (put a filtering MTA in front).
+    name = "INBOUND_SMTP_LISTEN",
+    type = (text = void),
+    default = (text = "127.0.0.1:2525"),
+  ),
+  ( # Optional PEM certificate and key enabling STARTTLS on the inbound SMTP
+    # listener (M17-05). Both must be set; inbound mail needs no AUTH and
+    # refuses plaintext authentication either way.
+    name = "INBOUND_SMTP_TLS_CERT_FILE",
+    type = (text = void),
+    default = (text = ""),
+  ),
+  ( # PEM private key matching INBOUND_SMTP_TLS_CERT_FILE (M17-05).
+    name = "INBOUND_SMTP_TLS_KEY_FILE",
+    type = (text = void),
+    default = (text = ""),
+  ),
 ];

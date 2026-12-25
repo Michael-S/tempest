@@ -278,6 +278,15 @@ source install.
 - **Email not delivered:** `SMTP_HOST`, `SMTP_PORT`, and `SMTP_USERNAME` must
   all be set; implicit TLS on port 465 is not supported; in demo mode all email
   is disabled. The admin SMTP test reports the relay's error verbatim.
+- **Inbound SMTP connection refused or 550/451:** check `INBOUND_MAIL_DOMAIN`
+  is set and `INBOUND_EMAIL_ENABLED` is not explicitly false; the listener binds
+  `INBOUND_SMTP_LISTEN` (default `127.0.0.1:2525`) and only starts at server
+  start, so restart after changing the domain, bind address, or TLS files. A
+  550 means the recipient domain is not served or the local part is unknown,
+  revoked, or disabled (all indistinguishable); a 451 is temporary (rate limit
+  or storage failure) and the upstream MTA should retry. 552 is the 25 MiB or
+  100-recipient limit. Tempest does not validate SPF/DKIM/DMARC, so configure
+  that on the upstream MTA.
 - **Server exits with database newer error:** the binary is older than the
   database schema (`ErrDatabaseNewer`). Upgrade the binary; do not edit the
   schema version. Restore a pre-upgrade backup if you must go back.

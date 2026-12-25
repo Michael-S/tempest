@@ -16,7 +16,9 @@ import (
 	"capnproto.org/go/capnp/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"zenhack.net/go/tempest/capnp/email"
 	"zenhack.net/go/tempest/capnp/grain"
+	hacksession "zenhack.net/go/tempest/capnp/hack-session"
 	"zenhack.net/go/tempest/capnp/identity"
 	websession "zenhack.net/go/tempest/capnp/web-session"
 	"zenhack.net/go/tempest/internal/common/types"
@@ -55,6 +57,13 @@ type fakeMainView struct {
 	// webSessionServer, when set, is the WebSession capability NewSession
 	// returns. The default is unimplementedWebSession.
 	webSessionServer websession.WebSession_Server
+	// hackEmailServer, when set, is the HackEmailSession capability returned
+	// for a HackEmailSession newSession (M17-05). hackSessionErr makes
+	// newSession fail instead.
+	hackEmailServer hacksession.HackEmailSession_Server
+	hackSessionErr  error
+	gotSessionType  uint64
+	newSessionCalls int
 	// dropMu guards gotDroppedIDs, which records the object ids
 	// MainView.drop was called with (in call order).
 	dropMu        sync.Mutex
@@ -143,6 +152,8 @@ func (v *fakeMainView) NewSession(ctx context.Context, p grain.UiView_newSession
 	if err != nil {
 		return err
 	}
+	v.newSessionCalls++
+	v.gotSessionType = p.Args().SessionType()
 	perms, err := userInfo.Permissions()
 	if err != nil {
 		return err
@@ -181,6 +192,18 @@ func (v *fakeMainView) NewSession(ctx context.Context, p grain.UiView_newSession
 	if err != nil {
 		return err
 	}
+	if v.gotSessionType == hacksession.HackEmailSession_TypeID {
+		if v.hackSessionErr != nil {
+			return v.hackSessionErr
+		}
+		var hs hacksession.HackEmailSession_Server = unimplementedHackEmailSession{}
+		if v.hackEmailServer != nil {
+			hs = v.hackEmailServer
+		}
+		return results.SetSession(grain.UiSession(
+			hacksession.HackEmailSession_ServerToClient(hs),
+		))
+	}
 	var ws websession.WebSession_Server = unimplementedWebSession{}
 	if v.webSessionServer != nil {
 		ws = v.webSessionServer
@@ -201,6 +224,17 @@ func (v *fakeMainView) NewOfferSession(context.Context, grain.UiView_newOfferSes
 // unimplementedWebSession is a WebSession that is only ever constructed,
 // never called; the tests assert on the parameters newSession received.
 type unimplementedWebSession struct{}
+
+// unimplementedHackEmailSession is the default HackEmailSession response for
+// tests that only care about other session types.
+type unimplementedHackEmailSession struct{}
+
+func (unimplementedHackEmailSession) Send(context.Context, email.EmailSendPort_send) error {
+	return errors.New("unimplemented hack email session")
+}
+func (unimplementedHackEmailSession) HintAddress(context.Context, email.EmailSendPort_hintAddress) error {
+	return nil
+}
 
 var errUnimplementedWebSession = errors.New("unimplemented")
 

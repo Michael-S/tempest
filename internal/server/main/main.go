@@ -84,6 +84,12 @@ func Main() {
 	// Demo mode (M5-07): start the periodic reset job only when explicitly
 	// enabled. startDemoReset logs a warning so a demo instance is loud.
 	srv.startDemoReset()
+	// Inbound SMTP (M17-05) starts only when INBOUND_MAIL_DOMAIN is configured
+	// and inbound mail is enabled; a bind failure is logged without taking
+	// the HTTP server down (M17-06 shows the status to admins).
+	if err := srv.startInboundSMTP(); err != nil {
+		lg.Error("inbound SMTP listener unavailable", "error", err)
+	}
 	if srv.offlineModeEnabled() {
 		lg.Info("OFFLINE_MODE enabled: server-initiated network fetches are disabled")
 	}

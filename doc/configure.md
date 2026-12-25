@@ -88,10 +88,13 @@ start.
 | `SAML_EMAIL_ATTR` | text | `email` | yes | Attribute carrying the user's email address. A signed assertion's address is authoritative for account linking (like a TLS LDAP bind). |
 | `SAML_DISPLAY_NAME_ATTR` | text | `displayName` | yes | Attribute carrying the user's display name. |
 | `SAML_GROUPS_ATTR` | text | `groups` | yes | Multi-valued attribute listing the user's groups. Values are matched exactly against the shared `/admin/ldap` group-to-role mappings. |
-| `INBOUND_MAIL_DOMAIN` | text | empty | no | Domain that grain inbound-mail addresses are created under (`<random>@<domain>`). Empty disables all inbound mail; revoked addresses still stop resolving when a domain is configured. |
-| `INBOUND_EMAIL_ENABLED` | bool | `false` | no | Enable inbound mail. Defaults to false unless `INBOUND_MAIL_DOMAIN` is set (an unset flag then means enabled); an explicit `false` keeps inbound mail off even when a domain is configured. |
+| `INBOUND_MAIL_DOMAIN` | text | empty | yes | Domain that grain inbound-mail addresses are created under (`<random>@<domain>`). Empty disables all inbound mail and the SMTP listener; revoked addresses still stop resolving when a domain is configured. Changing it starts/stops the listener on the next restart. |
+| `INBOUND_EMAIL_ENABLED` | bool | `false` | no | Enable inbound mail. Defaults to false unless `INBOUND_MAIL_DOMAIN` is set (an unset flag then means enabled); an explicit `false` keeps inbound mail off even when a domain is configured. Read live. |
 | `INBOUND_EMAIL_MAX_MESSAGES` | text | `1000` | no | Maximum number of stored messages per mailbox; the oldest are evicted first. |
 | `INBOUND_EMAIL_MAX_BYTES` | text | `536870912` | no | Maximum stored message bytes per mailbox (default 500 MiB); the oldest are evicted first. |
+| `INBOUND_SMTP_LISTEN` | text | `127.0.0.1:2525` | yes | Address and port for the inbound SMTP listener (`host:port`). Loopback by default; binding a non-loopback address logs a warning because Tempest does not validate SPF, DKIM, or DMARC. See [Inbound mail](#inbound-mail). |
+| `INBOUND_SMTP_TLS_CERT_FILE` | text | empty | yes | PEM certificate for optional STARTTLS on the inbound SMTP listener. Set together with `INBOUND_SMTP_TLS_KEY_FILE`. |
+| `INBOUND_SMTP_TLS_KEY_FILE` | text | empty | yes | PEM private key for optional STARTTLS on the inbound SMTP listener. Set together with `INBOUND_SMTP_TLS_CERT_FILE`. |
 | `ACME_DIRECTORY_URL` | text | `https://acme-v02.api.letsencrypt.org/directory` | yes | ACME directory for automatic certificates. Defaults to Let's Encrypt production. |
 | `ACME_DNS_PROVIDER` | text | empty | yes | lego DNS provider name for DNS-01. Setting it enables ACME (with `ACME_EMAIL` and the directory). Provider credentials are read from the process environment, not the database. See [TLS](tls.md). |
 | `ACME_EMAIL` | text | empty | yes | Contact address for ACME expiry notices. An empty value logs a warning when ACME is enabled. |
@@ -168,6 +171,49 @@ grain can write past its quota between measurements, and the refusal takes
 effect at the next tick. The grain page in the shell and `/admin/grains` show
 the measured usage, the effective limit, and whether the filesystem project
 quota is enforcing it.
+
+## Inbound mail
+
+Inbound mail is opt-in: set `INBOUND_MAIL_DOMAIN` to the domain you delegate to
+Tempest (for example `mail.example.com`) and make sure inbound mail is not
+disabled by `INBOUND_EMAIL_ENABLED=false`. Tempest then runs an SMTP listener
+on `INBOUND_SMTP_LISTEN` (loopback `127.0.0.1:2525` by default) and accepts
+mail for the per-grain addresses `<random>@<domain>`. Putting a filtering MTA
+in front and forwarding to that listener is the expected deployment.
+
+The listener is **not** a full mailbox server:
+
+- It performs no SPF, DKIM, or DMARC validation. Your upstream MTA must
+  authenticate and filter mail before forwarding it to Tempest.
+- It requires no SMTP authentication and never accepts plaintext passwords;
+  enable STARTTLS by setting `INBOUND_SMTP_TLS_CERT_FILE` and
+  `INBOUND_SMTP_TLS_KEY_FILE` together.
+- It refuses recipient domains other than `INBOUND_MAIL_DOMAIN` (no open
+  relay) and answers unknown, revoked, and disabled local parts identically
+  with 550. Messages from a sender whose envelope domain equals
+  `INBOUND_MAIL_DOMAIN` are refused.
+- Limits: 25 MiB per message, 100 recipients per transaction, one message per
+  second per envelope sender, and 5 concurrent sessions. Over-limit messages
+  get 552; temporary storage failures get 451 and leave no rows or files.
+- Binding a non-loopback address logs a warning at startup.
+
+An accepted message is stored as raw `message/rfc822`, delivered to the app
+through the Sandstorm `HackEmailSession` receive capability (best effort; a
+failed app delivery never rejects the SMTP transaction), and recorded as an
+unread activity row. Access it through the session-authenticated routes:
+
+- `GET /grain/{id}/mail` lists message metadata;
+- `GET /grain/{id}/mail/{messageId}` returns the raw message as an attachment
+  (`message/rfc822`, `Content-Disposition: attachment`, `nosniff`) and never
+  changes read state;
+- `POST /grain/{id}/mail/{messageId}/read` and
+  `DELETE /grain/{id}/mail/{messageId}` mark read / delete, and require the
+  session's `X-Tempest-CSRF` header.
+
+Messages and addresses are part of the configured `INBOUND_EMAIL_MAX_*`
+storage limits; the oldest messages are evicted first. A grain owner can
+create, rotate, or disable the address through the owner-only routes
+`/grain/{id}/mailbox` (see [Sharing](sharing.md)).
 
 ## Environment file format
 
