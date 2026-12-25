@@ -24,6 +24,7 @@ func initStorage() {
 	util.Chkfatal(os.MkdirAll(config.BackupsDir, 0700))
 	util.Chkfatal(os.MkdirAll(config.AvatarsDir, 0700))
 	util.Chkfatal(os.MkdirAll(config.OrgsDir, 0700))
+	util.Chkfatal(os.MkdirAll(config.MailDir, 0700))
 }
 
 // configureTempDir points the process's temporary directory, and SQLite's

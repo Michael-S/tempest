@@ -331,6 +331,20 @@ func (tx Tx) PermanentlyDeleteGrain(grainID types.GrainID) error {
 	); err != nil {
 		return exc.WrapError("PermanentlyDeleteGrain: apiTokens", err)
 	}
+	// M17-04: a grain's inbound mailboxes and messages die with it. The
+	// message rows are deleted explicitly (like the rows above) so the
+	// purge is complete even where foreign-key enforcement is off; the
+	// caller removes the files under the mail directory.
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM mailMessages WHERE grainId = ?`, grainID,
+	); err != nil {
+		return exc.WrapError("PermanentlyDeleteGrain: mailMessages", err)
+	}
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM mailboxes WHERE grainId = ?`, grainID,
+	); err != nil {
+		return exc.WrapError("PermanentlyDeleteGrain: mailboxes", err)
+	}
 	if _, err := tx.sqlTx.Exec(
 		`DELETE FROM grains WHERE id = ?`, grainID,
 	); err != nil {

@@ -51,6 +51,55 @@ var migrations = []Migration{
 	{Version: 18, Description: "grains.memoryMax/cpuMax", Up: upgradeGrainLimits},
 	{Version: 19, Description: "grains.diskQuota/diskUsed/diskOverQuota/projectId", Up: upgradeGrainDiskQuota},
 	{Version: 20, Description: "groupRoleMap", Up: upgradeGroupRoleMap},
+	{Version: 21, Description: "mailboxes", Up: upgradeMailboxes},
+}
+
+// upgradeMailboxes creates the inbound-mail tables (M17-04).
+//
+// mailboxes is one row per address history entry: the active row for a grain
+// has revokedAt NULL and at most one active row may exist per grain (enforced
+// by a partial unique index). Rotating revokes the old row and inserts a new
+// one carrying rotatedFrom = old id; revoked rows stay for audit/history.
+//
+// mailMessages is one row per stored message. The raw RFC 822 message lives on
+// disk at the relative path in "path" (under <localstatedir>/sandstorm/mail);
+// the row is inserted only after the file exists, so a row never points at a
+// missing file. Deleting a mailbox cascades its message rows (and the files
+// are removed by the caller after the transaction commits).
+func upgradeMailboxes(tx *sql.Tx) error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS mailboxes (
+			id TEXT PRIMARY KEY NOT NULL,
+			grainId TEXT NOT NULL REFERENCES grains(id) ON DELETE CASCADE,
+			createdAt INTEGER NOT NULL,
+			revokedAt INTEGER,
+			rotatedFrom TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS mailboxes_grain ON mailboxes(grainId)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS mailboxes_one_active
+			ON mailboxes(grainId) WHERE revokedAt IS NULL`,
+		`CREATE TABLE IF NOT EXISTS mailMessages (
+			id TEXT PRIMARY KEY NOT NULL,
+			mailboxId TEXT NOT NULL REFERENCES mailboxes(id) ON DELETE CASCADE,
+			grainId TEXT NOT NULL,
+			receivedAt INTEGER NOT NULL,
+			size INTEGER NOT NULL,
+			path TEXT NOT NULL,
+			messageId TEXT,
+			sender TEXT,
+			subject TEXT,
+			readAt INTEGER
+		)`,
+		`CREATE INDEX IF NOT EXISTS mailMessages_mailbox_received
+			ON mailMessages(mailboxId, receivedAt)`,
+		`CREATE INDEX IF NOT EXISTS mailMessages_grain ON mailMessages(grainId)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // upgradeGroupRoleMap creates the LDAP group-to-role mapping table (M17-02).

@@ -88,6 +88,10 @@ start.
 | `SAML_EMAIL_ATTR` | text | `email` | yes | Attribute carrying the user's email address. A signed assertion's address is authoritative for account linking (like a TLS LDAP bind). |
 | `SAML_DISPLAY_NAME_ATTR` | text | `displayName` | yes | Attribute carrying the user's display name. |
 | `SAML_GROUPS_ATTR` | text | `groups` | yes | Multi-valued attribute listing the user's groups. Values are matched exactly against the shared `/admin/ldap` group-to-role mappings. |
+| `INBOUND_MAIL_DOMAIN` | text | empty | no | Domain that grain inbound-mail addresses are created under (`<random>@<domain>`). Empty disables all inbound mail; revoked addresses still stop resolving when a domain is configured. |
+| `INBOUND_EMAIL_ENABLED` | bool | `false` | no | Enable inbound mail. Defaults to false unless `INBOUND_MAIL_DOMAIN` is set (an unset flag then means enabled); an explicit `false` keeps inbound mail off even when a domain is configured. |
+| `INBOUND_EMAIL_MAX_MESSAGES` | text | `1000` | no | Maximum number of stored messages per mailbox; the oldest are evicted first. |
+| `INBOUND_EMAIL_MAX_BYTES` | text | `536870912` | no | Maximum stored message bytes per mailbox (default 500 MiB); the oldest are evicted first. |
 | `ACME_DIRECTORY_URL` | text | `https://acme-v02.api.letsencrypt.org/directory` | yes | ACME directory for automatic certificates. Defaults to Let's Encrypt production. |
 | `ACME_DNS_PROVIDER` | text | empty | yes | lego DNS provider name for DNS-01. Setting it enables ACME (with `ACME_EMAIL` and the directory). Provider credentials are read from the process environment, not the database. See [TLS](tls.md). |
 | `ACME_EMAIL` | text | empty | yes | Contact address for ACME expiry notices. An empty value logs a warning when ACME is enabled. |

@@ -812,6 +812,18 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/account/published-sites/{publicId}/unpublish").Methods("POST").
 		HandlerFunc(s.handleUnpublishSite)
 
+	// Inbound mail (M17-04): the grain owner's address state and mutations.
+	// The shell controls are completed in M17-06; the JSON routes are here
+	// with owner checks and the shell CSRF header.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/mailbox").Methods("GET").
+		HandlerFunc(s.handleGrainMailboxGet)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/mailbox/rotate").Methods("POST").
+		HandlerFunc(s.handleGrainMailboxRotate)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/mailbox/enable").Methods("POST").
+		HandlerFunc(s.handleGrainMailboxEnable)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/mailbox/disable").Methods("POST").
+		HandlerFunc(s.handleGrainMailboxDisable)
+
 	// API tokens (M6-03a): the shell's API tokens page lists the caller's
 	// tokens, creates one (the plaintext token is returned once) and revokes
 	// by the token hash id. Serving requests with a token is M6-03b.

@@ -50,6 +50,10 @@ var (
 	// SAMLSPKeyFile holds the SAML SP signing key and certificate (M17-03),
 	// persisted so the SP certificate an IdP imported survives a restart.
 	SAMLSPKeyFile = Localstatedir + "/sandstorm/saml-sp.key"
+
+	// MailDir holds inbound mail storage (M17-04): one directory per grain,
+	// then one per mailbox, then the raw .eml files.
+	MailDir = Localstatedir + "/sandstorm/mail"
 )
 
 // SetLocalstatedir replaces Localstatedir and recomputes every derived
@@ -71,4 +75,5 @@ func SetLocalstatedir(dir string) {
 	AcmeDir = dir + "/sandstorm/acme"
 	IndexDir = dir + "/sandstorm/index"
 	SAMLSPKeyFile = dir + "/sandstorm/saml-sp.key"
+	MailDir = dir + "/sandstorm/mail"
 }

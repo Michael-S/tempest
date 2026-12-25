@@ -495,4 +495,31 @@ const adminSettings: List(Setting) = [
     type = (text = void),
     default = (text = "groups"),
   ),
+
+  ( # Domain that inbound mail addresses are created under (M17-04). Empty
+    # disables all inbound mail. A grain's address is <mailboxId>@<domain>,
+    # where <mailboxId> is a random 22-character base64url token.
+    name = "INBOUND_MAIL_DOMAIN",
+    type = (text = void),
+    default = (text = ""),
+  ),
+  ( # Enable inbound mail (M17-04). Defaults to false unless
+    # INBOUND_MAIL_DOMAIN is set (then an unset value means enabled); an
+    # explicit false keeps inbound mail off even when a domain is configured.
+    name = "INBOUND_EMAIL_ENABLED",
+    type = (bool = void),
+    default = (bool = false),
+  ),
+  ( # Maximum number of stored messages per mailbox (M17-04). Older messages
+    # are evicted first when the limit is exceeded.
+    name = "INBOUND_EMAIL_MAX_MESSAGES",
+    type = (text = void),
+    default = (text = "1000"),
+  ),
+  ( # Maximum stored message bytes per mailbox (M17-04; default 500 MiB).
+    # Older messages are evicted first when the limit is exceeded.
+    name = "INBOUND_EMAIL_MAX_BYTES",
+    type = (text = void),
+    default = (text = "536870912"),
+  ),
 ];

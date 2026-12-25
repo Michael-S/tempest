@@ -76,6 +76,33 @@ func TestExistingDatabaseAdoptedAsV1(t *testing.T) {
 	assert.Equal(t, "https://old.example", value, "adoption must not lose data")
 }
 
+// TestMailboxMigrationUpgradesVersion20 covers M17-04's new tables on the
+// upgrade path: a database at version 20 is migrated in place by migration 21.
+func TestMailboxMigrationUpgradesVersion20(t *testing.T) {
+	sqlDB, _ := openMigrateTestDB(t)
+	// Stop before the mailboxes migration (version 21).
+	require.NoError(t, migrateList(sqlDB, quietLog(), migrations[:20]))
+	for _, table := range []string{"mailboxes", "mailMessages"} {
+		var n int
+		require.NoError(t, sqlDB.QueryRow(
+			`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table,
+		).Scan(&n))
+		assert.Zero(t, n, "%s must not exist before migration 21", table)
+	}
+
+	require.NoError(t, Migrate(sqlDB, quietLog()))
+	for _, table := range []string{"mailboxes", "mailMessages"} {
+		var n int
+		require.NoError(t, sqlDB.QueryRow(
+			`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table,
+		).Scan(&n))
+		assert.Equal(t, 1, n, "%s must be created by migration 21", table)
+	}
+	var version int
+	require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schemaVersion`).Scan(&version))
+	assert.Equal(t, LatestVersion(), version)
+}
+
 // TestPendingMigrationAppliedInOrder checks that pending migrations run in
 // version order and each records its version.
 func TestPendingMigrationAppliedInOrder(t *testing.T) {

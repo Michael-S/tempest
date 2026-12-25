@@ -38,6 +38,7 @@ type Dirs struct {
 	OrgsDir          string
 	IndexDir         string
 	DemoSandstormDir string
+	MailDir          string
 }
 
 type HTTPConfig struct {

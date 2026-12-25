@@ -148,5 +148,13 @@ func (s *server) purgeGrain(grainID types.GrainID) error {
 	if err := tx.PermanentlyDeleteGrain(grainID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// M17-04: drop the grain's stored inbound messages after the transaction
+	// committed, so a failed delete never removes files that rows still name.
+	if err := s.mailStore().RemoveGrainFiles(grainID); err != nil {
+		return fmt.Errorf("removing mail directory: %w", err)
+	}
+	return nil
 }

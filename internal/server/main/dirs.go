@@ -66,6 +66,10 @@ func (s *server) demoSandstormDir() string {
 	return firstDir(s.dirs.DemoSandstormDir, demoSandstormDir)
 }
 
+func (s *server) mailDir() string {
+	return firstDir(s.dirs.MailDir, mailDir)
+}
+
 // grainSandboxDir returns the grain's writable /var directory on the host.
 func (s *server) grainSandboxDir(grainID types.GrainID) string {
 	return filepath.Join(s.grainsDir(), string(grainID), "sandbox")
