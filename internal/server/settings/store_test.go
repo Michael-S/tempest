@@ -114,6 +114,10 @@ func TestRestartRequiredSetting(t *testing.T) {
 		// M3-05: providers are built at startup.
 		"GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
 		"GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "OAUTH_REDIRECT_BASE",
+		// M17-01: the OIDC provider is built at startup too.
+		"OIDC_ENABLED", "OIDC_ISSUER_URL", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET",
+		"OIDC_SCOPES", "OIDC_AUTHORIZATION_ENDPOINT", "OIDC_TOKEN_ENDPOINT",
+		"OIDC_USERINFO_ENDPOINT", "OIDC_JWKS_ENDPOINT", "OIDC_DISPLAY_NAME",
 	} {
 		if !RestartRequired(name) {
 			t.Errorf("RestartRequired(%q) = false, want true", name)

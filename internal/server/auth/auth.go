@@ -47,6 +47,10 @@ type State struct {
 	// InviteToken is set when the login started from an invite link. The
 	// callback applies it to the account it creates.
 	InviteToken string
+
+	// Nonce is the OpenID Connect nonce sent to the provider and compared
+	// with the ID token's `nonce` claim. It is unused by other providers.
+	Nonce string
 }
 
 // A Result is what a provider returns after validating its callback. The
@@ -79,6 +83,13 @@ type Provider interface {
 	// profile data to apply on first login. state is the value from the
 	// sealed cookie, so it can be trusted for PKCE and invite data.
 	HandleCallback(r *http.Request, state State) (Result, error)
+}
+
+// A DisplayNamer is a Provider with a configured human-readable label (the
+// generic OIDC provider uses OIDC_DISPLAY_NAME). Callers fall back to the
+// provider type when a provider does not implement it.
+type DisplayNamer interface {
+	DisplayName() string
 }
 
 // Registry is the set of providers whose routes are installed. It is safe for
@@ -196,7 +207,11 @@ func NewState(inviteToken string) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	return State{Value: value, PKCEVerifier: verifier, InviteToken: inviteToken}, nil
+	nonce, err := randomBase64(32)
+	if err != nil {
+		return State{}, err
+	}
+	return State{Value: value, PKCEVerifier: verifier, InviteToken: inviteToken, Nonce: nonce}, nil
 }
 
 // PKCEChallenge is the S256 code challenge for the state's verifier.

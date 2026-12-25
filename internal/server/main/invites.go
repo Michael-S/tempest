@@ -16,6 +16,7 @@ import (
 	"zenhack.net/go/tempest/capnp/identity"
 	"zenhack.net/go/tempest/internal/browser/intl"
 	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/server/auth"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
@@ -138,8 +139,8 @@ func (s *server) handleSignupForm(w http.ResponseWriter, req *http.Request) {
 // providers whose settings are configured are listed: a dead button that
 // 404s is worse than no button.
 type signupProvider struct {
-	Type  string
-	Label string
+	Type  string `json:"type"`
+	Label string `json:"label"`
 }
 
 // providerLabels are the human names of the login providers. A provider
@@ -155,7 +156,9 @@ func (s *server) signupProviders() []signupProvider {
 	ret := make([]signupProvider, 0, len(all))
 	for _, p := range all {
 		label, ok := providerLabels[p.Type()]
-		if !ok {
+		if named, isNamed := p.(auth.DisplayNamer); isNamed && named.DisplayName() != "" {
+			label = named.DisplayName()
+		} else if !ok {
 			t := p.Type()
 			label = strings.ToUpper(t[:1]) + t[1:]
 		}

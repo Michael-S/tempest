@@ -287,6 +287,15 @@ export function createShellView(root, options = {}) {
   tokenSection.appendChild(tokenInput);
   tokenSection.appendChild(loginButton);
 
+  // Generic/OAuth provider buttons (M17-01): links start /login/<type>.
+  // The server lists only providers whose settings are configured.
+  const providerSection = el("div", { class: "login-providers" });
+  const providerHeading = el("p", { class: "login-providers__heading" });
+  const providerList = el("ul", { class: "login-providers__list" });
+  providerSection.appendChild(providerHeading);
+  providerSection.appendChild(providerList);
+
+  loginForm.appendChild(providerSection);
   loginForm.appendChild(devForm);
   loginForm.appendChild(emailSection);
   loginForm.appendChild(tokenSection);
@@ -295,6 +304,7 @@ export function createShellView(root, options = {}) {
   let navKey = null;
   let lastL10n = null;
   let demoBannerSig = null;
+  let providerSig = null;
   let pageKind = null;
   let pageNode = null;
   let placeholderText = null;
@@ -346,6 +356,32 @@ export function createShellView(root, options = {}) {
     setHidden(tokenSection, !lf.tokenSent);
     setHidden(devForm, !st.devLoginEnabled);
     setAttr(sendButton, "disabled", !address.includes("@"));
+
+    const providers =
+      st.session && Array.isArray(st.session.providers)
+        ? st.session.providers.filter((p) => p && p.type)
+        : [];
+    const providerKey =
+      JSON.stringify(providers.map((p) => [String(p.type), String(p.label || "")])) +
+      "|" +
+      (st.locale || "");
+    if (providerKey !== providerSig) {
+      providerSig = providerKey;
+      setText(providerHeading, t("login.or_providers"));
+      replaceChildren(
+        providerList,
+        providers.map((p) => {
+          const label = p.label || String(p.type);
+          const link = el(
+            "a",
+            { href: "/login/" + encodeURIComponent(p.type) },
+            t("login.continue_with", label)
+          );
+          return el("li", null, link);
+        })
+      );
+    }
+    setHidden(providerSection, providers.length === 0);
     setAttr(loginButton, "disabled", (lf.tokenInput || "") === "");
   }
 

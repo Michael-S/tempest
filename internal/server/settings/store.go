@@ -222,6 +222,18 @@ var restartRequiredSettings = map[string]bool{
 	"GITHUB_CLIENT_ID":     true,
 	"GITHUB_CLIENT_SECRET": true,
 	"OAUTH_REDIRECT_BASE":  true,
+	// Generic OIDC provider settings (M17-01) are also read when the login
+	// providers are built at startup.
+	"OIDC_ENABLED":                true,
+	"OIDC_ISSUER_URL":             true,
+	"OIDC_CLIENT_ID":              true,
+	"OIDC_CLIENT_SECRET":          true,
+	"OIDC_SCOPES":                 true,
+	"OIDC_AUTHORIZATION_ENDPOINT": true,
+	"OIDC_TOKEN_ENDPOINT":         true,
+	"OIDC_USERINFO_ENDPOINT":      true,
+	"OIDC_JWKS_ENDPOINT":          true,
+	"OIDC_DISPLAY_NAME":           true,
 	// Demo mode (M5-07): the reset job is started at startup and reads its
 	// interval then. OFFLINE_MODE is read per check, though ACME also reads
 	// it during startup TLS setup (a change applies on the next restart).

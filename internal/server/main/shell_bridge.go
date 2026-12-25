@@ -49,15 +49,16 @@ func (s *server) shellSessionForRequest(
 }
 
 type shellBootstrapResponse struct {
-	CSRF              string `json:"csrf"`
-	HasUser           bool   `json:"hasUser"`
-	IsAdmin           bool   `json:"isAdmin"`
-	IsAnonymous       bool   `json:"isAnonymous"`
-	Locale            string `json:"locale"`
-	DemoBannerText    string `json:"demoBannerText"`
-	DemoResetInterval string `json:"demoResetInterval"`
-	Offline           bool   `json:"offline"`
-	DevLoginEnabled   bool   `json:"devLoginEnabled"`
+	CSRF              string           `json:"csrf"`
+	HasUser           bool             `json:"hasUser"`
+	IsAdmin           bool             `json:"isAdmin"`
+	IsAnonymous       bool             `json:"isAnonymous"`
+	Locale            string           `json:"locale"`
+	DemoBannerText    string           `json:"demoBannerText"`
+	DemoResetInterval string           `json:"demoResetInterval"`
+	Offline           bool             `json:"offline"`
+	DevLoginEnabled   bool             `json:"devLoginEnabled"`
+	Providers         []signupProvider `json:"providers"`
 }
 
 // handleShellBootstrap implements GET /shell/api/bootstrap. It mirrors the
@@ -81,6 +82,7 @@ func (s *server) handleShellBootstrap(w http.ResponseWriter, req *http.Request) 
 	bannerText, resetInterval := demoBannerInfo(s.settings)
 	offline := s.offlineModeEnabled()
 	devLoginEnabled := s.devLoginEnabled()
+	providers := s.signupProviders()
 	locale := requestLocale(req)
 
 	sess, err := s.shellSessionForRequest(w, req, true)
@@ -125,6 +127,7 @@ func (s *server) handleShellBootstrap(w http.ResponseWriter, req *http.Request) 
 		DemoResetInterval: resetInterval,
 		Offline:           offline,
 		DevLoginEnabled:   devLoginEnabled,
+		Providers:         providers,
 	})
 }
 

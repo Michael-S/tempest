@@ -83,10 +83,12 @@ func beginFakeAuth(t *testing.T, srv *server, p auth.Provider, inviteToken strin
 	req.AddCookie(cookie)
 	require.NoError(t, session.ReadCookie(srv.sessionStore, req, &payload))
 	require.NotEmpty(t, payload.PKCEVerifier, "begin must store a PKCE verifier")
+	require.NotEmpty(t, payload.Nonce, "begin must store an OIDC nonce")
 	return cookie, auth.State{
 		Value:        payload.State,
 		PKCEVerifier: payload.PKCEVerifier,
 		InviteToken:  payload.InviteToken,
+		Nonce:        payload.Nonce,
 	}
 }
 

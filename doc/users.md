@@ -30,6 +30,18 @@ visitor accounts with no login credential (see [Sharing](sharing.md)).
   `<OAUTH_REDIRECT_BASE or BASE_URL>/login/{google,github}/callback` and must
   match the provider registration exactly. The OAuth settings are
   restart-required.
+- **Generic OpenID Connect** when `OIDC_ENABLED=true` and the issuer, client id,
+  client secret and redirect base are configured: the provider's discovery
+  document (`<OIDC_ISSUER_URL>/.well-known/openid-configuration`) supplies the
+  authorization, token, userinfo and JWKS endpoints unless the explicit
+  `OIDC_*_ENDPOINT` settings are set. The callback URL is
+  `<OAUTH_REDIRECT_BASE or BASE_URL>/login/oidc/callback`. ID tokens are
+  verified against the provider's JWKS (`iss`, `aud`, `exp`, `nbf` and the
+  nonce are checked), and only a verified email claim may link to an existing
+  account. Credentials are stored as `<issuer>|<sub>`; no provider tokens are
+  stored. `OIDC_DISPLAY_NAME` sets the button label. All OIDC settings are
+  restart-required; missing or invalid settings disable the provider with one
+  startup warning.
 
 See [Configure](configure.md) for the SMTP and OAuth settings.
 
@@ -57,8 +69,8 @@ an unused invite makes its link stop working; an already-used invite is marked
 used.
 
 An invite link accepts a dev name on the signup form, or the invitee can
-continue with a configured OAuth provider with `?invite=` carried through the
-login state. An existing account signing in with a provider is linked by a
+continue with a configured login provider (Google, GitHub, or generic OIDC)
+with `?invite=` carried through the login state. An existing account signing in with a provider is linked by a
 verified email address when the email matches another credential; otherwise a
 new account is created with the invite's role.
 

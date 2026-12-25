@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	capnproto.org/go/capnp/v3 v3.1.0-alpha.2
 	github.com/go-acme/lego/v4 v4.35.2
+	github.com/go-jose/go-jose/v4 v4.1.6
 	github.com/gobwas/ws v1.5.0
 	github.com/gorilla/mux v1.8.1
 	// zstd compresses whole-server backups (M5-04). It was already in the
@@ -97,7 +98,6 @@ require (
 	github.com/go-acme/tencentclouddnspod v1.3.24 // indirect
 	github.com/go-acme/tencentedgdeone v1.3.38 // indirect
 	github.com/go-errors/errors v1.0.1 // indirect
-	github.com/go-jose/go-jose/v4 v4.1.6 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-ozzo/ozzo-validation/v4 v4.3.0 // indirect

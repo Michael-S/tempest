@@ -68,4 +68,9 @@ struct AuthState {
   issuedAt @4 :Int64;
   # Unix seconds at which the cookie was written. The server checks the
   # five-minute window itself; the cookie's Max-Age is only a hint.
+
+  nonce @5 :Text;
+  # OpenID Connect nonce sent as ?nonce= by OIDC logins and checked against
+  # the ID token's `nonce` claim. Cookies written before this field existed
+  # unseal with an empty string; non-OIDC providers do not use it.
 }

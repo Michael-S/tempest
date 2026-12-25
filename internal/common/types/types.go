@@ -58,6 +58,9 @@ const (
 	// GitHub OAuth login. The scoped id is GitHub's numeric user id.
 	GitHubCredential CredentialType = "github"
 
+	// OIDCCredential is the generic OpenID Connect login provider (M17-01).
+	OIDCCredential CredentialType = "oidc"
+
 	// Anonymous credential, minted by the server for a visitor who has no
 	// login (M2-05). Its scoped id is a random 128-bit token stored in the
 	// session cookie. The account behind it has role visitor and the

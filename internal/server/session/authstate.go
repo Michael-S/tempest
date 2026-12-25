@@ -16,6 +16,7 @@ type AuthState struct {
 	State        string `capnp:"state"`
 	PKCEVerifier string `capnp:"pkceVerifier"`
 	InviteToken  string `capnp:"inviteToken"`
+	Nonce        string `capnp:"nonce"`
 	IssuedAt     int64  `capnp:"issuedAt"`
 }
 

@@ -296,4 +296,64 @@ const adminSettings: List(Setting) = [
     type = (bool = void),
     default = (bool = false),
   ),
+
+  ( # Enable the generic OpenID Connect login provider (M17-01). Off by
+    # default; requires OIDC_ISSUER_URL, OIDC_CLIENT_ID,
+    # OIDC_CLIENT_SECRET and a redirect base (OAUTH_REDIRECT_BASE or
+    # BASE_URL). All OIDC settings are restart-required: providers are
+    # built at startup.
+    name = "OIDC_ENABLED",
+    type = (bool = void),
+    default = (bool = false),
+  ),
+  ( # OpenID Connect issuer URL. Its
+    # <issuer>/.well-known/openid-configuration document supplies the
+    # authorization, token, userinfo and JWKS endpoints when the explicit
+    # endpoint settings below are empty, and the issuer is checked against
+    # the ID token's `iss` claim and used to scope stored credentials
+    # (<issuer>|<sub>). Only http(s) URLs are accepted.
+    name = "OIDC_ISSUER_URL",
+    type = (text = void),
+  ),
+  ( # Generic OIDC client id. Changing it breaks links to existing OIDC
+    # credentials, which are scoped to the issuer plus the provider `sub`.
+    name = "OIDC_CLIENT_ID",
+    type = (text = void),
+  ),
+  ( # Generic OIDC client secret. Never logged.
+    name = "OIDC_CLIENT_SECRET",
+    type = (text = void),
+  ),
+  ( # Space-separated scopes requested from the OIDC provider. The default
+    # asks for the identity, profile and verified email.
+    name = "OIDC_SCOPES",
+    type = (text = void),
+    default = (text = "openid profile email"),
+  ),
+  ( # Optional explicit OIDC authorization endpoint; when empty it is read
+    # from OIDC_ISSUER_URL's discovery document. Only http(s) URLs are
+    # accepted.
+    name = "OIDC_AUTHORIZATION_ENDPOINT",
+    type = (text = void),
+  ),
+  ( # Optional explicit OIDC token endpoint; when empty it is read from
+    # OIDC_ISSUER_URL's discovery document. Only http(s) URLs are accepted.
+    name = "OIDC_TOKEN_ENDPOINT",
+    type = (text = void),
+  ),
+  ( # Optional explicit OIDC userinfo endpoint; when empty it is read from
+    # OIDC_ISSUER_URL's discovery document. Only http(s) URLs are accepted.
+    name = "OIDC_USERINFO_ENDPOINT",
+    type = (text = void),
+  ),
+  ( # Optional explicit OIDC JWKS endpoint; when empty it is read from
+    # OIDC_ISSUER_URL's discovery document. Only http(s) URLs are accepted.
+    name = "OIDC_JWKS_ENDPOINT",
+    type = (text = void),
+  ),
+  ( # Label shown on the generic OIDC login and signup buttons. Defaults to
+    # "OpenID Connect" when empty.
+    name = "OIDC_DISPLAY_NAME",
+    type = (text = void),
+  ),
 ];

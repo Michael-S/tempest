@@ -479,6 +479,49 @@ test("login form hides the dev form when DEV_LOGIN_ENABLED is off", () => {
   assert.equal(root.querySelector(".login-email").hasAttribute("hidden"), false);
 });
 
+test("login form shows configured provider buttons", () => {
+  const { root } = setup();
+  const view = createShellView(root, { dispatch, actions: {} });
+  setRenderer((st) => view.update(st));
+  state.session = {
+    hasUser: false,
+    isAdmin: false,
+    isAnonymous: true,
+    locale: "en",
+    providers: [],
+  };
+  state.showLogin = true;
+  view.update(state);
+
+  const providers = root.querySelector(".login-providers");
+  assert.ok(providers);
+  assert.equal(providers.hasAttribute("hidden"), true, "no provider means no section");
+
+  state.session = {
+    hasUser: false,
+    isAdmin: false,
+    isAnonymous: true,
+    locale: "en",
+    providers: [
+      { type: "google", label: "Google" },
+      { type: "oidc", label: "Acme SSO" },
+    ],
+  };
+  view.update(state);
+
+  assert.equal(providers.hasAttribute("hidden"), false);
+  assert.equal(
+    providers.querySelector(".login-providers__heading").textContent,
+    "Or continue with:"
+  );
+  const links = providers.querySelectorAll("a");
+  assert.equal(links.length, 2);
+  assert.equal(links[0].getAttribute("href"), "/login/google");
+  assert.equal(links[0].textContent, "Continue with Google");
+  assert.equal(links[1].getAttribute("href"), "/login/oidc");
+  assert.equal(links[1].textContent, "Continue with Acme SSO");
+});
+
 test("login email failure appends an error and keeps the address form", async () => {
   const { root } = setup();
   configureAPI({

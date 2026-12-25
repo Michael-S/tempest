@@ -55,6 +55,16 @@ start.
 | `GITHUB_CLIENT_ID` | text | empty | yes | GitHub OAuth app client id. With the secret, enables "log in with GitHub". |
 | `GITHUB_CLIENT_SECRET` | text | empty | yes | GitHub OAuth client secret. Write-only. |
 | `OAUTH_REDIRECT_BASE` | text | empty | yes | External base URL for OAuth callbacks (`<base>/login/{type}/callback`). Defaults to `BASE_URL`. Must exactly match the redirect URI registered with the provider. |
+| `OIDC_ENABLED` | bool | `false` | yes | Enable the generic OpenID Connect login provider. Requires `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and a redirect base (`OAUTH_REDIRECT_BASE` or `BASE_URL`). Disabled or incomplete settings log one startup warning and install no `/login/oidc` route. |
+| `OIDC_ISSUER_URL` | text | empty | yes | OpenID Connect issuer URL. Used to fetch `<issuer>/.well-known/openid-configuration` when the explicit endpoint settings are empty, to validate the ID token `iss` claim, and to scope stored credentials (`<issuer>|<sub>`). Only `http`/`https` URLs are accepted. |
+| `OIDC_CLIENT_ID` | text | empty | yes | Generic OIDC client id. Changing it breaks links to existing OIDC credentials, which are scoped to the issuer plus the provider `sub`. |
+| `OIDC_CLIENT_SECRET` | text | empty | yes | Generic OIDC client secret. Write-only; never logged. |
+| `OIDC_SCOPES` | text | `openid profile email` | yes | Space-separated scopes requested from the OIDC provider. |
+| `OIDC_AUTHORIZATION_ENDPOINT` | text | empty | yes | Optional explicit OIDC authorization endpoint; when empty it is read from the issuer's discovery document. Only `http`/`https` URLs are accepted. |
+| `OIDC_TOKEN_ENDPOINT` | text | empty | yes | Optional explicit OIDC token endpoint; when empty it is read from the issuer's discovery document. Only `http`/`https` URLs are accepted. |
+| `OIDC_USERINFO_ENDPOINT` | text | empty | yes | Optional explicit OIDC userinfo endpoint; when empty it is read from the issuer's discovery document. Only `http`/`https` URLs are accepted. |
+| `OIDC_JWKS_ENDPOINT` | text | empty | yes | Optional explicit OIDC JWKS endpoint; when empty it is read from the issuer's discovery document. ID-token signatures are verified against these keys. Only `http`/`https` URLs are accepted. |
+| `OIDC_DISPLAY_NAME` | text | empty | yes | Label shown on the OIDC login and signup buttons. Defaults to `OpenID Connect` when empty. |
 | `ACME_DIRECTORY_URL` | text | `https://acme-v02.api.letsencrypt.org/directory` | yes | ACME directory for automatic certificates. Defaults to Let's Encrypt production. |
 | `ACME_DNS_PROVIDER` | text | empty | yes | lego DNS provider name for DNS-01. Setting it enables ACME (with `ACME_EMAIL` and the directory). Provider credentials are read from the process environment, not the database. See [TLS](tls.md). |
 | `ACME_EMAIL` | text | empty | yes | Contact address for ACME expiry notices. An empty value logs a warning when ACME is enabled. |

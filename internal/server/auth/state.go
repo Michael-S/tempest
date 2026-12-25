@@ -58,6 +58,7 @@ func WriteStateCookie(
 		State:        st.Value,
 		PKCEVerifier: st.PKCEVerifier,
 		InviteToken:  st.InviteToken,
+		Nonce:        st.Nonce,
 		IssuedAt:     now.Unix(),
 	}
 	data, err := payload.Seal(store)
@@ -96,6 +97,7 @@ func ReadStateCookie(
 		Value:        payload.State,
 		PKCEVerifier: payload.PKCEVerifier,
 		InviteToken:  payload.InviteToken,
+		Nonce:        payload.Nonce,
 	}, time.Unix(payload.IssuedAt, 0), nil
 }
 

@@ -81,7 +81,7 @@ func Main() {
 	// /login/{type} routes here; a missing pair logs one warning and
 	// disables that provider. No route code is added by M3-05: the framework
 	// installs one pair per registered provider.
-	srv.authRegistry.Load(srv.settings, lg, auth.GoogleFactory(), auth.GitHubFactory())
+	srv.authRegistry.Load(srv.settings, lg, auth.GoogleFactory(), auth.GitHubFactory(), auth.OIDCFactory())
 
 	// Demo mode (M5-07): start the periodic reset job only when explicitly
 	// enabled. startDemoReset logs a warning so a demo instance is loud.
