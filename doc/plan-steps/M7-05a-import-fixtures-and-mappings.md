@@ -37,6 +37,7 @@ supported feature preserved, and `import_test.go` asserts the matrix row by row.
 | dev/email credentials | `credentials` | done | baseline |
 | OAuth credentials (google/github) | `credentials` (from `services.google.id` (string) and `services.github.id` (numeric, formatted as decimal text); same scoped ids the providers use, so a migrated user re-links) | done | M3-05 |
 | LDAP credentials | `credentials` (`type='ldap'`, `scopedId` = `services.ldap.id`, the user's directory DN; no password or email is imported, so the next LDAP bind lands on the same account) | done; covered by `TestImportLDAPCredential` | M17-02 |
+| SAML credentials | `credentials` (`type='saml'`, `scopedId` = `services.saml.id`, Sandstorm's bare assertion NameID; no tokens or attributes are imported, and the provider's issuer-scoped login falls back to that bare id, so the next SAML login lands on the same account) | done; covered by `TestImportSAMLCredential` | M17-03 |
 | LDAP group-to-role mappings (`groupRoleMap`) | no source data: Sandstorm has no group-role admin mapping table, so the table starts empty and every migrated LDAP user's role is refreshed from the directory on their next login | not imported | M17-02 |
 | packages (manifest, ready) | `packages` | done | baseline |
 | package `appId` | `packages.appId` (Sandstorm base32 text, copied verbatim) | done | M1-06 |

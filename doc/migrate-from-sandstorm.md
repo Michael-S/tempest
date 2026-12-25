@@ -112,6 +112,7 @@ read time.
 | dev/email credentials | `credentials` rows of type dev and email | — |
 | OAuth credentials (google/github) | `credentials` rows of type google and github, keeping the same scoped ids so the next login lands on the same account | — |
 | LDAP credentials | `credentials` rows of type ldap keyed by the user's directory DN (no password is imported); the next LDAP bind lands on the same account | — |
+| SAML credentials | `credentials` rows of type saml keyed by Sandstorm's bare `services.saml.id` (the assertion NameID); the next SAML login's issuer-scoped credential falls back to that bare id and lands on the same account | — |
 | LDAP group-to-role mappings (`groupRoleMap`) | not imported: Sandstorm has no group-role mapping table, so configure mappings on `/admin/ldap` and roles refresh from the directory at each user's next login | Users keep their imported roles until their next LDAP login, which recomputes the role from the directory and the new mappings. |
 | packages (manifest, ready) | `packages` rows marked ready, visible to every account (no owner) | — |
 | package `appId` | `packages.appId` copied verbatim from Sandstorm's base32 text | — |

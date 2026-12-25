@@ -182,12 +182,13 @@ Implemented 2026-12-25. Files:
   `verify.go`'s independent expectation counts it. `M7-05a` gained rows for
   LDAP credentials (done, `TestImportLDAPCredential`) and `groupRoleMap` (no
   source data); `doc/migrate-from-sandstorm.md` carries the matching rows for
-  `TestMigrateDocMatchesParityTable`. Existing unknown-service tests now use
-  SAML as the unsupported service.
+  `TestMigrateDocMatchesParityTable`. Existing unknown-service tests used SAML
+  as the unsupported service until M17-03 implemented SAML; they now use
+  `password`.
 - Operator docs: `doc/configure.md` (twelve settings), `doc/users.md` (LDAP
   login + mapping precedence/TLS/outage), `doc/develop/api-compat.md` (LDAP
-  implemented, SAML still deferred), `doc/index.md`, `doc/roadmap.md`,
-  `doc/migrate-from-sandstorm.md`, `env.sh.example`.
+  implemented; SAML later implemented in M17-03), `doc/index.md`,
+  `doc/roadmap.md`, `doc/migrate-from-sandstorm.md`, `env.sh.example`.
 
 Choices and deviations (numbered):
 

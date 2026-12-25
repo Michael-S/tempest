@@ -194,7 +194,7 @@ name; look the table up in the migration that creates it.
 | `M16-06` | implemented |
 | `M17-01` | implemented |
 | `M17-02` | implemented |
-| `M17-03` | planned |
+| `M17-03` | implemented |
 | `M17-04` | planned |
 | `M17-05` | planned |
 | `M17-06` | planned |
@@ -3424,8 +3424,14 @@ Ordering notes:
   explicit insecure override and one startup warning, credentials keyed by DN
   with no password stored, migration 20 `groupRoleMap` with admin confirmation
   in `/admin/ldap`, per-login role refresh with the last-admin guard, audit
-  actions `ldap.mapping.*`/`ldap.role`, legacy LDAP credential import);
-  next in plan order is `M17-03` (SAML login).
+  actions `ldap.mapping.*`/`ldap.role`, legacy LDAP credential import).
+  `M17-03` is implemented (SP-initiated SAML 2.0 at `/login/saml` with SP
+  metadata at `/saml/metadata`, signed AuthnRequest, mandatory single signed
+  assertion and request-id replay protection, lazy IdP metadata, shared
+  `groupRoleMap` mappings with `saml.role`/`saml.config` audit rows, persisted
+  SP signing key at `<localstatedir>/sandstorm/saml-sp.key`, legacy bare
+  `services.saml.id` import with a login fallback). Next in plan order is
+  `M17-04` (inbound email addresses).
 - Inbound mail is split into data, delivery, and UI; do not start M17-05 until
   M17-04's migration and storage semantics are merged.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
@@ -3518,10 +3524,12 @@ step is reopened.
   this is a recorded implementation difference, not a required change. If
   Tempest ever consumes Sandstorm's release bundles directly, GPG
   verification would be a new step.
-- **M3-06 (LDAP/SAML, deferred).** LDAP login was implemented in **M17-02**
+- **M3-06 (LDAP/SAML).** LDAP login was implemented in **M17-02**
   (including rejecting empty/blank/NUL passwords before binding and the TLS
-  rules). SAML remains deferred and planned as **M17-03**; keep the empty-
-  password/TLS constraints for any future SAML-adjacent work.
+  rules) and SAML 2.0 login in **M17-03** (SP-initiated only; signatures
+  mandatory; request IDs consumed once; clock skew 2 minutes, issue delay 5
+  minutes, request-id TTL 10 minutes). Keep the empty-password/TLS constraints
+  for any future SAML-adjacent work.
 - **M6-04 (inbound email, conditional).** When scheduled, include Sandstorm
   `dev`'s mailing-list/group address parsing (`90d4e6768`) and handling of
   `undisclosed-recipients` (`8eff5cc97`) in the SMTP receive/parser

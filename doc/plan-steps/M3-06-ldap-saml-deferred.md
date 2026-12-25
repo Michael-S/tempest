@@ -1,25 +1,25 @@
-# M3-06 - LDAP and SAML 2.0 (DEFERRED - do not implement before v1.0.0)
+# M3-06 - LDAP and SAML 2.0 (implemented as M17-02 and M17-03)
 
 Milestone: M3 - Accounts, auth providers, admin
 Plan item: M3.6
-Status: **deferred by decision 5 (2026-12-11)**
-Size: deferred (not in the first release)
+Status: implemented (LDAP as M17-02, SAML 2.0 as M17-03)
+Size: implemented in M17-02/M17-03
 Depends on: M3-04
 Blocks: nothing
 
 ## Why this file exists
 
 The plan lists LDAP and SAML as M3 work. LDAP was deferred out of the first
-release (decision 5) and later implemented as **M17-02**; SAML remains deferred
-and is planned as **M17-03**. This file keeps the original design constraints
-and the library notes for SAML.
+release (decision 5) and later implemented as **M17-02**; SAML was implemented
+as **M17-03**. This file keeps the original design constraints and the library
+notes for both providers.
 
-This file records the design constraints so that when the work is scheduled it
-does not require re-deriving them, and so nobody implements it early by mistake.
+This file records the original design constraints and the library notes so
+they do not need to be re-derived. Both providers are implemented; see
+`M17-02-ldap-login.md` and `M17-03-saml-login.md` for the implementation notes.
 
-**Do not start this step before v1.0.0 ships.** If a deployment requires SSO for
-the first release, stop and raise it - it changes the M3 estimate from 2 steps
-to 4 and needs an explicit decision.
+The original scheduling note (defer both out of the first release under
+decision 5) is historical: M17-02 and M17-03 later implemented them.
 
 ## What the framework already gives you
 
@@ -70,5 +70,5 @@ Both add a dependency and a CVE surface; pin versions and add them to
 
 ## Definition of done (when scheduled)
 
-Not applicable now. The gate for starting this work is: v1.0.0 shipped, and a
-named deployment requires it.
+Implemented by M17-02 and M17-03; the Definition of done and tests live in
+those step files.
