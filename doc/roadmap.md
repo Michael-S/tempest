@@ -6,6 +6,18 @@ whenever a plan step lands or is added.
 
 # Current status
 
+The M17 Sandstorm parity completion series (`M17-01` through `M17-29`) is
+planned in `doc/plan-steps/` and is not implemented yet. It covers the remaining
+self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
+inbound email, Sandstorm-format grain backups and transfers, grain standby,
+powerbox create-new/publish/cross-grain/attenuation/shareCap, Identity
+handoff, live-connection revocation, multi-view keyrings, legacy ApiSession,
+UDP networking, guest account conversion, a full `spk` CLI, admin system-log
+download, organization administration, bundle installation/default channels,
+alternative init support, and ARM64 sandbox support. See "M17 Sandstorm parity
+completion" in the plan index; the design choices recorded in
+`design_choices.md` are already applied to the step files.
+
 All milestones in `doc/plan-steps/` through M16 are implemented except the
 items listed under "Remaining and deferred" below. The M16 accessibility audit
 fix series (`M16-01` through `M16-06`) is implemented: it covers the

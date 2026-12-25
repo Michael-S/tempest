@@ -192,6 +192,35 @@ name; look the table up in the migration that creates it.
 | `M16-04` | implemented |
 | `M16-05` | implemented |
 | `M16-06` | implemented |
+| `M17-01` | planned |
+| `M17-02` | planned |
+| `M17-03` | planned |
+| `M17-04` | planned |
+| `M17-05` | planned |
+| `M17-06` | planned |
+| `M17-07` | planned |
+| `M17-08` | planned |
+| `M17-09` | planned |
+| `M17-10` | planned |
+| `M17-11` | planned |
+| `M17-12` | planned |
+| `M17-13` | planned |
+| `M17-14` | planned |
+| `M17-15` | planned |
+| `M17-16` | planned |
+| `M17-17` | planned |
+| `M17-18` | planned |
+| `M17-19` | planned |
+| `M17-20` | planned |
+| `M17-21` | planned |
+| `M17-22` | planned |
+| `M17-23` | planned |
+| `M17-24` | planned |
+| `M17-25` | planned |
+| `M17-26` | planned |
+| `M17-27` | planned |
+| `M17-28` | planned |
+| `M17-29` | planned |
 
 Update this table in the same commit as the step.
 
@@ -305,6 +334,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | M14 security audit follow-ups | 5 | P2 | Added 2026-12-22 from the follow-up audit of the M13 hardening fixes at commit `53d983d`: deferred backup-download blob cleanup, streaming backup download, longer package-upload body budget, documented opt-in for private-network install-by-URL, per-account restore slots. See "M14 security audit follow-ups" below. |
 | M15 HTTP/3 and QUIC | 3 | P2 | Added 2026-12-23: opt-in HTTP/3 (QUIC) listener on UDP `HTTPS_PORT`, handler chain compatibility and `Alt-Svc` advertisement, integration tests and operator docs. See "M15 HTTP/3 and QUIC" below. |
 | M16 accessibility audit fixes | 6 | P1/P2 | Added 2026-12-23 from the accessibility review of commit `763b228` (session audit plus live axe-core 4.10.2 run): shell metadata/landmarks/route focus, form labels/submission, live regions/action names/modal isolation, server template accessibility, non-text contrast, regression gates and audit record. See "M16 accessibility audit fixes" below. |
+| M17 Sandstorm parity | 29 | P1 | Added 2026-12-24 from the refreshed comparison against Sandstorm `dev` (`560c2ab4`): remaining identity providers, inbound mail, transfers, standby, powerbox/identity/revocation gaps, multi-view keyrings, legacy ApiSession, UDP, guest conversion, spk CLI, admin logs, org admins, packaging/init/ARM64. See "M17 Sandstorm parity completion" below. |
 
 ## Critical path
 
@@ -316,6 +346,15 @@ M0-02 -> M4-01 -> M4-02a -> M4-02b -> M4-03a -> M4-04a -> M4-04c -> M4-05
 M15-01 -> M15-02 -> M15-03
 M16-01 -> M16-02 -> M16-03 -> M16-04 -> M16-06
 M16-01 -> M16-05 -> M16-06
+M17-01 -> M17-03
+M17-04 -> M17-05 -> M17-06
+M17-07 -> M17-08 -> M17-09
+M17-10 -> M17-11
+M17-12 -> M17-13 -> M17-14
+M17-17 -> M17-18
+M17-22 -> M17-23
+M17-26 -> M17-27
+M17-01..M17-28 -> M17-29
 ```
 
 Notes on ordering that differ from the plan's numbering:
@@ -3321,6 +3360,85 @@ Ordering and coordination notes:
 - Implementing a step sets its `Status:` line to `implemented`, adds an
   Implementation notes section, and flips its row in the Progress table above
   (and the `doc/roadmap.md` status if it closes the milestone).
+
+## M17 Sandstorm parity completion
+
+Added 2026-12-24 from `~/Documents/projects/tempest_plan.md` comparing this
+repository at `9e1fb85` against Sandstorm `dev` at
+`560c2ab4568e9a6db5ddcb735143d2085c5f40a7`. The series closes the remaining
+self-hosted feature gaps. The design choices in `design_choices.md` at the
+repository root have been answered and are reflected in the step files; use the
+step file as the specification (the resolved non-default answers are recorded
+in the ordering notes below).
+
+Cross-cutting rules: all new settings are appended to `capnp/settings.capnp`
+(no field ordinals for list entries), secret settings use the existing
+`_SECRET`/`_PASSWORD` redaction path, any database schema change follows the
+legacy import parity rule in this file, and capability-schema changes append
+ordinals only. Shell work must update `en.json`, run
+`go generate ./internal/browser/intl/...`, and pass `./scripts/run-js-tests.sh`;
+server work must pass `make build`, `./scripts/run-tests.sh`, and
+`./scripts/doc-check.sh`. Privileged/network tests remain env-gated.
+
+| Step | File | Work | Priority | Depends on |
+|---|---|---|---|---|
+| `M17-01` | `M17-01-generic-oidc-provider.md` | Generic OIDC login provider with discovery, PKCE, verified-email linking | P1 | M3-04, M3-07a |
+| `M17-02` | `M17-02-ldap-login.md` | LDAP form login, TLS policy, group-to-role mapping/admin confirmation | P1 | M3-04, M3-07a |
+| `M17-03` | `M17-03-saml-login.md` | SP-initiated SAML login with signature/replay/timing validation | P1 | M17-01, M3-04, M3-07a |
+| `M17-04` | `M17-04-inbound-email-addresses.md` | Mailbox table, addresses, rotation/revocation, storage/eviction model | P1 | M4-06a, M5-03 |
+| `M17-05` | `M17-05-inbound-smtp-delivery.md` | SMTP listener, MIME parsing, limits, notification/fetch route and `HackEmailSession` delivery | P1 | M17-04 |
+| `M17-06` | `M17-06-inbound-email-shell-and-admin.md` | Grain mailbox shell controls and admin mail status/policy UI | P1 | M17-04, M17-05 |
+| `M17-07` | `M17-07-sandstorm-grain-backup-format.md` | Sandstorm-compatible grain backup zip reader/writer and format detection | P1 | M1-03a, M1-03b |
+| `M17-08` | `M17-08-grain-transfer-protocol.md` | Tokenized server-to-server grain transfer endpoints, SSRF pinning, staging | P1 | M17-07, M2-01, M5-01 |
+| `M17-09` | `M17-09-grain-transfer-shell-and-policy.md` | Transfer shell UI, admin policy and per-grain progress | P1 | M17-08 |
+| `M17-10` | `M17-10-grain-standby-lifecycle.md` | Idle grain standby/suspend and wake-on-request lifecycle | P1 | M4-05, M6-05a |
+| `M17-11` | `M17-11-grain-standby-ui-and-settings.md` | Standby status, per-grain/admin timeout controls | P2 | M17-10 |
+| `M17-12` | `M17-12-powerbox-create-new-and-publish-sources.md` | Full powerbox provider parity: sessions, manifest APIs, create-new/offer providers, quality matching | P1 | M4-04a, M4-04b, M4-04c |
+| `M17-13` | `M17-13-powerbox-cross-grain-offers-and-attenuation.md` | Cross-grain offers, persisted views, attenuated claims | P1 | M17-12 |
+| `M17-14` | `M17-14-powerbox-share-cap.md` | Implement `SandstormApi.shareCap` on shared grant/link rules | P1 | M17-12 |
+| `M17-15` | `M17-15-identity-capability-handoff.md` | Hand Identity capability to app sessions; activity mentions resolve | P1 | M4-01, M4-06a |
+| `M17-16` | `M17-16-open-connection-revocation.md` | Invalidate capabilities on already-open app connections | P1 | M4-03b |
+| `M17-17` | `M17-17-multiview-keyring-model.md` | First-class per-view keyring rows/backfill and listing queries | P1 | M4-02b, M1-02a |
+| `M17-18` | `M17-18-multiview-shell-and-sharing-ui.md` | Shell multi-view list/actions and view-aware sharing presentation | P1 | M17-17 |
+| `M17-19` | `M17-19-api-session-and-webkey-compatibility.md` | Legacy ApiSession/WebKey capability compatibility over API tokens | P1 | M6-03a, M6-03b |
+| `M17-20` | `M17-20-udp-ip-network.md` | UDP IpNetwork port capability with policy/audit/limits | P1 | M4-09a, M4-09b |
+| `M17-21` | `M17-21-guest-account-conversion.md` | Guest conversion and explicit merge preserving grains/shares | P1 | M2-03, M3-01, M3-02 |
+| `M17-22` | `M17-22-spk-cli-core.md` | Self-contained spk CLI: init/keygen/listkeys/getkey/pack/verify/unpack | P1 | M3-04, M1-06 |
+| `M17-23` | `M17-23-spk-dev-and-publish.md` | spk dev proxy, publish/query app-index workflow | P2 | M17-22, M6-01a |
+| `M17-24` | `M17-24-admin-system-log-download.md` | Admin log download with single-use hashed tokens | P2 | M3-07b, M5-02 |
+| `M17-25` | `M17-25-organization-admin-role.md` | Organization-scoped admin role and scoped org UI | P2 | M3-08 |
+| `M17-26` | `M17-26-installer-bundle-uninstall-and-channels.md` | Signed self-contained bundle, install/uninstall, default update channel | P2 | M5-02, M5-05a, M5-05b |
+| `M17-27` | `M17-27-alternative-init-service-support.md` | SysV/OpenRC service abstraction and logs fallback | P3 | M5-02, M17-26 |
+| `M17-28` | `M17-28-arm64-sandbox-support.md` | ARM64 seccomp filter and architecture-neutral sandbox build | P2 | M6-06 |
+| `M17-29` | `M17-29-parity-audit-and-close.md` | Reconcile docs/import parity/comparison and close M17 | P1 | M17-01..M17-28 |
+
+Ordering notes:
+
+- The identity-provider steps are independent after M3-04; run them in the
+  listed order so shared provider conventions settle before SAML. M17-03
+  depends on M17-01 only for provider conventions.
+- Inbound mail is split into data, delivery, and UI; do not start M17-05 until
+  M17-04's migration and storage semantics are merged.
+- Transfers depend on the Sandstorm backup format; do not ship the protocol
+  before the reader/writer and format detector exist.
+- Powerbox create-new/publish is the shared prerequisite for cross-grain
+  attenuation and shareCap; Identity handoff and open-connection revocation are
+  independent of powerbox and can run in parallel with it.
+- Multi-view data must land before the shell rows. The final audit step depends
+  on every M17 feature step, including the optional lower-priority packaging
+  and architecture steps; if a step is deferred, record it honestly in M17-29
+  rather than marking the milestone complete.
+- The design choices in `design_choices.md` were answered before
+  implementation and are already reflected in the step files. Non-default
+  answers: inbound mail delivers both the notification/fetch route and the
+  `HackEmailSession` capability (M17-05; the capability is receive-only and
+  read/delete use session-authenticated endpoints); grain standby treats only
+  in-flight requests as busy, not idle open tabs (M17-10); powerbox
+  `M17-12` covers full Sandstorm provider-schema parity in one step; and the
+  `spk` docs must state Tempest cannot sign apps for the legacy Sandstorm
+  market (M17-22/M17-23). All other questions use the recorded
+  recommendation. Update this note or the step files if a later decision
+  changes one of these.
 
 ## Step file template
 
