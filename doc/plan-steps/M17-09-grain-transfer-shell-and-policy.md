@@ -9,11 +9,12 @@ Status: planned
 
 ## Context
 
-M17-08 adds the transfer protocol, token storage, SSRF-safe download, and
-status rows. No UI exists to start an outgoing transfer, accept an incoming
-one, or configure which servers are allowed. The shell has an account/menu
-area and `/admin/settings`; use those patterns. Line numbers are as of commit
-`9e1fb85`.
+M17-08 adds the transfer protocol, token storage, SSRF-safe download, status
+rows, the five `TRANSFERS_*` settings and a documented JSON API under
+`/transfers/`. No shell UI exists yet to start an outgoing transfer, accept an
+incoming one, or configure which servers are allowed. The shell has an
+account/menu area and `/admin/settings`; use those patterns. Line numbers are
+as of commit `9e1fb85`.
 
 ## Goal
 
@@ -23,10 +24,12 @@ admins can disable or restrict inbound transfers.
 
 ## Requirements
 
-R1. Add settings for `TRANSFERS_ENABLED` (default true), `TRANSFERS_ALLOW_PRIVATE`
-   (default false), `TRANSFERS_MAX_BYTES`, `TRANSFERS_MAX_ACTIVE`, and an
-   optional allowlist of source/destination hosts. Document policy and restart
-   requirement if any.
+R1. The settings already exist from M17-08 (`TRANSFERS_ENABLED` default true,
+   `TRANSFERS_ALLOW_PRIVATE` default false, `TRANSFERS_MAX_BYTES`,
+   `TRANSFERS_MAX_ACTIVE`, and the `TRANSFERS_ALLOWED_HOSTS` allowlist; all
+   live-editable, and `settings.Validate` checks the numeric limits). Expose
+   them in the admin policy page and document any restart requirement if one
+   is introduced (none today).
 R2. Add shell routes and views for:
    - outgoing: choose owned live grains (or all), create a token, show/copy
      the destination URL and token once, cancel/expire;

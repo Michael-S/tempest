@@ -5,7 +5,7 @@ Plan item: M17.8
 Depends on: M17-07, M2-01, M5-01
 Blocks: M17-09
 Size: 3-4 days
-Status: planned
+Status: implemented (2026-12-25); see Implementation notes.
 
 ## Context
 
@@ -105,3 +105,113 @@ fake container/DB; no external network or privileged sandbox.
   grain; report per-grain status.
 - Tokens in query strings can leak in logs; use headers where the protocol
   allows and redact everywhere.
+
+## Implementation notes
+
+Implemented 2026-12-25. New files: `internal/server/database/transfers.go`
+(`Transfer`/`TransferGrain`/`LiveGrain` types and queries), migration **22**
+(`transfers` and `transferGrains` tables; next free version is **23**),
+`internal/server/main/transfers.go` (policy/settings helpers, token hashing,
+the `/transfers/...` handlers, SSRF-pinned client, background worker and purge
+hook), and `internal/server/main/transfers_test.go`. `server.go` registers the
+routes, lets `/transfers/` past `dispatchBearerToken` (so an outgoing token is
+not mistaken for an API token), caches the transfer policy transport, and
+cancels/waits transfer workers in `Release`; `purge.go` runs
+`expireAndCleanupTransfers` hourly; `backup.go` factors
+`encodeGrainBackupMetadataForFormat` out of `authorizeGrainBackup`;
+`database/admin.go`'s `DeleteAccount` deletes the account's transfers;
+`capnp/settings.capnp` adds five transfer settings (documented in
+`doc/configure.md` and `env.sh.example`), `settings.Validate` checks the two
+numeric limits, and `doc/transfers.md` (linked from `doc/index.md`,
+`mkdocs.yml`, `doc/backup.md`, `doc/configure.md`) documents the protocol,
+reachability and policy.
+
+Protocol summary: `POST /transfers/outgoing` returns a 64-hex token once and
+stores only its SHA-256 hash (`tokenHash`); `GET /transfers/list` and
+`GET /transfers/backup/{grainId}` authenticate only the Bearer header (an
+opaque 403 for missing/invalid/expired/cancelled tokens or a cookie alone),
+list only the owner's selected live grains, and stream the grain in the
+Sandstorm format (M17-07). `POST /transfers/incoming` previews the remote list
+without storing anything; with `grains` selected it creates an incoming
+transfer with per-grain `pending` rows and a background worker downloads each
+grain to a temp file bounded by `TRANSFERS_MAX_BYTES`, validates it as a
+Sandstorm backup, checks the app is installed via `packageForRestore`, and
+restores via `restoreGrainData`. `GET /transfers` and `GET /transfers/{id}`
+list/read the caller's transfers, and `POST /transfers/{incoming,outgoing}/{id}/cancel`
+cancels idempotently (the incoming worker's context is cancelled). Audit
+actions are `transfer.outgoing.create`, `transfer.incoming.create`,
+`transfer.backup`, `transfer.cancel`, `transfer.complete`, carrying transfer
+or grain ids and host/count details, never tokens.
+
+- **Settings (deviation 1).** R3 requires allowlist/size/concurrency policy,
+  so M17-08 adds the five settings M17-09 R1 named (`TRANSFERS_ENABLED`
+  default true, `TRANSFERS_ALLOW_PRIVATE` default false,
+  `TRANSFERS_MAX_BYTES` default 2 GiB, `TRANSFERS_MAX_ACTIVE` default 1,
+  `TRANSFERS_ALLOWED_HOSTS` empty). They are live-editable; invalid numeric
+  values fall back to the default with a warning and `settings.Validate`
+  rejects them on save. M17-09's R1 is updated to expose them in the admin
+  page rather than add them again.
+- **Incoming token storage (deviation 2).** R1 says tokens are stored only as
+  SHA-256 hashes. Outgoing tokens are hash-only; an incoming transfer must
+  present the remote bearer token again for every per-grain download, so the
+  remote token is stored sealed under the session key (`tokenSealed`, the
+  `sturdyRefs.token` precedent from M4-03a) and never logged. A database leak
+  alone cannot use it.
+- **Per-user quota (deviation 3).** Tempest has no account-level storage
+  quota (`DISK_QUOTA_BYTES` is per grain), so R3's quota/limit is enforced as
+  the per-transfer byte cap (`TRANSFERS_MAX_BYTES`), the per-account
+  concurrent incoming limit (`TRANSFERS_MAX_ACTIVE`, 429), and the normal
+  per-grain disk quota on restored grains.
+- **Token lifetime and cleanup (deviation 4).** Tokens expire after 24 hours
+  (package variable `transferTokenTTL`, shortened in tests) and can be
+  cancelled early. The hourly purge marks expired outgoing tokens expired and
+  deletes finished transfers (and their grain rows) older than 7 days.
+- **Incoming API shape (deviation 5).** `POST /transfers/incoming` is
+  two-phase: without `grains` it returns the remote list as a preview (nothing
+  stored), with `grains` it starts the pull (202). This serves M17-09's select
+  flow. An outgoing cancel route (`POST /transfers/outgoing/{id}/cancel`) is
+  added symmetrically although R2 named only the incoming one.
+- **Format (deviation 6).** The incoming worker requires a Sandstorm-format
+  backup (R4) and rejects a legacy `var/` backup; `/transfers/backup` always
+  writes Sandstorm format. Restore reuses M17-07's reader and staging path, so
+  traversal entries are rejected and a failure removes the temp download,
+  staging directory and any partial grain row.
+- **Metadata limits (deviation 7).** `lastUsed` is derived from the sandbox
+  directory mtime (`grains` has no lastUsed column) and `size` from
+  `grains.diskUsed` (which updates on the 5-minute disk-quota pass).
+- **Restart (deviation 8).** In-flight incoming transfers are not resumed: the
+  workers stop on `Release`, and their rows finish as cancelled/failed. The
+  remote token is never re-executed from a previous process.
+- **Test seam (deviation 9).** `transferHTTPTransport` (nil = the SSRF-policy
+  transport, same seam pattern as `installURLTransport`) lets the two-server
+  `httptest` round trip run over loopback. The production policy is tested
+  separately: private/loopback/link-local refusals via `transferPolicy()`,
+  DNS-rebinding pinning via a fake resolver and recording dialer, allowlist
+  and URL-shape rules, and a handler refusal with no transport injected.
+- **Legacy import parity.** Migration 22 adds the tables with no source
+  mapping: Sandstorm snapshots carry no exportable transfer records and raw
+  tokens are never imported. `TestImportDoesNotCreateTransfers` asserts the
+  migrated target has both tables and zero rows; the M7-05a parity table row
+  and `doc/migrate-from-sandstorm.md` row are added. `DeleteAccount` deletes
+  the account's transfers.
+- **Tests.** The seven named tests: `TestTransferListOnlyOwnedLiveGrains`,
+  `TestTransferTokenHashedAndExpiredRejected`,
+  `TestTransfersRejectPrivateNetworkAndDnsRebinding`,
+  `TestTransferMissingAppRejectedWithoutDbChange`,
+  `TestTransferRestoreStagingCleansOnFailure`,
+  `TestTransferCrossUserTokenCannotList`,
+  `TestTransferCancelledBeforeDownload`, plus
+  `TestTransferEndToEndRestoresGrain` (two in-process servers over httptest,
+  preview -> select -> restored sandbox file, audit rows without the token),
+  `TestTransfersDisabledAndOffline`, `TestTransferSettings` and the legacy
+  `TestImportDoesNotCreateTransfers`. RED proven by seven compiling
+  mutations: disabling the expiry check, dropping the `deletedAt` filter from
+  `OwnedLiveGrains`, using `ALLOW_PRIVATE_NETWORK` for the transfer policy,
+  disabling the restore traversal check, fabricating a package when none is
+  installed, disabling the cancel worker signal, and writing the legacy backup
+  format from the transfer backup route.
+- **Verification.** `make build`, `./scripts/run-tests.sh -count=1`,
+  `./scripts/doc-check.sh` pass; `go test -race ./internal/server/main -run
+  TestTransfer` passes. The manual two-host/firewall DoD was not run (no
+  second host or public DNS); it is covered by the in-process two-server test
+  and the policy tests. **`M17-09` is next in plan order.**

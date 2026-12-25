@@ -11,8 +11,10 @@ planned in `doc/plan-steps/`; `M17-01` (generic OpenID Connect login provider),
 `M17-02` (LDAP login and group-to-role mapping), `M17-03` (SAML 2.0 login),
 `M17-04` (inbound email addresses and mailbox model), `M17-05` (inbound
 SMTP delivery and grain mail routes), `M17-06` (inbound email shell
-controls and admin mail page) and `M17-07` (Sandstorm-compatible grain backup
-format) are implemented and the rest is not
+controls and admin mail page), `M17-07` (Sandstorm-compatible grain backup
+format) and `M17-08` (tokenized server-to-server grain transfers with
+SSRF-pinned downloads, per-grain restore status and transfer policy settings)
+are implemented and the rest is not
 implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
