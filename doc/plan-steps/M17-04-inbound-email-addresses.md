@@ -153,7 +153,7 @@ Implemented in plan order. Summary:
   `requireShellCSRF`. Responses include the enabled state, domain, current
   address and the full address history (revoked rows included). Mutations
   return 409 when inbound mail is disabled. The shell controls are completed
-  in `M17-06`.
+  in `M17-06` (implemented).
 - **Legacy parity**: `M7-05a` gained `mailboxes` and `mailMessages` rows (no
   source mapping; imported grains start with no address) and
   `doc/migrate-from-sandstorm.md` carries the matching rows.
@@ -170,8 +170,7 @@ Choices and deviations (numbered):
 2. **Endpoint shape.** The owner API is `/grain/{id}/mailbox` with
    `/rotate`, `/enable`, `/disable` sub-routes (the M17-06 planned route
    name), rather than `/account/...`; it reuses the existing session and
-   CSRF header checks and has no shell UI yet (deferred to `M17-06` by the
-   step).
+   CSRF header checks. The shell UI was added by `M17-06` (implemented).
 3. **Storage path in the database.** `mailMessages.path` stores the path
    relative to `<localstatedir>/sandstorm/mail` so the database remains valid
    if the localstatedir moves; `mail.Store` validates the path stays inside

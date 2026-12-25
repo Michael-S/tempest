@@ -197,7 +197,7 @@ name; look the table up in the migration that creates it.
 | `M17-03` | implemented |
 | `M17-04` | implemented |
 | `M17-05` | implemented |
-| `M17-06` | planned |
+| `M17-06` | implemented |
 | `M17-07` | planned |
 | `M17-08` | planned |
 | `M17-09` | planned |
@@ -3443,10 +3443,16 @@ Ordering notes:
   storage rollback, unread activity rows, `HackEmailSession` receive delivery
   cached per grain, and session-authenticated `/grain/{id}/mail` fetch/read/
   delete routes; `INBOUND_SMTP_LISTEN`/`INBOUND_SMTP_TLS_*` and
-  `INBOUND_MAIL_DOMAIN` are restart-required). Next in plan order is `M17-06`
-  (inbound email shell and admin controls).
-- Inbound mail is split into data, delivery, and UI; `M17-04` and `M17-05`
-  are merged, so `M17-06` may build its shell/admin surfaces on them.
+  `INBOUND_MAIL_DOMAIN` are restart-required). `M17-06` is implemented (grain
+  settings **Inbound email** panel with copy/rotate/disable-enable, accessible
+  live status, owner-only policy, disabled-server explanation; `/admin/mail`
+  status/counts/TLS diagnostics/last start-stop history and policy form for
+  the enable flag and per-grain message/byte caps, audited as `mail.policy`;
+  new `MailStats`/`LatestAuditForAction` queries). Next in plan order is
+  `M17-07` (Sandstorm-compatible grain backup format); M17-07's dependencies
+  (M1-03a, M1-03b) are merged.
+- Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
+  `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
   before the reader/writer and format detector exist.
 - Powerbox create-new/publish is the shared prerequisite for cross-grain
