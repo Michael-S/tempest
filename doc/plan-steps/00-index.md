@@ -3503,8 +3503,12 @@ Ordering notes:
   status, including sleeping grains without samples; no Wake action (R4
   fallback); `doc/configure.md` and `doc/troubleshoot.md` updated).
   `M17-12` is implemented (below). Next in plan order is `M17-13`
-  (cross-grain offers and attenuation; dependencies `M17-12` merged). Next
-  free migration version is **24**. `M17-12` resolved choices (now in its
+  (cross-grain offers and attenuation; dependencies `M17-12` merged; its
+  resolved choices are folded into its step file: grain-owned sturdyRef target
+  attachment with migration 24, UiView claim-attenuation membrane, and
+  `ExternalApi.acceptOfferInto @9`/`SandstormApi.listAttachedCapabilities @12`
+  with a shell target picker). Next free migration version is **24**.
+  `M17-12` resolved choices (now in its
   step file; the
   `design_choices.md` handoff was applied and deleted): provider UI sessions
   through a new additive sealed `cookie.GrainSession.powerbox @4` purpose plus
@@ -3549,6 +3553,27 @@ Ordering notes:
   synchronous tokens for create-new/manifest-API flows, and unchanged API
   paths). `doc/powerbox.md`, `doc/develop/api-compat.md` and
   `doc/develop/shell-bridge.md` updated in the code commit.
+  `M17-13` resolved choices (formerly in `design_choices.md`, now folded
+  into `M17-13-powerbox-cross-grain-offers-and-attenuation.md`; the handoff
+  was applied and deleted): cross-grain acceptance persists one grain-owned
+  `sturdyRefs` row (`owner=T`, `grainId=S`, `objectId`, `label`, sealed fresh
+  token, `attenuatedPermissions` = live grant cap at accept) with migration 24
+  adding `sturdyRefs.attenuatedPermissions` and rebuilding
+  `sturdyrefs_grain_object` as `UNIQUE(owner, grainId, objectId)`; no
+  `keyringEntries` row is created for `T`; targets are owned live grains other
+  than the offering grain and `targetGrainId` is valid only with add/save;
+  delivery/restore uses append-only `SandstormApi.listAttachedCapabilities
+  @12` + `AttachedCapability` fields `@0-@3` and cross-grain
+  `SandstormApi.restore` through the source grain's `MainView`; claim
+  attenuation is a `UiView` membrane with mask = `requiredPermissions`
+  (empty/all-false = current behavior, over-broad masks including masks longer
+  than cached ViewInfo permissions refused, live grant resolved per
+  session-creating call, non-UiView caps gate-only, per-session
+  `attenuatedCapRegistry` released on close/shutdown); transport adds
+  `ExternalApi.acceptOfferInto @9` plus optional shell JSON `targetGrainId`
+  and `owned` on `shellGrainDTO`, with a target picker built from owned live
+  grains; no Sandstorm source mapping is recorded in the M7-05a parity table
+  and `doc/migrate-from-sandstorm.md`.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
