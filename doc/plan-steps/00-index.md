@@ -204,7 +204,7 @@ name; look the table up in the migration that creates it.
 | `M17-10` | implemented |
 | `M17-11` | implemented |
 | `M17-12` | implemented |
-| `M17-13` | planned |
+| `M17-13` | implemented |
 | `M17-14` | planned |
 | `M17-15` | planned |
 | `M17-16` | planned |
@@ -3502,12 +3502,8 @@ Ordering notes:
   summary with running/asleep counts and last sweep result plus `asleep` row
   status, including sleeping grains without samples; no Wake action (R4
   fallback); `doc/configure.md` and `doc/troubleshoot.md` updated).
-  `M17-12` is implemented (below). Next in plan order is `M17-13`
-  (cross-grain offers and attenuation; dependencies `M17-12` merged; its
-  resolved choices are folded into its step file: grain-owned sturdyRef target
-  attachment with migration 24, UiView claim-attenuation membrane, and
-  `ExternalApi.acceptOfferInto @9`/`SandstormApi.listAttachedCapabilities @12`
-  with a shell target picker). Next free migration version is **24**.
+  `M17-12` is implemented (below). `M17-13` is implemented (below); the next
+  free migration version is **25**.
   `M17-12` resolved choices (now in its
   step file; the
   `design_choices.md` handoff was applied and deleted): provider UI sessions
@@ -3574,6 +3570,22 @@ Ordering notes:
   and `owned` on `shellGrainDTO`, with a target picker built from owned live
   grains; no Sandstorm source mapping is recorded in the M7-05a parity table
   and `doc/migrate-from-sandstorm.md`.
+- `M17-13` (cross-grain powerbox offers and claim attenuation) is implemented.
+  Migration 24 adds `sturdyRefs.attenuatedPermissions` and rebuilds
+  `sturdyrefs_grain_object` as `UNIQUE(owner, grainId, objectId)`;
+  `ExternalApi.acceptOfferInto @9` and the shell `targetGrainId` field accept
+  an offer into a caller-owned live grain as one grain-owned `sturdyRefs` row
+  (`owner=T`, `grainId=S`, live grant as the permission cap, no keyring row);
+  `SandstormApi.listAttachedCapabilities @12` + `AttachedCapability` and
+  cross-grain `restore` deliver it through the `attenuatedUiView` membrane
+  (live ∩ stored cap ∩ session cap, re-read each call, attachment row checked
+  per call; revoked/dropped/expired rows and lost grants refuse); non-zero
+  `claimRequest` masks use the same membrane for UiViews (over-broad masks are
+  refused), empty/all-false masks keep the existing tied behavior, and
+  `sessionCtxImpl.close`/`Shutdown` revoke the per-session membranes. The shell
+  offer modal gains a target picker over owned live grains and `shellGrainDTO`
+  carries `owned`. `M17-14` is next in plan order. See `M17-13`'s
+  Implementation notes.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
