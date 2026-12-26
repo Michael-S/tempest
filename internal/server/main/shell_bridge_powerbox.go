@@ -62,7 +62,8 @@ type shellPendingOffersResponse struct {
 }
 
 type shellAcceptOfferRequest struct {
-	Action string `json:"action"`
+	Action        string `json:"action"`
+	TargetGrainID string `json:"targetGrainId"`
 }
 
 type shellAcceptOfferResponse struct {
@@ -322,9 +323,12 @@ func (s *server) handleShellPendingOffers(w http.ResponseWriter, req *http.Reque
 
 // handleShellAcceptOffer implements
 // POST /shell/api/powerbox/offers/{token}/accept with body
-// {"action":"add"|"open"|"save"|"dismiss"}. It runs resolveShellOffer, the
-// same code ExternalApi.acceptOffer uses, so the token binding and capability
-// release rules match; the registration is left in place on a wrong session.
+// {"action":"add"|"open"|"save"|"dismiss","targetGrainId":"..."}. An empty or
+// omitted targetGrainId is the ordinary keyring acceptance; a non-empty one
+// (add/save only, M17-13) attaches the offered view to that grain. It runs
+// resolveShellOffer, the same code ExternalApi.acceptOffer/acceptOfferInto
+// use, so the token binding and capability release rules match; the
+// registration is left in place on a wrong session.
 func (s *server) handleShellAcceptOffer(w http.ResponseWriter, req *http.Request) {
 	sess, accountID := shellSession(req)
 	token := mux.Vars(req)["token"]
@@ -342,7 +346,7 @@ func (s *server) handleShellAcceptOffer(w http.ResponseWriter, req *http.Request
 
 	id, err := resolveShellOffer(
 		req.Context(), s, accountID, session.IDKey(sess.SessionID),
-		token, payload.Action,
+		token, payload.Action, payload.TargetGrainID,
 	)
 	switch {
 	case err == nil:
@@ -355,6 +359,10 @@ func (s *server) handleShellAcceptOffer(w http.ResponseWriter, req *http.Request
 		s.writeJSONError(w, http.StatusBadRequest, "unknown action")
 		return
 	default:
+		if status, message, userFacing := shellPowerboxErrorStatus(err); userFacing {
+			s.writeJSONError(w, status, message)
+			return
+		}
 		s.log.Error("shell accept offer: resolving offer", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not accept offer")
 		return

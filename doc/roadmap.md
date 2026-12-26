@@ -17,13 +17,14 @@ SSRF-pinned downloads, per-grain restore status and transfer policy settings)
 and `M17-09` (grain transfer shell page, per-grain progress with retry, and
 the `/admin/transfers` policy page), `M17-10` (idle grain standby with
 transparent wake-on-request), `M17-11` (grain standby settings UI, admin
-timeout controls and status) and `M17-12` (full powerbox provider parity:
+timeout controls and status), `M17-12` (full powerbox provider parity:
 provider sessions, create-new/offer/manifest-API sources, quality/specificity
-matching) are implemented and the rest is not
+matching) and `M17-13` (cross-grain powerbox offers and claim attenuation)
+are implemented and the rest is not
 implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
-powerbox cross-grain/attenuation/shareCap, Identity
+powerbox shareCap, Identity
 handoff, live-connection revocation, multi-view keyrings, legacy ApiSession,
 UDP networking, guest account conversion, a full `spk` CLI, admin system-log
 download, organization administration, bundle installation/default channels,

@@ -137,6 +137,13 @@ interface SandstormApi(AppObjectId) {
   # `ScheduledJob` for more information.
   #
   # When this method returns, the job will have been scheduled.
+
+  listAttachedCapabilities @12 () -> (attachments :List(AttachedCapability));
+  # List capabilities other grains have attached to this grain through a
+  # powerbox offer accepted into it (M17-13, Tempest-only extension). Each
+  # attachment carries the bearer token that restores it with `restore()`, the
+  # label (the offer title), the source grain id and the permission cap at
+  # acceptance. The token is only returned to this grain's own container.
 }
 
 struct ScheduledJob {
@@ -223,6 +230,22 @@ enum SchedulingPeriod {
   weekly @4;
   daily @1;
   hourly @0;
+}
+
+struct AttachedCapability {
+  # One capability a powerbox offer attached to this grain (M17-13). Tempest-only
+  # extension; it has no Sandstorm equivalent.
+  token @0 :Data;
+  # The bearer token accepted by SandstormApi.restore(). Never shown to the user
+  # and never logged.
+  label @1 :Util.LocalizedText;
+  # The offer's display title, shown in the owner's capability listing.
+  sourceGrainId @2 :Text;
+  # The grain that offered the capability.
+  permissions @3 :Identity.PermissionSet;
+  # The permission cap stored when the offer was accepted: the user's live grant
+  # on the source grain at that time. Effective access is always intersected
+  # with the live grant again on every call.
 }
 
 interface UiView @0xdbb4d798ea67e2e7 {

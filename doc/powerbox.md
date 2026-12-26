@@ -1,7 +1,8 @@
 # Powerbox design
 
 Status: implemented foundation (M4-04a), offer path (M4-04b), request path
-(M4-04c) and the platform's own `IpNetwork` source (M4-09b, below). The request
+(M4-04c), the platform's own `IpNetwork` source (M4-09b, below), and
+cross-grain attachments with claim attenuation (M17-13, below). The request
 sections describe shipped code.
 
 The powerbox is the platform's capability-introduction service. An app either
@@ -96,6 +97,12 @@ immediately.
   because nothing had ever been serialized under it and no ordinal moved.
 - `ExternalApi.acceptOffer @4 (token :Text, action :Text) -> (viewId :Data)` –
   part b.
+- `ExternalApi.acceptOfferInto @9 (token :Text, action :Text, targetGrainId
+  :Text) -> (viewId :Data)` – M17-13. Like `acceptOffer` for `add`/`save`, but
+  a non-empty `targetGrainId` attaches the offered view to that grain as a
+  grain-owned `sturdyRefs` row instead of the account keyring. `open`/`dismiss`
+  with a target is refused without consuming the offer. An empty target behaves
+  exactly like `acceptOffer @4`.
 - `ExternalApi.beginPowerboxRequest @5 (cap :Capability, descriptor :
   Powerbox.PowerboxDescriptor, grainId :Text) -> (token :Text)` – part c. The
   shell passes the selected capability, the query descriptor it matched, and
@@ -115,6 +122,14 @@ The app-facing methods are already declared in `capnp/grain.capnp`
 (`SessionContext.offer @2`, `request @3`, `claimRequest @7`). `request @3`
 stays unimplemented with a message naming `claimRequest`, as in Sandstorm:
 its direct form cannot carry a token and would be a half-working path.
+
+`capnp/grain.capnp` also appends, as a Tempest-only extension (no Sandstorm
+equivalent), `SandstormApi.listAttachedCapabilities @12 () ->
+(attachments :List(AttachedCapability))` and the `AttachedCapability` struct
+(`token @0`, `label @1 :Util.LocalizedText`, `sourceGrainId @2 :Text`,
+`permissions @3 :Identity.PermissionSet`). The target grain's own container
+uses the token with `SandstormApi.restore @4`; the token is never returned to
+the browser and never logged.
 
 ## Descriptor matching
 
@@ -255,9 +270,59 @@ releases the registration and its capability.
 
 An offer of a view that belongs to a *different* grain than the offering one is
 refused with the same "has not been saved by the grain" message as an unsaved
-view: part b derives the owning grain from the offering session, and provenance
-for cross-grain offers needs a rule it does not have. The same applies to an
-offer whose capability does not implement `AppPersistent.save`.
+view: the offering grain must have saved the object before offering it, and
+that rule applies both to keyring acceptance and to a cross-grain target
+attachment (below). The same applies to an offer whose capability does not
+implement `AppPersistent.save`.
+
+## Cross-grain attachments and claim attenuation (M17-13)
+
+An offer can also be attached to another grain the user owns. The offer modal
+shows a target-grain picker built from the owned live grains in the caller's
+snapshot (other than the offering grain); the JSON bridge carries the choice as
+`"targetGrainId"` on the accept route and the capnp surface as
+`ExternalApi.acceptOfferInto @9`. The contract is:
+
+- **Target rules.** The target must be owned by the accepting account, live
+  (not trashed), different from the offering grain, and openable by the caller.
+  An offering grain shared by another account is allowed when the caller holds a
+  live grant. `add` and `save` with a target create the attachment; `open` and
+  `dismiss` with a target are refused first, without consuming the offer.
+- **Persistence.** Acceptance creates one `sturdyRefs` row with
+  `ownerType='grain'`, `owner=T` (the target), `grainId=S` (the source/offering
+  grain), `objectId` = the saved view's canonical object id,
+  `label` = the offer title, `token` = a sealed fresh token,
+  `expires` = far future, and `attenuatedPermissions` = the caller's live grant
+  on `S` at accept time (t/f string). No `keyringEntries` row is created for
+  `T`. A repeated acceptance for the same `(T, S, objectId)` reuses the row and
+  intersects the stored cap, never widening it. Migration 24 added the column
+  and rebuilt the partial unique index as `(owner, grainId, objectId)` so a
+  target attachment and the source grain's own saved reference for the same
+  object coexist.
+- **Delivery to the target app.** The target's app lists its attachments with
+  `SandstormApi.listAttachedCapabilities` and restores one with
+  `SandstormApi.restore`, which resolves the object through the source grain's
+  `MainView.restore` and wraps the result in an attenuation membrane. The
+  membrane re-checks the attachment row and the target owner's live grant on
+  the source grain on every call, rewrites `UserInfo.permissions` to
+  `live ∩ stored cap ∩ session cap`, and refuses once the row is revoked,
+  dropped, deleted with either grain, or the grant is lost. Revoking the row
+  through the target's capability listing (`revokeCapability`) or dropping it
+  with `SandstormApi.drop` removes the row and invalidates the membrane on the
+  next call. `CountRefsToObject`/`DeleteRefsToObject` keep counting attachment
+  rows as incoming references to the source object.
+- **Claim attenuation.** A `SessionContext.claimRequest` with a non-zero
+  `requiredPermissions` mask returns the claimed capability through the same
+  membrane: `newSession` (and `newRequestSession`/`newOfferSession`) forwards
+  with permissions rewritten to `live ∩ mask ∩ sessionCap`, re-read on every
+  call, so narrowing, revocation and widening (up to the mask) are immediate.
+  An empty or all-false mask keeps the ordinary `tieToUser` behavior and
+  registers no membrane. An over-broad mask (a true bit outside the live grant
+  or the API-token session cap, or longer than the app's cached `ViewInfo`
+  permission list) is refused at claim time. Non-`UiView` capabilities get the
+  existing tie gate with the mask intersected into its cap. Outstanding
+  membranes are tracked per session and revoked by `SessionContext.close` and
+  `Shutdown`.
 
 ## shareCap and shareView (M4-05)
 

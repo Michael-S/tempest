@@ -114,7 +114,7 @@ func (c powerboxSessionCtxImpl) FulfillRequest(ctx context.Context, p grain.Sess
 		}
 	}
 
-	token, err := c.server.powerbox.addRequest(
+	token, err := c.server.powerbox.addRequestKind(
 		powerboxBindings{
 			accountID: c.accountID,
 			grainID:   c.requestingGrain,
@@ -122,6 +122,7 @@ func (c powerboxSessionCtxImpl) FulfillRequest(ctx context.Context, p grain.Sess
 		},
 		c.query,
 		args.Cap().AddRef(),
+		powerbox.DescriptorIsUiView(descriptor),
 	)
 	if err != nil {
 		return exc.WrapError("SessionContext.fulfillRequest", err)
@@ -176,7 +177,7 @@ func (c powerboxSessionCtxImpl) fulfillOfferRequest(
 	if err != nil {
 		return exc.WrapError("SessionContext.fulfillRequest", err)
 	}
-	if _, err := resolveShellOffer(ctx, c.server, c.accountID, c.sessionID, token, "add"); err != nil {
+	if _, err := resolveShellOffer(ctx, c.server, c.accountID, c.sessionID, token, "add", ""); err != nil {
 		return exc.WrapError("SessionContext.fulfillRequest", err)
 	}
 	// The original offer is handled by this provider; consume it so the offer

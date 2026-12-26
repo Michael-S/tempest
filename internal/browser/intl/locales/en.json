@@ -559,6 +559,8 @@
   "offer.dismiss_close": "dismiss offer",
   "offer.open": "Open in new tab",
   "offer.save": "Save for later",
+  "offer.target_label": "Attach to another grain",
+  "offer.target_none": "My grain list (default)",
   "powerbox.busy": "another app is already asking for a capability; finish that request first",
   "powerbox.cancel_request": "cancel request",
   "powerbox.cancelled": "the user cancelled the request",

@@ -73,6 +73,10 @@ type shellGrainDTO struct {
 	UpdateUpgradable bool             `json:"updateUpgradable"`
 	Sleeping         bool             `json:"sleeping"`
 	Running          bool             `json:"running"`
+	// Owned is true when the requesting account owns the grain (not just a
+	// shared grant). The offer modal uses it to list valid target grains
+	// for a cross-grain attachment (M17-13). Never exposes the owner id.
+	Owned bool `json:"owned"`
 }
 
 type shellGrainsResponse struct {
@@ -176,6 +180,9 @@ func (s *server) shellGrainDTOs(
 			SessionToken: token,
 			Subdomain:    string(id),
 			ViewInfo:     emptyShellViewInfo(),
+		}
+		if owner, ownerErr := tx.GrainOwner(id); ownerErr == nil && owner == accountID {
+			dto.Owned = true
 		}
 		dto.Sleeping, dto.Running = s.grainRuntimeState(id)
 		viewInfo, ok, err := tx.GrainViewInfo(id)
@@ -404,6 +411,7 @@ func (s *server) createGrainFromPackage(
 			Subdomain:    string(grainID),
 			ViewInfo:     emptyShellViewInfo(),
 			Running:      true,
+			Owned:        true,
 		}
 
 		// Cache the app's ViewInfo now, so the share dialog can show the

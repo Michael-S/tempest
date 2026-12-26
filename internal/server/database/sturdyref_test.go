@@ -2,12 +2,14 @@ package database
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"math"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
 )
 
@@ -199,4 +201,164 @@ func TestGrainSavedCapabilitiesListsOnlyThisGrain(t *testing.T) {
 		assert.NotContains(t, string(entry.TokenHashPrefix), string(token))
 		assert.WithinDuration(t, time.Now(), entry.CreatedAt, time.Minute)
 	})
+}
+
+// The grain-object unique index is owner-scoped (M17-13): a target grain's
+// attachment for a source object must coexist with the source grain's own
+// saved reference for the same object, and FindGrainObjectRef must select by
+// owner as well as grainId.
+func TestSturdyRefUniqueIndexIsOwnerScoped(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		oid := newTestObjectID(t, 12)
+		_, err := tx.SaveSturdyRef(
+			SturdyRefKey{Token: []byte("source-token"), OwnerType: "grain", Owner: "grainS"},
+			SturdyRefValue{
+				Expires:     time.Unix(math.MaxInt64, 0),
+				GrainID:     "grainS",
+				ObjectID:    oid,
+				Label:       "source",
+				SealedToken: []byte("src-sealed"),
+			},
+		)
+		require.NoError(t, err)
+		_, err = tx.SaveSturdyRef(
+			SturdyRefKey{Token: []byte("target-token"), OwnerType: "grain", Owner: "grainT"},
+			SturdyRefValue{
+				Expires:               time.Unix(math.MaxInt64, 0),
+				GrainID:               "grainS",
+				ObjectID:              oid,
+				Label:                 "target",
+				SealedToken:           []byte("tgt-sealed"),
+				AttenuatedPermissions: "tf",
+			},
+		)
+		require.NoError(t, err, "the target attachment must not collide with the source's own row")
+
+		src, found, err := tx.FindGrainObjectRef("grainS", "grainS", oid)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, "source", src.Label)
+		assert.Empty(t, src.AttenuatedPermissions)
+
+		tgt, found, err := tx.FindGrainObjectRef("grainT", "grainS", oid)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, "target", tgt.Label)
+		assert.Equal(t, "tf", tgt.AttenuatedPermissions)
+		assert.NotEqual(t, src.SealedToken, tgt.SealedToken)
+
+		// A second row for the same (owner, grainId, objectId) is refused.
+		_, err = tx.SaveSturdyRef(
+			SturdyRefKey{Token: []byte("duplicate"), OwnerType: "grain", Owner: "grainT"},
+			SturdyRefValue{
+				Expires:  time.Unix(math.MaxInt64, 0),
+				GrainID:  "grainS",
+				ObjectID: oid,
+			},
+		)
+		require.Error(t, err)
+	})
+}
+
+// Attachment queries (M17-13): a target grain lists only its own cross-grain
+// rows, the hash lookup finds them, updating narrows the stored cap, and
+// DeleteGrainAttachmentsByOwner removes only that owner's rows.
+func TestGrainAttachmentQueries(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		oid := newTestObjectID(t, 13)
+		_, err := tx.SaveSturdyRef(
+			SturdyRefKey{Token: []byte("source-own"), OwnerType: "grain", Owner: "grainS"},
+			SturdyRefValue{Expires: time.Unix(math.MaxInt64, 0), GrainID: "grainS", ObjectID: oid, Label: "own"},
+		)
+		require.NoError(t, err)
+		targetKey := SturdyRefKey{Token: []byte("target-att"), OwnerType: "grain", Owner: "grainT"}
+		hash, err := tx.SaveSturdyRef(targetKey, SturdyRefValue{
+			Expires:               time.Unix(math.MaxInt64, 0),
+			GrainID:               "grainS",
+			ObjectID:              oid,
+			Label:                 "offered",
+			SealedToken:           []byte("sealed"),
+			AttenuatedPermissions: "tf",
+		})
+		require.NoError(t, err)
+		_, err = tx.SaveSturdyRef(
+			SturdyRefKey{Token: []byte("other-att"), OwnerType: "grain", Owner: "grainU"},
+			SturdyRefValue{Expires: time.Unix(math.MaxInt64, 0), GrainID: "grainS", ObjectID: newTestObjectID(t, 14), Label: "u"},
+		)
+		require.NoError(t, err)
+
+		rows, err := tx.GrainAttachedCapabilities("grainT")
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, "offered", rows[0].Label)
+		assert.Equal(t, types.GrainID("grainS"), rows[0].SourceGrain)
+		assert.Equal(t, "tf", rows[0].AttenuatedPermissions)
+		assert.Equal(t, []byte("sealed"), rows[0].SealedToken)
+
+		byHash, found, err := tx.GrainAttachmentByHash("grainT", hash[:])
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, "grainS", string(byHash.GrainID))
+		_, found, err = tx.GrainAttachmentByHash("grainU", hash[:])
+		require.NoError(t, err)
+		assert.False(t, found, "another owner must not resolve T's attachment hash")
+
+		require.NoError(t, tx.UpdateGrainAttachmentAttenuation("grainT", "grainS", oid, "ff"))
+		byHash, found, err = tx.GrainAttachmentByHash("grainT", hash[:])
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, "ff", byHash.AttenuatedPermissions)
+
+		n, err := tx.DeleteGrainAttachmentsByOwner("grainT")
+		require.NoError(t, err)
+		assert.Equal(t, 1, n)
+		_, found, err = tx.GrainAttachmentByHash("grainT", hash[:])
+		require.NoError(t, err)
+		assert.False(t, found)
+		// The source grain's own row is untouched.
+		_, found, err = tx.FindGrainObjectRef("grainS", "grainS", oid)
+		require.NoError(t, err)
+		assert.True(t, found)
+	})
+}
+
+// Migration 24 adds sturdyRefs.attenuatedPermissions and rebuilds the unique
+// index owner-scoped, preserving existing rows (NULL cap, old token) and is
+// idempotent when rerun.
+func TestMigration24PreservesExistingSturdyRefs(t *testing.T) {
+	sqlDB, _ := openMigrateTestDB(t)
+	require.NoError(t, migrateList(sqlDB, quietLog(), migrations[:23]))
+
+	_, err := sqlDB.Exec(
+		`INSERT INTO sturdyRefs(sha256, ownerType, owner, expires, createdAt, label, token)
+		 VALUES (x'1122', 'grain', 'grainOld', 9999999999, 1, 'old', x'3344')`,
+	)
+	require.NoError(t, err)
+
+	require.NoError(t, Migrate(sqlDB, quietLog()))
+
+	var (
+		capStr sql.NullString
+		token  []byte
+		label  sql.NullString
+	)
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT attenuatedPermissions, token, label FROM sturdyRefs WHERE sha256 = x'1122'`,
+	).Scan(&capStr, &token, &label))
+	assert.False(t, capStr.Valid, "existing rows keep a NULL attenuation cap")
+	assert.Equal(t, []byte{0x33, 0x44}, token)
+	assert.Equal(t, "old", label.String)
+
+	var indexSQL string
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'sturdyrefs_grain_object'`,
+	).Scan(&indexSQL))
+	assert.Contains(t, indexSQL, "owner, grainId, objectId")
+
+	// The migration function itself is idempotent.
+	tx, err := sqlDB.Begin()
+	require.NoError(t, err)
+	require.NoError(t, upgradeSturdyRefPermissions(tx))
+	require.NoError(t, upgradeSturdyRefPermissions(tx))
+	require.NoError(t, tx.Commit())
 }

@@ -113,6 +113,15 @@ interface ExternalApi {
   # session, expires after ten minutes, and may be exchanged exactly once with
   # SessionContext.claimRequest on that grain's connection, like any other
   # powerbox request token. The capability is not persistable.
+
+  acceptOfferInto @9 (token :Text, action :Text, targetGrainId :Text) -> (viewId :Data);
+  # Resolve an offer like acceptOffer @4, but for "add" and "save" attach the
+  # offered view to the named target grain as a grain-owned sturdy reference
+  # instead of the caller's account keyring (M17-13). `targetGrainId` must name
+  # a live grain owned by the caller and different from the offering grain; a
+  # non-empty target with "open" or "dismiss" is refused without consuming the
+  # offer. A successful target attachment returns an empty `viewId`. An empty
+  # `targetGrainId` behaves exactly like acceptOffer @4.
 }
 
 interface ServerEvents {

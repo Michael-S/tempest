@@ -1455,3 +1455,32 @@ func TestImportFixtureIsDeterministic(t *testing.T) {
 	assertDirBytesEqual(t, genSnap, againSnap)
 	assertDirBytesEqual(t, genApps, againApps)
 }
+
+// TestImportFixtureCreatesNoCrossGrainAttachments covers M17-13's legacy
+// parity row: Sandstorm has no cross-grain powerbox attachment with a
+// permission cap, so importing the feature-complete fixture creates no rows
+// with attenuatedPermissions and no grain-owned row whose grainId is a
+// different grain (owner=T, grainId=S).
+func TestImportFixtureCreatesNoCrossGrainAttachments(t *testing.T) {
+	useFixtureApps(t)
+	snapshotDir := filepath.Join("testdata", "snapshot")
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+
+	importOK(t, sqlitePath, snapshotDir)
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer func() { _ = sqlDB.Close() }()
+
+	var n int
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT COUNT(*) FROM sturdyRefs WHERE attenuatedPermissions IS NOT NULL`,
+	).Scan(&n))
+	assert.Zero(t, n, "the importer must not create attenuated attachment rows")
+
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT COUNT(*) FROM sturdyRefs
+		 WHERE ownerType = 'grain' AND grainId IS NOT NULL AND grainId <> owner`,
+	).Scan(&n))
+	assert.Zero(t, n, "the importer must not create cross-grain target attachments")
+}

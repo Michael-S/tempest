@@ -397,6 +397,7 @@ func (s *server) ensureHackEmailSession(ctx context.Context, grainID types.Grain
 		server:    s,
 		opened:    &openedViews{},
 		subs:      newSessionWatch(s, owner, grainID, permCount),
+		caps:      newAttenuatedCapRegistry(),
 	})
 	newSessionFut, rel := view.NewSession(ctx, func(p grain.UiView_newSession_Params) error {
 		userInfo, err := p.NewUserInfo()

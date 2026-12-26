@@ -40,6 +40,7 @@ user role.
   "title": "grain title",
   "sessionToken": "sealed grain session token",
   "subdomain": "grain id",
+  "owned": true,
   "viewInfoKnown": true,
   "viewInfo": {
     "permissions": [
@@ -366,7 +367,7 @@ bearer secrets: they are never logged and never echoed in an error message.
 |---|---|---|
 | `GET /shell/api/events` | none (SSE stream) | `event: offer` and `event: powerboxFulfilled` frames; `: keepalive` every 25 s |
 | `GET /shell/api/powerbox/offers` | none | `{"offers":[offerDTO...]}` |
-| `POST /shell/api/powerbox/offers/{token}/accept` | `{"action":"add"\|"open"\|"save"\|"dismiss"}` | `{"viewId":"<unpadded base64url>"}` or `{}` |
+| `POST /shell/api/powerbox/offers/{token}/accept` | `{"action":"add"\|"open"\|"save"\|"dismiss","targetGrainId"?}` | `{"viewId":"<unpadded base64url>"}` or `{}` |
 | `GET /shell/api/powerbox/offers/{token}/choices` | none | `{"candidates":[candidateDTO...]}` ("Use with..." provider choices) |
 | `POST /shell/api/powerbox/requests/match` | `{"query":["<entry>",...]}` | `{"candidates":[candidateDTO...]}` |
 | `POST /shell/api/powerbox/requests/begin` | `{"requestingGrainId","pickedGrainId","query":[...],"queryIndex":N}` | `{"token":"..."}` |
@@ -406,7 +407,13 @@ stream and the shell posts it to the requesting iframe as the flat
   unknown token is 404 with that same message. `add` and `open` attach the
   view to the keyring (via `attachView`) and return the new view id; `save`
   attaches without returning a view id (`{}`); `dismiss` only releases. An
-  invalid `action` is 400 and does not consume the offer.
+  invalid `action` is 400 and does not consume the offer. An optional
+  `"targetGrainId"` on `add`/`save` attaches the view to that grain as a
+  grain-owned attachment instead (M17-13): the target must be owned by the
+  caller, live and different from the offering grain, and the response is `{}`
+  (the shell does not navigate). A target with `open`/`dismiss` is 400 and
+  leaves the offer unconsumed; the capnp equivalent is
+  `ExternalApi.acceptOfferInto @9`.
 - **Match** decodes the app's opaque query entries server-side with
   `powerbox.DecodeQuery`; a malformed entry is 400 `{"error":"malformed
   query"}` and an empty query is `{"candidates":[]}`. It returns at most one

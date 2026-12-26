@@ -569,3 +569,40 @@ func TestShellUpdateGrainApp(t *testing.T) {
 		assert.Contains(t, body.Message, "no recorded identity")
 	})
 }
+
+// TestShellGrainsSnapshotOwnedFlag covers M17-13's additive `owned` DTO field:
+// a grain the caller owns is flagged true, a grain merely shared with them is
+// false, and the flag appears in the JSON payload.
+func TestShellGrainsSnapshotOwnedFlag(t *testing.T) {
+	db := openTestDB(t)
+	addNamedAccount(t, db, "id_alice", types.RoleUser, "Alice", "alice")
+	addNamedAccount(t, db, "id_bob", types.RoleUser, "Bob", "bob")
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	addShellPackage(t, tx, "pkg_v1", "app1", 1, "", shellTestManifest(t, "Test App", "Grain"))
+	require.NoError(t, tx.AddGrain(database.NewGrain{
+		GrainID: "grain_owned", PkgID: "pkg_v1", OwnerID: "id_alice", Title: "Owned",
+	}))
+	require.NoError(t, tx.AddGrain(database.NewGrain{
+		GrainID: "grain_shared", PkgID: "pkg_v1", OwnerID: "id_bob", Title: "Shared",
+	}))
+	require.NoError(t, tx.AccountKeyring("id_alice").AttachGrain("grain_shared", []bool{true}))
+	require.NoError(t, tx.Commit())
+
+	srv, store := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+	cookie := addLiveSession(t, srv, store, devCred("alice"))
+
+	rec := serveHTTP(t, srv, shellGrainsGet(cookie))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	body := decodeShellGrains(t, rec)
+	byID := make(map[string]shellGrainDTO, len(body.Grains))
+	for _, g := range body.Grains {
+		byID[g.ID] = g
+	}
+	require.Len(t, byID, 2)
+	assert.True(t, byID["grain_owned"].Owned)
+	assert.False(t, byID["grain_shared"].Owned)
+	assert.Contains(t, rec.Body.String(), `"owned":true`)
+}

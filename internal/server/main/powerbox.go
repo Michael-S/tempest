@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"sort"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"zenhack.net/go/tempest/capnp/grain"
 	"zenhack.net/go/tempest/capnp/ip"
 	pb "zenhack.net/go/tempest/capnp/powerbox"
+	powerboxcommon "zenhack.net/go/tempest/internal/common/powerbox"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/container"
 	"zenhack.net/go/tempest/internal/server/database"
@@ -85,6 +87,11 @@ type requestEntry struct {
 	query    []pb.PowerboxDescriptor
 	cap      capnp.Client
 	expires  time.Time
+	// isUiView is true when the picked capability is a Grain.UiView (the
+	// normal picked-grain MainView). A non-zero claim mask attenuates a
+	// UiView through a membrane that rewrites UserInfo.permissions; other
+	// capabilities only get the tie gate (M17-13).
+	isUiView bool
 }
 
 func (e *requestEntry) release() {
@@ -265,6 +272,17 @@ func (r *powerboxRegistries) addRequest(
 	query []pb.PowerboxDescriptor,
 	client capnp.Client,
 ) (string, error) {
+	return r.addRequestKind(b, query, client, false)
+}
+
+// addRequestKind is addRequest with the capability-kind flag that decides
+// whether a claim mask can attenuate it through the UiView membrane (M17-13).
+func (r *powerboxRegistries) addRequestKind(
+	b powerboxBindings,
+	query []pb.PowerboxDescriptor,
+	client capnp.Client,
+	isUiView bool,
+) (string, error) {
 	queryCopy := make([]pb.PowerboxDescriptor, 0, len(query))
 	for _, descriptor := range query {
 		descCopy, err := copyDescriptor(descriptor)
@@ -285,6 +303,7 @@ func (r *powerboxRegistries) addRequest(
 		query:    queryCopy,
 		cap:      client,
 		expires:  now.Add(powerboxTokenTTL),
+		isUiView: isUiView,
 	}
 	return token, nil
 }
@@ -989,18 +1008,23 @@ func (api externalApiImpl) accountID() (types.AccountID, error) {
 // must not let a wrong action discard the user's offer.
 var errPowerboxUnknownOfferAction = errors.New("unknown offer action")
 
-// resolveShellOffer is the shared body of ExternalApi.acceptOffer and the
-// shell bridge's accept endpoint. It consumes the offer for the caller's
-// account and user session, releases its capability on every outcome, and
-// returns the view id to open (empty for dismiss and save). A refusal for the
-// wrong account or session leaves the registration in place
-// (takeOfferForShell).
+// resolveShellOffer is the shared body of ExternalApi.acceptOffer,
+// acceptOfferInto and the shell bridge's accept endpoint. It consumes the
+// offer for the caller's account and user session, releases its capability on
+// every outcome, and returns the view id to open (empty for dismiss, save and
+// target attachment). A refusal for the wrong account or session leaves the
+// registration in place (takeOfferForShell).
+//
+// A non-empty targetGrainID attaches the offered view to that grain as a
+// grain-owned sturdyRef instead of the account keyring (M17-13: add/save
+// only; the target must be a live grain owned by the caller other than the
+// offering grain, and the offered capability must be a UiView).
 func resolveShellOffer(
 	ctx context.Context,
 	srv *server,
 	accountID types.AccountID,
 	sessionID string,
-	token, action string,
+	token, action, targetGrainID string,
 ) (types.ViewID, error) {
 	switch action {
 	case "dismiss":
@@ -1008,6 +1032,13 @@ func resolveShellOffer(
 	case "add", "open", "save":
 	default:
 		return "", errPowerboxUnknownOfferAction
+	}
+	// Reject an incompatible action/target pair before consuming the offer:
+	// an invalid request must not discard the user's offer.
+	if targetGrainID != "" && action != "add" && action != "save" {
+		return "", powerboxValidationError{
+			msg: "a target grain can only be used with add or save",
+		}
 	}
 
 	entry, err := srv.powerbox.takeOfferForShell(token, accountID, sessionID)
@@ -1044,6 +1075,17 @@ func resolveShellOffer(
 		return "", err
 	}
 
+	if targetGrainID != "" {
+		if err := attachOfferToTargetGrain(
+			ctx, srv, accountID, entry, targetGrainID, res, permissionCount,
+		); err != nil {
+			return "", err
+		}
+		// A target attachment lives in the target grain's capability
+		// list, not the account keyring; the shell does not navigate.
+		return "", nil
+	}
+
 	id, err := attachView(
 		ctx, srv, accountID, entry.bindings.grainID, res, permissionCount,
 		"ExternalApi.acceptOffer",
@@ -1057,6 +1099,171 @@ func resolveShellOffer(
 		return "", nil
 	}
 	return id, nil
+}
+
+// attachOfferToTargetGrain implements accepting an offer into a chosen owned
+// grain (M17-13). It validates the target (owned by the calling account, live,
+// not the offering grain, accessible to the caller), the source (live, object
+// saved by the source, offered capability is a UiView), and stores one
+// grain-owned sturdyRef row owner=target, grainId=source with the user's live
+// grant on the source as the permission cap. A repeat acceptance for the same
+// (target, source, object) reuses the row and intersects the cap, never
+// widening it. The caller consumes and releases the offer entry.
+func attachOfferToTargetGrain(
+	ctx context.Context,
+	srv *server,
+	accountID types.AccountID,
+	entry *offerEntry,
+	targetGrainID string,
+	res grain.AppPersistent_save_Results,
+	permissionCount int,
+) error {
+	sourceGrain := entry.bindings.grainID
+	targetGrain := types.GrainID(targetGrainID)
+	if targetGrain == sourceGrain {
+		return powerboxValidationError{
+			msg: "the target grain must be different from the offering grain",
+		}
+	}
+	if !powerboxcommon.DescriptorIsUiView(entry.descriptor) {
+		return powerboxValidationError{
+			msg: "only a UiView can be attached to another grain",
+		}
+	}
+
+	oidPtr, err := res.ObjectId()
+	if err != nil {
+		return exc.WrapError("ExternalApi.acceptOffer", err)
+	}
+	objectID := oidPtr.Struct()
+	if !objectID.IsValid() {
+		return exc.New(exc.Failed, "ExternalApi.acceptOffer",
+			"the app returned an object id that is not a struct; Tempest can only attach saved struct views")
+	}
+	objectID, err = copyCapnpStruct(objectID)
+	if err != nil {
+		return exc.WrapError("ExternalApi.acceptOffer", err)
+	}
+
+	// Read transaction: every ownership/visibility check and the existing
+	// attachment lookup happen before any write.
+	rtx, err := srv.db.BeginTx(ctx)
+	if err != nil {
+		return err
+	}
+	owner, err := rtx.GrainOwner(targetGrain)
+	if err != nil {
+		rtx.Rollback()
+		return exc.New(exc.Failed, "ExternalApi.acceptOffer",
+			"you do not have access to the target grain")
+	}
+	if owner != accountID {
+		rtx.Rollback()
+		return powerboxValidationError{msg: "the target grain must be owned by you"}
+	}
+	if trashed, err := rtx.GrainTrashed(targetGrain); err != nil {
+		rtx.Rollback()
+		return err
+	} else if trashed {
+		rtx.Rollback()
+		return powerboxValidationError{msg: "the target grain is in the trash"}
+	}
+	if trashed, err := rtx.GrainTrashed(sourceGrain); err != nil {
+		rtx.Rollback()
+		return err
+	} else if trashed {
+		rtx.Rollback()
+		return powerboxValidationError{msg: "the offering grain is in the trash"}
+	}
+	if _, _, err := lookupPermissions(rtx, accountID, targetGrain); err != nil {
+		rtx.Rollback()
+		return powerboxValidationError{msg: "you do not have access to the target grain"}
+	}
+	if _, found, err := rtx.FindGrainObjectRef(sourceGrain, sourceGrain, objectID); err != nil {
+		rtx.Rollback()
+		return err
+	} else if !found {
+		rtx.Rollback()
+		return exc.New(exc.Failed, "ExternalApi.acceptOffer",
+			"this view has not been saved by the grain; call SandstormApi.save on it (AppPersistent.save) before offering or opening it")
+	}
+	live, err := resolvePermissions(rtx, accountID, sourceGrain, permissionCount)
+	if errors.Is(err, ErrNoAccess) {
+		rtx.Rollback()
+		return exc.New(exc.Failed, "ExternalApi.acceptOffer",
+			"you no longer have access to this grain")
+	}
+	if err != nil {
+		rtx.Rollback()
+		return err
+	}
+	existing, found, err := rtx.FindGrainObjectRef(targetGrain, sourceGrain, objectID)
+	if err != nil {
+		rtx.Rollback()
+		return err
+	}
+	rtx.Rollback()
+
+	if found {
+		newCap := live
+		oldCap := parsePermissionsString(existing.AttenuatedPermissions)
+		if len(oldCap) > 0 {
+			newCap = intersectPermissions(oldCap, live)
+			if len(newCap) < permissionCount {
+				padded := make([]bool, permissionCount)
+				copy(padded, newCap)
+				newCap = padded
+			}
+		}
+		wtx, err := srv.db.BeginTx(ctx)
+		if err != nil {
+			return err
+		}
+		if err := wtx.UpdateGrainAttachmentAttenuation(
+			targetGrain, sourceGrain, objectID, permissionsString(newCap),
+		); err != nil {
+			wtx.Rollback()
+			return err
+		}
+		return wtx.Commit()
+	}
+
+	label := ""
+	if entry.display.IsValid() {
+		if title, err := entry.display.Title(); err == nil {
+			if text, err := title.DefaultText(); err == nil {
+				label = text
+			}
+		}
+	}
+	token := tokenutil.Gen128Base64()
+	sealed, err := srv.sessionStore.SealToken([]byte(token))
+	if err != nil {
+		return exc.WrapError("ExternalApi.acceptOffer", err)
+	}
+	wtx, err := srv.db.BeginTx(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := wtx.SaveSturdyRef(
+		database.SturdyRefKey{
+			Token:     []byte(token),
+			OwnerType: "grain",
+			Owner:     types.AccountID(targetGrain),
+		},
+		database.SturdyRefValue{
+			Expires:               time.Unix(math.MaxInt64, 0),
+			GrainID:               sourceGrain,
+			ObjectID:              objectID,
+			Label:                 label,
+			SealedToken:           sealed,
+			AttenuatedPermissions: permissionsString(live),
+		},
+	); err != nil {
+		wtx.Rollback()
+		return err
+	}
+	return wtx.Commit()
 }
 
 // AcceptOffer implements ExternalApi.acceptOffer. Every accepted or dismissed
@@ -1077,7 +1284,39 @@ func (api externalApiImpl) AcceptOffer(ctx context.Context, p external.ExternalA
 		throw(err)
 		id, err := resolveShellOffer(
 			ctx, api.server, accountID, session.IDKey(api.userSession.SessionID),
-			token, action,
+			token, action, "",
+		)
+		throw(err)
+
+		results, err := p.AllocResults()
+		throw(err)
+		if len(id) == 0 {
+			return
+		}
+		throw(results.SetViewId([]byte(id)))
+	})
+}
+
+// AcceptOfferInto implements ExternalApi.acceptOfferInto (M17-13): like
+// AcceptOffer, with an optional target grain that receives the offered view as
+// a grain-owned attachment instead of the caller's account keyring.
+func (api externalApiImpl) AcceptOfferInto(ctx context.Context, p external.ExternalApi_acceptOfferInto) error {
+	if api.userSession.Credential.Type == "" {
+		return ErrNotLoggedIn
+	}
+	return exn.Try0(func(throw exn.Thrower) {
+		token, err := p.Args().Token()
+		throw(err)
+		action, err := p.Args().Action()
+		throw(err)
+		targetGrainID, err := p.Args().TargetGrainId()
+		throw(err)
+
+		accountID, err := api.accountID()
+		throw(err)
+		id, err := resolveShellOffer(
+			ctx, api.server, accountID, session.IDKey(api.userSession.SessionID),
+			token, action, targetGrainID,
 		)
 		throw(err)
 
@@ -1164,7 +1403,7 @@ func beginPowerboxRequestForGrain(
 		return "", err
 	}
 
-	token, err := srv.powerbox.addRequest(
+	token, err := srv.powerbox.addRequestKind(
 		powerboxBindings{
 			accountID: accountID,
 			grainID:   requestingGrain,
@@ -1172,6 +1411,7 @@ func beginPowerboxRequestForGrain(
 		},
 		[]pb.PowerboxDescriptor{descriptor},
 		capnp.Client(view),
+		true,
 	)
 	if err != nil {
 		// addRequest did not take ownership on failure.

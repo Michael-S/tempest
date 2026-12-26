@@ -129,7 +129,7 @@ func attachView(
 	}
 	defer tx.Rollback()
 
-	if _, found, err := tx.FindGrainObjectRef(grainID, objectID); err != nil {
+	if _, found, err := tx.FindGrainObjectRef(grainID, grainID, objectID); err != nil {
 		return "", exc.WrapError(op, err)
 	} else if !found {
 		return "", exc.New(exc.Failed, op,
@@ -200,6 +200,9 @@ func (c sessionCtxImpl) Close(ctx context.Context, p grain.SessionContext_close)
 	}
 	if err := tx.Commit(); err != nil {
 		return exc.WrapError("SessionContext.close", err)
+	}
+	if c.caps != nil {
+		c.caps.revokeAll("close")
 	}
 	c.debugLog("close: removed opened views from keyring", "")
 	return nil

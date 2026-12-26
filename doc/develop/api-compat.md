@@ -39,11 +39,15 @@ it is not a claim that the third-party package was run end to end here.
   `getSharedPermissions().subscribe` live permission updates (`M4-02b`), logout
   and session revocation.
 - **Powerbox:** offer path (`SessionContext.offer`, `ServerEvents.offer`,
-  `ExternalApi.pendingOffers`, `acceptOffer`: add/open/save/dismiss) and request
-  path (shell picker over keyring grains whose `ViewInfo.matchRequests` match,
+  `ExternalApi.pendingOffers`, `acceptOffer`: add/open/save/dismiss), the
+  cross-grain target extension (`acceptOfferInto @9` + JSON `targetGrainId`,
+  grain-owned attachment rows, `SandstormApi.listAttachedCapabilities @12` and
+  cross-grain `restore` through the source grain's `MainView`), request path
+  (shell picker over keyring grains whose `ViewInfo.matchRequests` match,
   `ExternalApi.beginPowerboxRequest`, `SessionContext.claimRequest` with live
-  permission re-check and tie membrane), plus the platform network-capability
-  request (`ExternalApi.beginNetworkCapabilityRequest`). Design note:
+  permission re-check and tie membrane, plus permission-mask attenuation for
+  UiView claims), and the platform network-capability request
+  (`ExternalApi.beginNetworkCapabilityRequest`). Design note:
   `doc/powerbox.md`.
 - **Capability lifecycle:** `openView` (attaches a saved view to the keyring),
   `close`, `save`/`restore` (`AppPersistent`), `drop`, `deleted` (deletes a
@@ -117,8 +121,8 @@ it is not a claim that the third-party package was run end to end here.
 | `SessionContext.request` (generic powerbox request) | not implemented | The method remains `Unimplemented` by design (as upstream); postMessage + `claimRequest`/`fulfillRequest` is the contract. |
 | `shareCap` | not implemented | Returns the documented `Unimplemented` (see `doc/powerbox.md`); `shareView` is the implemented share surface. |
 | Powerbox create-new / publish sources | implemented | Provider grains (`newRequestSession`/`newOfferSession`), create-new actions (`input.none`/`input.capability`), manifest `powerboxApis` and the network source are implemented (M17-12). Identity, email and web-publishing sources are deliberately omitted. Provider metadata comes from stored/imported manifests and on-disk `sandstorm-http-bridge-config`; provider sessions and provider-side `ApiSession` are live-only. Consumer-side HTTP exposure of `ApiSession` waits for M17-19. |
-| Powerbox claim attenuation | partial | The claim does not attenuate a raw `UiView`'s `newSession` (no membrane exists on that path) and mints no `SturdyRef`; apps persist with `SandstormApi.save`. |
-| Cross-grain powerbox offers | refused | Refused until a provenance rule exists. |
+| Powerbox claim attenuation | implemented | A non-zero `claimRequest` `requiredPermissions` mask returns a UiView membrane whose `newSession`/`newRequestSession`/`newOfferSession` forward `UserInfo.permissions` as live grant ∩ mask ∩ session cap, re-read on every call; over-broad masks are refused at claim time. Non-UiView capabilities get the tie gate with the mask intersected in. Empty/all-false masks keep the old behavior and mint no `SturdyRef`; apps persist with `SandstormApi.save`. |
+| Cross-grain powerbox offers | implemented | `ExternalApi.acceptOfferInto @9` / the shell `targetGrainId` field attach an offered `UiView` to another grain the caller owns (grain-owned `sturdyRefs` row, live grant stored as the permission cap); `SandstormApi.listAttachedCapabilities @12` and cross-grain `restore` deliver it through an attenuation membrane (Tempest-only extension, no Sandstorm equivalent). |
 | Per-view keyring rows | limited | `AccountGrainPermissions` counts root keyring entries; rows written by `openView` are not separately surfaced as second grain-list entries (the grain list joins `grains`). |
 | Capabilities on an already-open connection | not revoked | Revoking a stored sturdyRef does not drop capabilities already handed to an open capnp connection; it keeps them until it closes. New sessions and the tie membrane re-check grants. |
 | Activity `users[].identity` mentions | partial | Resolved only once an app is handed an `Identity` capability; nothing does today. Owner and `backgroundActivity` paths work. |

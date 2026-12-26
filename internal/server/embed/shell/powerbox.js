@@ -300,7 +300,7 @@ export function startPowerboxEvents(options = {}) {
 
 const offersInFlight = new Set();
 
-export async function acceptOffer(token, grainId, action) {
+export async function acceptOffer(token, grainId, action, targetGrainId) {
   const offerToken = typeof token === "string" ? token : String(token ?? "");
   if (offerToken === "") {
     return false;
@@ -320,10 +320,20 @@ export async function acceptOffer(token, grainId, action) {
       : typeof queued.grainId === "string"
         ? queued.grainId
         : "";
+  const body = { action };
+  // A target is only valid for add/save (M17-13); open/dismiss never carry
+  // one.
+  if (
+    (action === "add" || action === "save") &&
+    typeof targetGrainId === "string" &&
+    targetGrainId !== ""
+  ) {
+    body.targetGrainId = targetGrainId;
+  }
   try {
     const result = await apiFetch(
       "/shell/api/powerbox/offers/" + encodeURIComponent(offerToken) + "/accept",
-      { method: "POST", body: { action } }
+      { method: "POST", body }
     );
     dispatch({
       type: "OfferResolved",
@@ -390,7 +400,7 @@ registerMessage("AcceptOffer", (st, msg) => {
   if (!msg) {
     return;
   }
-  void acceptOffer(msg.token, msg.grainId, msg.action);
+  void acceptOffer(msg.token, msg.grainId, msg.action, msg.targetGrainId);
 });
 
 registerMessage("OfferResolved", (st, msg) => {

@@ -286,6 +286,12 @@ func (tx Tx) PermanentlyDeleteGrain(grainID types.GrainID) error {
 	); err != nil {
 		return exc.WrapError("PermanentlyDeleteGrain: grants", err)
 	}
+	// Cross-grain powerbox attachments owned by this grain are removed here
+	// explicitly (their grainId names the source grain, not this one); rows
+	// pointing at this grain as their source go with the grainId clause.
+	if _, err := tx.DeleteGrainAttachmentsByOwner(grainID); err != nil {
+		return exc.WrapError("PermanentlyDeleteGrain: attachments", err)
+	}
 	if _, err := tx.sqlTx.Exec(
 		`DELETE FROM sturdyRefs WHERE grainId = ? OR (ownerType = 'grain' AND owner = ?)`,
 		grainID, grainID,

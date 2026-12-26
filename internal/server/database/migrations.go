@@ -54,6 +54,31 @@ var migrations = []Migration{
 	{Version: 21, Description: "mailboxes", Up: upgradeMailboxes},
 	{Version: 22, Description: "transfers", Up: upgradeTransfers},
 	{Version: 23, Description: "grains.standbyTimeout/standbyDisabled", Up: upgradeGrainStandby},
+	{Version: 24, Description: "sturdyRefs.attenuatedPermissions", Up: upgradeSturdyRefPermissions},
+}
+
+// upgradeSturdyRefPermissions adds the permission cap column for cross-grain
+// powerbox attachments (M17-13) and rebuilds the partial unique index so a
+// target grain's attachment does not collide with the source grain's own saved
+// reference for the same object. idempotent: the column guard and DROP INDEX
+// IF EXISTS let a rerun (or a fresh database whose base schema is already
+// current) succeed.
+func upgradeSturdyRefPermissions(tx *sql.Tx) error {
+	if err := addColumnIfMissing(tx, "sturdyRefs", "attenuatedPermissions", "VARCHAR"); err != nil {
+		return err
+	}
+	stmts := []string{
+		`DROP INDEX IF EXISTS sturdyrefs_grain_object`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS sturdyrefs_grain_object
+			 ON sturdyRefs(owner, grainId, objectId)
+			 WHERE ownerType = 'grain' AND objectId IS NOT NULL`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // upgradeTransfers creates the server-to-server transfer tables (M17-08).
@@ -735,10 +760,16 @@ var initialSchemaStatements = []string{
 				-- same object must return the same token, and the sha256 alone
 				-- cannot reproduce it. Sealed so a database leak does not yield
 				-- a restorable token.
-				token BLOB
+				token BLOB,
+
+				-- The permission cap (t/f string) stored when a powerbox offer
+				-- was attached to another grain (M17-13). NULL for ordinary
+				-- saved references. Kept in the base schema so a fresh database
+				-- matches migration 24's path.
+				attenuatedPermissions VARCHAR
 				)`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS sturdyrefs_grain_object
-			 ON sturdyRefs(grainId, objectId)
+			 ON sturdyRefs(owner, grainId, objectId)
 			 WHERE ownerType = 'grain' AND objectId IS NOT NULL`,
 	`-- Entries in users' keyrings -- these hold references to a user's
 			 -- capabilities and give them names that can be used in URLs and such.

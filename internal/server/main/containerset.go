@@ -83,6 +83,10 @@ type ContainerSet struct {
 	// shell create, powerbox, scheduled job) wakes it from standby. It is
 	// shared with the server and guarded by its own lock.
 	standby *standbyState
+
+	// server is the owning server; containers use it for cross-grain
+	// SandstormApi.restore (M17-13), which needs the source grain's MainView.
+	server *server
 }
 
 // Acquire increments the grain's stay-awake count and returns a handle id for
@@ -175,6 +179,8 @@ func (cset *ContainerSet) Start(ctx context.Context, lg *slog.Logger, db databas
 		grainID:    grainID,
 		view:       view,
 		stayAwakes: cset.stayAwakes,
+		server:     cset.server,
+		registry:   newAttenuatedCapRegistry(),
 		log:        lg,
 	})
 	// The ring is created before the process starts, so output that arrives

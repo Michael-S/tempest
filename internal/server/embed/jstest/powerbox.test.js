@@ -1233,3 +1233,93 @@ test("offer modal lists Use with provider choices and opens the offer provider s
   assert.equal(call.body.providerId, "grain:g2");
   assert.ok(root.querySelector(".powerbox-provider__frame"));
 });
+
+test("offer dialog target picker lists owned live grains and sends targetGrainId", async () => {
+  const bridge = makeBridge();
+  const targetGrains = {
+    g1: grain("g1", "Grain One", { owned: true }),
+    g2: grain("g2", "Grain Two", { owned: true }),
+    g3: grain("g3", "Shared Grain", { owned: false }),
+  };
+  const { root, render } = setup({
+    bridge,
+    grains: targetGrains,
+  });
+
+  // Only owned grains are offered, and the offering grain itself is excluded.
+  state.offers = [offer("a", { grainId: "g1" })];
+  render();
+  let dialog = root.querySelector(".offer-dialog");
+  const select = dialog.querySelector(".offer-dialog__target");
+  assert.ok(select, "the target select is rendered");
+  const options = select.querySelectorAll("option");
+  assert.deepEqual(
+    options.map((option) => option.getAttribute("value")),
+    ["", "g2"]
+  );
+  assert.equal(options[0].textContent, tr("offer.target_none"));
+  assert.equal(options[1].textContent, "Grain Two");
+  const label = dialog.querySelector(".offer-dialog__target-label");
+  assert.equal(label.getAttribute("for"), "offer-target");
+  assert.equal(label.textContent, tr("offer.target_label"));
+
+  // add carries the selected target.
+  select.value = "g2";
+  dialog.querySelector(".offer-dialog__add").click();
+  await settle();
+  assert.deepEqual(bridge.callsFor("accept")[0].body, {
+    action: "add",
+    targetGrainId: "g2",
+  });
+
+  // save carries it too.
+  state.grains = targetGrains; // the post-accept grains reload replaced it
+  state.offers = [offer("b", { grainId: "g1" })];
+  render();
+  dialog = root.querySelector(".offer-dialog");
+  dialog.querySelector(".offer-dialog__target").value = "g2";
+  dialog.querySelector(".offer-dialog__save").click();
+  await settle();
+  assert.deepEqual(bridge.callsFor("accept")[1].body, {
+    action: "save",
+    targetGrainId: "g2",
+  });
+
+  // open never sends a target even when one is selected.
+  state.grains = targetGrains;
+  state.offers = [offer("c", { grainId: "g1" })];
+  render();
+  dialog = root.querySelector(".offer-dialog");
+  dialog.querySelector(".offer-dialog__target").value = "g2";
+  dialog.querySelector(".offer-dialog__open").click();
+  await settle();
+  assert.deepEqual(bridge.callsFor("accept")[2].body, { action: "open" });
+
+  // dismiss never sends a target either.
+  state.grains = targetGrains;
+  state.offers = [offer("d", { grainId: "g1" })];
+  render();
+  dialog = root.querySelector(".offer-dialog");
+  dialog.querySelector(".offer-dialog__target").value = "g2";
+  dialog.querySelector(".offer-dialog__dismiss").click();
+  await settle();
+  assert.deepEqual(bridge.callsFor("accept")[3].body, { action: "dismiss" });
+});
+
+test("offer dialog target picker keeps the add body unchanged with no owned grains", async () => {
+  const bridge = makeBridge();
+  const { root, render } = setup({
+    bridge,
+    grains: {
+      g1: grain("g1", "Grain One", { owned: true }),
+      g2: grain("g2", "Shared Grain", { owned: false }),
+    },
+  });
+  state.offers = [offer("a", { grainId: "g1" })];
+  render();
+  const dialog = root.querySelector(".offer-dialog");
+  assert.equal(dialog.querySelector(".offer-dialog__target"), null);
+  dialog.querySelector(".offer-dialog__add").click();
+  await settle();
+  assert.deepEqual(bridge.callsFor("accept")[0].body, { action: "add" });
+});

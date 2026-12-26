@@ -55,19 +55,65 @@ function buildOfferModal(offer, st, ctx) {
     );
   }
 
+  // Cross-grain target picker (M17-13): only owned live grains other than the
+  // offering grain can receive the offered view. A grain the user only has a
+  // grant on is refused by the server, so it is not offered here.
+  const targetGrains = Object.values(st.grains || {}).filter(
+    (grain) => grain && grain.owned === true && grain.id !== grainId
+  );
+  let targetSelect = null;
+  if (targetGrains.length > 0) {
+    const options = [el("option", { value: "" }, t("offer.target_none"))];
+    for (const grain of targetGrains) {
+      options.push(
+        el(
+          "option",
+          { value: grain.id },
+          typeof grain.title === "string" && grain.title !== ""
+            ? grain.title
+            : grain.id
+        )
+      );
+    }
+    targetSelect = el(
+      "select",
+      { class: "offer-dialog__target", id: "offer-target" },
+      options
+    );
+    kids.push(
+      el("div", { class: "offer-dialog__target-field" }, [
+        el(
+          "label",
+          { class: "offer-dialog__target-label", for: "offer-target" },
+          t("offer.target_label")
+        ),
+        targetSelect,
+      ])
+    );
+  }
+
   const actionButton = (className, label, action) =>
     el(
       "button",
       {
         type: "button",
         class: className,
-        onclick: () =>
-          dispatch({
+        onclick: () => {
+          const message = {
             type: "AcceptOffer",
             token,
             grainId,
             action,
-          }),
+          };
+          if (
+            (action === "add" || action === "save") &&
+            targetSelect &&
+            targetSelect.value !== ""
+          ) {
+            message.targetGrainId = targetSelect.value;
+          }
+          dispatch(message);
+        },
       },
       label
     );

@@ -2,6 +2,7 @@ package servermain
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"math"
@@ -37,6 +38,14 @@ type sandstormApiImpl struct {
 	// ongoing-notification callbacks (M4-05). M4-06b's dismiss surface
 	// will cancel through the same registry.
 	stayAwakes *stayAwakeRegistry
+
+	// server is the owning server, used by cross-grain restore (M17-13) to
+	// start the source grain and read its MainView. nil in bare unit tests.
+	server *server
+
+	// registry tracks the attenuated membranes this container handed out for
+	// cross-grain attachments so container shutdown can revoke them.
+	registry *attenuatedCapRegistry
 
 	log *slog.Logger
 }
@@ -118,7 +127,7 @@ func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.
 	if err != nil {
 		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
 	}
-	existing, found, err := readTx.FindGrainObjectRef(api.grainID, objectID)
+	existing, found, err := readTx.FindGrainObjectRef(api.grainID, api.grainID, objectID)
 	readTx.Rollback()
 	if err != nil {
 		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
@@ -201,7 +210,7 @@ func (api sandstormApiImpl) findExistingGrainObject(objectID capnp.Struct) ([]by
 		return nil, false
 	}
 	defer tx.Rollback()
-	ref, found, err := tx.FindGrainObjectRef(api.grainID, objectID)
+	ref, found, err := tx.FindGrainObjectRef(api.grainID, api.grainID, objectID)
 	if err != nil || !found {
 		return nil, false
 	}
@@ -238,6 +247,10 @@ func setSaveToken(p grain.SandstormApi_save, token []byte) error {
 // Restore hands back the capability a token points at. The ownerType/owner
 // check in RestoreSturdyRef is the authorization: a token saved by another
 // grain does not resolve here.
+//
+// A cross-grain powerbox attachment (owner=this grain, grainId=another source
+// grain, M17-13) restores the object on the source grain's MainView and
+// returns it through an attenuating UiView membrane.
 func (api sandstormApiImpl) Restore(ctx context.Context, p grain.SandstormApi_restore) error {
 	token, err := p.Args().Token()
 	if err != nil {
@@ -256,6 +269,9 @@ func (api sandstormApiImpl) Restore(ctx context.Context, p grain.SandstormApi_re
 	if err != nil {
 		return exc.New(exc.Failed, "SandstormApi.restore",
 			"this capability was not saved by this grain, or it has been dropped")
+	}
+	if ref.GrainID != "" && ref.GrainID != api.grainID {
+		return api.restoreCrossGrainAttachment(ctx, p, ref, token)
 	}
 	if api.view == nil {
 		return exc.New(exc.Failed, "SandstormApi.restore", "the grain is not running")
@@ -286,6 +302,211 @@ func (api sandstormApiImpl) Restore(ctx context.Context, p grain.SandstormApi_re
 	return out.SetCap(restored.AddRef())
 }
 
+// restoreCrossGrainAttachment resolves an attachment row owned by this target
+// grain whose object lives on a different source grain (M17-13). It starts the
+// source grain lazily, restores the object through the source's MainView and
+// wraps the result in an attenuatedUiView membrane capped to the stored
+// permissions and re-checked against the target owner's live grant.
+func (api sandstormApiImpl) restoreCrossGrainAttachment(
+	ctx context.Context,
+	p grain.SandstormApi_restore,
+	ref database.SturdyRefValue,
+	token []byte,
+) error {
+	if api.server == nil {
+		return exc.New(exc.Failed, "SandstormApi.restore",
+			"the server is not available for a cross-grain capability")
+	}
+	if api.db == (database.DB{}) {
+		return exc.New(exc.Failed, "SandstormApi.restore", "the grain has no database")
+	}
+	tx, err := api.db.BeginTx(ctx)
+	if err != nil {
+		return exc.WrapError("SandstormApi.restore", err)
+	}
+	owner, err := tx.GrainOwner(api.grainID)
+	if err != nil {
+		tx.Rollback()
+		return exc.New(exc.Failed, "SandstormApi.restore", "the target grain is gone")
+	}
+	trashed, err := tx.GrainTrashed(ref.GrainID)
+	if err != nil {
+		tx.Rollback()
+		return exc.WrapError("SandstormApi.restore", err)
+	}
+	if trashed {
+		tx.Rollback()
+		return exc.New(exc.Failed, "SandstormApi.restore", "the source grain is in the trash")
+	}
+	mask := parsePermissionsString(ref.AttenuatedPermissions)
+	n := len(mask)
+	if n == 0 {
+		if viewInfo, ok, verr := tx.GrainViewInfo(ref.GrainID); verr == nil && ok {
+			if perms, perr := viewInfo.Permissions(); perr == nil {
+				n = perms.Len()
+			}
+		}
+	}
+	if n == 0 {
+		n = 1
+	}
+	live, err := resolvePermissions(tx, owner, ref.GrainID, n)
+	tx.Rollback()
+	if errors.Is(err, ErrNoAccess) {
+		return exc.New(exc.Failed, "SandstormApi.restore",
+			"you no longer have access to this grain")
+	}
+	if err != nil {
+		return exc.WrapError("SandstormApi.restore", err)
+	}
+	if len(mask) == 0 {
+		// A row without a stored cap is not attenuated beyond the live grant.
+		mask = live
+	}
+
+	endStandby := api.server.beginGrainActivity(ref.GrainID)
+	defer endStandby()
+	mainView, err := api.server.grainMainView(ctx, ref.GrainID)
+	if err != nil {
+		return exc.WrapError("SandstormApi.restore", err)
+	}
+	defer mainView.Release()
+	fut, rel := mainView.Restore(ctx, func(params grain.MainView_restore_Params) error {
+		return params.SetObjectId(ref.ObjectID.ToPtr())
+	})
+	defer rel()
+	res, err := fut.Struct()
+	if err != nil {
+		return exc.WrapError("SandstormApi.restore", err)
+	}
+	restored := res.Cap()
+	if !restored.IsValid() {
+		return exc.New(exc.Failed, "SandstormApi.restore",
+			"the app no longer has the saved object")
+	}
+	if !ref.ObjectID.IsValid() {
+		return exc.New(exc.Failed, "SandstormApi.restore",
+			"the attachment has no saved object id")
+	}
+
+	hash := sha256.Sum256(token)
+	att := &attenuatedUIView{
+		inner:           restored.AddRef(),
+		db:              api.db,
+		accountID:       owner,
+		sourceGrain:     ref.GrainID,
+		mask:            mask,
+		sessionCap:      nil,
+		attachmentOwner: api.grainID,
+		attachmentHash:  hash[:],
+		server:          api.server,
+		log:             api.log,
+		registry:        api.registry,
+	}
+	out, err := p.AllocResults()
+	if err != nil {
+		att.revoke()
+		return err
+	}
+	wrapped := grain.UiView_ServerToClient(att)
+	if err := out.SetCap(capnp.Client(wrapped)); err != nil {
+		wrapped.Release()
+		return err
+	}
+	if api.registry != nil {
+		api.registry.register(att)
+	}
+	return nil
+}
+
+// ListAttachedCapabilities implements SandstormApi.listAttachedCapabilities
+// (M17-13, Tempest-only extension): the cross-grain powerbox attachments owned
+// by this grain. Tokens are unsealed only here, for the owning grain's own
+// container; a row whose token cannot be decrypted is skipped with a sanitized
+// debug line.
+func (api sandstormApiImpl) ListAttachedCapabilities(ctx context.Context, p grain.SandstormApi_listAttachedCapabilities) error {
+	if api.db == (database.DB{}) {
+		return exc.New(exc.Failed, "SandstormApi.listAttachedCapabilities", "the grain has no database")
+	}
+	type item struct {
+		token  []byte
+		label  string
+		source types.GrainID
+		perms  []bool
+	}
+	var items []item
+	tx, err := api.db.BeginTx(ctx)
+	if err != nil {
+		return exc.WrapError("SandstormApi.listAttachedCapabilities", err)
+	}
+	rows, err := tx.GrainAttachedCapabilities(api.grainID)
+	if err != nil {
+		tx.Rollback()
+		return exc.WrapError("SandstormApi.listAttachedCapabilities", err)
+	}
+	for _, row := range rows {
+		token, err := api.sessions.UnsealToken(row.SealedToken)
+		if err != nil {
+			if api.log != nil {
+				api.log.Debug("listAttachedCapabilities: skipping an unreadable token",
+					"grainId", string(api.grainID), "sourceGrainId", string(row.SourceGrain))
+			}
+			continue
+		}
+		perms := parsePermissionsString(row.AttenuatedPermissions)
+		if len(perms) == 0 {
+			if viewInfo, ok, verr := tx.GrainViewInfo(row.SourceGrain); verr == nil && ok {
+				if permList, perr := viewInfo.Permissions(); perr == nil {
+					perms = make([]bool, permList.Len())
+					for i := range perms {
+						perms[i] = true
+					}
+				}
+			}
+		}
+		items = append(items, item{
+			token:  token,
+			label:  row.Label,
+			source: row.SourceGrain,
+			perms:  perms,
+		})
+	}
+	tx.Rollback()
+
+	out, err := p.AllocResults()
+	if err != nil {
+		return err
+	}
+	list, err := out.NewAttachments(int32(len(items)))
+	if err != nil {
+		return err
+	}
+	for i, it := range items {
+		entry := list.At(i)
+		if err := entry.SetToken(it.token); err != nil {
+			return err
+		}
+		if err := entry.SetSourceGrainId(string(it.source)); err != nil {
+			return err
+		}
+		label, err := entry.NewLabel()
+		if err != nil {
+			return err
+		}
+		if err := label.SetDefaultText(it.label); err != nil {
+			return err
+		}
+		perms, err := entry.NewPermissions(int32(len(it.perms)))
+		if err != nil {
+			return err
+		}
+		for j, bit := range it.perms {
+			perms.Set(j, bit)
+		}
+	}
+	return nil
+}
+
 // Drop forgets a capability the app saved. It is idempotent: dropping a token
 // that is already gone (or that was never this grain's) is not an error.
 //
@@ -311,7 +532,11 @@ func (api sandstormApiImpl) Drop(ctx context.Context, p grain.SandstormApi_drop)
 	if !found {
 		return nil
 	}
-	last, err := api.lastRefGone(tx, ref.ObjectID)
+	sourceGrain := ref.GrainID
+	if sourceGrain == "" {
+		sourceGrain = api.grainID
+	}
+	last, err := api.lastRefGone(tx, sourceGrain, ref.ObjectID)
 	if err != nil {
 		return exc.WrapError("SandstormApi.drop", err)
 	}
@@ -319,6 +544,15 @@ func (api sandstormApiImpl) Drop(ctx context.Context, p grain.SandstormApi_drop)
 		return exc.WrapError("SandstormApi.drop", err)
 	}
 	if !last {
+		return nil
+	}
+	if sourceGrain != api.grainID {
+		// A cross-grain attachment's object belongs to the source grain;
+		// tell that grain its object is free when the dropped row was the
+		// last reference.
+		if api.server != nil {
+			return api.server.notifyDroppedObject(ctx, sourceGrain, ref.ObjectID)
+		}
 		return nil
 	}
 	return api.notifyObjectDropped(ctx, ref.ObjectID)
@@ -366,17 +600,17 @@ func (api sandstormApiImpl) Deleted(ctx context.Context, p grain.SandstormApi_de
 	return api.notifyObjectDropped(ctx, objectID)
 }
 
-// lastRefGone reports whether one reference to objectID was the last. The count
-// runs in the same transaction as the delete: computing it in a separate one
-// lets two concurrent drops both believe they removed the last reference (and
-// then both call MainView.drop, or neither).
-func (api sandstormApiImpl) lastRefGone(tx database.Tx, objectID capnp.Struct) (bool, error) {
+// lastRefGone reports whether one reference to objectID on sourceGrain was the
+// last. The count runs in the same transaction as the delete: computing it in a
+// separate one lets two concurrent drops both believe they removed the last
+// reference (and then both call MainView.drop, or neither).
+func (api sandstormApiImpl) lastRefGone(tx database.Tx, sourceGrain types.GrainID, objectID capnp.Struct) (bool, error) {
 	if !objectID.IsValid() {
 		// A row with no object id is not an app object (keyring and
 		// external-api rows); there is nothing for the app to drop.
 		return false, nil
 	}
-	n, err := tx.CountRefsToObject(api.grainID, objectID)
+	n, err := tx.CountRefsToObject(sourceGrain, objectID)
 	if err != nil {
 		return false, err
 	}

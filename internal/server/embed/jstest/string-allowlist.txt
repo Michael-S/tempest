@@ -941,3 +941,9 @@
 "powerbox-provider__frame"
 "powerbox-request__quality"
 "—"
+
+# M17-13 cross-grain offer target picker DOM ids/classes
+"offer-dialog__target"
+"offer-dialog__target-field"
+"offer-dialog__target-label"
+"offer-target"

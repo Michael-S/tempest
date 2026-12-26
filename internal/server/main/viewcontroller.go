@@ -1007,10 +1007,16 @@ func (c uiViewControllerImpl) revokeCapability(ctx context.Context, prefix []byt
 
 	// Count the remaining references in the same transaction, like
 	// SandstormApi.drop/deleted (M4-03b): a separate transaction lets a
-	// concurrent drop/revoke both believe they were last.
+	// concurrent drop/revoke both believe they were last. A cross-grain
+	// attachment row names the source grain in grainId, and that is the
+	// grain whose object the count refers to (M17-13).
 	last := false
+	sourceGrain := ref.GrainID
+	if sourceGrain == "" {
+		sourceGrain = c.GrainID
+	}
 	if ref.ObjectID.IsValid() {
-		n, err := tx.CountRefsToObject(c.GrainID, ref.ObjectID)
+		n, err := tx.CountRefsToObject(sourceGrain, ref.ObjectID)
 		if err != nil {
 			return capabilityRevokeResult{}, err
 		}
@@ -1039,10 +1045,12 @@ func (c uiViewControllerImpl) revokeCapability(ctx context.Context, prefix []byt
 
 	if last && c.Server != nil {
 		// Advisory and outside the transaction, like M4-03b; a failure
-		// to notify the app must not undo a committed revocation.
-		if err := c.Server.notifyDroppedObject(ctx, c.GrainID, ref.ObjectID); err != nil {
+		// to notify the app must not undo a committed revocation. Tell the
+		// source grain (which owns the object), not necessarily the grain
+		// whose controller performed the revocation.
+		if err := c.Server.notifyDroppedObject(ctx, sourceGrain, ref.ObjectID); err != nil {
 			c.Server.log.Warn("revokeCapability: MainView.drop failed",
-				"grainId", string(c.GrainID), "err", err)
+				"grainId", string(sourceGrain), "err", err)
 		}
 	}
 	return capabilityRevokeResult{Ok: true, Message: "capability revoked"}, nil

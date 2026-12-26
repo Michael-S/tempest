@@ -57,6 +57,12 @@ type sessionCtxImpl struct {
 	// of the session stops their pollers (permwatch.go). nil means the session
 	// has no observer registry, again only in unit tests.
 	subs *sessionWatch
+
+	// caps tracks the attenuated capabilities this session handed to the app
+	// (M17-13) so close and shutdown revoke them and release their inner
+	// references. nil is valid in unit tests (no registration, checks still
+	// enforced).
+	caps *attenuatedCapRegistry
 }
 
 func (c sessionCtxImpl) GetSharedPermissions(ctx context.Context, p grain.SessionContext_getSharedPermissions) error {
@@ -68,11 +74,15 @@ func (c sessionCtxImpl) GetSharedPermissions(ctx context.Context, p grain.Sessio
 	return res.SetVar(utilcp.Getter_ServerToClient(permsGetter{perms: perms, subs: c.subs}))
 }
 
-// Shutdown releases the session's permission subscriptions. The session
+// Shutdown releases the session's permission subscriptions and revokes any
+// attenuated capabilities the session handed out (M17-13). The session
 // context is dropped when the app's session ends, and a poller that outlived
 // it would leak a goroutine and a setter capability (R4).
 func (c sessionCtxImpl) Shutdown() {
 	c.subs.close()
+	if c.caps != nil {
+		c.caps.revokeAll("shutdown")
+	}
 }
 
 func (c sessionCtxImpl) TieToUser(ctx context.Context, p grain.SessionContext_tieToUser) error {
@@ -261,6 +271,18 @@ func (c sessionCtxImpl) ClaimRequest(ctx context.Context, p grain.SessionContext
 		return exc.WrapError("SessionContext.claimRequest", err)
 	}
 	perms, err := resolvePermissions(tx, c.accountID, c.grainID, len(required))
+	var (
+		viewPermCount int
+		viewPermKnown bool
+	)
+	if err == nil {
+		if viewInfo, ok, verr := tx.GrainViewInfo(c.grainID); verr == nil && ok {
+			if permList, perr := viewInfo.Permissions(); perr == nil {
+				viewPermCount = permList.Len()
+				viewPermKnown = true
+			}
+		}
+	}
 	tx.Rollback()
 	if errors.Is(err, ErrNoAccess) {
 		return exc.New(exc.Failed, "SessionContext.claimRequest",
@@ -285,18 +307,72 @@ func (c sessionCtxImpl) ClaimRequest(ctx context.Context, p grain.SessionContext
 		}
 	}
 
+	// A non-zero requiredPermissions mask attenuates the claimed capability
+	// (M17-13): the returned capability caps every session's permissions to
+	// live ∩ mask ∩ sessionCap and re-checks the live grant on each call. An
+	// empty or all-false mask keeps the existing tieToUser-style gate.
+	mask, active := permissionMask(required)
+	if active && viewPermKnown && len(required) > viewPermCount {
+		return exc.New(exc.Failed, "SessionContext.claimRequest",
+			"the requested permission mask is broader than the app's permission list")
+	}
+	if active && entry.isUiView {
+		att := &attenuatedUIView{
+			inner:       client,
+			db:          c.server.db,
+			accountID:   c.accountID,
+			sourceGrain: c.grainID,
+			mask:        mask,
+			sessionCap:  c.permissionCap,
+			server:      c.server,
+			log:         c.server.log,
+			registry:    c.caps,
+		}
+		res, err := p.AllocResults()
+		if err != nil {
+			return err
+		}
+		wrapped := grain.UiView_ServerToClient(att)
+		if err := res.SetCap(capnp.Client(wrapped)); err != nil {
+			wrapped.Release()
+			// wrapped.Release revoked att and released the inner ref;
+			// stop the deferred cleanup from releasing it a second time.
+			client = capnp.Client{}
+			return err
+		}
+		if c.caps != nil {
+			c.caps.register(att)
+		}
+		// SetCap hands the reference to the results message's cap table.
+		handed = true
+		return nil
+	}
+
 	// Tie the capability to the user: every call re-checks the live grant on
 	// this grain, and an empty required set still needs a grant to exist.
 	snapshot := client.Snapshot()
 	client.Release()
+	tiedRequired := required
+	tiedCap := c.permissionCap
+	if active {
+		// Non-UiView capabilities cannot be attenuated by rewriting a
+		// session; the tie gate carries the mask instead: require the mask
+		// bits and intersect the session cap with it.
+		tiedRequired = mask
+		if c.permissionCap != nil {
+			tiedCap = intersectPermissions(c.permissionCap, mask)
+		} else {
+			tiedCap = mask
+		}
+	}
 	hook := &tiedHook{
 		inner: &snapshot,
 		check: &tiedPermissions{
 			db:        c.server.db,
 			accountID: c.accountID,
 			grainID:   c.grainID,
-			required:  required,
-			cap:       c.permissionCap,
+			required:  tiedRequired,
+			cap:       tiedCap,
 			log:       c.server.log,
 			now:       c.now,
 			ttl:       tiedPermissionTTL,

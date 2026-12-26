@@ -4,8 +4,29 @@ import (
 	"fmt"
 
 	apisession "zenhack.net/go/tempest/capnp/api-session"
+	"zenhack.net/go/tempest/capnp/grain"
 	pb "zenhack.net/go/tempest/capnp/powerbox"
 )
+
+// DescriptorIsUiView reports whether a powerbox descriptor describes a
+// Grain.UiView capability: one of its tags has the UiView interface id. Used
+// to refuse attaching any other kind of capability to a target grain
+// (M17-13).
+func DescriptorIsUiView(desc pb.PowerboxDescriptor) bool {
+	if !desc.IsValid() {
+		return false
+	}
+	tags, err := desc.Tags()
+	if err != nil || !tags.IsValid() {
+		return false
+	}
+	for i := 0; i < tags.Len(); i++ {
+		if tags.At(i).Id() == grain.UiView_TypeID {
+			return true
+		}
+	}
+	return false
+}
 
 // OfferedTag is a plain-Go summary of one tag in a powerbox descriptor, as
 // shown on the grain settings page (M8-02). It contains only fields Tempest
@@ -48,6 +69,7 @@ type OfferedCapability struct {
 var knownInterfaceNames = map[uint64]string{
 	apisession.ApiSession_TypeID: "ApiSession",
 	IpNetworkTypeID:              "IpNetwork",
+	grain.UiView_TypeID:          "UiView",
 }
 
 // OfferedFromDescriptors decodes a grain's cached ViewInfo.matchRequests into

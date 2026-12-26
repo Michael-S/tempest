@@ -382,6 +382,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	// last sample in the history the admin view reads.
 	s.state.With(func(st *serverState) {
 		st.containers.onCgroupExit = s.resources.recordFinal
+		st.containers.server = s
 	})
 	// Take an initial sample synchronously so the admin overview never starts
 	// with an empty history for a grain that was already running (R2/Design).
@@ -1381,6 +1382,7 @@ func (s *server) getWebSessionWithOptions(
 				server:        s,
 				opened:        &openedViews{},
 				subs:          newSessionWatch(s, accountID, sess.GrainID, len(permissions)),
+				caps:          newAttenuatedCapRegistry(),
 			}
 			var sessionCtx hacksession.HackSessionContext
 			if sess.Powerbox != nil {

@@ -725,6 +725,11 @@ type SturdyRefValue struct {
 	// ownerType='grain' rows use it; FindGrainObjectRef returns it so a
 	// second save of the same object can hand back the original token.
 	SealedToken []byte
+
+	// AttenuatedPermissions is the t/f permission cap stored when a powerbox
+	// offer was attached to another grain (M17-13). Empty for ordinary rows
+	// (the column is NULL there).
+	AttenuatedPermissions string
 }
 
 // Save a SturdyRef in the database. k's token must not be nil. Returns the sha256
@@ -759,8 +764,9 @@ func (tx Tx) SaveSturdyRef(k SturdyRefKey, v SturdyRefValue) ([sha256.Size]byte,
 			, createdAt
 			, label
 			, token
+			, attenuatedPermissions
 			)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`,
 		hash[:],
 		k.OwnerType,
@@ -771,15 +777,19 @@ func (tx Tx) SaveSturdyRef(k SturdyRefKey, v SturdyRefValue) ([sha256.Size]byte,
 		time.Now().Unix(),
 		nullString(v.Label),
 		v.SealedToken,
+		nullString(v.AttenuatedPermissions),
 	)
 	return hash, err
 }
 
-// FindGrainObjectRef looks up a grain's saved capability by the canonical
-// object id the app returned from AppPersistent.save. The boolean reports
-// whether a row exists. Callers use it to reuse an existing token instead of
-// creating a second row for the same object.
-func (tx Tx) FindGrainObjectRef(grainID types.GrainID, objectID capnp.Struct) (SturdyRefValue, bool, error) {
+// FindGrainObjectRef looks up an owner grain's saved reference by the source
+// grain and the canonical object id the app returned from AppPersistent.save.
+// owner is the grain holding the row, grainID is the grain that hosts the
+// object; for a grain's own saved capability they are the same. A powerbox
+// attachment into target T of an object hosted by S is (T, S, objectID). The
+// boolean reports whether a row exists. Callers use it to reuse an existing
+// token instead of creating a second row for the same object.
+func (tx Tx) FindGrainObjectRef(owner, grainID types.GrainID, objectID capnp.Struct) (SturdyRefValue, bool, error) {
 	objectIDBytes, err := encodeCapnp(objectID)
 	if err != nil {
 		return SturdyRefValue{}, false, err
@@ -790,16 +800,18 @@ func (tx Tx) FindGrainObjectRef(grainID types.GrainID, objectID capnp.Struct) (S
 		gid     *types.GrainID
 		label   sql.NullString
 		token   []byte
+		capStr  sql.NullString
 		ret     SturdyRefValue
 	)
 	err = tx.sqlTx.QueryRow(
-		`SELECT expires, grainId, objectId, label, token
+		`SELECT expires, grainId, objectId, label, token, attenuatedPermissions
 		FROM sturdyRefs
-		WHERE ownerType = 'grain' AND grainId = ? AND objectId = ?
+		WHERE ownerType = 'grain' AND owner = ? AND grainId = ? AND objectId = ?
 		LIMIT 1`,
+		owner,
 		grainID,
 		objectIDBytes,
-	).Scan(&expires, &gid, &oid, &label, &token)
+	).Scan(&expires, &gid, &oid, &label, &token, &capStr)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ret, false, nil
 	}
@@ -819,6 +831,9 @@ func (tx Tx) FindGrainObjectRef(grainID types.GrainID, objectID capnp.Struct) (S
 	if label.Valid {
 		ret.Label = label.String
 	}
+	if capStr.Valid {
+		ret.AttenuatedPermissions = capStr.String
+	}
 	ret.SealedToken = token
 	return ret, true, nil
 }
@@ -827,7 +842,7 @@ func (tx Tx) FindGrainObjectRef(grainID types.GrainID, objectID capnp.Struct) (S
 func (tx Tx) RestoreSturdyRef(k SturdyRefKey) (SturdyRefValue, error) {
 	hash := sha256.Sum256(k.Token)
 	row := tx.sqlTx.QueryRow(
-		`SELECT expires, grainId, objectId
+		`SELECT expires, grainId, objectId, attenuatedPermissions
 		FROM sturdyRefs
 		WHERE
 			ownerType = ?
@@ -844,10 +859,11 @@ func (tx Tx) RestoreSturdyRef(k SturdyRefKey) (SturdyRefValue, error) {
 		expires  int64
 		objectID []byte
 		grainID  *types.GrainID
+		capStr   sql.NullString
 
 		ret SturdyRefValue
 	)
-	err := row.Scan(&expires, &grainID, &objectID)
+	err := row.Scan(&expires, &grainID, &objectID, &capStr)
 	err = exc.WrapError("RestoreSturdyRef", err)
 	if err != nil {
 		return ret, err
@@ -858,6 +874,9 @@ func (tx Tx) RestoreSturdyRef(k SturdyRefKey) (SturdyRefValue, error) {
 	}
 	if grainID != nil {
 		ret.GrainID = *grainID
+	}
+	if capStr.Valid {
+		ret.AttenuatedPermissions = capStr.String
 	}
 	return ret, err
 }
@@ -881,16 +900,18 @@ func (tx Tx) DeleteSturdyRef(k SturdyRefKey) error {
 func (tx Tx) DeleteGrainRefByToken(grainID types.GrainID, token []byte) (SturdyRefValue, bool, error) {
 	hash := sha256.Sum256(token)
 	var (
-		oid   []byte
-		label sql.NullString
-		ret   SturdyRefValue
+		oid    []byte
+		label  sql.NullString
+		gid    sql.NullString
+		capStr sql.NullString
+		ret    SturdyRefValue
 	)
 	err := tx.sqlTx.QueryRow(
-		`SELECT objectId, label FROM sturdyRefs
+		`SELECT objectId, label, grainId, attenuatedPermissions FROM sturdyRefs
 		WHERE ownerType = 'grain' AND owner = ? AND sha256 = ?`,
 		grainID,
 		hash[:],
-	).Scan(&oid, &label)
+	).Scan(&oid, &label, &gid, &capStr)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ret, false, nil
 	}
@@ -906,8 +927,14 @@ func (tx Tx) DeleteGrainRefByToken(grainID types.GrainID, token []byte) (SturdyR
 		return ret, false, exc.WrapError("DeleteGrainRefByToken", err)
 	}
 	ret.GrainID = grainID
+	if gid.Valid && gid.String != "" {
+		ret.GrainID = types.GrainID(gid.String)
+	}
 	if label.Valid {
 		ret.Label = label.String
+	}
+	if capStr.Valid {
+		ret.AttenuatedPermissions = capStr.String
 	}
 	if len(oid) > 0 {
 		ret.ObjectID, err = decodeCapnp[capnp.Struct](oid)
@@ -939,7 +966,7 @@ func (tx Tx) DeleteGrainRefByHashPrefix(grainID types.GrainID, hashPrefix []byte
 		return SturdyRefValue{}, false, errors.New("invalid capability hash prefix length")
 	}
 	rows, err := tx.sqlTx.Query(
-		`SELECT sha256, objectId, label FROM sturdyRefs
+		`SELECT sha256, objectId, label, grainId, attenuatedPermissions FROM sturdyRefs
 		WHERE ownerType = 'grain' AND owner = ?
 			AND substr(sha256, 1, ?) = ?
 		LIMIT 2`,
@@ -949,14 +976,16 @@ func (tx Tx) DeleteGrainRefByHashPrefix(grainID types.GrainID, hashPrefix []byte
 		return SturdyRefValue{}, false, exc.WrapError("DeleteGrainRefByHashPrefix", err)
 	}
 	type match struct {
-		hash  []byte
-		oid   []byte
-		label sql.NullString
+		hash   []byte
+		oid    []byte
+		label  sql.NullString
+		gid    sql.NullString
+		capStr sql.NullString
 	}
 	var matches []match
 	for rows.Next() {
 		var m match
-		if err := rows.Scan(&m.hash, &m.oid, &m.label); err != nil {
+		if err := rows.Scan(&m.hash, &m.oid, &m.label, &m.gid, &m.capStr); err != nil {
 			_ = rows.Close()
 			return SturdyRefValue{}, false, exc.WrapError("DeleteGrainRefByHashPrefix", err)
 		}
@@ -982,8 +1011,14 @@ func (tx Tx) DeleteGrainRefByHashPrefix(grainID types.GrainID, hashPrefix []byte
 		return SturdyRefValue{}, false, exc.WrapError("DeleteGrainRefByHashPrefix", err)
 	}
 	ret := SturdyRefValue{GrainID: grainID}
+	if m.gid.Valid && m.gid.String != "" {
+		ret.GrainID = types.GrainID(m.gid.String)
+	}
 	if m.label.Valid {
 		ret.Label = m.label.String
+	}
+	if m.capStr.Valid {
+		ret.AttenuatedPermissions = m.capStr.String
 	}
 	if len(m.oid) > 0 {
 		ret.ObjectID, err = decodeCapnp[capnp.Struct](m.oid)
@@ -1019,6 +1054,12 @@ func (tx Tx) CountRefsToObject(grainID types.GrainID, objectID capnp.Struct) (in
 // a user's keyring entry is theirs, not the grain's to delete, and the shell's
 // grain list does not show per-view rows. Callers that need to know whether
 // anything still refers to the object use CountRefsToObject.
+//
+// Because the WHERE clause matches grainId/objectId, this also removes
+// cross-grain powerbox attachments owned by other grains whose row points at
+// this source object (owner=T, grainId=source, objectId=...). That is
+// deliberate: the source object is gone, so every incoming reference to it is
+// dead.
 func (tx Tx) DeleteRefsToObject(grainID types.GrainID, objectID capnp.Struct) (int, error) {
 	oid, err := encodeCapnp(objectID)
 	if err != nil {
@@ -1053,21 +1094,27 @@ type SavedCapability struct {
 	ObjectID        capnp.Struct
 	// GrainID is the grain the saved reference points at, as stored in
 	// sturdyRefs.grainId. For an object saved through SandstormApi.save it
-	// is the saving grain itself. Empty when the column is NULL.
+	// is the saving grain itself. For a cross-grain powerbox attachment
+	// owned by this grain it is the source grain. Empty when the column is
+	// NULL.
 	GrainID types.GrainID
+	// AttenuatedPermissions is the stored permission cap of a cross-grain
+	// attachment (empty for an ordinary saved reference).
+	AttenuatedPermissions string
 	// CreatedAt is zero for rows that predate the column (imported data and
 	// databases from before M4-03a).
 	CreatedAt time.Time
 }
 
-// GrainSavedCapabilities lists the capabilities the grain has saved, newest
-// first. This is the query behind the owner's revocation UI (R6 of M4-03b);
-// there is no UI yet.
+// GrainSavedCapabilities lists the capabilities the grain has saved or had
+// attached to it by a powerbox offer, newest first. It is scoped by owner:
+// rows owned by this grain include its own saved capabilities (grainId ==
+// owner) and any cross-grain attachments accepted into it (grainId != owner).
 func (tx Tx) GrainSavedCapabilities(grainID types.GrainID) ([]SavedCapability, error) {
 	rows, err := tx.sqlTx.Query(
-		`SELECT sha256, label, objectId, createdAt, grainId
+		`SELECT sha256, label, objectId, createdAt, grainId, attenuatedPermissions
 		FROM sturdyRefs
-		WHERE ownerType = 'grain' AND grainId = ?
+		WHERE ownerType = 'grain' AND owner = ?
 		ORDER BY createdAt DESC, sha256`,
 		grainID,
 	)
@@ -1083,9 +1130,10 @@ func (tx Tx) GrainSavedCapabilities(grainID types.GrainID) ([]SavedCapability, e
 			oid       []byte
 			createdAt sql.NullInt64
 			grainCol  sql.NullString
+			capStr    sql.NullString
 			entry     SavedCapability
 		)
-		if err := rows.Scan(&hash, &label, &oid, &createdAt, &grainCol); err != nil {
+		if err := rows.Scan(&hash, &label, &oid, &createdAt, &grainCol, &capStr); err != nil {
 			return nil, exc.WrapError("GrainSavedCapabilities", err)
 		}
 		const prefixLen = 8
@@ -1099,6 +1147,9 @@ func (tx Tx) GrainSavedCapabilities(grainID types.GrainID) ([]SavedCapability, e
 		if grainCol.Valid {
 			entry.GrainID = types.GrainID(grainCol.String)
 		}
+		if capStr.Valid {
+			entry.AttenuatedPermissions = capStr.String
+		}
 		if len(oid) > 0 {
 			entry.ObjectID, err = decodeCapnp[capnp.Struct](oid)
 			if err != nil {
@@ -1111,4 +1162,187 @@ func (tx Tx) GrainSavedCapabilities(grainID types.GrainID) ([]SavedCapability, e
 		ret = append(ret, entry)
 	}
 	return ret, exc.WrapError("GrainSavedCapabilities", rows.Err())
+}
+
+// AttachedCapabilityRow is one cross-grain powerbox attachment owned by a
+// target grain (M17-13): a sturdyRefs row with ownerType='grain', owner=target,
+// grainId=source (some other grain) and an object id on the source.
+type AttachedCapabilityRow struct {
+	SealedToken           []byte
+	Label                 string
+	SourceGrain           types.GrainID
+	ObjectID              capnp.Struct
+	AttenuatedPermissions string
+	CreatedAt             time.Time
+	Expires               time.Time
+}
+
+// GrainAttachedCapabilities lists the unexpired powerbox attachments owned by
+// grainID (grain-owned sturdyRefs whose grainId is a different grain), newest
+// first. These are the rows SandstormApi.listAttachedCapabilities returns to
+// the target grain's own container.
+func (tx Tx) GrainAttachedCapabilities(grainID types.GrainID) ([]AttachedCapabilityRow, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT token, label, grainId, objectId, attenuatedPermissions, createdAt, expires
+		FROM sturdyRefs
+		WHERE ownerType = 'grain' AND owner = ?
+			AND grainId IS NOT NULL AND grainId <> ?
+			AND objectId IS NOT NULL AND expires > ?
+		ORDER BY createdAt DESC, sha256`,
+		grainID, grainID, time.Now().Unix(),
+	)
+	if err != nil {
+		return nil, exc.WrapError("GrainAttachedCapabilities", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ret []AttachedCapabilityRow
+	for rows.Next() {
+		var (
+			sealed    []byte
+			label     sql.NullString
+			source    sql.NullString
+			oid       []byte
+			capStr    sql.NullString
+			createdAt sql.NullInt64
+			expires   int64
+		)
+		if err := rows.Scan(&sealed, &label, &source, &oid, &capStr, &createdAt, &expires); err != nil {
+			return nil, exc.WrapError("GrainAttachedCapabilities", err)
+		}
+		row := AttachedCapabilityRow{
+			SealedToken: sealed,
+			Expires:     time.Unix(expires, 0),
+		}
+		if label.Valid {
+			row.Label = label.String
+		}
+		if source.Valid {
+			row.SourceGrain = types.GrainID(source.String)
+		}
+		if capStr.Valid {
+			row.AttenuatedPermissions = capStr.String
+		}
+		if createdAt.Valid {
+			row.CreatedAt = time.Unix(createdAt.Int64, 0)
+		}
+		if len(oid) > 0 {
+			row.ObjectID, err = decodeCapnp[capnp.Struct](oid)
+			if err != nil {
+				return nil, exc.WrapError("GrainAttachedCapabilities", err)
+			}
+		}
+		ret = append(ret, row)
+	}
+	return ret, exc.WrapError("GrainAttachedCapabilities", rows.Err())
+}
+
+// GrainAttachmentByHash looks up one live cross-grain attachment owned by
+// owner, named by sha256 (the row's primary key). It is the membrane's
+// per-call existence/expiry check; a row whose owner no longer owns a live
+// grant is handled by the caller's permission resolution.
+func (tx Tx) GrainAttachmentByHash(owner types.GrainID, sha []byte) (SturdyRefValue, bool, error) {
+	var (
+		expires int64
+		oid     []byte
+		gid     sql.NullString
+		label   sql.NullString
+		token   []byte
+		capStr  sql.NullString
+		ret     SturdyRefValue
+	)
+	err := tx.sqlTx.QueryRow(
+		`SELECT expires, grainId, objectId, label, token, attenuatedPermissions
+		FROM sturdyRefs
+		WHERE ownerType = 'grain' AND owner = ? AND sha256 = ?
+			AND grainId IS NOT NULL AND grainId <> owner
+			AND objectId IS NOT NULL AND expires > ?`,
+		owner, sha, time.Now().Unix(),
+	).Scan(&expires, &gid, &oid, &label, &token, &capStr)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ret, false, nil
+	}
+	if err != nil {
+		return ret, false, exc.WrapError("GrainAttachmentByHash", err)
+	}
+	ret.Expires = time.Unix(expires, 0)
+	if gid.Valid {
+		ret.GrainID = types.GrainID(gid.String)
+	}
+	if label.Valid {
+		ret.Label = label.String
+	}
+	if capStr.Valid {
+		ret.AttenuatedPermissions = capStr.String
+	}
+	ret.SealedToken = token
+	if len(oid) > 0 {
+		ret.ObjectID, err = decodeCapnp[capnp.Struct](oid)
+		if err != nil {
+			return SturdyRefValue{}, false, exc.WrapError("GrainAttachmentByHash", err)
+		}
+	}
+	return ret, true, nil
+}
+
+// DeleteGrainAttachmentsByOwner deletes every cross-grain attachment owned by
+// grainID (grainId != owner). PermanentlyDeleteGrain calls it in the delete
+// transaction so an attachment cannot outlive its target grain.
+func (tx Tx) DeleteGrainAttachmentsByOwner(grainID types.GrainID) (int, error) {
+	res, err := tx.sqlTx.Exec(
+		`DELETE FROM sturdyRefs
+		WHERE ownerType = 'grain' AND owner = ?
+			AND grainId IS NOT NULL AND grainId <> ?`,
+		grainID, grainID,
+	)
+	if err != nil {
+		return 0, exc.WrapError("DeleteGrainAttachmentsByOwner", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, exc.WrapError("DeleteGrainAttachmentsByOwner", err)
+	}
+	return int(n), nil
+}
+
+// DeleteGrainAttachmentByHash deletes one cross-grain attachment owned by
+// owner, named by its sha256. It is the lazy-revocation cleanup when the
+// owner's live grant on the source grain is gone.
+func (tx Tx) DeleteGrainAttachmentByHash(owner types.GrainID, sha []byte) (int, error) {
+	res, err := tx.sqlTx.Exec(
+		`DELETE FROM sturdyRefs
+		WHERE ownerType = 'grain' AND owner = ? AND sha256 = ?
+			AND grainId IS NOT NULL AND grainId <> owner`,
+		owner, sha,
+	)
+	if err != nil {
+		return 0, exc.WrapError("DeleteGrainAttachmentByHash", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, exc.WrapError("DeleteGrainAttachmentByHash", err)
+	}
+	return int(n), nil
+}
+
+// UpdateGrainAttachmentAttenuation replaces the stored permission cap of an
+// existing cross-grain attachment, identified by (owner, grainId, objectId).
+// It is the narrowing path when an offer is accepted again for the same
+// (target, source, object): the row and its token are kept, the cap becomes the
+// bitwise intersection so a repeat acceptance can never widen.
+func (tx Tx) UpdateGrainAttachmentAttenuation(
+	owner, grainID types.GrainID,
+	objectID capnp.Struct,
+	attenuated string,
+) error {
+	oid, err := encodeCapnp(objectID)
+	if err != nil {
+		return exc.WrapError("UpdateGrainAttachmentAttenuation", err)
+	}
+	_, err = tx.sqlTx.Exec(
+		`UPDATE sturdyRefs
+		SET attenuatedPermissions = ?
+		WHERE ownerType = 'grain' AND owner = ? AND grainId = ? AND objectId = ?`,
+		nullString(attenuated), owner, grainID, oid,
+	)
+	return exc.WrapError("UpdateGrainAttachmentAttenuation", err)
 }

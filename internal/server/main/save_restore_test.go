@@ -168,7 +168,7 @@ func TestSaveDedupesByObjectID(t *testing.T) {
 	oid, err := capnp.NewStruct(seg, capnp.ObjectSize{DataSize: 8})
 	require.NoError(t, err)
 	oid.SetUint64(0, 7)
-	ref, found, err := tx.FindGrainObjectRef("grain123", oid)
+	ref, found, err := tx.FindGrainObjectRef("grain123", "grain123", oid)
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, "board", ref.Label)
@@ -228,7 +228,7 @@ func TestSaveConcurrent(t *testing.T) {
 	oid, err := capnp.NewStruct(seg, capnp.ObjectSize{DataSize: 8})
 	require.NoError(t, err)
 	oid.SetUint64(0, 99)
-	_, found, err := tx.FindGrainObjectRef("grain123", oid)
+	_, found, err := tx.FindGrainObjectRef("grain123", "grain123", oid)
 	require.NoError(t, err)
 	require.True(t, found)
 	_, err = tx.SaveSturdyRef(
