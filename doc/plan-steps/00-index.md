@@ -203,7 +203,7 @@ name; look the table up in the migration that creates it.
 | `M17-09` | implemented |
 | `M17-10` | implemented |
 | `M17-11` | implemented |
-| `M17-12` | planned |
+| `M17-12` | implemented |
 | `M17-13` | planned |
 | `M17-14` | planned |
 | `M17-15` | planned |
@@ -3501,10 +3501,11 @@ Ordering notes:
   grain-list and open-tab state badges; `/admin/resources` Grain standby
   summary with running/asleep counts and last sweep result plus `asleep` row
   status, including sleeping grains without samples; no Wake action (R4
-  fallback); `doc/configure.md` and `doc/troubleshoot.md` updated). Next in
-  plan order is `M17-12` (full powerbox provider parity); its dependencies
-  `M4-04a`, `M4-04b` and `M4-04c` are merged. Next free migration version is
-  **24**. `M17-12` resolved choices (now in its step file; the
+  fallback); `doc/configure.md` and `doc/troubleshoot.md` updated).
+  `M17-12` is implemented (below). Next in plan order is `M17-13`
+  (cross-grain offers and attenuation; dependencies `M17-12` merged). Next
+  free migration version is **24**. `M17-12` resolved choices (now in its
+  step file; the
   `design_choices.md` handoff was applied and deleted): provider UI sessions
   through a new additive sealed `cookie.GrainSession.powerbox @4` purpose plus
   `POST /shell/api/powerbox/providers/session` and
@@ -3525,7 +3526,29 @@ Ordering notes:
   (`none`/`capability`), manifest APIs, and the existing network source, with
   identity/email/web-publishing omitted explicitly and documented; the offer
   modal gains a "Use with..." provider list and create-new with capability
-  input is offered only from the offer flow.
+  input is offered only from the offer flow. `M17-12` is implemented:
+  `internal/common/powerbox/match.go` gained `QualityOrder`/specificity/
+  `MatchDescriptorLists`/`MatchQuality`; `internal/server/main/powerbox_sources.go`
+  builds choices from keyring grains (`matchRequests`/`matchOffers`), create-new
+  actions, on-demand `sandstorm-http-bridge-config` `powerboxApis` and the
+  network source; `powerbox_session.go` implements the sealed
+  `PowerboxSession` purpose (`sessionId @5` added), `newRequestSession`/
+  `newOfferSession` dispatch and `powerboxSessionCtxImpl.fulfillRequest`
+  (single-use request entries, `powerboxFulfilled` SSE frames on the existing
+  stream); `powerbox_provider_handlers.go` serves
+  `/shell/api/powerbox/providers/session` and `/providers/{sessionId}/close`
+  (provider grain, create-new, manifest-API and offer flows);
+  `powerbox_api_session.go` wraps a provider `WebSession` as a provider-side
+  `ApiSession` with per-call permission intersection and
+  `X-Sandstorm-Api`/`X-Sandstorm-Permissions` headers; the shell bridge
+  candidates carry kind/providerId/label/actionLabel/quality and
+  `/offers/{token}/choices` serves the offer "Use with..." list; JS shell adds
+  provider modal, offer choices, fulfilled-token delivery and close. Deviations
+  recorded in the step's Implementation notes (notably BridgeConfig read from
+  the on-disk `sandstorm-http-bridge-config`, `/_sandstorm-init` session URL,
+  synchronous tokens for create-new/manifest-API flows, and unchanged API
+  paths). `doc/powerbox.md`, `doc/develop/api-compat.md` and
+  `doc/develop/shell-bridge.md` updated in the code commit.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol

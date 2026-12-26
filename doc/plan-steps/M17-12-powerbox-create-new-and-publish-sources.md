@@ -5,7 +5,7 @@ Plan item: M17.12
 Depends on: M4-04a, M4-04b, M4-04c
 Blocks: M17-13, M17-14
 Size: 5-6 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -677,3 +677,101 @@ waits for M17-19.
   `jstest/string-allowlist.txt` gates literal strings: route new strings
   through `en.json` keys and allowlist any new literal, and keep the DOM
   stub tests' modal stack/focus-trap/aria contract intact.
+
+## Implementation notes
+
+Implemented on branch `step/M17-12-powerbox-provider-parity`; committed as
+`M17-12: full powerbox provider parity`.
+
+Schema additions (append-only): `internal/capnp/cookie.capnp`
+`GrainSession.powerbox @4 :PowerboxSession`; `capnp/external.capnp`
+`OfferInfo` `kind @6`, `providerId @7`, `quality @8`. No new `ExternalApi`
+method, no database migration (next free migration version is still **24**).
+
+Files added: `internal/server/main/powerbox_sources.go` (choice builder:
+packages/manifest actions, on-disk BridgeConfig `powerboxApis`, cached
+`ViewInfo.matchRequests`/`matchOffers`, network), `powerbox_session.go`
+(`powerboxSessionCtxImpl.FulfillRequest`, purpose validation,
+`matchedRequestDescriptors`), `powerbox_provider_handlers.go`
+(`POST /shell/api/powerbox/providers/session` and `/providers/{sessionId}/close`,
+create-new/manifest-API/offer flows), `powerbox_api_session.go`
+(provider-side `ApiSession` wrapper with per-call permission intersection and
+header injection). `internal/common/powerbox/match.go` adds `QualityOrder`,
+`DescriptorLessOrEqualSpecific`, `DescriptorStrictlyLessSpecific`,
+`MatchDescriptorLists` and `MatchQuality`; existing bool helpers unchanged.
+Shell bridge: candidate DTO gains `kind`, `providerId`, `label`, `actionLabel`,
+`quality`; `GET /shell/api/powerbox/offers/{token}/choices`; SSE stream emits
+`powerboxFulfilled` frames alongside offers. JS shell: candidate/provider
+modal, "Use with..." offer choices, SSE fulfillment handling and close endpoint.
+`doc/powerbox.md`, `doc/develop/api-compat.md`, `doc/develop/shell-bridge.md`
+updated in the code commit.
+
+Deviations (numbered):
+
+1. **BridgeConfig is not in the stored `Manifest`.** `capnp/package.capnp` puts
+   `bridgeConfig` on `PackageDefinition`, while Tempest stores only the
+   `Manifest` blob. The builder therefore reads `powerboxApis` on demand from
+   the installed package's `sandstorm-http-bridge-config` file (written by
+   `spk pack` into the package directory); a missing or malformed file is
+   skipped at debug. Action metadata still comes from the stored manifest.
+2. **Added `PowerboxSession.sessionId @5`.** The design's cookie fields
+   (`kind`, `requestingGrainId`, `queryIndex`, `offerToken`, `tabId`) carried
+   no way to look up the original query descriptors server-side; an
+   append-only opaque id field maps the purpose back to the provider session
+   registry entry (also the expiry/close handle).
+3. **`sessionUrl` uses the existing grain entry.** The step sketched
+   `/?sandstorm-sid=`; the server's grain session handler only accepts
+   `/_sandstorm-init`, so the URL is
+   `/_sandstorm-init?sandstorm-sid=...&sandstorm-tab=...&sandstorm-powerbox=1&path=/`.
+   The sealed cookie (now carrying `powerbox @4`) remains the boundary.
+4. **Keyring `matchRequests` grains are reported as `kind:"provider-grain"`**
+   (they open `newRequestSession`); the direct keyring -> `claimRequest` path
+   stays supported through `/requests/begin` for any client that sends
+   `kind:"keyring"`.
+5. **Create-new (`input.none`) and manifest-API request providers return the
+   single-use token synchronously** (`{"token":...,"done":true}`) instead of a
+   `powerboxFulfilled` SSE frame, because they run no provider UI session; the
+   shell posts the same flat `{rpcId, token}` reply.
+6. **Manifest API provider grain**: `findOrCreateAPIGrain` reuses an existing
+   accessible non-trashed grain of the package from the caller's keyring, else
+   creates one from action 0 (after selection).
+7. **ApiSession forwards the request path unchanged** (no `PowerboxApi.path`
+   prefix rewrite; "no rewrites" in R6) and injects `X-Sandstorm-Api` /
+   `X-Sandstorm-Permissions` through `WebSession.Context.additionalHeaders`;
+   there was no pre-existing container web-session proxy, so the wrapper's
+   methods build a forwarded call per method (copy params into the new call's
+   message, add headers, relay results). Consumer-side HTTP exposure stays
+   M17-19 as planned.
+8. **Offer provider `fulfillRequest`** accepts the capability via
+   `resolveShellOffer` `"add"` (adds no new action parameter), consumes the
+   original offer and closes the provider session.
+9. **Matching quality rule**: the pair's quality is the query descriptor's
+   quality (`preferred`/`acceptable`/`unacceptable`), except that a provision
+   marked `unacceptable` always yields `unacceptable` (an app cannot promote
+   itself via provision quality). Unknown future enum values sort as
+   acceptable.
+10. **Omitted sources** (identity, email, web-publishing) are documented in
+    `doc/powerbox.md`; `create-new` is the new-grain source.
+
+Tests added: `TestPowerboxDescriptorQualityMatching` (common/powerbox),
+`TestGrainSealUnsealPowerboxPurpose` (session),
+`TestPowerboxViewInfoMatchListsSurviveSessionCache`,
+`TestPowerboxSourceListDoesNotLeakCapability`,
+`TestPowerboxSourceListIncludesCreateNewAndManifestAPI`,
+`TestPowerboxRequestProviderFulfillsWithToken`,
+`TestPowerboxCancelProviderReleasesCapability`,
+`TestPowerboxManifestProviderMetadataSurvivesInstallUpdate`,
+`TestPowerboxProviderSessionURLRoundTripsCookie`,
+`TestPowerboxManifestPowerboxApiDispatchHeadersAndPermissions`,
+`TestPowerboxCreateNewProviderRunsOnlyAfterSelection`,
+`TestPowerboxCreateNewWithInputCapabilityUsesOfferSession`,
+`TestPowerboxOfferProviderOpensNewOfferSession` (all in
+`internal/server/main/powerbox_parity_test.go`), plus two JS tests in
+`jstest/powerbox.test.js` (provider modal/fulfilled/close and offer "Use
+with..." choices). The step's `TestPowerboxQueryMatchesTagsMimetypesVerbs`
+corresponds to the existing matcher tests (preserved). Manual browser/real-app
+checks were not run (no installed launcher).
+
+Definitions of done: `make build`, `./scripts/run-tests.sh -count=1 -timeout 30m`,
+`./scripts/run-js-tests.sh`, `go generate ./internal/browser/intl/...`,
+`./scripts/doc-check.sh` all pass.
