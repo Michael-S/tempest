@@ -20,12 +20,13 @@ transparent wake-on-request), `M17-11` (grain standby settings UI, admin
 timeout controls and status), `M17-12` (full powerbox provider parity:
 provider sessions, create-new/offer/manifest-API sources, quality/specificity
 matching), `M17-13` (cross-grain powerbox offers and claim attenuation),
-`M17-14` (`SandstormApi.shareCap` membrane) and `M17-15` (Identity capability
-handoff to app sessions) are implemented and the rest is
+`M17-14` (`SandstormApi.shareCap` membrane), `M17-15` (Identity capability
+handoff to app sessions) and `M17-16` (prompt revocation of capabilities on
+already-open app connections) are implemented and the rest is
 not implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
-live-connection revocation, multi-view keyrings, legacy ApiSession,
+multi-view keyrings, legacy ApiSession,
 UDP networking, guest account conversion, a full `spk` CLI, admin system-log
 download, organization administration, bundle installation/default channels,
 alternative init support, and ARM64 sandbox support. See "M17 Sandstorm parity

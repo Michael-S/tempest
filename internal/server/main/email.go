@@ -694,6 +694,9 @@ func writeBase64(w io.Writer, data []byte) error {
 // Send implements EmailSendPort.send on the session context, so an app can
 // downcast it to EmailSendPort (or HackSessionContext) and send mail.
 func (c sessionCtxImpl) Send(ctx context.Context, p email.EmailSendPort_send) error {
+	if err := c.ensureLive("EmailSendPort.send"); err != nil {
+		return err
+	}
 	return emailSendPortImpl{
 		server: c.server,
 		grain:  c.grainID,
@@ -703,6 +706,9 @@ func (c sessionCtxImpl) Send(ctx context.Context, p email.EmailSendPort_send) er
 
 // HintAddress implements EmailSendPort.hintAddress on the session context.
 func (c sessionCtxImpl) HintAddress(ctx context.Context, p email.EmailSendPort_hintAddress) error {
+	if err := c.ensureLive("EmailSendPort.hintAddress"); err != nil {
+		return err
+	}
 	return emailSendPortImpl{
 		server: c.server,
 		grain:  c.grainID,
@@ -715,6 +721,9 @@ func (c sessionCtxImpl) HintAddress(ctx context.Context, p email.EmailSendPort_h
 // empty address when the owner has no verified email credential (a dev or
 // OAuth-only account), which is what the app sees rather than an error.
 func (c sessionCtxImpl) GetUserAddress(ctx context.Context, p hacksession.HackSessionContext_getUserAddress) error {
+	if err := c.ensureLive("HackSessionContext.getUserAddress"); err != nil {
+		return err
+	}
 	addr, err := p.AllocResults()
 	if err != nil {
 		return err

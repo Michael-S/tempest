@@ -69,9 +69,57 @@ type sessionCtxImpl struct {
 	// capability the app kept does not outlive the session. nil is valid in
 	// unit tests and for sessions that were given no identity.
 	identity *identitySession
+
+	// lifecycle is the server-wide revocation state of this session context
+	// (M17-16). Every RPC checks it, so a revoked session, disabled account,
+	// removed grant or trashed grain makes the app's next call fail promptly
+	// on an already-open connection. nil is valid in unit tests.
+	lifecycle *capLifecycle
+}
+
+// ensureLive refuses a SessionContext call once its lifecycle was revoked.
+// op names the method in the exception.
+func (c sessionCtxImpl) ensureLive(op string) error {
+	if c.lifecycle.isRevoked() {
+		return exc.New(exc.Failed, op, "this session has ended or been revoked")
+	}
+	return nil
+}
+
+// trackCapability registers a capability this session hands to the app with
+// the server registry (M17-16). A session context with no server (unit tests)
+// still gets a locally revocable lifecycle.
+func (c sessionCtxImpl) trackCapability(keys capKeys, kind string, release func()) *capLifecycle {
+	if c.server == nil {
+		return &capLifecycle{keys: keys, kind: kind, release: release}
+	}
+	return c.server.trackCapability(keys, kind, release)
+}
+
+// teardown ends the session's platform resources: the permission
+// subscriptions, the attenuated capabilities it handed out, its identity
+// capability and the other capabilities tracked for this grain session
+// (M17-16). Scoping the registry sweep to the grain as well as the user
+// session matters: one user session can have open grain sessions for several
+// grains, and ending this one must not revoke the others.
+func (c sessionCtxImpl) teardown() {
+	c.subs.close()
+	if c.caps != nil {
+		c.caps.revokeAll("shutdown")
+	}
+	c.identity.revoke()
+	if c.server != nil && c.sessionID != "" {
+		c.server.revokeCapabilities(capFilter{
+			grainID:   c.grainID,
+			sessionID: c.sessionID,
+		})
+	}
 }
 
 func (c sessionCtxImpl) GetSharedPermissions(ctx context.Context, p grain.SessionContext_getSharedPermissions) error {
+	if err := c.ensureLive("SessionContext.getSharedPermissions"); err != nil {
+		return err
+	}
 	res, err := p.AllocResults()
 	if err != nil {
 		return err
@@ -84,17 +132,22 @@ func (c sessionCtxImpl) GetSharedPermissions(ctx context.Context, p grain.Sessio
 // attenuated capabilities the session handed out (M17-13). The session
 // context is dropped when the app's session ends, and a poller that outlived
 // it would leak a goroutine and a setter capability (R4).
+//
+// M17-16: Shutdown goes through the lifecycle so it also unregisters the
+// session from the server capability registry and revokes the rest of the
+// session's tracked capabilities exactly once.
 func (c sessionCtxImpl) Shutdown() {
-	c.subs.close()
-	if c.caps != nil {
-		c.caps.revokeAll("shutdown")
+	if c.lifecycle != nil {
+		c.lifecycle.revoke()
+		return
 	}
-	// M17-15 R4: the Identity capability handed to the app in UserInfo must
-	// not outlive the session.
-	c.identity.revoke()
+	c.teardown()
 }
 
 func (c sessionCtxImpl) TieToUser(ctx context.Context, p grain.SessionContext_tieToUser) error {
+	if err := c.ensureLive("SessionContext.tieToUser"); err != nil {
+		return err
+	}
 	args := p.Args()
 	if !args.HasCap() {
 		return exc.New(exc.Failed, "tieToUser", "no capability to tie")
@@ -140,6 +193,14 @@ func (c sessionCtxImpl) TieToUser(ctx context.Context, p grain.SessionContext_ti
 		},
 		log: c.server.log,
 	}
+	// M17-16: track the tied capability so grant removal, session
+	// revocation or grain trash revokes it on the next call without waiting
+	// out the permission cache TTL.
+	hook.lifecycle = c.trackCapability(capKeys{
+		grainID:   c.grainID,
+		accountID: c.accountID,
+		sessionID: c.sessionID,
+	}, "tied-capability", hook.teardown)
 	tied := capnp.NewClient(hook)
 
 	res, err := p.AllocResults()
@@ -167,6 +228,9 @@ func (c sessionCtxImpl) TieToUser(ctx context.Context, p grain.SessionContext_ti
 // concerned: the registration is bound to (account, grain, session) and the
 // keyring attach on acceptance re-resolves the user's live permissions.
 func (c sessionCtxImpl) Offer(ctx context.Context, p grain.SessionContext_offer) error {
+	if err := c.ensureLive("SessionContext.offer"); err != nil {
+		return err
+	}
 	args := p.Args()
 	if c.server == nil {
 		return exc.New(exc.Failed, "SessionContext.offer",
@@ -235,6 +299,9 @@ func (sessionCtxImpl) Request(context.Context, grain.SessionContext_request) err
 // now. The returned capability is wrapped in the same tie membrane as
 // tieToUser, so losing the grant later revokes it on the next call.
 func (c sessionCtxImpl) ClaimRequest(ctx context.Context, p grain.SessionContext_claimRequest) error {
+	if err := c.ensureLive("SessionContext.claimRequest"); err != nil {
+		return err
+	}
 	if c.server == nil {
 		return exc.New(exc.Failed, "SessionContext.claimRequest",
 			"session context has no server to claim a request from")
@@ -337,6 +404,13 @@ func (c sessionCtxImpl) ClaimRequest(ctx context.Context, p grain.SessionContext
 			log:         c.server.log,
 			registry:    c.caps,
 		}
+		// M17-16: register the claimed membrane so grant removal, session
+		// revocation or grain trash revokes it on an already-open connection.
+		att.lifecycle = c.trackCapability(capKeys{
+			grainID:   c.grainID,
+			accountID: c.accountID,
+			sessionID: c.sessionID,
+		}, "claimed-view", att.teardown)
 		res, err := p.AllocResults()
 		if err != nil {
 			return err
@@ -388,6 +462,11 @@ func (c sessionCtxImpl) ClaimRequest(ctx context.Context, p grain.SessionContext
 		},
 		log: c.server.log,
 	}
+	hook.lifecycle = c.trackCapability(capKeys{
+		grainID:   c.grainID,
+		accountID: c.accountID,
+		sessionID: c.sessionID,
+	}, "claimed-capability", hook.teardown)
 	tied := capnp.NewClient(hook)
 
 	res, err := p.AllocResults()
@@ -410,6 +489,9 @@ func (sessionCtxImpl) FulfillRequest(context.Context, grain.SessionContext_fulfi
 }
 
 func (c sessionCtxImpl) Activity(ctx context.Context, p grain.SessionContext_activity) error {
+	if err := c.ensureLive("SessionContext.activity"); err != nil {
+		return err
+	}
 	if c.server == nil {
 		return exc.New(exc.Failed, "activity",
 			"session context has no server to record activity against")

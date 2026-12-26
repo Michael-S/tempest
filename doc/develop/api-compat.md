@@ -34,6 +34,12 @@ it is not a claim that the third-party package was run end to end here.
   named account grants (`addGrant`, `listGrants`, `removeGrant`), permissions
   union and re-resolution, organization domain policy, guest/anonymous
   identities (no account conversion).
+- **Capability revocation:** capabilities handed to apps (session context,
+  tied/claimed capabilities, restored saved views, `shareCap` membranes,
+  session `Identity`) are tracked per server and revoked on their next call
+  when a grant is removed, a session/account ends, a saved view is
+  dropped/deleted or a grain is trashed/purged (`M17-16`); calls already in
+  flight may complete and owned inner references are released at revocation.
 - **Identity/session:** `UserInfo` profile fields, `UserInfo.identity`
   (session-scoped Identity capability for the acting user, revoked when the
   session ends and omitted for disabled accounts), `identityId = sha256(accountId)`
@@ -66,8 +72,11 @@ it is not a claim that the third-party package was run end to end here.
   (owner/admin only; deletes the grain's stored row, audits
   `capability.revoke`, and calls `MainView.drop` only when the last reference
   is gone, counting user keyring views). No token is ever sent to the browser;
-  an already-open capnp connection still keeps live handles until it closes
-  (the documented gap below). See `doc/powerbox.md`.
+  an already-open connection is revoked on its next call by the M17-16
+  revocation registry when a grant is removed, a session or account ends, a
+  saved view is dropped/deleted or the grain is trashed/purged; a call already
+  in flight when revocation lands may still complete (see the table below).
+  See `doc/powerbox.md`.
 - **Scheduling/notifications:** `stayAwake` with ongoing notifications, `schedule`
   for one-shot/periodic jobs, `backgroundActivity`, `activity` activity feed,
   per-account email digest, `dismissNotification`, `ongoingNotifications`.
@@ -129,7 +138,7 @@ it is not a claim that the third-party package was run end to end here.
 | Powerbox claim attenuation | implemented | A non-zero `claimRequest` `requiredPermissions` mask returns a UiView membrane whose `newSession`/`newRequestSession`/`newOfferSession` forward `UserInfo.permissions` as live grant ∩ mask ∩ session cap, re-read on every call; over-broad masks are refused at claim time. Non-UiView capabilities get the tie gate with the mask intersected in. Empty/all-false masks keep the old behavior and mint no `SturdyRef`; apps persist with `SandstormApi.save`. |
 | Cross-grain powerbox offers | implemented | `ExternalApi.acceptOfferInto @9` / the shell `targetGrainId` field attach an offered `UiView` to another grain the caller owns (grain-owned `sturdyRefs` row, live grant stored as the permission cap); `SandstormApi.listAttachedCapabilities @12` and cross-grain `restore` deliver it through an attenuation membrane (Tempest-only extension, no Sandstorm equivalent). |
 | Per-view keyring rows | limited | `AccountGrainPermissions` counts root keyring entries; rows written by `openView` are not separately surfaced as second grain-list entries (the grain list joins `grains`). |
-| Capabilities on an already-open connection | not revoked | Revoking a stored sturdyRef does not drop capabilities already handed to an open capnp connection; it keeps them until it closes. New sessions and the tie membrane re-check grants. |
+| Capabilities on an already-open connection | implemented | Capabilities the platform hands to an app (session context, tied/claimed capabilities, restored saved views, `shareCap` membranes, session `Identity`) are tracked in a per-server registry (`M17-16`). Removing a grant, revoking a session, disabling/deleting an account, dropping/deleting a saved view or trashing/purging a grain revokes the matching entries, so the app's next RPC on the already-open connection fails with a clear permission/revoked error and owned inner references are released. Calls already in flight when revocation lands may still complete; the capability is not physically torn out of the peer's table until the connection closes. |
 | Activity `users[].identity` mentions | implemented | Apps receive the acting user's `Identity` capability in `UserInfo.identity` (M17-15); mentions of server-minted identities resolve to that account, while foreign, malformed or revoked identities are skipped. There is no contact picker/powerbox Identity source, so an app can only mention identities it was handed. |
 | Renamed grain title in the app | not visible | Matches upstream Sandstorm's open TODO; the app keeps the title it was given at session start. |
 | Inbound email (`M6-04`) | not implemented | Conditional plan item skipped; outbound email from apps and digests work. |

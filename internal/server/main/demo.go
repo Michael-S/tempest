@@ -316,6 +316,9 @@ func (s *server) demoReset() error {
 	for _, id := range sessionIDs {
 		s.sessionValidator.MarkRevoked(id)
 	}
+	// M17-16: a demo reset ends every session and removes grains/accounts,
+	// so no capability handed to an app may survive it.
+	s.revokeCapabilities(capFilter{})
 
 	// Filesystem cleanup after the commit. purgeGrain stops and waits the
 	// container, removes the directory and is a DB no-op for an already

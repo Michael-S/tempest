@@ -138,6 +138,7 @@ func (a adminSessionImpl) Disable(ctx context.Context, p external.AdminSession_d
 			for _, id := range sessionIDs {
 				a.api.server.sessionValidator.MarkRevoked(id)
 			}
+			a.api.server.revokeCapabilities(capFilter{accountID: types.AccountID(accountID)})
 		}
 	})
 }

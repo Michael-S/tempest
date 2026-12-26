@@ -174,6 +174,12 @@ type server struct {
 	watchMu sync.Mutex
 	watches *permWatchRegistry
 
+	// capMu guards the lazy creation of revocableCaps, the registry of
+	// capabilities handed to apps so grant/session/view/grain mutations can
+	// revoke them on an already-open connection (M17-16, capregistry.go).
+	capMu         sync.Mutex
+	revocableCaps *capRegistry
+
 	// powerbox holds outstanding powerbox offer and request tokens
 	// (M4-04a). It is always non-nil for a server built by newServer; the
 	// sweep goroutine releases expired capabilities once a minute.
@@ -360,6 +366,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 		}),
 		purgeDone:              make(chan struct{}),
 		powerbox:               newPowerboxRegistries(),
+		revocableCaps:          newCapRegistry(),
 		scheduleDone:           make(chan struct{}),
 		scheduleInterval:       scheduleTick,
 		jobStagger:             jobStaggerDefault,
@@ -1385,6 +1392,14 @@ func (s *server) getWebSessionWithOptions(
 				caps:          newAttenuatedCapRegistry(),
 				identity:      &identitySession{},
 			}
+			// M17-16: track this session context so revoking its grant,
+			// session or grain makes the next app RPC fail promptly.
+			sessionKeys := capKeys{
+				grainID:   sess.GrainID,
+				accountID: accountID,
+				sessionID: session.IDKey(sess.SessionID),
+			}
+			baseCtx.lifecycle = s.trackCapability(sessionKeys, "session-context", baseCtx.teardown)
 			var sessionCtx hacksession.HackSessionContext
 			if sess.Powerbox != nil {
 				sessionCtx = hacksession.HackSessionContext_ServerToClient(powerboxSessionCtxImpl{
@@ -1421,7 +1436,12 @@ func (s *server) getWebSessionWithOptions(
 				// M17-15: hand the acting user's Identity capability to the
 				// app. A disabled account gets none (R4), and the capability
 				// is revoked when the session ends (sessionCtxImpl.Shutdown).
+				// M17-16: also register it so session revocation and account
+				// disable/delete revoke it immediately.
 				if !accountDisabled {
+					baseCtx.identity.attachLifecycle(
+						s.trackCapability(sessionKeys, "identity", baseCtx.identity.setRevoked),
+					)
 					if err := userInfo.SetIdentity(
 						s.identityForProfile(accountID, profile, baseCtx.identity),
 					); err != nil {
@@ -1813,6 +1833,10 @@ func (s *server) Release() {
 	}
 	s.stayAwakes.close()
 	s.powerbox.releaseAll()
+	// M17-16: drop every capability handed to an app and release its inner
+	// references before the database closes. Runs after the loops above are
+	// stopped so a teardown cannot race a poller.
+	s.revokeCapabilities(capFilter{})
 	// Stop incoming transfer workers before the database closes: they update
 	// transfer rows, restore grains and may use the temp directory.
 	if s.transferStop != nil {

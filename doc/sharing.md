@@ -68,13 +68,24 @@ revoking a link does not remove a named grant.
 
 Permission changes (named grant removal, link revocation for future
 redemptions, organization policy changes) are enforced on the next request /
-permission resolution. A grain app connection that is already open may keep the
-capability reference it was handed until the connection closes; the platform
-re-checks grants on session creation and via the tie-to-user membrane on live
-calls, and the share dialog's live permission subscription pushes the updated
-permission set. Refer to the implementation notes in `doc/plan-steps/` for the
-exact residual gap around capabilities handed to an already-open capnp
-connection.
+permission resolution. A grain app connection that is already open is no
+longer a blind spot: the platform tracks the capabilities it handed to the app
+(session context, tied and claimed capabilities, restored saved views,
+`shareCap` membranes, session `Identity`) in a per-server revocation registry
+(M17-16). Removing a named grant, revoking a session, disabling or deleting an
+account, dropping or deleting a saved view, and trashing or purging a grain
+revoke the matching capabilities, so the app's next RPC on that connection
+fails with a clear permission/revoked error rather than waiting for the
+connection to close or for the 5-second tie-permission cache to expire. The
+share dialog's live permission subscription still pushes the updated
+permission set.
+
+The unavoidable boundary is a call already in flight when revocation lands: it
+may still complete, and the capability stays in the peer's capability table
+until the connection closes (capnp cannot un-export a capability), but every
+later call is refused. The tracked capability's inner references are released
+at revocation. See the implementation notes in `doc/plan-steps/` and
+`doc/develop/api-compat.md`.
 
 ## Inbound email addresses
 

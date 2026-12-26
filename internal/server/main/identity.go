@@ -53,19 +53,54 @@ type identityImpl struct {
 
 // identitySession is the revocation state of one session-scoped Identity
 // capability. It is shared by the capability and the session context so
-// ending the session drops the capability (M17-15 R4).
+// ending the session drops the capability (M17-15 R4). M17-16 also attaches a
+// server registry lifecycle so session revocation and account disable/delete
+// revoke the capability on an already-open app connection.
 type identitySession struct {
-	mu      sync.Mutex
-	revoked bool
+	mu        sync.Mutex
+	revoked   bool
+	lifecycle *capLifecycle
 }
 
-// revoke marks the session ended. It is idempotent and nil-safe.
-func (s *identitySession) revoke() {
+// setRevoked marks the session ended. It is idempotent and nil-safe. It is
+// the release handle of the lifecycle attached by attachLifecycle.
+func (s *identitySession) setRevoked() {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	s.revoked = true
+	s.mu.Unlock()
+}
+
+// revoke marks the session ended through the lifecycle when one is attached
+// (M17-16), so the registry entry is dropped too; otherwise it sets the flag
+// directly.
+func (s *identitySession) revoke() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	l := s.lifecycle
+	s.mu.Unlock()
+	if l != nil {
+		l.revoke()
+		return
+	}
+	s.setRevoked()
+}
+
+// attachLifecycle records the server registry lifecycle for this capability.
+// It is idempotent and nil-safe; the caller creates it only when the identity
+// capability is actually handed to a session.
+func (s *identitySession) attachLifecycle(l *capLifecycle) {
+	if s == nil || l == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.lifecycle == nil {
+		s.lifecycle = l
+	}
 	s.mu.Unlock()
 }
 
@@ -77,8 +112,10 @@ func (s *identitySession) isRevoked() bool {
 		return false
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.revoked
+	revoked := s.revoked
+	l := s.lifecycle
+	s.mu.Unlock()
+	return revoked || l.isRevoked()
 }
 
 func identitySessionRevokedError() error {

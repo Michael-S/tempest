@@ -183,6 +183,8 @@ func (s *server) adminDeleteUser(
 	if err := tx.Commit(); err != nil {
 		return nil, len(grainIDs), err
 	}
+	// M17-16: the deleted account's open capabilities stop working at once.
+	s.revokeCapabilities(capFilter{accountID: target})
 	return sessionIDs, len(grainIDs), nil
 }
 

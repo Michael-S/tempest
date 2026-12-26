@@ -183,13 +183,23 @@ type attenuatedUIView struct {
 	log      *slog.Logger
 	registry *attenuatedCapRegistry
 
-	mu      sync.Mutex
-	revoked bool
+	// lifecycle is the server-wide revocation state for this membrane
+	// (M17-16). When set, revoke delegates to it so grant/session/grain
+	// revocation drops the entry from the registry as well. nil in bare unit
+	// tests, where revoke still tears the membrane down locally.
+	lifecycle *capLifecycle
+
+	mu         sync.Mutex
+	revoked    bool
+	revokeOnce sync.Once
 }
 
 var _ grain.UiView_Server = (*attenuatedUIView)(nil)
 
 func (a *attenuatedUIView) isRevoked() bool {
+	if a.lifecycle.isRevoked() {
+		return true
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.revoked || !a.inner.IsValid()
@@ -200,30 +210,39 @@ func (a *attenuatedUIView) isRevoked() bool {
 func (a *attenuatedUIView) acquireInner() (capnp.Client, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.revoked || !a.inner.IsValid() {
+	if a.revoked || a.lifecycle.isRevoked() || !a.inner.IsValid() {
 		return capnp.Client{}, attenuatedRevokedError()
 	}
 	return a.inner.AddRef(), nil
 }
 
-// revoke marks the membrane revoked, releases the inner capability once and
+// teardown marks the membrane revoked, releases the inner capability once and
 // removes itself from the session registry. It is idempotent.
-func (a *attenuatedUIView) revoke() {
-	a.mu.Lock()
-	if a.revoked {
+func (a *attenuatedUIView) teardown() {
+	a.revokeOnce.Do(func() {
+		a.mu.Lock()
+		a.revoked = true
+		inner := a.inner
+		a.inner = capnp.Client{}
 		a.mu.Unlock()
+		if inner.IsValid() {
+			inner.Release()
+		}
+		if a.registry != nil {
+			a.registry.unregister(a)
+		}
+	})
+}
+
+// revoke marks the membrane revoked through the server lifecycle when one is
+// attached (M17-16), dropping its registry entry, or tears it down directly
+// (unit tests and the per-session registry's revokeAll).
+func (a *attenuatedUIView) revoke() {
+	if a.lifecycle != nil {
+		a.lifecycle.revoke()
 		return
 	}
-	a.revoked = true
-	inner := a.inner
-	a.inner = capnp.Client{}
-	a.mu.Unlock()
-	if inner.IsValid() {
-		inner.Release()
-	}
-	if a.registry != nil {
-		a.registry.unregister(a)
-	}
+	a.teardown()
 }
 
 // Shutdown implements capnp's server shutdown hook: releasing the client (or

@@ -133,6 +133,9 @@ func (s *server) purgeActivityBefore(cutoff time.Time) {
 // held. It is safe to call on a grain whose row is already gone: every step is
 // a no-op then.
 func (s *server) purgeGrain(grainID types.GrainID) error {
+	// M17-16: a purged grain's capabilities must be dead even if the grain
+	// never went through the trash path (for example an admin delete).
+	s.revokeCapabilities(capFilter{grainID: grainID})
 	if killed, found := s.dropGrainData(grainID); found {
 		// Outside the state lock; see dropGrainRuntime.
 		killed.Wait()

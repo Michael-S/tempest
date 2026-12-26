@@ -423,6 +423,9 @@ func (s *server) handleShellRemoveGrant(w http.ResponseWriter, req *http.Request
 		s.writeJSONError(w, http.StatusInternalServerError, "could not remove grant")
 		return
 	}
+	// M17-16: the removed grantee's open capabilities on this grain stop
+	// working on their next call.
+	s.revokeCapabilities(capFilter{grainID: id, accountID: types.AccountID(payload.Grantee)})
 	s.writeJSON(w, http.StatusOK, map[string]bool{})
 }
 

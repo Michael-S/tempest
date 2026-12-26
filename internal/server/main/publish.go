@@ -92,6 +92,9 @@ func publicSiteCSP(allowScripts bool) string {
 // the host and URL it will be served at once the owner publishes it. It is
 // idempotent.
 func (c sessionCtxImpl) GetPublicId(ctx context.Context, p hacksession.HackSessionContext_getPublicId) error {
+	if err := c.ensureLive("HackSessionContext.getPublicId"); err != nil {
+		return err
+	}
 	if c.server == nil {
 		return exc.New(exc.Failed, "HackSessionContext.getPublicId", "no server")
 	}

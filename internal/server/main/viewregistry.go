@@ -56,6 +56,9 @@ func (o *openedViews) take() ([]types.ViewID, bool) {
 // refused by name, because silently saving it here would mint a token the app
 // never sees.
 func (c sessionCtxImpl) OpenView(ctx context.Context, p grain.SessionContext_openView) error {
+	if err := c.ensureLive("SessionContext.openView"); err != nil {
+		return err
+	}
 	args := p.Args()
 	if !args.HasView() {
 		// "If view is null, navigates back to the current view, in a new
@@ -163,6 +166,9 @@ func attachView(
 // is what the trash is for (M1-02a), so it is refused with a message that says
 // so (R2). No grain is ever deleted here.
 func (c sessionCtxImpl) Close(ctx context.Context, p grain.SessionContext_close) error {
+	if err := c.ensureLive("SessionContext.close"); err != nil {
+		return err
+	}
 	if c.server == nil {
 		return exc.New(exc.Failed, "SessionContext.close",
 			"session context has no server to close a view on")

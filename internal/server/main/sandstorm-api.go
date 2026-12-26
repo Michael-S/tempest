@@ -299,6 +299,28 @@ func (api sandstormApiImpl) Restore(ctx context.Context, p grain.SandstormApi_re
 	if err != nil {
 		return err
 	}
+	// M17-16: wrap the restored capability in a revocable membrane keyed by
+	// the object id, so dropping or deleting that saved view invalidates an
+	// already-open reference. A bare API with no server (unit tests of the
+	// save/restore round trip) returns the app's capability directly.
+	if api.server != nil {
+		if key := objectIDKey(ref.ObjectID); key != "" {
+			snap := restored.Snapshot()
+			if snap.IsValid() {
+				hook := &revocableHook{inner: &snap}
+				hook.lifecycle = api.server.trackCapability(capKeys{
+					grainID:  api.grainID,
+					objectID: key,
+				}, "saved-view", hook.teardown)
+				wrapped := capnp.NewClient(hook)
+				if err := out.SetCap(wrapped); err != nil {
+					wrapped.Release()
+					return err
+				}
+				return nil
+			}
+		}
+	}
 	return out.SetCap(restored.AddRef())
 }
 
@@ -403,6 +425,14 @@ func (api sandstormApiImpl) restoreCrossGrainAttachment(
 		log:             api.log,
 		registry:        api.registry,
 	}
+	// M17-16: track the cross-grain membrane so dropping the attachment,
+	// trashing either grain or revoking the source grant invalidates it.
+	att.lifecycle = api.server.trackCapability(capKeys{
+		grainID:     api.grainID,
+		sourceGrain: ref.GrainID,
+		accountID:   owner,
+		objectID:    objectIDKey(ref.ObjectID),
+	}, "cross-grain-view", att.teardown)
 	out, err := p.AllocResults()
 	if err != nil {
 		att.revoke()
@@ -546,6 +576,12 @@ func (api sandstormApiImpl) Drop(ctx context.Context, p grain.SandstormApi_drop)
 	if !last {
 		return nil
 	}
+	// M17-16: the object has no references left, so every capability
+	// restored for it (same-grain saved view or cross-grain attachment) is
+	// dead; revoke them before the advisory drop reaches the app.
+	if key := objectIDKey(ref.ObjectID); key != "" && api.server != nil {
+		api.server.revokeCapabilities(capFilter{grainID: sourceGrain, objectID: key})
+	}
 	if sourceGrain != api.grainID {
 		// A cross-grain attachment's object belongs to the source grain;
 		// tell that grain its object is free when the dropped row was the
@@ -596,6 +632,11 @@ func (api sandstormApiImpl) Deleted(ctx context.Context, p grain.SandstormApi_de
 	}
 	if removed == 0 || remaining > 0 {
 		return nil
+	}
+	// M17-16: every incoming reference to the object is gone, so revoke the
+	// capabilities restored for it on open connections.
+	if key := objectIDKey(objectID); key != "" && api.server != nil {
+		api.server.revokeCapabilities(capFilter{grainID: api.grainID, objectID: key})
 	}
 	return api.notifyObjectDropped(ctx, objectID)
 }

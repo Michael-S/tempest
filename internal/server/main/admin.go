@@ -367,6 +367,7 @@ func (s *server) setAdminDisabled(w http.ResponseWriter, req *http.Request, disa
 		for _, id := range sessionIDs {
 			s.sessionValidator.MarkRevoked(id)
 		}
+		s.revokeCapabilities(capFilter{accountID: target})
 	}
 	s.redirectAdminUsers(w, req)
 }

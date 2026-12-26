@@ -35,13 +35,27 @@ type tiedHook struct {
 	inner capnp.ClientHook
 	check *tiedPermissions
 	log   *slog.Logger
+
+	// lifecycle is the server-wide revocation state (M17-16). A revoked
+	// lifecycle refuses the next call immediately, without consulting the
+	// cached permission check, so grant removal/session revocation does not
+	// wait out the TTL.
+	lifecycle *capLifecycle
+
+	mu       sync.RWMutex
+	shutDown bool
 }
 
 // Send implements capnp.ClientHook. Send is the path for calls made on this
 // capability by local code.
 func (h *tiedHook) Send(ctx context.Context, s capnp.Send) (*capnp.Answer, capnp.ReleaseFunc) {
-	if !h.check.Allow() {
+	if h.lifecycle.isRevoked() || !h.check.Allow() {
 		h.logRevoked(s.Method.MethodName)
+		return capnp.ErrorAnswer(s.Method, tieToUserRevoked()), func() {}
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.shutDown {
 		return capnp.ErrorAnswer(s.Method, tieToUserRevoked()), func() {}
 	}
 	return h.inner.Send(ctx, s)
@@ -52,8 +66,14 @@ func (h *tiedHook) Send(ctx context.Context, s capnp.Send) (*capnp.Answer, capnp
 // case: the tied capability is handed to the grain's app. Enforcing only Send
 // would leave app calls unchecked.
 func (h *tiedHook) Recv(ctx context.Context, r capnp.Recv) capnp.PipelineCaller {
-	if !h.check.Allow() {
+	if h.lifecycle.isRevoked() || !h.check.Allow() {
 		h.logRevoked(r.Method.MethodName)
+		r.Reject(tieToUserRevoked())
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.shutDown {
 		r.Reject(tieToUserRevoked())
 		return nil
 	}
@@ -64,8 +84,32 @@ func (h *tiedHook) Recv(ctx context.Context, r capnp.Recv) capnp.PipelineCaller 
 // the tie cannot be introspected away.
 func (h *tiedHook) Brand() capnp.Brand { return capnp.Brand{Value: h} }
 
+// teardown releases the inner capability once. It is the lifecycle release
+// handle and the body behind Shutdown, so a revocation and a later capnp
+// Shutdown cannot release the inner reference twice (Pitfall).
+func (h *tiedHook) teardown() {
+	h.mu.Lock()
+	if h.shutDown {
+		h.mu.Unlock()
+		return
+	}
+	h.shutDown = true
+	h.mu.Unlock()
+	h.inner.Shutdown()
+}
+
+// revoke marks the capability revoked through the server registry (M17-16),
+// or tears it down directly when no registry was wired (unit tests).
+func (h *tiedHook) revoke() {
+	if h.lifecycle != nil {
+		h.lifecycle.revoke()
+		return
+	}
+	h.teardown()
+}
+
 // Shutdown releases the inner capability. Nothing else is held here.
-func (h *tiedHook) Shutdown() { h.inner.Shutdown() }
+func (h *tiedHook) Shutdown() { h.revoke() }
 
 // String deliberately says nothing about the inner capability. Capability
 // contents are never logged or rendered into error messages (R4).

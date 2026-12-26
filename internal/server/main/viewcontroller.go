@@ -444,6 +444,11 @@ func (c uiViewControllerImpl) Trash(ctx context.Context, p external.UiView_Contr
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
 		throw(tx.TrashGrain(c.GrainID, time.Now()))
 		throw(tx.Commit())
+		// M17-16: a trashed grain is gone from the user's point of view, so
+		// revoke every capability handed out for it right away.
+		if c.Server != nil {
+			c.Server.revokeCapabilities(capFilter{grainID: c.GrainID})
+		}
 		// Stop the container only after the row is committed, so a failed
 		// transaction leaves a running grain intact. dropGrainData takes
 		// the state lock itself and kills outside it; it also drops the
@@ -875,6 +880,15 @@ func (c uiViewControllerImpl) RemoveGrant(ctx context.Context, p external.UiView
 		defer tx.Rollback()
 		throw(removeNamedGrant(tx, c.Session.Credential, c.GrainID, grantee))
 		throw(tx.Commit())
+		// M17-16: the removed grantee's open capabilities on this grain stop
+		// working on their next call (the owner and other users are not
+		// matched by the filter).
+		if c.Server != nil {
+			c.Server.revokeCapabilities(capFilter{
+				grainID:   c.GrainID,
+				accountID: types.AccountID(grantee),
+			})
+		}
 	})
 }
 
@@ -1041,6 +1055,14 @@ func (c uiViewControllerImpl) revokeCapability(ctx context.Context, prefix []byt
 	}
 	if err := tx.Commit(); err != nil {
 		return capabilityRevokeResult{}, err
+	}
+
+	// M17-16: the stored row is gone, so a capability restored for this
+	// object on an open connection must fail on its next call.
+	if c.Server != nil && ref.ObjectID.IsValid() {
+		if key := objectIDKey(ref.ObjectID); key != "" {
+			c.Server.revokeCapabilities(capFilter{grainID: sourceGrain, objectID: key})
+		}
 	}
 
 	if last && c.Server != nil {

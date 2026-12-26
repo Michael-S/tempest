@@ -207,6 +207,8 @@ func (s *server) handleLogout(w http.ResponseWriter, req *http.Request) {
 			// In-process authority: every goroutine sees the revoke from
 			// here on, even before any cache entry expires.
 			s.sessionValidator.MarkRevoked(id)
+			// M17-16: drop capabilities handed to the app for this session.
+			s.revokeCapabilities(capFilter{sessionID: id})
 		}
 	}
 	session.ClearCookie(w, sess.CookieName(), s.cfg.HTTP.isHTTPS(req))
@@ -318,6 +320,9 @@ func (s *server) handleRevokeSession(w http.ResponseWriter, req *http.Request) {
 	}
 
 	s.sessionValidator.MarkRevoked(target)
+	// M17-16: the revoked session's open app capabilities stop working on
+	// their next call.
+	s.revokeCapabilities(capFilter{sessionID: target})
 	isCurrent := target == current
 	if isCurrent {
 		session.ClearCookie(w, sess.CookieName(), s.cfg.HTTP.isHTTPS(req))
@@ -374,6 +379,7 @@ func (s *server) handleRevokeAllSessions(w http.ResponseWriter, req *http.Reques
 	}
 	for _, id := range revoked {
 		s.sessionValidator.MarkRevoked(id)
+		s.revokeCapabilities(capFilter{sessionID: id})
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"revoked": len(revoked)})
 }

@@ -44,6 +44,9 @@ type powerboxSessionCtxImpl struct {
 // to (account, requesting grain, user session) and pushes a powerboxFulfilled
 // frame (with the bearer token) to the owning shell's SSE stream.
 func (c powerboxSessionCtxImpl) FulfillRequest(ctx context.Context, p grain.SessionContext_fulfillRequest) error {
+	if err := c.ensureLive("SessionContext.fulfillRequest"); err != nil {
+		return err
+	}
 	if c.server == nil || c.providerSessionID == "" {
 		return exc.New(exc.Failed, "SessionContext.fulfillRequest",
 			"this session is not a powerbox request session")

@@ -103,6 +103,12 @@ func (api sandstormApiImpl) ShareCap(ctx context.Context, p grain.SandstormApi_s
 		log:     api.log,
 	}
 	hookCreated = true
+	// M17-16: track the membrane so grain trash/purge or server shutdown
+	// revokes an already-open shared capability.
+	hook.lifecycle = api.server.trackCapability(capKeys{
+		grainID:   api.grainID,
+		accountID: owner,
+	}, "share-cap", hook.teardown)
 	shared := capnp.NewClient(hook)
 	link := grain.SharingLink_ServerToClient(&shareCapLinkImpl{
 		title:  title,
@@ -168,15 +174,50 @@ type shareCapHook struct {
 	owner   types.AccountID
 	log     *slog.Logger
 
-	mu       sync.Mutex
+	// lifecycle is the server-wide revocation state (M17-16): trashing or
+	// purging the grain, changing owner or ending the server drops the share
+	// on an already-open app connection. nil in bare unit tests.
+	lifecycle *capLifecycle
+
+	mu       sync.RWMutex
 	revoked  bool
 	shutDown bool
 }
 
-func (h *shareCapHook) revoke() {
+// setRevoked marks the membrane unusable without releasing the inner
+// reference (the caller is operating inside checkAlive or a unit test).
+func (h *shareCapHook) setRevoked() {
 	h.mu.Lock()
 	h.revoked = true
 	h.mu.Unlock()
+}
+
+// revoke marks the share revoked; with a lifecycle it goes through the server
+// registry, which tears the membrane down once and drops the entry.
+func (h *shareCapHook) revoke() {
+	if h.lifecycle != nil {
+		h.lifecycle.revoke()
+		return
+	}
+	h.setRevoked()
+}
+
+// teardown releases the inner capability reference once and revokes the
+// membrane. It is the lifecycle release handle and the body behind Shutdown.
+func (h *shareCapHook) teardown() {
+	h.mu.Lock()
+	if h.shutDown {
+		h.mu.Unlock()
+		return
+	}
+	h.shutDown = true
+	h.revoked = true
+	inner := h.inner
+	h.inner = nil
+	h.mu.Unlock()
+	if inner != nil {
+		inner.Shutdown()
+	}
 }
 
 // checkAlive refuses a revoked membrane and re-checks that the grain still
@@ -184,6 +225,9 @@ func (h *shareCapHook) revoke() {
 // changed owner revokes the share; a transient database error fails the call
 // closed without permanently revoking it.
 func (h *shareCapHook) checkAlive(ctx context.Context) error {
+	if h.lifecycle.isRevoked() {
+		return shareCapRevokedError()
+	}
 	h.mu.Lock()
 	revoked := h.revoked || h.shutDown
 	h.mu.Unlock()
@@ -230,6 +274,13 @@ func (h *shareCapHook) Send(ctx context.Context, s capnp.Send) (*capnp.Answer, c
 	if err := h.checkAlive(ctx); err != nil {
 		return capnp.ErrorAnswer(s.Method, err), func() {}
 	}
+	// Hold the read lock across the forward so Shutdown/teardown cannot
+	// release the inner snapshot underneath an in-flight call.
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.revoked || h.shutDown || h.lifecycle.isRevoked() || h.inner == nil {
+		return capnp.ErrorAnswer(s.Method, shareCapRevokedError()), func() {}
+	}
 	return h.inner.Send(ctx, s)
 }
 
@@ -237,6 +288,12 @@ func (h *shareCapHook) Send(ctx context.Context, s capnp.Send) (*capnp.Answer, c
 func (h *shareCapHook) Recv(ctx context.Context, r capnp.Recv) capnp.PipelineCaller {
 	if err := h.checkAlive(ctx); err != nil {
 		r.Reject(err)
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.revoked || h.shutDown || h.lifecycle.isRevoked() || h.inner == nil {
+		r.Reject(shareCapRevokedError())
 		return nil
 	}
 	return h.inner.Recv(ctx, r)
@@ -250,19 +307,7 @@ func (h *shareCapHook) Brand() capnp.Brand { return capnp.Brand{Value: h} }
 // membrane. It runs when the last reference to sharedCap is dropped (or the
 // connection ends).
 func (h *shareCapHook) Shutdown() {
-	h.mu.Lock()
-	if h.shutDown {
-		h.mu.Unlock()
-		return
-	}
-	h.shutDown = true
-	h.revoked = true
-	inner := h.inner
-	h.inner = nil
-	h.mu.Unlock()
-	if inner != nil {
-		inner.Shutdown()
-	}
+	h.revoke()
 }
 
 // String deliberately says nothing about the wrapped capability.

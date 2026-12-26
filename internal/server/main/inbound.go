@@ -390,17 +390,26 @@ func (s *server) ensureHackEmailSession(ctx context.Context, grainID types.Grain
 
 	mainViewPtr := s.currentGrainMainViewPtr(grainID)
 	sessIdentity := &identitySession{}
-	sessionCtx := hacksession.HackSessionContext_ServerToClient(sessionCtxImpl{
+	sessionKeys := capKeys{
+		grainID:   grainID,
+		accountID: owner,
+		sessionID: tokenutil.Gen128Base64(),
+	}
+	emailCtx := sessionCtxImpl{
 		perms:     permissions,
 		accountID: owner,
 		grainID:   grainID,
-		sessionID: tokenutil.Gen128Base64(),
+		sessionID: sessionKeys.sessionID,
 		server:    s,
 		opened:    &openedViews{},
 		subs:      newSessionWatch(s, owner, grainID, permCount),
 		caps:      newAttenuatedCapRegistry(),
 		identity:  sessIdentity,
-	})
+	}
+	// M17-16: track the inbound mail session so account disable/delete or
+	// grain trash revokes it on an open connection.
+	emailCtx.lifecycle = s.trackCapability(sessionKeys, "inbound-email-session", emailCtx.teardown)
+	sessionCtx := hacksession.HackSessionContext_ServerToClient(emailCtx)
 	newSessionFut, rel := view.NewSession(ctx, func(p grain.UiView_newSession_Params) error {
 		userInfo, err := p.NewUserInfo()
 		if err != nil {
@@ -420,8 +429,12 @@ func (s *server) ensureHackEmailSession(ctx context.Context, grainID types.Grain
 			return err
 		}
 		// M17-15: the owner's Identity capability, unless the account is
-		// disabled; revoked when the session context shuts down.
+		// disabled; revoked when the session context shuts down. M17-16:
+		// register it so account disable/delete or grain trash revokes it.
 		if !accountDisabled {
+			sessIdentity.attachLifecycle(
+				s.trackCapability(sessionKeys, "identity", sessIdentity.setRevoked),
+			)
 			if err := userInfo.SetIdentity(
 				s.identityForProfile(owner, profile, sessIdentity),
 			); err != nil {
