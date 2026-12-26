@@ -15,7 +15,9 @@ Status: planned
 one grain as one root entry and joins counts by grain; Sandstorm exposes each
 view as its own keyring row and supports multiple UiViews for a grain. The
 schema has view ids/object ids but no full per-view title/owner semantics.
-Line numbers are as of commit `9e1fb85`.
+Line numbers are as of commit `9e1fb85`. `M17-16` shipped a capability
+revocation registry in `internal/server/main/capregistry.go`; this step may
+reuse it for the view ids it adds.
 
 ## Goal
 

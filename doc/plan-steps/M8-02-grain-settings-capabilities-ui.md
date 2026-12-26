@@ -110,9 +110,10 @@ R6. **Shell UI.** Add a grain settings surface reachable from the open-grain
 
 R7. **Docs.** Add a short section to `doc/powerbox.md` (the M4-04a design note)
    and `doc/develop/api-compat.md` describing the settings listing, what kinds
-   are shown, and the revocation semantics (stored refs only; already-open
-   capnp connections keep live handles until they close, the known gap from
-   M4-03b).
+   are shown, and the revocation semantics (stored refs only; restored
+   saved-view capabilities on an already-open connection were revoked only
+   after `M17-16`, which closes this step's already-open gap for platform
+   capabilities).
 
 R8. **Tests.** Host tests for the server logic and any pure helpers:
    - `TestListCapabilitiesOfferedDecodesDescriptors` (quality/tags/unknown
@@ -161,7 +162,9 @@ the owner check).
   token or object-id-derived bearer material to the browser.
 - Revocation must not delete a user's keyring view or another grain's refs.
 - `MainView.drop` must run outside the DB transaction and only on the last
-  reference; an already-open connection keeps live handles (documented gap).
+  reference; prior to `M17-16` an already-open connection kept live handles
+  (closed for platform-handled capabilities by M17-16; the in-flight-call
+  boundary remains).
 - Cached `ViewInfo` may be missing or hold arbitrary app-provided pointers;
   decode defensively and never panic on malformed tags.
 - Respect the append-only capnp rule and do not commit generated files.

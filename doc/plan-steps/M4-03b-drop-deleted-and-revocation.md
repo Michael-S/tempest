@@ -165,7 +165,11 @@ token still restores after a sibling is dropped) and
 `TestDropCallsMainViewDropOnlyWhenLastRef` (no `drop` while another reference
 exists).
 
-Left open (not this step's scope, and not done by it): an already-open capnp
-connection keeps the capabilities it was handed after the holder logs out. The
-`M3-01` and index notes that assigned that to `M4-03b` were wrong — this step
-removes stored references, not live handles — and were corrected.
+Left open by this step (not its scope): an already-open capnp connection keeps
+the capabilities it was handed after the holder logs out. The `M3-01` and index
+notes that assigned that to `M4-03b` were wrong — this step removes stored
+references, not live handles — and were corrected. `M17-16` has since added
+prompt revocation for the capabilities the platform hands to app connections
+(session context, tied/claimed capabilities, restored saved views including
+this step's `drop`/`deleted` paths, `shareCap` and session `Identity`); calls
+already in flight when revocation lands may still complete.

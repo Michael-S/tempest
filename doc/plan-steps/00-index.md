@@ -207,7 +207,7 @@ name; look the table up in the migration that creates it.
 | `M17-13` | implemented |
 | `M17-14` | implemented |
 | `M17-15` | implemented |
-| `M17-16` | planned |
+| `M17-16` | implemented |
 | `M17-17` | planned |
 | `M17-18` | planned |
 | `M17-19` | planned |
@@ -379,9 +379,11 @@ Notes on ordering that differ from the plan's numbering:
   and `M2-05`'s anonymous sessions get a row through `startSession` too.
   Every cookie minted before the step has no row and is rejected, so upgrades
   require one re-login. `M4-03b` does **not** drop capabilities held by an
-  already-open capnp connection (it removes stored `sturdyRefs` rows); such a
-  connection keeps its capabilities until it closes, which remains an open gap.
-  See its Implementation notes.
+  already-open capnp connection (it removes stored `sturdyRefs` rows);
+  `M17-16` has since added prompt revocation for capabilities the platform
+  hands to app connections (including restored saved views on drop/delete),
+  while a call already in flight may still complete. See its Implementation
+  notes.
 - `M3-07a` (settings store) was implemented before `M3-02` because the next
   two steps in plan order were mutually dependent: `M3-02` named `M3-07b` as a
   dependency "for the admin UI to issue invites", while `M3-07b` names `M3-02`
@@ -3624,6 +3626,36 @@ Ordering notes:
   and `doc/roadmap.md` were updated in the code commit; no database schema
   change, so no importer mapping. `M17-16` is next in plan order. See
   `M17-15`'s Implementation notes.
+- `M17-16` (revoke capabilities on already-open connections) is implemented and
+  was next in plan order once `M17-15` merged. `internal/server/main/capregistry.go`
+  adds a per-server registry of `capLifecycle` entries keyed by grain, source
+  grain, account, user session and saved object id, with an idempotent release
+  handle; session contexts (including inbound mail sessions), tied/claimed
+  capabilities, restored saved-view membranes (`revocableHook` around
+  `SandstormApi.restore`), cross-grain attachment views, `shareCap` membranes
+  and the session `Identity` capability register there and check their
+  lifecycle on every call. Grant removal, logout/session revoke/revoke-all,
+  account disable/delete and demo reset, saved-view drop/deleted/revoke,
+  grain trash/purge and server shutdown call the shared
+  `server.revokeCapabilities(filter)`, so the app's next RPC on an open
+  connection returns a clear permission/revoked error instead of waiting for
+  the connection to close or the 5s tie cache TTL. Session teardown sweeps only
+  its own grain+session keys (a grant removal on one grain must not revoke the
+  same user session's other grains); hooks hold an RWMutex read lock across
+  forwarding so teardown cannot race an in-flight call. Deviations: the
+  lifecycle stores a release handle rather than a strong `capnp.Client` (a
+  strong ref would pin the server implementation after connection close);
+  "openView/saved view" maps to restored saved views because `openView`
+  returns no capability; subscription-handle cancellation stays per-observer
+  and session teardown is the registry sweep; shell/bridge `ExternalApi`
+  capabilities are not tracked (step scope is app connections); M17-17's
+  optional shared registry was not built and this registry can be reused by
+  it. Tests are in `capregistry_test.go` (the six named tests plus an
+  admin-disable case; the first uses a real in-process RPC connection and the
+  suite passes under `-race`); RED proven by seven mutations. No schema
+  change, so no importer mapping. `doc/develop/api-compat.md`,
+  `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
+  **`M17-17` is next in plan order.** See `M17-16`'s Implementation notes.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol

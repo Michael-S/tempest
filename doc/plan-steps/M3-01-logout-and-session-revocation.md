@@ -237,8 +237,11 @@ Deviations and deferred work:
   A capnp connection opened before a revoke keeps the capabilities it was given
   (grain controllers included) until the page reloads. Dropping *stored*
   saved-capability references is `M4-03b`; dropping capabilities an already-open
-  connection holds is neither step's work and remains an open gap (`M4-03b`'s
-  Implementation notes say so). The `/_capnp-api` handler
+  shell connection holds was neither step's work and remains an open gap
+  (`M4-03b`'s Implementation notes say so). `M17-16` now revokes capabilities
+  the platform hands to *app* connections (grain session contexts, tied/claimed
+  capabilities, restored saved views, `shareCap` and session `Identity`), not
+  the shell bridge's `ExternalApi` capabilities. The `/_capnp-api` handler
   treats a dead cookie as anonymous: it clears it (`M2-05` then mints a fresh
   guest identity), so a revoked shell reloads as a guest rather than replaying
   the revoked cookie.
