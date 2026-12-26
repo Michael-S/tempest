@@ -2,6 +2,7 @@ package servermain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sort"
@@ -92,15 +93,51 @@ func (e *requestEntry) release() {
 	}
 }
 
+// providerSession is one open embedded powerbox provider UI session (M17-12).
+// It belongs to a user's shell session and a provider grain; the sealed
+// GrainSession cookie carries only its opaque id and purpose, and every use
+// revalidates the binding against this entry. It records the request query and
+// every request token it minted so closing the modal, expiry and shutdown can
+// release them all.
+type providerSession struct {
+	id       string
+	bindings powerboxBindings
+
+	// kind is "request" or "offer".
+	kind string
+
+	// providerID is the choice's provider id ("grain:<id>", "pkg:<pkg>:<n>",
+	// "api:<pkg>:<name>"), kept so the server can revalidate the provider.
+	providerID string
+
+	// requestingGrain is the grain whose app asked/offered; providerGrain is
+	// the grain whose UI session is running.
+	requestingGrain types.GrainID
+	providerGrain   types.GrainID
+
+	queryIndex uint32
+	// query holds the original request descriptors (copied). For offer
+	// sessions it holds the offered descriptor.
+	query []pb.PowerboxDescriptor
+
+	offerToken      string
+	offerDescriptor pb.PowerboxDescriptor
+
+	tabID        string
+	mintedTokens []string
+	expires      time.Time
+}
+
 // powerboxRegistries holds the outstanding powerbox tokens for one server.
 // Tokens live in memory only (R5): a restart invalidates them, which is fine
 // at a ten-minute lifetime, and the database never sees a token until a later
 // part persists a grant (as a hash).
 type powerboxRegistries struct {
-	mu       sync.Mutex
-	now      func() time.Time
-	offers   map[string]*offerEntry
-	requests map[string]*requestEntry
+	mu        sync.Mutex
+	now       func() time.Time
+	offers    map[string]*offerEntry
+	requests  map[string]*requestEntry
+	providers map[string]*providerSession
 
 	// subs are the live shell subscriptions, one per open _capnp-api
 	// connection that called events(). They are keyed by an id the
@@ -109,6 +146,24 @@ type powerboxRegistries struct {
 	// subscriptions when it closes (connSubs.close).
 	subs    map[uint64]*powerboxEventSub
 	nextSub uint64
+
+	// bridgeSubs are the shell bridge's SSE connections (GET /shell/api/events),
+	// used for server-initiated frames other than offers (currently
+	// "powerboxFulfilled"). Offers keep flowing through subs above.
+	bridgeSubs    map[uint64]*bridgeEventSub
+	nextBridgeSub uint64
+}
+
+// bridgeEvent is one typed frame pushed to a shell bridge SSE client.
+type bridgeEvent struct {
+	name string
+	data []byte
+}
+
+type bridgeEventSub struct {
+	accountID types.AccountID
+	sessionID string
+	ch        chan bridgeEvent
 }
 
 // powerboxEventSub is one shell connection's ServerEvents sink. The registry
@@ -122,10 +177,12 @@ type powerboxEventSub struct {
 
 func newPowerboxRegistries() *powerboxRegistries {
 	return &powerboxRegistries{
-		now:      time.Now,
-		offers:   make(map[string]*offerEntry),
-		requests: make(map[string]*requestEntry),
-		subs:     make(map[uint64]*powerboxEventSub),
+		now:        time.Now,
+		offers:     make(map[string]*offerEntry),
+		requests:   make(map[string]*requestEntry),
+		providers:  make(map[string]*providerSession),
+		subs:       make(map[uint64]*powerboxEventSub),
+		bridgeSubs: make(map[uint64]*bridgeEventSub),
 	}
 }
 
@@ -137,7 +194,9 @@ func (r *powerboxRegistries) newToken() string {
 		token := tokenutil.Gen128Base64()
 		if _, ok := r.offers[token]; !ok {
 			if _, ok := r.requests[token]; !ok {
-				return token
+				if _, ok := r.providers[token]; !ok {
+					return token
+				}
 			}
 		}
 	}
@@ -249,6 +308,211 @@ func (r *powerboxRegistries) takeRequest(token string, b powerboxBindings) (*req
 	return entry, nil
 }
 
+// addProviderSession registers an open provider UI session and returns its
+// opaque id. The query descriptors and offer descriptor are copied into a
+// message the registry owns, like offer/request entries.
+func (r *powerboxRegistries) addProviderSession(ps providerSession) (string, error) {
+	queryCopy := make([]pb.PowerboxDescriptor, 0, len(ps.query))
+	for _, desc := range ps.query {
+		c, err := copyDescriptor(desc)
+		if err != nil {
+			return "", err
+		}
+		queryCopy = append(queryCopy, c)
+	}
+	offerCopy, err := copyDescriptor(ps.offerDescriptor)
+	if err != nil {
+		return "", err
+	}
+	ps.query = queryCopy
+	ps.offerDescriptor = offerCopy
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	r.sweepLocked(now)
+	id := r.newToken()
+	ps.id = id
+	ps.expires = now.Add(powerboxTokenTTL)
+	r.providers[id] = &ps
+	return id, nil
+}
+
+// lookupProviderSession validates an open provider session against the
+// caller's binding and provider grain and returns a value copy. It never
+// consumes the session: closing is an explicit action.
+func (r *powerboxRegistries) lookupProviderSession(
+	id string,
+	b powerboxBindings,
+	requestingGrain types.GrainID,
+) (providerSession, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sweepLocked(r.now())
+	ps, ok := r.providers[id]
+	if !ok || !ps.bindings.matches(b) {
+		return providerSession{}, false
+	}
+	if ps.requestingGrain != requestingGrain {
+		return providerSession{}, false
+	}
+	return *ps, true
+}
+
+// closeProviderSession removes a provider session bound to the caller and
+// releases every request entry it still had outstanding, then pushes a
+// done:true frame to the owning shell. Unknown or foreign ids are a no-op.
+func (r *powerboxRegistries) closeProviderSession(
+	id string,
+	accountID types.AccountID,
+	sessionID string,
+) bool {
+	r.mu.Lock()
+	ps, ok := r.providers[id]
+	if !ok || ps.bindings.accountID != accountID || ps.bindings.sessionID != sessionID {
+		r.mu.Unlock()
+		return false
+	}
+	closed := r.dropProviderLocked(ps)
+	r.mu.Unlock()
+	_ = closed
+	return true
+}
+
+// dropProviderLocked removes one provider session and releases the request
+// entries it minted. The caller holds r.mu.
+func (r *powerboxRegistries) dropProviderLocked(ps *providerSession) bool {
+	delete(r.providers, ps.id)
+	for _, token := range ps.mintedTokens {
+		if entry, ok := r.requests[token]; ok {
+			delete(r.requests, token)
+			entry.release()
+		}
+	}
+	ps.mintedTokens = nil
+	r.emitBridgeLocked(ps.bindings.accountID, ps.bindings.sessionID, "powerboxFulfilled", map[string]any{
+		"type":       "powerboxFulfilled",
+		"sessionId":  ps.id,
+		"queryIndex": ps.queryIndex,
+		"done":       true,
+	})
+	return true
+}
+
+// appendProviderMintedToken records a request token on an open provider
+// session so closing or expiry can release it if it is never claimed.
+func (r *powerboxRegistries) appendProviderMintedToken(id, token string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if ps, ok := r.providers[id]; ok {
+		ps.mintedTokens = append(ps.mintedTokens, token)
+	}
+}
+
+// peekOfferForShell returns a new reference to an offer's capability and a
+// copy of its descriptor without consuming the offer (offer provider sessions
+// need the capability when their newOfferSession starts; only accept or
+// dismiss consumes the token).
+func (r *powerboxRegistries) peekOfferForShell(
+	token string,
+	accountID types.AccountID,
+	sessionID string,
+) (capnp.Client, pb.PowerboxDescriptor, pb.PowerboxDisplayInfo, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sweepLocked(r.now())
+	entry, ok := r.offers[token]
+	if !ok || entry.bindings.accountID != accountID || entry.bindings.sessionID != sessionID {
+		return capnp.Client{}, pb.PowerboxDescriptor{}, pb.PowerboxDisplayInfo{}, false
+	}
+	descCopy, err := copyDescriptor(entry.descriptor)
+	if err != nil {
+		return capnp.Client{}, pb.PowerboxDescriptor{}, pb.PowerboxDisplayInfo{}, false
+	}
+	displayCopy, err := copyDisplayInfo(entry.display)
+	if err != nil {
+		return capnp.Client{}, pb.PowerboxDescriptor{}, pb.PowerboxDisplayInfo{}, false
+	}
+	return entry.cap.AddRef(), descCopy, displayCopy, true
+}
+
+// offerDescriptorForShell returns a copy of an offer's descriptor without
+// consuming the offer, for the offer modal's provider choices listing.
+func (r *powerboxRegistries) offerDescriptorForShell(
+	token string,
+	accountID types.AccountID,
+	sessionID string,
+) (pb.PowerboxDescriptor, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sweepLocked(r.now())
+	entry, ok := r.offers[token]
+	if !ok || entry.bindings.accountID != accountID || entry.bindings.sessionID != sessionID {
+		return pb.PowerboxDescriptor{}, false
+	}
+	descCopy, err := copyDescriptor(entry.descriptor)
+	if err != nil {
+		return pb.PowerboxDescriptor{}, false
+	}
+	return descCopy, true
+}
+
+// subscribeBridge registers one SSE client's channel for server-pushed frames.
+func (r *powerboxRegistries) subscribeBridge(
+	accountID types.AccountID,
+	sessionID string,
+	ch chan bridgeEvent,
+) uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.nextBridgeSub++
+	id := r.nextBridgeSub
+	r.bridgeSubs[id] = &bridgeEventSub{accountID: accountID, sessionID: sessionID, ch: ch}
+	return id
+}
+
+func (r *powerboxRegistries) unsubscribeBridge(id uint64) {
+	r.mu.Lock()
+	delete(r.bridgeSubs, id)
+	r.mu.Unlock()
+}
+
+// emitBridgeLocked marshals a typed frame and delivers it to every SSE client
+// of the same account and user session without blocking. The caller holds
+// r.mu.
+func (r *powerboxRegistries) emitBridgeLocked(
+	accountID types.AccountID,
+	sessionID string,
+	name string,
+	payload any,
+) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	ev := bridgeEvent{name: name, data: data}
+	for _, sub := range r.bridgeSubs {
+		if sub.accountID == accountID && sub.sessionID == sessionID {
+			select {
+			case sub.ch <- ev:
+			default:
+			}
+		}
+	}
+}
+
+// emitBridge delivers a typed frame to a shell's SSE clients, locking first.
+func (r *powerboxRegistries) emitBridge(
+	accountID types.AccountID,
+	sessionID string,
+	name string,
+	payload any,
+) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.emitBridgeLocked(accountID, sessionID, name, payload)
+}
+
 // sweep removes and releases every expired entry. It is called by lookups and
 // by the periodic sweeper.
 func (r *powerboxRegistries) sweep() {
@@ -270,6 +534,11 @@ func (r *powerboxRegistries) sweepLocked(now time.Time) {
 			entry.release()
 		}
 	}
+	for _, ps := range r.providers {
+		if !now.Before(ps.expires) {
+			r.dropProviderLocked(ps)
+		}
+	}
 }
 
 // releaseAll drops every entry and releases its capability. It runs when the
@@ -285,11 +554,24 @@ func (r *powerboxRegistries) releaseAll() {
 		delete(r.requests, token)
 		entry.release()
 	}
+	for _, ps := range r.providers {
+		delete(r.providers, ps.id)
+		for _, token := range ps.mintedTokens {
+			if entry, ok := r.requests[token]; ok {
+				delete(r.requests, token)
+				entry.release()
+			}
+		}
+		ps.mintedTokens = nil
+	}
 	for id, sub := range r.subs {
 		delete(r.subs, id)
 		if sub.events.IsValid() {
 			sub.events.Release()
 		}
+	}
+	for id := range r.bridgeSubs {
+		delete(r.bridgeSubs, id)
 	}
 }
 
@@ -553,6 +835,9 @@ type offerSnapshot struct {
 	descriptor pb.PowerboxDescriptor
 	display    pb.PowerboxDisplayInfo
 	created    time.Time
+	kind       string
+	providerID string
+	quality    string
 }
 
 func (e *offerEntry) snapshot(token string) offerSnapshot {
@@ -562,6 +847,25 @@ func (e *offerEntry) snapshot(token string) offerSnapshot {
 		descriptor: e.descriptor,
 		display:    e.display,
 		created:    e.created,
+		kind:       "provider-grain",
+		providerID: "grain:" + string(e.bindings.grainID),
+		quality:    offerQualityName(e.descriptor),
+	}
+}
+
+// offerQualityName returns the descriptor's match quality as a name (never the
+// numeric enum value).
+func offerQualityName(descriptor pb.PowerboxDescriptor) string {
+	if !descriptor.IsValid() {
+		return "acceptable"
+	}
+	switch descriptor.Quality() {
+	case pb.PowerboxDescriptor_MatchQuality_preferred:
+		return "preferred"
+	case pb.PowerboxDescriptor_MatchQuality_unacceptable:
+		return "unacceptable"
+	default:
+		return "acceptable"
 	}
 }
 
@@ -572,6 +876,15 @@ func setOfferInfo(dst external.OfferInfo, s offerSnapshot) error {
 		return err
 	}
 	if err := dst.SetGrainId(string(s.bindings.grainID)); err != nil {
+		return err
+	}
+	if err := dst.SetKind(s.kind); err != nil {
+		return err
+	}
+	if err := dst.SetProviderId(s.providerID); err != nil {
+		return err
+	}
+	if err := dst.SetQuality(s.quality); err != nil {
 		return err
 	}
 	if s.display.IsValid() {

@@ -127,6 +127,10 @@ function makeBridge() {
     begin: () => response(200, { token: "req-token" }),
     network: () => response(200, { token: "net-token" }),
     grains: () => response(200, { grains: [], trashed: [] }),
+    providersSession: () =>
+      response(200, { sessionId: "prov-s1", sessionUrl: "http://ui-g1.example.com/s" }),
+    providerClose: () => response(200, { ok: true }),
+    offerChoices: () => response(200, { candidates: [] }),
   };
 
   async function fetchImpl(path, init = {}) {
@@ -172,6 +176,23 @@ function makeBridge() {
       call.name = "network";
     } else if (method === "GET" && path === "/shell/api/grains") {
       call.name = "grains";
+    } else if (
+      method === "POST" &&
+      path === "/shell/api/powerbox/providers/session"
+    ) {
+      call.name = "providersSession";
+    } else if (
+      method === "POST" &&
+      (match = path.match(/^\/shell\/api\/powerbox\/providers\/([^/]+)\/close$/))
+    ) {
+      call.name = "providerClose";
+      call.sessionId = decodeURIComponent(match[1]);
+    } else if (
+      method === "GET" &&
+      (match = path.match(/^\/shell\/api\/powerbox\/offers\/([^/]+)\/choices$/))
+    ) {
+      call.name = "offerChoices";
+      call.offerToken = decodeURIComponent(match[1]);
     } else {
       call.name = "unknown";
       return response(404, { error: "not found" });
@@ -1105,4 +1126,110 @@ test("parsePowerboxMessage returns the validated request fields", () => {
   );
   assert.equal(malformed.malformed, true);
   assert.equal(malformed.rpcId, "r1");
+});
+
+test("provider-grain candidate opens the provider modal, delivers the fulfilled token and closes", async () => {
+  const { root, bridge, source, render } = await openPicker({
+    match: () =>
+      response(200, {
+        candidates: [
+          {
+            kind: "provider-grain",
+            providerId: "grain:g1",
+            grainId: "g1",
+            title: "Grain One",
+            label: "Grain One",
+            quality: "preferred",
+            network: false,
+            queryIndex: 1,
+          },
+          {
+            kind: "create-new",
+            providerId: "pkg:p1:0",
+            packageId: "p1",
+            title: "Test App",
+            label: "Test App",
+            actionLabel: "New document",
+            quality: "unacceptable",
+            network: false,
+            queryIndex: 0,
+          },
+        ],
+      }),
+  });
+  const buttons = root.querySelectorAll(".powerbox-request__pick");
+  assert.equal(buttons.length, 1, "unacceptable matches are filtered out");
+  assert.ok(buttons[0].textContent.includes("Grain One"));
+  assert.ok(buttons[0].textContent.includes(tr("powerbox.quality_preferred")));
+  buttons[0].click();
+  assert.equal(state.powerboxRequest, null);
+  await settle();
+  render();
+
+  const sessionCall = bridge.callsFor("providersSession")[0];
+  assert.ok(sessionCall);
+  assert.equal(sessionCall.body.kind, "request");
+  assert.equal(sessionCall.body.providerId, "grain:g1");
+  assert.equal(sessionCall.body.requestingGrainId, "g2");
+  const providerModal = root.querySelector(".powerbox-provider");
+  assert.ok(providerModal);
+  const iframe = providerModal.querySelector(".powerbox-provider__frame");
+  assert.equal(iframe.getAttribute("src"), "http://ui-g1.example.com/s");
+
+  dispatch({
+    type: "PowerboxFulfilled",
+    event: { sessionId: "prov-s1", token: "prov-token", done: false },
+  });
+  await settle();
+  render();
+  assert.deepEqual(source.replies[0], {
+    msg: { rpcId: "r1", token: "prov-token" },
+    origin: ORIGIN_G2,
+  });
+  // The provider modal stays open until closed.
+  assert.ok(root.querySelector(".powerbox-provider"));
+
+  root.querySelector(".modal-dialog .close-button").click();
+  await settle();
+  render();
+  assert.equal(root.querySelector(".powerbox-provider"), null);
+  assert.equal(bridge.callsFor("providerClose")[0].sessionId, "prov-s1");
+});
+
+test("offer modal lists Use with provider choices and opens the offer provider session", async () => {
+  const bridge = makeBridge();
+  bridge.setImpl("pendingOffers", () =>
+    response(200, { offers: [offer("tok1")] })
+  );
+  bridge.setImpl("offerChoices", () =>
+    response(200, {
+      candidates: [
+        {
+          kind: "provider-grain",
+          providerId: "grain:g2",
+          grainId: "g2",
+          label: "Grain Two",
+          quality: "acceptable",
+          network: false,
+          queryIndex: 0,
+        },
+      ],
+    })
+  );
+  const { root, render } = setup({ bridge });
+  dispatch({ type: "OffersLoaded", offers: [offer("tok1")] });
+  await settle();
+  render();
+  const useWith = root.querySelector(".offer-dialog__use-with");
+  assert.ok(useWith, "Use with choice rendered in the offer modal");
+  assert.equal(useWith.textContent, "Grain Two");
+  useWith.click();
+  await settle();
+  render();
+  const call = bridge.callsFor("providersSession")[0];
+  assert.ok(call);
+  assert.equal(call.body.kind, "offer");
+  assert.equal(call.body.offerToken, "tok1");
+  assert.equal(call.body.providerId, "grain:g2");
+  assert.ok(root.querySelector(".powerbox-provider__frame"));
 });

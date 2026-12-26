@@ -305,6 +305,12 @@ func (s *server) registerShellBridge(r *mux.Router) {
 	s.shellRoute(r, http.MethodGet, "/shell/api/events", s.handleShellEvents)
 	s.shellRoute(r, http.MethodGet, "/shell/api/powerbox/offers", s.handleShellPendingOffers)
 	s.shellRoute(r, http.MethodPost, "/shell/api/powerbox/offers/{token}/accept", s.handleShellAcceptOffer)
+	s.shellRoute(r, http.MethodGet, "/shell/api/powerbox/offers/{token}/choices", s.handleShellPowerboxOfferChoices)
+	// M17-12: provider UI sessions (powerbox provider iframe).
+	s.shellRouteOpts(r, http.MethodPost, "/shell/api/powerbox/providers/session",
+		s.handleShellPowerboxProviderSession, shellOptions{bodyLimit: 1 << 20})
+	s.shellRoute(r, http.MethodPost, "/shell/api/powerbox/providers/{sessionId}/close",
+		s.handleShellPowerboxProviderClose)
 	// Powerbox queries carry capnp descriptor bytes, so they get a larger
 	// body limit than ordinary JSON.
 	s.shellRouteOpts(r, http.MethodPost, "/shell/api/powerbox/requests/match",

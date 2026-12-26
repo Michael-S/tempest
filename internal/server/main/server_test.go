@@ -20,6 +20,7 @@ import (
 	"zenhack.net/go/tempest/capnp/grain"
 	hacksession "zenhack.net/go/tempest/capnp/hack-session"
 	"zenhack.net/go/tempest/capnp/identity"
+	pb "zenhack.net/go/tempest/capnp/powerbox"
 	websession "zenhack.net/go/tempest/capnp/web-session"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/container"
@@ -35,6 +36,10 @@ type fakeMainView struct {
 	// permissions; the rest are unnamed. It is how a test gives the share
 	// dialog something to render.
 	permissionNames []string
+	// matchRequests/matchOffers are tag ids of descriptor tags the ViewInfo
+	// advertises (M17-12).
+	matchRequests []uint64
+	matchOffers   []uint64
 	// denied, when set, is the view's deniedPermissions bit set (M4-05).
 	denied []bool
 	// appTitle, when set, is the view's ViewInfo.appTitle.
@@ -68,6 +73,19 @@ type fakeMainView struct {
 	// MainView.drop was called with (in call order).
 	dropMu        sync.Mutex
 	gotDroppedIDs []uint64
+
+	// Powerbox provider session observations (M17-12).
+	newRequestSessionCalls int
+	gotRequestInfo         [][]uint64 // tag ids per descriptor passed to requestInfo
+	gotRequestTabID        string
+	gotRequestContext      grain.SessionContext
+	newOfferSessionCalls   int
+	gotOfferDescriptor     []uint64 // tag ids of the offered descriptor
+	gotOfferTabID          string
+	gotOfferHasCap         bool
+	gotOfferContext        grain.SessionContext
+	newRequestSessionErr   error
+	newOfferSessionErr     error
 }
 
 // droppedIDs returns the object ids MainView.drop was called with.
@@ -144,6 +162,37 @@ func (v *fakeMainView) GetViewInfo(ctx context.Context, p grain.UiView_getViewIn
 			return err
 		}
 	}
+	setDescriptorTags := func(list pb.PowerboxDescriptor_List, tagIDs []uint64) error {
+		for i, id := range tagIDs {
+			tags, err := pb.NewPowerboxDescriptor_Tag_List(capnp.Struct(list.At(i)).Segment(), 1)
+			if err != nil {
+				return err
+			}
+			tags.At(0).SetId(id)
+			if err := list.At(i).SetTags(tags); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if len(v.matchRequests) > 0 {
+		list, err := viewInfo.NewMatchRequests(int32(len(v.matchRequests)))
+		if err != nil {
+			return err
+		}
+		if err := setDescriptorTags(list, v.matchRequests); err != nil {
+			return err
+		}
+	}
+	if len(v.matchOffers) > 0 {
+		list, err := viewInfo.NewMatchOffers(int32(len(v.matchOffers)))
+		if err != nil {
+			return err
+		}
+		if err := setDescriptorTags(list, v.matchOffers); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -213,13 +262,78 @@ func (v *fakeMainView) NewSession(ctx context.Context, p grain.UiView_newSession
 	))
 }
 
-func (v *fakeMainView) NewRequestSession(context.Context, grain.UiView_newRequestSession) error {
-	return errors.New("unimplemented")
+func (v *fakeMainView) NewRequestSession(_ context.Context, p grain.UiView_newRequestSession) error {
+	args := p.Args()
+	v.newRequestSessionCalls++
+	if v.newRequestSessionErr != nil {
+		return v.newRequestSessionErr
+	}
+	v.gotRequestInfo = nil
+	if lst, err := args.RequestInfo(); err == nil && lst.IsValid() {
+		for i := 0; i < lst.Len(); i++ {
+			tags, err := lst.At(i).Tags()
+			if err != nil {
+				return err
+			}
+			ids := make([]uint64, tags.Len())
+			for j := range ids {
+				ids[j] = tags.At(j).Id()
+			}
+			v.gotRequestInfo = append(v.gotRequestInfo, ids)
+		}
+	}
+	if tab, err := args.TabId(); err == nil {
+		v.gotRequestTabID = string(tab)
+	}
+	if v.gotRequestContext.IsValid() {
+		v.gotRequestContext.Release()
+	}
+	v.gotRequestContext = args.Context().AddRef()
+	results, err := p.AllocResults()
+	if err != nil {
+		return err
+	}
+	var ws websession.WebSession_Server = unimplementedWebSession{}
+	if v.webSessionServer != nil {
+		ws = v.webSessionServer
+	}
+	return results.SetSession(grain.UiSession(websession.WebSession_ServerToClient(ws)))
 }
 
-func (v *fakeMainView) NewOfferSession(context.Context, grain.UiView_newOfferSession) error {
-	return errors.New("unimplemented")
+func (v *fakeMainView) NewOfferSession(_ context.Context, p grain.UiView_newOfferSession) error {
+	args := p.Args()
+	v.newOfferSessionCalls++
+	if v.newOfferSessionErr != nil {
+		return v.newOfferSessionErr
+	}
+	v.gotOfferDescriptor = nil
+	if desc, err := args.Descriptor(); err == nil && desc.IsValid() {
+		if tags, err := desc.Tags(); err == nil {
+			for i := 0; i < tags.Len(); i++ {
+				v.gotOfferDescriptor = append(v.gotOfferDescriptor, tags.At(i).Id())
+			}
+		}
+	}
+	v.gotOfferHasCap = args.HasOffer() && args.Offer().IsValid()
+	if tab, err := args.TabId(); err == nil {
+		v.gotOfferTabID = string(tab)
+	}
+	if v.gotOfferContext.IsValid() {
+		v.gotOfferContext.Release()
+	}
+	v.gotOfferContext = args.Context().AddRef()
+	results, err := p.AllocResults()
+	if err != nil {
+		return err
+	}
+	var ws websession.WebSession_Server = unimplementedWebSession{}
+	if v.webSessionServer != nil {
+		ws = v.webSessionServer
+	}
+	return results.SetSession(grain.UiSession(websession.WebSession_ServerToClient(ws)))
 }
+
+var _ = pb.PowerboxDescriptor{}
 
 // unimplementedWebSession is a WebSession that is only ever constructed,
 // never called; the tests assert on the parameters newSession received.

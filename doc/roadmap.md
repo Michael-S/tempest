@@ -16,12 +16,14 @@ format), `M17-08` (tokenized server-to-server grain transfers with
 SSRF-pinned downloads, per-grain restore status and transfer policy settings)
 and `M17-09` (grain transfer shell page, per-grain progress with retry, and
 the `/admin/transfers` policy page), `M17-10` (idle grain standby with
-transparent wake-on-request) and `M17-11` (grain standby settings UI, admin
-timeout controls and status) are implemented and the rest is not
+transparent wake-on-request), `M17-11` (grain standby settings UI, admin
+timeout controls and status) and `M17-12` (full powerbox provider parity:
+provider sessions, create-new/offer/manifest-API sources, quality/specificity
+matching) are implemented and the rest is not
 implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
-powerbox create-new/publish/cross-grain/attenuation/shareCap, Identity
+powerbox cross-grain/attenuation/shareCap, Identity
 handoff, live-connection revocation, multi-view keyrings, legacy ApiSession,
 UDP networking, guest account conversion, a full `spk` CLI, admin system-log
 download, organization administration, bundle installation/default channels,
@@ -97,8 +99,9 @@ Implemented app-facing platform features (see `doc/develop/api-compat.md`):
 
 Known app-facing gaps (tracked in `doc/develop/api-compat.md`):
 
-- Generic `SessionContext.request` and powerbox create-new/publish sources;
-  cross-grain powerbox offers.
+- Generic `SessionContext.request` (unimplemented by design) and cross-grain
+  powerbox offers; consumer-side HTTP exposure of `ApiSession` (provider-side
+  dispatch is implemented in M17-12).
 - `shareCap`.
 - Powerbox claim attenuation is partial and mints no SturdyRef; apps persist
   with `SandstormApi.save`.

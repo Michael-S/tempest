@@ -45,6 +45,37 @@ struct GrainSession {
   # UiView.newSession's tabId so an app can keep per-tab state.
   # Cookies minted before this field existed unseal with an empty
   # string; the server replaces it with a fresh id.
+
+  powerbox @4 :PowerboxSession;
+  # Set when this session was minted for an embedded powerbox provider
+  # iframe (M17-12). An ordinary grain session has a null purpose and keeps
+  # the ordinary UiView.newSession behaviour. The cookie only selects the
+  # purpose; the server revalidates it against the live grant and the
+  # provider session registry on every request.
+}
+
+struct PowerboxSession {
+  # Purpose of a grain session minted for the powerbox provider UI.
+
+  kind @0 :Text;
+  # "request" (UiView.newRequestSession) or "offer" (UiView.newOfferSession).
+
+  requestingGrainId @1 :Text;
+  # The grain whose app asked for (or offered) the capability.
+
+  queryIndex @2 :UInt32;
+  # Index of the query descriptor that matched this provider.
+
+  offerToken @3 :Text;
+  # The powerbox offer token this session is responding to (offer kind).
+
+  tabId @4 :Text;
+  # The requesting tab's id: the provider sees the same tabId as the
+  # requesting grain (grain.capnp's newRequestSession/newOfferSession note).
+
+  sessionId @5 :Text;
+  # Opaque id of the server-side provider session registry entry (never
+  # logged); the entry holds the query descriptors and minted request tokens.
 }
 
 struct AuthState {

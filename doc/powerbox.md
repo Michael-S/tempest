@@ -441,6 +441,105 @@ Known gap, unchanged from M4-03b: a capnp connection that is **already open**
 keeps capabilities it was handed until it closes. Revocation stops future
 restores of the saved reference; it does not reach into a live session.
 
+## Full provider parity (M17-12)
+
+Sandstorm's provider surface is broader than the original keyring picker; this
+section describes the provider sources and sessions implemented on top of the
+M4-04 foundation.
+
+### Picker sources
+
+`internal/server/main/powerbox_sources.go` builds the choice list per request
+from existing state: no persisted registry, no startup cache and no install
+hook (removing, updating or uninstalling a package changes the next listing).
+A choice is metadata only — it never carries a capability, capability id or
+descriptor bytes, and no provider grain, container or action runs until the
+user selects it.
+
+- **Provider grains (`provider-grain`).** The caller's keyring grains whose
+  cached `ViewInfo.matchRequests` (request flow) or `ViewInfo.matchOffers`
+  (offer flow) match the query open an embedded session via
+  `UiView.newRequestSession` / `UiView.newOfferSession`. The `newRequestSession`
+  `requestInfo` list holds the query descriptors that actually matched the
+  provider's provisions, sorted best-match-first (quality order, then query
+  order).
+- **Create-new (`create-new`).** Installed packages visible to the caller
+  (`packageAccessibleTo`: global, owner's or admin) whose manifest action has
+  `input.none` (request flow) or `input.capability` whose descriptors match the
+  offered descriptor (offer flow only). Selecting one runs
+  `createGrainFromPackage`.
+- **Manifest HTTP APIs (`manifest-api`).** `BridgeConfig.powerboxApis` read on
+  demand from the package's installed `sandstorm-http-bridge-config` file. The
+  provision descriptor is a single tag with `ApiSession`'s interface id and an
+  `ApiSession.PowerboxTag` value (`canonicalUrl`, `oauthScopes`,
+  `authentication` participate through the normal tag matcher). Selecting one
+  wraps a provider grain's `WebSession` in an in-process `ApiSession`
+  (`internal/server/main/powerbox_api_session.go`) registered as a request
+  token: each call recomputes the user's live permissions, intersects them with
+  the manifest `PowerboxApi.permissions` (sized to the app's current permission
+  list) and refuses + releases the capability when a required permission is
+  lost. Forwarded calls get `X-Sandstorm-Api` and
+  `X-Sandstorm-Permissions` in the request context's additional headers; the
+  request path is forwarded unchanged. **Consumer-side HTTP exposure** (an
+  app's bridge routing outbound HTTP to an `ApiSession`) is M17-19's and is
+  still missing; `ApiSession` is provider-side dispatch only today.
+- **Network (`network`).** The existing platform `IpNetwork` source, unchanged.
+- **The existing direct keyring → `claimRequest` path** stays supported through
+  `POST /shell/api/powerbox/requests/begin`.
+
+**Deliberately omitted sources:** identity (persona), email and web-publishing
+providers have no usable advertised source in Tempest and are not listed; the
+"create new" source is the create-new action source. Malformed manifest action
+inputs or bridge config files are logged at debug and skipped — they never
+fail an install, update or shell listing.
+
+### Matching, quality and specificity
+
+`internal/common/powerbox/match.go` implements the schema's full rule
+(`MatchDescriptorLists` / `MatchQuality`): matching `(query, provision)` pairs
+are enumerated, a pair is discarded when its query or provision descriptor is
+strictly less specific than another matching descriptor on the same side
+(syntactic tag implication: every tag of A matched by some tag of B, null =
+wildcard), and the best quality among the remaining pairs wins. Quality order
+is `preferred > acceptable > unacceptable` (`QualityOrder`), never the numeric
+enum order; an unknown future enum value sorts as acceptable. The query
+descriptor's quality drives the pair (an app cannot promote itself by marking
+its provisions preferred); a provision marked `unacceptable` is never offered.
+`unacceptable` results are filtered out of the picker, so the "files except
+video files" pattern works by specificity.
+
+### Provider sessions
+
+Selecting a provider opens an embedded iframe at
+`scheme://ui-<grain>.<root>/_sandstorm-init?sandstorm-sid=<sealed>&sandstorm-tab=<tab>&sandstorm-powerbox=1&path=/`.
+The sealed `GrainSession` cookie carries an additive `powerbox @4` purpose
+(`cookie.PowerboxSession`); every request revalidates it against the
+server-side provider-session registry (`providerSessions` in
+`internal/server/main/powerbox.go`) and the account's live grant. The provider
+grain sees the requesting tab's `tabId`. Provider sessions never collide with
+the ordinary session cache for the same grain/tab (the cache key includes the
+purpose).
+
+`SessionContext.fulfillRequest` on a request provider session verifies the
+returned descriptor matches the original request and the required permissions
+are within the provider's live grant and session permissions, registers the
+capability as a single-use request entry bound to `(account, requesting grain,
+user session)`, records the token on the provider session, and pushes a
+`powerboxFulfilled` frame `{"sessionId","token","queryIndex","done"}` over the
+existing SSE stream. The provider may fulfill repeatedly while the session is
+open; each fulfillment creates its own single-use entry. Closing the modal
+(`POST /shell/api/powerbox/providers/{sessionId}/close`), expiry
+(`powerboxTokenTTL`) and server teardown release every still-unclaimed entry.
+On an offer provider session, `fulfillRequest` resolves into
+`resolveShellOffer` "add", consumes the original offer and closes the provider
+session. Ordinary grain sessions keep the `Unimplemented` `fulfillRequest`.
+
+The shell bridge JSON candidates carry `kind`, `providerId`, `label`,
+`actionLabel` and `quality`; `OfferInfo` gained append-only `kind @6`,
+`providerId @7`, `quality @8` (no new `ExternalApi` method). The offer modal
+lists "Use with..." provider choices from
+`GET /shell/api/powerbox/offers/{token}/choices`.
+
 ## Non-goals for M4-04a
 
 No delivery to the shell, no `SessionContext` methods, no picker UI, no

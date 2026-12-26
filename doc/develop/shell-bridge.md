@@ -364,12 +364,24 @@ bearer secrets: they are never logged and never echoed in an error message.
 
 | Endpoint | Query/body | Success response |
 |---|---|---|
-| `GET /shell/api/events` | none (SSE stream) | `event: offer` frames; `: keepalive` every 25 s |
+| `GET /shell/api/events` | none (SSE stream) | `event: offer` and `event: powerboxFulfilled` frames; `: keepalive` every 25 s |
 | `GET /shell/api/powerbox/offers` | none | `{"offers":[offerDTO...]}` |
 | `POST /shell/api/powerbox/offers/{token}/accept` | `{"action":"add"\|"open"\|"save"\|"dismiss"}` | `{"viewId":"<unpadded base64url>"}` or `{}` |
+| `GET /shell/api/powerbox/offers/{token}/choices` | none | `{"candidates":[candidateDTO...]}` ("Use with..." provider choices) |
 | `POST /shell/api/powerbox/requests/match` | `{"query":["<entry>",...]}` | `{"candidates":[candidateDTO...]}` |
 | `POST /shell/api/powerbox/requests/begin` | `{"requestingGrainId","pickedGrainId","query":[...],"queryIndex":N}` | `{"token":"..."}` |
 | `POST /shell/api/powerbox/requests/network` | `{"requestingGrainId","hosts":["..."]}` | `{"token":"..."}` |
+| `POST /shell/api/powerbox/providers/session` | `{"requestingGrainId","providerId","kind","queryIndex","tabId","offerToken"?,"query":[...]}` | `{"sessionId","sessionUrl"}` or `{"token","done":true}` |
+| `POST /shell/api/powerbox/providers/{sessionId}/close` | none | `{"ok":true}` |
+
+`candidateDTO` carries `kind` (`keyring`/`provider-grain`/`create-new`/
+`manifest-api`/`network`), `providerId`, `label`, `actionLabel`, `quality`
+(`preferred`/`acceptable`/`unacceptable`, never the numeric enum), plus the
+older `grainId`, `title`, `network` and `queryIndex`. `powerboxFulfilled`
+frames are `{"type":"powerboxFulfilled","sessionId","token"?,"queryIndex",
+"done"}`; the token is delivered only to the owning account/session's SSE
+stream and the shell posts it to the requesting iframe as the flat
+`{rpcId, token}` reply.
 
 - `offerDTO` is `{"token":"...","grainId":"...","title":"...","verbPhrase":
   "...","description":"...","tags":["0x0000000000000000",...]}`. Tags are

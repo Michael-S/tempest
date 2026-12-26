@@ -84,6 +84,50 @@ function buildOfferModal(offer, st, ctx) {
   );
   kids.push(el("div", { class: "offer-dialog__actions" }, buttons));
 
+  const choices =
+    st.offerChoices && typeof st.offerChoices === "object"
+      ? st.offerChoices[token]
+      : null;
+  if (Array.isArray(choices) && choices.length > 0) {
+    const rows = [];
+    for (const choice of choices) {
+      if (
+        !choice ||
+        typeof choice !== "object" ||
+        choice.quality === "unacceptable"
+      ) {
+        continue;
+      }
+      const label = choiceLabel(choice);
+      rows.push(
+        el("li", { class: "offer-dialog__choice" }, [
+          el(
+            "button",
+            {
+              type: "button",
+              class: "offer-dialog__use-with",
+              onclick: () =>
+                dispatch({
+                  type: "PowerboxSelectOfferProvider",
+                  token,
+                  providerId: String(choice.providerId ?? ""),
+                }),
+            },
+            choice.actionLabel ? label + " — " + choice.actionLabel : label
+          ),
+        ])
+      );
+    }
+    if (rows.length > 0) {
+      kids.push(
+        el("div", { class: "offer-dialog__use-with-list" }, [
+          el("p", { class: "offer-dialog__use-with-title" }, t("powerbox.use_with")),
+          el("ul", { class: "offer-dialog__choices" }, rows),
+        ])
+      );
+    }
+  }
+
   const content = el("div", { class: "offer-dialog" }, kids);
   const close = closeButton(t("offer.dismiss_close"), () =>
     dispatch({ type: "AcceptOffer", token, grainId, action: "dismiss" })
@@ -93,6 +137,16 @@ function buildOfferModal(offer, st, ctx) {
 }
 
 function grainLabel(candidate) {
+  if (candidate && typeof candidate.title === "string" && candidate.title !== "") {
+    return candidate.title;
+  }
+  return candidate && candidate.grainId ? String(candidate.grainId) : "";
+}
+
+function choiceLabel(candidate) {
+  if (candidate && typeof candidate.label === "string" && candidate.label !== "") {
+    return candidate.label;
+  }
   if (candidate && typeof candidate.title === "string" && candidate.title !== "") {
     return candidate.title;
   }
@@ -125,30 +179,52 @@ function buildPickerModal(req, st, ctx) {
     kids.push(emptyNode);
   } else {
     const rows = [];
-    for (const candidate of req.candidates) {
+    const providerOpen = !!st.powerboxProvider;
+    req.candidates.forEach((candidate, index) => {
       if (!candidate || typeof candidate !== "object") {
-        continue;
+        return;
       }
       if (candidate.network) {
         rows.push(buildNetworkCandidate(candidate, req, ctx));
-        continue;
+        return;
       }
-      const grainId = String(candidate.grainId ?? "");
+      if (candidate.quality === "unacceptable") {
+        return;
+      }
+      const label = choiceLabel(candidate);
+      const text = candidate.actionLabel
+        ? label + " — " + candidate.actionLabel
+        : label;
+      const attrs = {
+        type: "button",
+        class: "powerbox-request__pick",
+        onclick: () => dispatch({ type: "PowerboxSelectCandidate", index }),
+      };
+      if (providerOpen) {
+        attrs.disabled = true;
+      }
+      const children = [text];
+      const qualityKey =
+        candidate.quality === "preferred"
+          ? "powerbox.quality_preferred"
+          : candidate.quality === "acceptable"
+            ? "powerbox.quality_acceptable"
+            : "";
+      if (qualityKey !== "") {
+        children.push(
+          el(
+            "span",
+            { class: "powerbox-request__quality" },
+            t(qualityKey)
+          )
+        );
+      }
       rows.push(
         el("li", { class: "powerbox-request__candidate" }, [
-          el(
-            "button",
-            {
-              type: "button",
-              class: "powerbox-request__pick",
-              onclick: () =>
-                dispatch({ type: "PowerboxSelectRequest", grainId }),
-            },
-            grainLabel(candidate)
-          ),
+          el("button", attrs, children),
         ])
       );
-    }
+    });
     kids.push(el("ul", { class: "powerbox-request__candidates" }, rows));
   }
 
@@ -260,8 +336,32 @@ function pickerSignature(req) {
       c && c.grainId,
       c && c.title,
       c && c.queryIndex,
+      c && c.kind,
+      c && c.providerId,
+      c && c.label,
+      c && c.actionLabel,
+      c && c.quality,
     ]),
   ]);
+}
+
+function buildProviderModal(provider, ctx) {
+  const t = ctx.t;
+  const dispatch = ctx.dispatch;
+  const iframe = el("iframe", {
+    class: "powerbox-provider__frame",
+    src: provider.sessionUrl,
+    title: t("powerbox.provider_title"),
+  });
+  const content = el("div", { class: "powerbox-provider" }, [
+    el("h2", null, t("powerbox.provider_title")),
+    iframe,
+  ]);
+  const close = closeButton(t("powerbox.provider_close"), () =>
+    dispatch({ type: "ClosePowerboxProvider" })
+  );
+  const node = modal(t("powerbox.provider_title"), content, close);
+  return { node, provider };
 }
 
 function updateOfferModal(entry, offer, st, t) {
@@ -303,6 +403,8 @@ export function createPowerboxDialogs(root, options = {}) {
   let offerKey = "";
   let pickerEntry = null;
   let pickerKey = "";
+  let providerEntry = null;
+  let providerKey = "";
   let tracked = [];
 
   function reconcile(nodes) {
@@ -360,6 +462,24 @@ export function createPowerboxDialogs(root, options = {}) {
     } else {
       pickerEntry = null;
       pickerKey = "";
+    }
+
+    const provider = st.powerboxProvider || null;
+    if (provider && typeof provider.sessionUrl === "string") {
+      const key = String(provider.sessionId || "") + "|" + provider.sessionUrl;
+      if (!providerEntry || providerKey !== key) {
+        providerEntry = buildProviderModal(provider, {
+          dispatch: ctx.dispatch || dispatch,
+          t,
+        });
+        providerKey = key;
+      } else {
+        providerEntry.provider = provider;
+      }
+      active.push(providerEntry.node);
+    } else {
+      providerEntry = null;
+      providerKey = "";
     }
 
     reconcile(active);

@@ -355,3 +355,114 @@ func TestDescriptorListMatches(t *testing.T) {
 	secondListTags.At(0).SetId(4)
 	assert.False(t, DescriptorListMatches(query, candidates))
 }
+
+// TestPowerboxDescriptorQualityMatching covers the schema's full match-quality
+// rule: quality order is preferred > acceptable > unacceptable (never the
+// numeric enum order), less-specific descriptors are eliminated, and the
+// "files except video files" example works by specificity.
+func TestPowerboxDescriptorQualityMatching(t *testing.T) {
+	// QualityOrder must not follow the numeric enum values: preferred is 1,
+	// acceptable 0, unacceptable 2 in the schema.
+	assert.Equal(t, 0, QualityOrder(pb.PowerboxDescriptor_MatchQuality_preferred))
+	assert.Equal(t, 1, QualityOrder(pb.PowerboxDescriptor_MatchQuality_acceptable))
+	assert.Equal(t, 2, QualityOrder(pb.PowerboxDescriptor_MatchQuality_unacceptable))
+	assert.Equal(t, 1, QualityOrder(pb.PowerboxDescriptor_MatchQuality(99)),
+		"an unknown future value sorts as acceptable")
+
+	// preferred query against an acceptable provision is a preferred match.
+	q := buildDescriptor(t, pb.PowerboxDescriptor_MatchQuality_preferred,
+		tagSpec{id: 1, value: textValue("a")})
+	p := buildDescriptor(t, pb.PowerboxDescriptor_MatchQuality_acceptable,
+		tagSpec{id: 1, value: textValue("a")})
+	matched, quality := MatchDescriptorLists(
+		[]pb.PowerboxDescriptor{q}, []pb.PowerboxDescriptor{p})
+	require.True(t, matched)
+	assert.Equal(t, pb.PowerboxDescriptor_MatchQuality_preferred, quality)
+
+	// An unacceptable provision is never offered, even against a preferred query.
+	pBad := buildDescriptor(t, pb.PowerboxDescriptor_MatchQuality_unacceptable,
+		tagSpec{id: 1, value: textValue("a")})
+	matched, quality = MatchDescriptorLists(
+		[]pb.PowerboxDescriptor{q}, []pb.PowerboxDescriptor{pBad})
+	assert.True(t, matched, "the pair matches; quality is what filters it")
+	assert.Equal(t, pb.PowerboxDescriptor_MatchQuality_unacceptable, quality)
+
+	// "files except video files": query has File (acceptable) and File+video
+	// (unacceptable). A video provision matches only the specific query after
+	// the less-specific File is eliminated, so it is unacceptable; a non-video
+	// file matches File and is acceptable.
+	file := buildDescriptor(t, pb.PowerboxDescriptor_MatchQuality_acceptable,
+		tagSpec{id: 100, value: textValue("file")})
+	videoQuery := buildDescriptor(t, pb.PowerboxDescriptor_MatchQuality_unacceptable,
+		tagSpec{id: 100, value: textValue("file")},
+		tagSpec{id: 101, value: textValue("video")})
+	videoProvision := buildDescriptor(t, pb.PowerboxDescriptor_MatchQuality_acceptable,
+		tagSpec{id: 100, value: textValue("file")},
+		tagSpec{id: 101, value: textValue("video")})
+	plainProvision := buildDescriptor(t, pb.PowerboxDescriptor_MatchQuality_acceptable,
+		tagSpec{id: 100, value: textValue("file")})
+
+	matched, quality = MatchDescriptorLists(
+		[]pb.PowerboxDescriptor{file, videoQuery},
+		[]pb.PowerboxDescriptor{videoProvision})
+	assert.True(t, matched)
+	assert.Equal(t, pb.PowerboxDescriptor_MatchQuality_unacceptable, quality,
+		"video files are excluded by the specific unacceptable query")
+
+	matched, quality = MatchDescriptorLists(
+		[]pb.PowerboxDescriptor{file, videoQuery},
+		[]pb.PowerboxDescriptor{plainProvision})
+	require.True(t, matched)
+	assert.Equal(t, pb.PowerboxDescriptor_MatchQuality_acceptable, quality)
+
+	// A less-specific provision is eliminated in favour of a more specific one:
+	// File+video preferred provision beats a bare File enabled provision.
+	preferredVideo := buildDescriptor(t, pb.PowerboxDescriptor_MatchQuality_acceptable,
+		tagSpec{id: 100, value: textValue("file")},
+		tagSpec{id: 101, value: textValue("video")})
+	preferredVideo.SetQuality(pb.PowerboxDescriptor_MatchQuality_preferred)
+	plain2 := buildDescriptor(t, pb.PowerboxDescriptor_MatchQuality_acceptable,
+		tagSpec{id: 100, value: textValue("file")})
+	qPlain := buildDescriptor(t, pb.PowerboxDescriptor_MatchQuality_acceptable,
+		tagSpec{id: 100, value: textValue("file")})
+	// Provision specificity elimination picks the specific provision.
+	matched, quality = MatchDescriptorLists(
+		[]pb.PowerboxDescriptor{qPlain},
+		[]pb.PowerboxDescriptor{plain2, preferredVideo})
+	require.True(t, matched)
+	assert.Equal(t, pb.PowerboxDescriptor_MatchQuality_acceptable, quality)
+
+	// Specificity itself: File <= File+video, but not the reverse.
+	assert.True(t, DescriptorLessOrEqualSpecific(file, videoProvision))
+	assert.False(t, DescriptorLessOrEqualSpecific(videoProvision, file))
+	assert.True(t, DescriptorStrictlyLessSpecific(file, videoProvision))
+	assert.False(t, DescriptorStrictlyLessSpecific(file, file),
+		"equal descriptors are not strictly less specific")
+
+	// Null value in the left descriptor is a wildcard; null on the right only
+	// matches null on the left.
+	nullTag := buildDescriptor(t, pb.PowerboxDescriptor_MatchQuality_acceptable,
+		tagSpec{id: 100})
+	assert.True(t, DescriptorLessOrEqualSpecific(nullTag, plainProvision))
+	assert.False(t, DescriptorLessOrEqualSpecific(plainProvision, nullTag))
+
+	// MatchQuality works on encoded bytes and filters unacceptable matches.
+	qBytes, err := EncodeDescriptor(videoQuery)
+	require.NoError(t, err)
+	pBytes, err := EncodeDescriptor(videoProvision)
+	require.NoError(t, err)
+	matched, _, err = MatchQuality([][]byte{qBytes}, [][]byte{pBytes})
+	require.NoError(t, err)
+	assert.False(t, matched)
+
+	matched, _, err = MatchQuality(nil, [][]byte{pBytes})
+	require.NoError(t, err)
+	assert.False(t, matched, "empty query matches nothing")
+
+	fileBytes, err := EncodeDescriptor(file)
+	require.NoError(t, err)
+	matched, quality, err = MatchQuality([][]byte{fileBytes}, [][]byte{pBytes})
+	require.NoError(t, err)
+	require.True(t, matched)
+	assert.Equal(t, pb.PowerboxDescriptor_MatchQuality_acceptable, quality)
+}

@@ -39,6 +39,13 @@ type Offer struct {
 	// Tags are the descriptor's tag ids, so the shell can tell offers apart
 	// without re-parsing a packed descriptor.
 	Tags []uint64
+
+	// Kind, ProviderID and Quality mirror OfferInfo @6-@8 (M17-12): the
+	// offering source kind, its provider id, and the descriptor's match
+	// quality name.
+	Kind       string
+	ProviderID string
+	Quality    string
 }
 
 // ErrOfferInfoInvalid is returned when the OfferInfo a server sent is not a
@@ -95,6 +102,16 @@ func OfferFromInfo(info external.OfferInfo) (Offer, error) {
 		for i := 0; i < tags.Len(); i++ {
 			out.Tags = append(out.Tags, tags.At(i).Id())
 		}
+	}
+	// Fields appended in M17-12. An older sender omits them, which reads as "".
+	if kind, err := info.Kind(); err == nil {
+		out.Kind = kind
+	}
+	if providerID, err := info.ProviderId(); err == nil {
+		out.ProviderID = providerID
+	}
+	if quality, err := info.Quality(); err == nil {
+		out.Quality = quality
 	}
 	return out, nil
 }

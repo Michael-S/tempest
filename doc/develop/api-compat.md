@@ -114,9 +114,9 @@ it is not a claim that the third-party package was run end to end here.
 
 | Gap | Status | What it means for an app or operator |
 |---|---|---|
-| `SessionContext.request` (generic powerbox request) | not implemented | The method remains `Unimplemented`; the shell's picker drives the implemented claim path (`claimRequest`) for keyring grains and platform network capability requests only. |
+| `SessionContext.request` (generic powerbox request) | not implemented | The method remains `Unimplemented` by design (as upstream); postMessage + `claimRequest`/`fulfillRequest` is the contract. |
 | `shareCap` | not implemented | Returns the documented `Unimplemented` (see `doc/powerbox.md`); `shareView` is the implemented share surface. |
-| Powerbox create-new / publish sources | not implemented | Only keyring grains are offered as candidates; `UiView.newRequestSession` and app-defined `powerboxApis` create-new are stubbed, and the identity persona answers with an explained empty result. |
+| Powerbox create-new / publish sources | implemented | Provider grains (`newRequestSession`/`newOfferSession`), create-new actions (`input.none`/`input.capability`), manifest `powerboxApis` and the network source are implemented (M17-12). Identity, email and web-publishing sources are deliberately omitted. Provider metadata comes from stored/imported manifests and on-disk `sandstorm-http-bridge-config`; provider sessions and provider-side `ApiSession` are live-only. Consumer-side HTTP exposure of `ApiSession` waits for M17-19. |
 | Powerbox claim attenuation | partial | The claim does not attenuate a raw `UiView`'s `newSession` (no membrane exists on that path) and mints no `SturdyRef`; apps persist with `SandstormApi.save`. |
 | Cross-grain powerbox offers | refused | Refused until a provenance rule exists. |
 | Per-view keyring rows | limited | `AccountGrainPermissions` counts root keyring entries; rows written by `openView` are not separately surfaced as second grain-list entries (the grain list joins `grains`). |
@@ -126,7 +126,7 @@ it is not a claim that the third-party package was run end to end here.
 | Inbound email (`M6-04`) | not implemented | Conditional plan item skipped; outbound email from apps and digests work. |
 | LDAP login (`M17-02`) | implemented | `/login/ldap` form login over `ldaps://`/StartTLS with `/admin/ldap` group-to-role mappings (admin mappings need confirmation; roles refresh each login). |
 | SAML login (`M3-06`, `M17-03`) | implemented | SP-initiated SAML 2.0 at `/login/saml` with SP metadata at `/saml/metadata`, signed AuthnRequests, mandatory assertion signatures and one-time request IDs; groups share `/admin/ldap` role mappings (no auto-admin). |
-| `ApiSession` capability | stub | Unimplemented; `HackSessionContext.obsolete*` methods (and the schema's token-creating stubs) report removal. API tokens are managed over the shell's HTTP JSON routes instead. |
+| `ApiSession` capability | provider-side only | Implemented as provider-side dispatch over a grain's `WebSession` (M17-12): per-call permission intersection and `X-Sandstorm-Api`/`X-Sandstorm-Permissions` headers; consumer-side HTTP routing of app requests to an `ApiSession` waits for M17-19. API tokens are managed over the shell's HTTP JSON routes instead. |
 | `getUdpPort` on `IpNetwork` | not implemented | Reports `Unimplemented`; TCP only. |
 | Guest identity conversion | not implemented | `M2-05` R5 (`convertAnonymous`/`mergeAccounts`) was skipped; an anonymous visitor can redeem a link but cannot become a named account. |
 | Payments / hosted market / Oasis (`M6-07`) | out of scope | Apps are installed from `.spk` files or an app index (signed, or the opt-in legacy Sandstorm market index); no purchase step, and Tempest does not host a market service. |

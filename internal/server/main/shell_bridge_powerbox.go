@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -53,6 +52,9 @@ type shellPowerboxOfferDTO struct {
 	VerbPhrase  string   `json:"verbPhrase"`
 	Description string   `json:"description"`
 	Tags        []string `json:"tags"`
+	Kind        string   `json:"kind,omitempty"`
+	ProviderID  string   `json:"providerId,omitempty"`
+	Quality     string   `json:"quality,omitempty"`
 }
 
 type shellPendingOffersResponse struct {
@@ -67,14 +69,26 @@ type shellAcceptOfferResponse struct {
 	ViewID string `json:"viewId,omitempty"`
 }
 
-// shellPowerboxCandidateDTO is one picker candidate: either a keyring grain
-// whose cached matchRequests can fulfil a query entry, or the platform's own
-// IP network capability (network:true, empty grainId and title).
+// shellPowerboxCandidateDTO is one picker choice (M17-12). Kind names the
+// source ("keyring"|"provider-grain"|"create-new"|"manifest-api"|"network");
+// ProviderID identifies it for selection ("grain:<id>", "pkg:<pkg>:<n>",
+// "api:<pkg>:<name>", "network"); Label is the display name; ActionLabel is
+// the action's phrase for create-new choices; Quality is the match quality
+// name (never the numeric enum). A network candidate keeps network:true and an
+// empty grainId. Never carries a capability, capability id or descriptor bytes.
 type shellPowerboxCandidateDTO struct {
-	GrainID    string `json:"grainId"`
-	Title      string `json:"title"`
-	Network    bool   `json:"network"`
-	QueryIndex int    `json:"queryIndex"`
+	Kind        string `json:"kind"`
+	ProviderID  string `json:"providerId"`
+	GrainID     string `json:"grainId"`
+	PackageID   string `json:"packageId,omitempty"`
+	ActionIndex uint32 `json:"actionIndex,omitempty"`
+	APIName     string `json:"apiName,omitempty"`
+	Title       string `json:"title"`
+	Label       string `json:"label"`
+	ActionLabel string `json:"actionLabel,omitempty"`
+	Quality     string `json:"quality"`
+	Network     bool   `json:"network"`
+	QueryIndex  int    `json:"queryIndex"`
 }
 
 type shellPowerboxMatchRequest struct {
@@ -187,6 +201,9 @@ func shellPowerboxOfferFromSnapshot(s offerSnapshot) powerbox.Offer {
 			}
 		}
 	}
+	out.Kind = s.kind
+	out.ProviderID = s.providerID
+	out.Quality = s.quality
 	return out
 }
 
@@ -204,6 +221,9 @@ func shellPowerboxOfferDTOFromOffer(o powerbox.Offer) shellPowerboxOfferDTO {
 		VerbPhrase:  o.VerbPhrase,
 		Description: o.Description,
 		Tags:        tags,
+		Kind:        o.Kind,
+		ProviderID:  o.ProviderID,
+		Quality:     o.Quality,
 	}
 }
 
@@ -246,6 +266,9 @@ func (s *server) handleShellEvents(w http.ResponseWriter, req *http.Request) {
 	events := external.ServerEvents_ServerToClient(sink)
 	subID := s.powerbox.subscribe(accountID, session.IDKey(sess.SessionID), events)
 	defer s.powerbox.unsubscribe(subID)
+	bridgeCh := make(chan bridgeEvent, shellEventStreamBuffer)
+	bridgeID := s.powerbox.subscribeBridge(accountID, session.IDKey(sess.SessionID), bridgeCh)
+	defer s.powerbox.unsubscribeBridge(bridgeID)
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -267,6 +290,11 @@ func (s *server) handleShellEvents(w http.ResponseWriter, req *http.Request) {
 				continue
 			}
 			if _, err := fmt.Fprintf(w, "event: offer\ndata: %s\n\n", data); err != nil {
+				return
+			}
+			flusher.Flush()
+		case ev := <-bridgeCh:
+			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.name, ev.data); err != nil {
 				return
 			}
 			flusher.Flush()
@@ -341,13 +369,37 @@ func (s *server) handleShellAcceptOffer(w http.ResponseWriter, req *http.Request
 	})
 }
 
+// shellPowerboxCandidateFromChoice formats one source-builder choice as the
+// bridge DTO. Label defaults to the title when a null localized title was
+// supplied (Sandstorm's convention: a null title means the grain title).
+func shellPowerboxCandidateFromChoice(c powerboxChoice) shellPowerboxCandidateDTO {
+	label := c.Title
+	if label == "" && c.GrainID != "" {
+		label = c.GrainID
+	}
+	return shellPowerboxCandidateDTO{
+		Kind:        string(c.Kind),
+		ProviderID:  c.ProviderID,
+		GrainID:     c.GrainID,
+		PackageID:   c.PackageID,
+		ActionIndex: c.ActionIndex,
+		APIName:     c.APIName,
+		Title:       c.Title,
+		Label:       label,
+		ActionLabel: c.ActionLabel,
+		Quality:     qualityName(c.Quality),
+		Network:     c.Kind == pbSourceNetwork,
+		QueryIndex:  c.QueryIndex,
+	}
+}
+
 // handleShellPowerboxMatch implements POST /shell/api/powerbox/requests/match
 // with body {"query":["<entry>",...]}. It decodes the app's opaque query
-// entries server-side and returns the picker candidates: at most one platform
-// network candidate plus one candidate per keyring grain whose cached
-// matchRequests fulfil a query entry, sorted by title then grain id.
+// entries server-side and returns the picker choices from powerboxChoices:
+// provider-grain (keyring matchRequests), create-new (input.none), manifest-api
+// and the platform network candidate, sorted by quality then label.
 func (s *server) handleShellPowerboxMatch(w http.ResponseWriter, req *http.Request) {
-	_, accountID := shellSession(req)
+	sess, accountID := shellSession(req)
 
 	var payload shellPowerboxMatchRequest
 	dec := json.NewDecoder(req.Body)
@@ -362,22 +414,6 @@ func (s *server) handleShellPowerboxMatch(w http.ResponseWriter, req *http.Reque
 	}
 	candidates := []shellPowerboxCandidateDTO{}
 	if len(decoded) > 0 {
-		// One network candidate is enough even if several query entries
-		// asked for it: the grant is a single approval of one host list.
-		for i, data := range decoded {
-			desc, err := powerbox.DecodeDescriptor(data)
-			if err != nil {
-				continue
-			}
-			if powerbox.WantsIpNetwork(desc) {
-				candidates = append(candidates, shellPowerboxCandidateDTO{
-					Network:    true,
-					QueryIndex: i,
-				})
-				break
-			}
-		}
-
 		tx, err := s.db.BeginTx(req.Context())
 		if err != nil {
 			s.log.Error("shell powerbox match: beginning transaction", "error", err)
@@ -385,69 +421,75 @@ func (s *server) handleShellPowerboxMatch(w http.ResponseWriter, req *http.Reque
 			return
 		}
 		defer tx.Rollback()
-
-		views, err := tx.AccountKeyring(accountID).AllUiViews()
+		role, err := tx.CredentialRole(sess.Credential)
 		if err != nil {
-			s.log.Error("shell powerbox match: listing keyring", "error", err)
+			s.log.Error("shell powerbox match: reading role", "error", err)
 			s.writeJSONError(w, http.StatusInternalServerError, "could not match powerbox request")
 			return
 		}
-		for _, view := range views {
-			viewInfo, ok, err := tx.GrainViewInfo(view.Grain.ID)
-			if err != nil {
-				s.log.Error("shell powerbox match: reading cached view info",
-					"grain", view.Grain.ID, "error", err)
-				s.writeJSONError(w, http.StatusInternalServerError, "could not match powerbox request")
+		choices, err := s.powerboxChoices(req.Context(), tx, accountID, role, decoded, nil)
+		if err != nil {
+			if errors.Is(err, errShellPowerboxBadQuery) {
+				s.writeJSONError(w, http.StatusBadRequest, "malformed query")
 				return
 			}
-			if !ok || !viewInfo.IsValid() {
-				continue
-			}
-			rawReqs, err := viewInfo.MatchRequests()
-			if err != nil || !rawReqs.IsValid() || rawReqs.Len() == 0 {
-				continue
-			}
-			// Re-encode the cached descriptors into standalone bytes.
-			// A malformed cached entry is skipped rather than failing the
-			// whole match (the old shell ignored per-grain decode errors).
-			provisions := make([][]byte, 0, rawReqs.Len())
-			for j := 0; j < rawReqs.Len(); j++ {
-				raw, err := powerbox.EncodeDescriptor(rawReqs.At(j))
-				if err != nil || len(raw) == 0 {
-					continue
-				}
-				provisions = append(provisions, raw)
-			}
-			if len(provisions) == 0 {
-				continue
-			}
-			for i := range decoded {
-				matches, err := powerbox.MatchQuery([][]byte{decoded[i]}, provisions)
-				if err != nil || !matches {
-					continue
-				}
-				candidates = append(candidates, shellPowerboxCandidateDTO{
-					GrainID:    string(view.Grain.ID),
-					Title:      view.Grain.Title,
-					QueryIndex: i,
-				})
-				break
-			}
+			s.log.Error("shell powerbox match: building choices", "error", err)
+			s.writeJSONError(w, http.StatusInternalServerError, "could not match powerbox request")
+			return
 		}
 		if err := tx.Commit(); err != nil {
 			s.log.Error("shell powerbox match: committing", "error", err)
 			s.writeJSONError(w, http.StatusInternalServerError, "could not match powerbox request")
 			return
 		}
-
-		sort.Slice(candidates, func(i, j int) bool {
-			if candidates[i].Title != candidates[j].Title {
-				return candidates[i].Title < candidates[j].Title
-			}
-			return candidates[i].GrainID < candidates[j].GrainID
-		})
+		for _, choice := range choices {
+			candidates = append(candidates, shellPowerboxCandidateFromChoice(choice))
+		}
 	}
 	s.writeJSON(w, http.StatusOK, shellPowerboxMatchResponse{Candidates: candidates})
+}
+
+// handleShellPowerboxOfferChoices implements GET
+// /shell/api/powerbox/offers/{token}/choices: the "Use with..." provider list
+// for an offer (grain matchOffers and create-new capability actions). The
+// ordinary add/open/save/dismiss actions are not listed here.
+func (s *server) handleShellPowerboxOfferChoices(w http.ResponseWriter, req *http.Request) {
+	sess, accountID := shellSession(req)
+	token := mux.Vars(req)["token"]
+	descriptor, ok := s.powerbox.offerDescriptorForShell(token, accountID, session.IDKey(sess.SessionID))
+	if !ok {
+		s.writeJSONError(w, http.StatusNotFound, ErrPowerboxTokenInvalid.Error())
+		return
+	}
+	tx, err := s.db.BeginTx(req.Context())
+	if err != nil {
+		s.log.Error("shell powerbox offer choices: beginning transaction", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not list offer choices")
+		return
+	}
+	defer tx.Rollback()
+	role, err := tx.CredentialRole(sess.Credential)
+	if err != nil {
+		s.log.Error("shell powerbox offer choices: reading role", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not list offer choices")
+		return
+	}
+	choices, err := s.powerboxChoices(req.Context(), tx, accountID, role, nil, &descriptor)
+	if err != nil {
+		s.log.Error("shell powerbox offer choices: building choices", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not list offer choices")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		s.log.Error("shell powerbox offer choices: committing", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not list offer choices")
+		return
+	}
+	out := make([]shellPowerboxCandidateDTO, 0, len(choices))
+	for _, choice := range choices {
+		out = append(out, shellPowerboxCandidateFromChoice(choice))
+	}
+	s.writeJSON(w, http.StatusOK, shellPowerboxMatchResponse{Candidates: out})
 }
 
 // handleShellPowerboxBeginRequest implements

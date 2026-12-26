@@ -14,6 +14,7 @@ import { apiFetch } from "./api.js";
 import { translateKey } from "./i18n.js";
 import { currentLocation } from "./dom.js";
 import { navigate } from "./router.js";
+import { tabID } from "./tabs.js";
 import {
   addWindowListener,
   appendError,
@@ -279,6 +280,19 @@ export function startPowerboxEvents(options = {}) {
       // token so nothing is duplicated or cleared.
       void loadPendingOffers();
     });
+    source.addEventListener("powerboxFulfilled", (event) => {
+      let payload = null;
+      try {
+        payload = JSON.parse(
+          event && typeof event.data === "string" ? event.data : ""
+        );
+      } catch {
+        return;
+      }
+      if (payload && typeof payload === "object") {
+        dispatch({ type: "PowerboxFulfilled", event: payload });
+      }
+    });
   }
   void loadPendingOffers();
   return source;
@@ -335,6 +349,41 @@ export async function acceptOffer(token, grainId, action) {
 
 registerMessage("OffersLoaded", (st, msg) => {
   mergeOffers(msg && msg.offers);
+  for (const offer of (msg && Array.isArray(msg.offers) ? msg.offers : [])) {
+    if (offer && typeof offer.token === "string" && offer.token !== "") {
+      void fetchOfferChoices(offer.token);
+    }
+  }
+});
+
+// fetchOfferChoices loads the "Use with..." provider list for an offer.
+export async function fetchOfferChoices(token) {
+  if (typeof token !== "string" || token === "") {
+    return false;
+  }
+  try {
+    const data = await apiFetch(
+      "/shell/api/powerbox/offers/" + encodeURIComponent(token) + "/choices"
+    );
+    dispatch({
+      type: "OfferChoicesLoaded",
+      token,
+      choices: data && Array.isArray(data.candidates) ? data.candidates : [],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+registerMessage("OfferChoicesLoaded", (st, msg) => {
+  if (!msg || typeof msg.token !== "string") {
+    return;
+  }
+  if (!st.offerChoices || typeof st.offerChoices !== "object") {
+    st.offerChoices = {};
+  }
+  st.offerChoices[msg.token] = Array.isArray(msg.choices) ? msg.choices : [];
 });
 
 registerMessage("AcceptOffer", (st, msg) => {
@@ -482,6 +531,36 @@ registerMessage("PowerboxSelectRequest", (st, msg) => {
   void selectPowerboxRequest(msg.grainId);
 });
 
+registerMessage("PowerboxSelectCandidate", (st, msg) => {
+  if (!msg) {
+    return;
+  }
+  void selectPowerboxCandidateAt(Number(msg.index));
+});
+
+registerMessage("PowerboxProviderOpened", (st, msg) => {
+  st.powerboxProvider = msg && msg.provider ? msg.provider : null;
+});
+
+registerMessage("PowerboxProviderClosed", (st) => {
+  st.powerboxProvider = null;
+});
+
+registerMessage("PowerboxFulfilled", (st, msg) => {
+  handlePowerboxFulfilled(st, msg && msg.event ? msg.event : msg);
+});
+
+registerMessage("PowerboxSelectOfferProvider", (st, msg) => {
+  if (!msg) {
+    return;
+  }
+  void selectOfferProvider(msg.token, msg.providerId);
+});
+
+registerMessage("ClosePowerboxProvider", () => {
+  void closePowerboxProvider();
+});
+
 registerMessage("PowerboxGrantNetworkRequest", () => {
   void grantPowerboxNetwork();
 });
@@ -496,39 +575,43 @@ export async function selectPowerboxRequest(grainId) {
     return false;
   }
   const candidates = Array.isArray(req.candidates) ? req.candidates : [];
-  let candidate = null;
-  for (const entry of candidates) {
-    if (
+  const index = candidates.findIndex(
+    (entry) =>
       entry &&
       !entry.network &&
+      (entry.kind === undefined || entry.kind === "keyring") &&
       entry.grainId === grainId
-    ) {
-      candidate = entry;
-      break;
-    }
+  );
+  if (index >= 0) {
+    return beginKeyringRequest(candidates[index]);
   }
   const source = req.source;
   const origin = req.origin;
   const rpcId = req.rpcId;
-  if (!candidate) {
-    dispatch({ type: "PowerboxRequestCleared" });
-    postPowerboxReply(source, origin, rpcId, {
-      error: translate("powerbox.grain_gone"),
-    });
+  dispatch({ type: "PowerboxRequestCleared" });
+  postPowerboxReply(source, origin, rpcId, {
+    error: translate("powerbox.grain_gone"),
+  });
+  return false;
+}
+
+// beginKeyringRequest is the existing direct keyring -> claimRequest path: the
+// server hands over the picked grain's MainView as the request capability.
+async function beginKeyringRequest(candidate) {
+  const req = state.powerboxRequest;
+  if (!req) {
     return false;
   }
-
+  const source = req.source;
+  const origin = req.origin;
+  const rpcId = req.rpcId;
   const body = {
     requestingGrainId: req.grainId,
-    pickedGrainId: grainId,
+    pickedGrainId: String(candidate.grainId ?? ""),
     query: Array.isArray(req.query) ? req.query.slice() : [],
     queryIndex: Number(candidate.queryIndex) || 0,
   };
-  // Clear the picker as soon as the call starts; the reply comes from the
-  // captured request, not from whatever state holds while the call is in
-  // flight.
   dispatch({ type: "PowerboxRequestCleared" });
-
   try {
     const response = await apiFetch("/shell/api/powerbox/requests/begin", {
       method: "POST",
@@ -550,6 +633,184 @@ export async function selectPowerboxRequest(grainId) {
     dispatch({ type: "AddError", error: message });
     return false;
   }
+}
+
+// providerSessionRequest starts a provider UI session through the bridge. The
+// server returns either a synchronous single-use token (create-new and
+// manifest-API providers) or an embedded iframe URL (provider grain).
+async function providerSessionRequest(body) {
+  return apiFetch("/shell/api/powerbox/providers/session", {
+    method: "POST",
+    body,
+  });
+}
+
+export async function selectPowerboxCandidateAt(index) {
+  const req = state.powerboxRequest;
+  if (!req) {
+    return false;
+  }
+  const candidates = Array.isArray(req.candidates) ? req.candidates : [];
+  const candidate = Number.isInteger(index) ? candidates[index] : null;
+  if (!candidate) {
+    return false;
+  }
+  if (candidate.network) {
+    return grantPowerboxNetwork();
+  }
+  const kind = typeof candidate.kind === "string" ? candidate.kind : "keyring";
+  if (kind === "keyring") {
+    return beginKeyringRequest(candidate);
+  }
+
+  const source = req.source;
+  const origin = req.origin;
+  const rpcId = req.rpcId;
+  const requestCtx = { source, origin, rpcId };
+  const body = {
+    requestingGrainId: req.grainId,
+    providerId: candidate.providerId || "",
+    kind: "request",
+    queryIndex: Number(candidate.queryIndex) || 0,
+    tabId: tabID(),
+    query: Array.isArray(req.query) ? req.query.slice() : [],
+  };
+  dispatch({ type: "PowerboxRequestCleared" });
+  try {
+    const response = await providerSessionRequest(body);
+    if (response && typeof response.token === "string" && response.token !== "") {
+      postPowerboxReply(source, origin, rpcId, { token: response.token });
+      void loadGrains();
+      return true;
+    }
+    if (response && typeof response.sessionUrl === "string" && response.sessionUrl !== "") {
+      dispatch({
+        type: "PowerboxProviderOpened",
+        provider: {
+          sessionId: response.sessionId || "",
+          sessionUrl: response.sessionUrl,
+          request: requestCtx,
+          kind: "request",
+          offerToken: "",
+          replied: false,
+        },
+      });
+      return true;
+    }
+    throw new Error(translate("powerbox.mint_failed"));
+  } catch (err) {
+    const message =
+      err && typeof err.message === "string" && err.message !== ""
+        ? err.message
+        : translate("powerbox.mint_failed");
+    postPowerboxReply(source, origin, rpcId, { error: message });
+    dispatch({ type: "AddError", error: message });
+    return false;
+  }
+}
+
+// selectOfferProvider opens a provider session for an offer ("Use with...").
+export async function selectOfferProvider(token, providerId) {
+  if (typeof token !== "string" || token === "") {
+    return false;
+  }
+  const offers = offerList();
+  const offer = offers.find((entry) => entry && entry.token === token);
+  const grainId =
+    offer && typeof offer.grainId === "string" ? offer.grainId : "";
+  try {
+    const response = await providerSessionRequest({
+      requestingGrainId: grainId,
+      providerId: providerId || "",
+      kind: "offer",
+      offerToken: token,
+      tabId: tabID(),
+    });
+    if (response && typeof response.sessionUrl === "string" && response.sessionUrl !== "") {
+      dispatch({
+        type: "PowerboxProviderOpened",
+        provider: {
+          sessionId: response.sessionId || "",
+          sessionUrl: response.sessionUrl,
+          request: null,
+          kind: "offer",
+          offerToken: token,
+          replied: false,
+        },
+      });
+      return true;
+    }
+    throw new Error(translate("powerbox.mint_failed"));
+  } catch (err) {
+    const message =
+      err && typeof err.message === "string" && err.message !== ""
+        ? err.message
+        : translate("powerbox.mint_failed");
+    dispatch({ type: "AddError", error: message });
+    return false;
+  }
+}
+
+// handlePowerboxFulfilled delivers a fulfilled provider capability's token to
+// the requesting iframe (flat {rpcId, token} shape). The provider modal stays
+// open so the provider may fulfill again or be closed by the user.
+function handlePowerboxFulfilled(st, event) {
+  const provider = st.powerboxProvider;
+  if (!provider || !event || event.sessionId !== provider.sessionId) {
+    return;
+  }
+  if (typeof event.token === "string" && event.token !== "") {
+    if (provider.request && typeof provider.request.source === "object") {
+      postPowerboxReply(
+        provider.request.source,
+        provider.request.origin,
+        provider.request.rpcId,
+        { token: event.token }
+      );
+    }
+    provider.replied = true;
+    void loadGrains();
+  }
+}
+
+// closePowerboxProvider closes the provider modal: posts a cancelled error to
+// the requesting app when no token was delivered yet and tells the server to
+// release the provider session and any unclaimed request entries.
+export async function closePowerboxProvider() {
+  const provider = state.powerboxProvider;
+  if (!provider) {
+    return false;
+  }
+  if (
+    provider.request &&
+    !provider.replied &&
+    typeof provider.request.source === "object"
+  ) {
+    postPowerboxReply(
+      provider.request.source,
+      provider.request.origin,
+      provider.request.rpcId,
+      { error: translate("powerbox.cancelled") }
+    );
+  }
+  dispatch({ type: "PowerboxProviderClosed" });
+  if (typeof provider.sessionId === "string" && provider.sessionId !== "") {
+    try {
+      await apiFetch(
+        "/shell/api/powerbox/providers/" +
+          encodeURIComponent(provider.sessionId) +
+          "/close",
+        { method: "POST" }
+      );
+    } catch {
+      // The server sweeps expired sessions; a failed close must not block the
+      // UI from dismissing the modal.
+    }
+  }
+  if (provider.kind === "offer" && typeof provider.offerToken === "string") {
+    void loadPendingOffers();
+  }
+  return true;
 }
 
 export async function grantPowerboxNetwork() {

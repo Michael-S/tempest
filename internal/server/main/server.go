@@ -20,6 +20,7 @@ import (
 	"zenhack.net/go/tempest/capnp/grain"
 	hacksession "zenhack.net/go/tempest/capnp/hack-session"
 	"zenhack.net/go/tempest/capnp/identity"
+	pb "zenhack.net/go/tempest/capnp/powerbox"
 	websession "zenhack.net/go/tempest/capnp/web-session"
 	"zenhack.net/go/tempest/internal/common/capnplimit"
 	"zenhack.net/go/tempest/internal/common/types"
@@ -481,6 +482,11 @@ type grainSessionKey struct {
 	// A digest of the account's permissions as stored in the database, so
 	// that a cached session is not reused after a grant changes.
 	permissions string
+
+	// powerboxKey identifies a powerbox provider session purpose so it never
+	// collides with the ordinary session for the same grain and tab (M17-12).
+	// Empty for ordinary sessions.
+	powerboxKey string
 
 	// Things that go in WebSession.Params.
 	basePath            string
@@ -1213,6 +1219,29 @@ func (s *server) getWebSessionWithOptions(
 		return websession.WebSession{}, err
 	}
 
+	// A powerbox provider session purpose (M17-12) is revalidated against the
+	// registry before anything else: the cookie carries identity/purpose only.
+	var (
+		providerSess providerSession
+		requestInfo  []pb.PowerboxDescriptor
+	)
+	if sess.Powerbox != nil {
+		if sess.Powerbox.TabID != "" {
+			sess.TabID = sess.Powerbox.TabID
+		}
+		ps, ok := s.lookupPowerboxProvider(sess, accountID)
+		if !ok {
+			return websession.WebSession{}, ErrNoAccess
+		}
+		providerSess = ps
+		if ps.kind == "request" {
+			requestInfo, err = s.matchedRequestDescriptors(sess.GrainID, ps.query)
+			if err != nil {
+				return websession.WebSession{}, err
+			}
+		}
+	}
+
 	// Resolve the account's permissions up front: they are part of the
 	// cache key (so a changed grant produces a new session) and the
 	// request must fail with 403 before we spin up a container. Do not
@@ -1257,6 +1286,9 @@ func (s *server) getWebSessionWithOptions(
 		basePath:            wsp.BasePath,
 		userAgent:           wsp.UserAgent,
 		acceptableLanguages: strings.Join(wsp.AcceptableLanguages, ","),
+	}
+	if sess.Powerbox != nil {
+		key.powerboxKey = sess.Powerbox.Kind + ":" + sess.Powerbox.SessionID
 	}
 	webSessionThunk := mutex.With1(&s.state, func(state *serverState) *thunk.Thunk[orerr.OrErr[websession.WebSession]] {
 		gs, ok := state.grainSessions[key]
@@ -1340,7 +1372,7 @@ func (s *server) getWebSessionWithOptions(
 			// downcasts the context it was handed and calls send(). The
 			// inherited SessionContext methods keep their interface id and
 			// ordinals, so nothing else changes.
-			sessionCtx := hacksession.HackSessionContext_ServerToClient(sessionCtxImpl{
+			baseCtx := sessionCtxImpl{
 				perms:         permissions,
 				permissionCap: permissionCap,
 				accountID:     accountID,
@@ -1349,51 +1381,180 @@ func (s *server) getWebSessionWithOptions(
 				server:        s,
 				opened:        &openedViews{},
 				subs:          newSessionWatch(s, accountID, sess.GrainID, len(permissions)),
-			})
-
-			newSessionFut, rel := mainView.NewSession(
-				ctx,
-				func(p grain.UiView_newSession_Params) error {
-					userInfo, err := p.NewUserInfo()
-					if err != nil {
-						return err
-					}
-					// The id is a digest, not the account id: the bridge
-					// requires 32 bytes. See identityIDForAccount.
-					if err := userInfo.SetIdentityId(
-						identityIDForAccount(accountID)); err != nil {
-						return err
-					}
-
-					userPermissions, err := userInfo.NewPermissions(int32(len(permissions)))
-					if err != nil {
-						return err
-					}
-					for i, granted := range permissions {
-						userPermissions.Set(i, granted)
-					}
-					if err := s.applyProfileToUserInfo(userInfo, accountID, profile); err != nil {
-						return err
-					}
-
-					p.SetSessionType(websession.WebSession_TypeID)
-					_ = p.SetContext(grain.SessionContext(sessionCtx))
-					_ = p.SetTabId([]byte(sess.TabID))
-					params, err := websession.NewParams(p.Segment())
-					if err != nil {
-						return err
-					}
-					_ = wsp.Insert(params)
-					_ = p.SetSessionParams(params.ToPtr())
-					return nil
+			}
+			var sessionCtx hacksession.HackSessionContext
+			if sess.Powerbox != nil {
+				sessionCtx = hacksession.HackSessionContext_ServerToClient(powerboxSessionCtxImpl{
+					sessionCtxImpl:    baseCtx,
+					sessionKind:       providerSess.kind,
+					providerSessionID: providerSess.id,
+					requestingGrain:   providerSess.requestingGrain,
+					queryIndex:        providerSess.queryIndex,
+					query:             providerSess.query,
 				})
-			defer rel()
-			newSessionRes, err := newSessionFut.Struct()
-			if err != nil {
-				return orerr.New(websession.WebSession{}, err)
+			} else {
+				sessionCtx = hacksession.HackSessionContext_ServerToClient(baseCtx)
 			}
 
-			webSession := websession.WebSession(newSessionRes.Session().AddRef())
+			// fillUserInfo populates the common UserInfo fields every session
+			// constructor takes.
+			fillUserInfo := func(userInfo identity.UserInfo) error {
+				// The id is a digest, not the account id: the bridge
+				// requires 32 bytes. See identityIDForAccount.
+				if err := userInfo.SetIdentityId(
+					identityIDForAccount(accountID)); err != nil {
+					return err
+				}
+				userPermissions, err := userInfo.NewPermissions(int32(len(permissions)))
+				if err != nil {
+					return err
+				}
+				for i, granted := range permissions {
+					userPermissions.Set(i, granted)
+				}
+				return s.applyProfileToUserInfo(userInfo, accountID, profile)
+			}
+			var webSession websession.WebSession
+			switch {
+			case sess.Powerbox != nil && providerSess.kind == "request":
+				newSessionFut, rel := mainView.NewRequestSession(
+					ctx,
+					func(p grain.UiView_newRequestSession_Params) error {
+						userInfo, err := p.NewUserInfo()
+						if err != nil {
+							return err
+						}
+						if err := fillUserInfo(userInfo); err != nil {
+							return err
+						}
+						p.SetSessionType(websession.WebSession_TypeID)
+						if err := p.SetContext(grain.SessionContext(sessionCtx)); err != nil {
+							return err
+						}
+						if err := p.SetTabId([]byte(sess.TabID)); err != nil {
+							return err
+						}
+						params, err := websession.NewParams(p.Segment())
+						if err != nil {
+							return err
+						}
+						if err := wsp.Insert(params); err != nil {
+							return err
+						}
+						if err := p.SetSessionParams(params.ToPtr()); err != nil {
+							return err
+						}
+						lst, err := p.NewRequestInfo(int32(len(requestInfo)))
+						if err != nil {
+							return err
+						}
+						for i, desc := range requestInfo {
+							if err := capnp.Struct(lst.At(i)).CopyFrom(capnp.Struct(desc)); err != nil {
+								return err
+							}
+						}
+						return nil
+					})
+				defer rel()
+				newSessionRes, err := newSessionFut.Struct()
+				if err != nil {
+					return orerr.New(websession.WebSession{}, err)
+				}
+				webSession = websession.WebSession(newSessionRes.Session().AddRef())
+			case sess.Powerbox != nil && providerSess.kind == "offer":
+				offerCap, offerDesc, _, ok := s.powerbox.peekOfferForShell(
+					providerSess.offerToken, accountID, session.IDKey(sess.SessionID),
+				)
+				if !ok {
+					return orerr.New(websession.WebSession{}, ErrPowerboxTokenInvalid)
+				}
+				transferred := false
+				newSessionFut, rel := mainView.NewOfferSession(
+					ctx,
+					func(p grain.UiView_newOfferSession_Params) error {
+						userInfo, err := p.NewUserInfo()
+						if err != nil {
+							return err
+						}
+						if err := fillUserInfo(userInfo); err != nil {
+							return err
+						}
+						p.SetSessionType(websession.WebSession_TypeID)
+						if err := p.SetContext(grain.SessionContext(sessionCtx)); err != nil {
+							return err
+						}
+						if err := p.SetTabId([]byte(sess.TabID)); err != nil {
+							return err
+						}
+						params, err := websession.NewParams(p.Segment())
+						if err != nil {
+							return err
+						}
+						if err := wsp.Insert(params); err != nil {
+							return err
+						}
+						if err := p.SetSessionParams(params.ToPtr()); err != nil {
+							return err
+						}
+						if err := p.SetOffer(offerCap); err != nil {
+							return err
+						}
+						transferred = true
+						descCopy, err := p.NewDescriptor()
+						if err != nil {
+							return err
+						}
+						if err := capnp.Struct(descCopy).CopyFrom(capnp.Struct(offerDesc)); err != nil {
+							return err
+						}
+						return nil
+					})
+				defer func() {
+					rel()
+					if !transferred {
+						offerCap.Release()
+					}
+				}()
+				newSessionRes, err := newSessionFut.Struct()
+				if err != nil {
+					return orerr.New(websession.WebSession{}, err)
+				}
+				webSession = websession.WebSession(newSessionRes.Session().AddRef())
+			default:
+				newSessionFut, rel := mainView.NewSession(
+					ctx,
+					func(p grain.UiView_newSession_Params) error {
+						userInfo, err := p.NewUserInfo()
+						if err != nil {
+							return err
+						}
+						if err := fillUserInfo(userInfo); err != nil {
+							return err
+						}
+						p.SetSessionType(websession.WebSession_TypeID)
+						if err := p.SetContext(grain.SessionContext(sessionCtx)); err != nil {
+							return err
+						}
+						if err := p.SetTabId([]byte(sess.TabID)); err != nil {
+							return err
+						}
+						params, err := websession.NewParams(p.Segment())
+						if err != nil {
+							return err
+						}
+						if err := wsp.Insert(params); err != nil {
+							return err
+						}
+						return p.SetSessionParams(params.ToPtr())
+					})
+				defer rel()
+				newSessionRes, err := newSessionFut.Struct()
+				if err != nil {
+					return orerr.New(websession.WebSession{}, err)
+				}
+				webSession = websession.WebSession(newSessionRes.Session().AddRef())
+			}
+			_ = requestInfo
 			return orerr.New(webSession, nil)
 		})
 

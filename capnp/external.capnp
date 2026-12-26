@@ -146,6 +146,17 @@ struct OfferInfo {
   # The grain whose SessionContext made the offer, i.e. what "open" should
   # open. It is also the grain an accepted view is attached under. Empty in a
   # malformed offer; the shell then shows no "open" action.
+
+  kind @6 :Text;
+  # The offering source kind ("provider-grain" for a grain's own offer;
+  # M17-12). Mirrors the shell-bridge candidate kinds.
+
+  providerId @7 :Text;
+  # The offering source's provider id ("grain:<id>"); never a capability id.
+
+  quality @8 :Text;
+  # The offer descriptor's match quality name ("preferred", "acceptable",
+  # "unacceptable" or the enum name of a future value).
 }
 
 struct Sessions {

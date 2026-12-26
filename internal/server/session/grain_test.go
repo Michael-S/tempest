@@ -45,3 +45,26 @@ func testGrainSealUnseal(t *testing.T, sess GrainSession) {
 	}))
 	assert.Equal(t, sess, sessOut)
 }
+
+func TestGrainSealUnsealPowerboxPurpose(t *testing.T) {
+	sess := GrainSession{
+		GrainID:   "grain123",
+		SessionID: []byte("1234"),
+		AccountID: "id_alice",
+		TabID:     "tab1",
+		Powerbox: &PowerboxSession{
+			Kind:              "request",
+			RequestingGrainID: "grain456",
+			QueryIndex:        2,
+			OfferToken:        "tok",
+			TabID:             "tab1",
+			SessionID:         "provider-session-1",
+		},
+	}
+	store := randomStore()
+	data, err := sess.Seal(store)
+	assert.NoError(t, err)
+	var out GrainSession
+	assert.NoError(t, out.Unseal(store, Payload{Data: data}))
+	assert.Equal(t, sess, out)
+}

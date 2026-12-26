@@ -59,6 +59,194 @@ func DescriptorListMatches(query pb.PowerboxDescriptor, candidates pb.PowerboxDe
 	return false
 }
 
+// QualityOrder maps a descriptor match quality to its preference rank:
+// preferred is best (0), acceptable next (1), unacceptable last (2). The
+// numeric enum values are NOT in this order (preferred is 1, acceptable 0,
+// unacceptable 2), so callers must never compare the raw numbers. A future
+// enum value unknown to this build is treated as acceptable so ordering keeps
+// working rather than collapsing to zero.
+func QualityOrder(q pb.PowerboxDescriptor_MatchQuality) int {
+	switch q {
+	case pb.PowerboxDescriptor_MatchQuality_preferred:
+		return 0
+	case pb.PowerboxDescriptor_MatchQuality_unacceptable:
+		return 2
+	case pb.PowerboxDescriptor_MatchQuality_acceptable:
+		return 1
+	default:
+		return 1
+	}
+}
+
+// DescriptorLessOrEqualSpecific reports whether descriptor a is less-or-equal
+// specific to b: every tag of a is matched by some tag of b under the ordinary
+// tag/value matcher (a null value in a is a wildcard; a null value in b only
+// matches a null in a; struct recursion and struct-list sets apply).
+//
+// This is a conservative syntactic implication check: it never guesses tag
+// values, so it can under-approximate (two descriptors that are semantically
+// equal but syntactically different are not ordered) but never over-approximates.
+func DescriptorLessOrEqualSpecific(a, b pb.PowerboxDescriptor) bool {
+	if !a.IsValid() || !b.IsValid() {
+		// Only a valid descriptor can be ordered; null descriptors are never
+		// considered more specific than anything.
+		return a.IsValid() == b.IsValid() && !a.IsValid()
+	}
+	aTags, err := a.Tags()
+	if err != nil {
+		return false
+	}
+	bTags, err := b.Tags()
+	if err != nil {
+		return false
+	}
+	for i := 0; i < aTags.Len(); i++ {
+		if !tagListMatches(bTags, aTags.At(i)) {
+			return false
+		}
+	}
+	return true
+}
+
+// DescriptorStrictlyLessSpecific reports whether a is less specific than b:
+// a <= b and not b <= a. Equal descriptors are not strictly less specific.
+func DescriptorStrictlyLessSpecific(a, b pb.PowerboxDescriptor) bool {
+	return DescriptorLessOrEqualSpecific(a, b) && !DescriptorLessOrEqualSpecific(b, a)
+}
+
+// pairQuality is the match quality of one (query, provision) pair. The query
+// descriptor drives the preference (an app cannot promote itself by marking
+// its own provisions preferred); a provision marked unacceptable is refused
+// because the providing app says it does not really support it.
+func pairQuality(query, provision pb.PowerboxDescriptor) pb.PowerboxDescriptor_MatchQuality {
+	if provision.Quality() == pb.PowerboxDescriptor_MatchQuality_unacceptable {
+		return pb.PowerboxDescriptor_MatchQuality_unacceptable
+	}
+	return query.Quality()
+}
+
+// MatchDescriptorLists applies the schema's full matching rule to a query list
+// and a provision list: it enumerates matching (query, provision) pairs,
+// discards a pair whose query descriptor is strictly less specific than
+// another matching query descriptor or whose provision descriptor is strictly
+// less specific than another matching provision descriptor, and chooses the
+// best match quality (preferred > acceptable > unacceptable) among what
+// remains. Ties keep the first pair in query order, then provision order.
+//
+// An empty query matches nothing here (the shell reports that to the app
+// rather than presenting every capability).
+func MatchDescriptorLists(
+	query, provisions []pb.PowerboxDescriptor,
+) (bool, pb.PowerboxDescriptor_MatchQuality) {
+	if len(query) == 0 {
+		return false, pb.PowerboxDescriptor_MatchQuality_acceptable
+	}
+
+	type pair struct{ qi, pi int }
+	var pairs []pair
+	for qi, q := range query {
+		if !q.IsValid() {
+			continue
+		}
+		for pi, p := range provisions {
+			if !p.IsValid() {
+				continue
+			}
+			if DescriptorMatches(q, p) {
+				pairs = append(pairs, pair{qi, pi})
+			}
+		}
+	}
+	if len(pairs) == 0 {
+		return false, pb.PowerboxDescriptor_MatchQuality_acceptable
+	}
+
+	// A matching descriptor participates in elimination only if it appears in
+	// at least one matching pair.
+	queryMatched := make([]bool, len(query))
+	provisionMatched := make([]bool, len(provisions))
+	for _, pr := range pairs {
+		queryMatched[pr.qi] = true
+		provisionMatched[pr.pi] = true
+	}
+
+	lessSpecificQuery := func(i, other int) bool {
+		return DescriptorStrictlyLessSpecific(query[i], query[other])
+	}
+	lessSpecificProvision := func(i, other int) bool {
+		return DescriptorStrictlyLessSpecific(provisions[i], provisions[other])
+	}
+
+	var best pb.PowerboxDescriptor_MatchQuality
+	haveBest := false
+	for _, pr := range pairs {
+		eliminated := false
+		for other := range query {
+			if other != pr.qi && queryMatched[other] && lessSpecificQuery(pr.qi, other) {
+				eliminated = true
+				break
+			}
+		}
+		if !eliminated {
+			for other := range provisions {
+				if other != pr.pi && provisionMatched[other] && lessSpecificProvision(pr.pi, other) {
+					eliminated = true
+					break
+				}
+			}
+		}
+		if eliminated {
+			continue
+		}
+		q := pairQuality(query[pr.qi], provisions[pr.pi])
+		if !haveBest || QualityOrder(q) < QualityOrder(best) {
+			best = q
+			haveBest = true
+		}
+	}
+	if !haveBest {
+		return false, pb.PowerboxDescriptor_MatchQuality_acceptable
+	}
+	return true, best
+}
+
+// MatchQuality is the quality-aware form of MatchQuery: it decodes the query
+// and provision descriptor bytes and runs MatchDescriptorLists. The bool is
+// true when a matching pair survived specificity elimination and its quality
+// is not unacceptable; the quality is reported either way so a caller can
+// filter unacceptable matches. A decode error is returned as an error, same
+// as MatchQuery.
+func MatchQuality(query, provisions [][]byte) (bool, pb.PowerboxDescriptor_MatchQuality, error) {
+	if len(query) == 0 {
+		return false, pb.PowerboxDescriptor_MatchQuality_acceptable, nil
+	}
+	decodedProvisions := make([]pb.PowerboxDescriptor, 0, len(provisions))
+	for _, data := range provisions {
+		d, err := DecodeDescriptor(data)
+		if err != nil {
+			return false, pb.PowerboxDescriptor_MatchQuality_acceptable, err
+		}
+		if capnp.Struct(d).IsValid() {
+			decodedProvisions = append(decodedProvisions, d)
+		}
+	}
+	decodedQuery := make([]pb.PowerboxDescriptor, 0, len(query))
+	for _, data := range query {
+		q, err := DecodeDescriptor(data)
+		if err != nil {
+			return false, pb.PowerboxDescriptor_MatchQuality_acceptable, err
+		}
+		if capnp.Struct(q).IsValid() {
+			decodedQuery = append(decodedQuery, q)
+		}
+	}
+	matched, quality := MatchDescriptorLists(decodedQuery, decodedProvisions)
+	if !matched || quality == pb.PowerboxDescriptor_MatchQuality_unacceptable {
+		return false, quality, nil
+	}
+	return true, quality, nil
+}
+
 // tagListMatches reports whether at least one of tags matches query.
 func tagListMatches(tags pb.PowerboxDescriptor_Tag_List, query pb.PowerboxDescriptor_Tag) bool {
 	for i := 0; i < tags.Len(); i++ {
