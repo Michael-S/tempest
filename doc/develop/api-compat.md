@@ -22,7 +22,7 @@ it is not a claim that the third-party package was run end to end here.
 | `test-app` (`cmd/test-app`) | HTTP/WebSession, response header whitelist, `X-Sandstorm-*` headers via `sandstorm-http-bridge`, one permission `editor`, persistence under `/var` | **Covered by automated tests.** Install/create/open, permission sharing and redemption, header/identity, backup/restore, app update, logout, anonymous redemption and the sandbox suite use this package. `/whoami`, `/sandbox-probe`, `/sandbox-fs`, `/allocate` are diagnostics. |
 | EtherCalc | Basic HTTP app UI over `WebSession`, sharing permissions, grains persisting to `/var`, `sandstorm-http-bridge` headers, restored grains | **Platform pieces implemented; opt-in smoke test exists, not run here.** HTTP proxying, WebSession methods, permission enforcement, grain storage, backup/restore and sharing are implemented. |
 | Davros | WebDAV: `GET`/`PUT`/`DELETE`, `PROPFIND`, `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `OPTIONS`, `LOCK`, `UNLOCK`, `ACL`, plus WebSession and basic auth/permissions; `sandstorm-http-bridge` | **Platform pieces implemented; opt-in smoke test exists, not run here.** All `web-session.capnp` HTTP methods are routed (`M4-08`); `OPTIONS` advertises `DAV` classes/extensions, `Allow`, and `MS-Author-Via: DAV`; `Lock-Token` is forwarded and whitelisted; `Depth` maps to `shallow`. |
-| Wekan | HTTP app UI over `WebSession`, `sandstorm-http-bridge` headers, many files/data under `/var`, sharing, background activity, saved capabilities / powerbox flows, scheduling, email | **Platform pieces implemented; opt-in smoke test exists, not run here.** HTTP, identity headers, sharing/grants, backup/restore, `save`/`restore`/`drop`/`deleted`, `shareView`, `stayAwake`, `schedule`, activity and email-from-apps are implemented. Remaining gaps: powerbox generic requests/create-new and `shareCap` (below), per-view keyring row limitations. |
+| Wekan | HTTP app UI over `WebSession`, `sandstorm-http-bridge` headers, many files/data under `/var`, sharing, background activity, saved capabilities / powerbox flows, scheduling, email | **Platform pieces implemented; opt-in smoke test exists, not run here.** HTTP, identity headers, sharing/grants, backup/restore, `save`/`restore`/`drop`/`deleted`, `shareView`, `shareCap`, `stayAwake`, `schedule`, activity and email-from-apps are implemented. Remaining gaps: generic powerbox requests and per-view keyring row limitations. |
 | ttrss | HTTP app UI, `sandstorm-http-bridge` headers, outbound network access to fetch feeds, email sending from the app, sharing | **Platform pieces implemented; opt-in smoke test exists, not run here.** Email sending from apps is implemented (`EmailSendPort`), outbound network goes through the IP network capability and host allowlist (`M4-09a`/`M4-09b`), and sharing/identity are implemented. DNS answers are policy-checked; loopback/private targets are refused unless `ALLOW_PRIVATE_NETWORK` is enabled; UDP is not proxied. |
 
 ## Platform APIs implemented
@@ -52,8 +52,12 @@ it is not a claim that the third-party package was run end to end here.
 - **Capability lifecycle:** `openView` (attaches a saved view to the keyring),
   `close`, `save`/`restore` (`AppPersistent`), `drop`, `deleted` (deletes a
   grain's saved refs when no reference remains, including keyring open-views),
-  `shareView` (mints a sharing token from the app's permissions minus
-  `deniedPermissions`, revocable when the returned handle shuts down), and the
+  `shareCap` (revocable in-memory membrane plus a petname-bearing
+  `SharingLink`; revokes on link drop, grain trash or owner change; applies
+  the org link policy and audits `capability.share`; creates no grant/token
+  row and is not persistent), `shareView` (mints a sharing token from the
+  app's permissions minus `deniedPermissions`, revocable when the returned
+  handle shuts down), and the
   owner's grain settings page (`#/grain-settings/<id>`) backed by
   `listCapabilities` (offered descriptors from cached `ViewInfo.matchRequests`
   plus saved sturdy refs by hash prefix/kind/label) and `revokeCapability`
@@ -119,7 +123,6 @@ it is not a claim that the third-party package was run end to end here.
 | Gap | Status | What it means for an app or operator |
 |---|---|---|
 | `SessionContext.request` (generic powerbox request) | not implemented | The method remains `Unimplemented` by design (as upstream); postMessage + `claimRequest`/`fulfillRequest` is the contract. |
-| `shareCap` | not implemented | Returns the documented `Unimplemented` (see `doc/powerbox.md`); `shareView` is the implemented share surface. |
 | Powerbox create-new / publish sources | implemented | Provider grains (`newRequestSession`/`newOfferSession`), create-new actions (`input.none`/`input.capability`), manifest `powerboxApis` and the network source are implemented (M17-12). Identity, email and web-publishing sources are deliberately omitted. Provider metadata comes from stored/imported manifests and on-disk `sandstorm-http-bridge-config`; provider sessions and provider-side `ApiSession` are live-only. Consumer-side HTTP exposure of `ApiSession` waits for M17-19. |
 | Powerbox claim attenuation | implemented | A non-zero `claimRequest` `requiredPermissions` mask returns a UiView membrane whose `newSession`/`newRequestSession`/`newOfferSession` forward `UserInfo.permissions` as live grant ∩ mask ∩ session cap, re-read on every call; over-broad masks are refused at claim time. Non-UiView capabilities get the tie gate with the mask intersected in. Empty/all-false masks keep the old behavior and mint no `SturdyRef`; apps persist with `SandstormApi.save`. |
 | Cross-grain powerbox offers | implemented | `ExternalApi.acceptOfferInto @9` / the shell `targetGrainId` field attach an offered `UiView` to another grain the caller owns (grain-owned `sturdyRefs` row, live grant stored as the permission cap); `SandstormApi.listAttachedCapabilities @12` and cross-grain `restore` deliver it through an attenuation membrane (Tempest-only extension, no Sandstorm equivalent). |

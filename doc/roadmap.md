@@ -19,12 +19,12 @@ the `/admin/transfers` policy page), `M17-10` (idle grain standby with
 transparent wake-on-request), `M17-11` (grain standby settings UI, admin
 timeout controls and status), `M17-12` (full powerbox provider parity:
 provider sessions, create-new/offer/manifest-API sources, quality/specificity
-matching) and `M17-13` (cross-grain powerbox offers and claim attenuation)
-are implemented and the rest is not
-implemented yet. It covers the remaining
+matching), `M17-13` (cross-grain powerbox offers and claim attenuation) and
+`M17-14` (`SandstormApi.shareCap` membrane) are implemented and the rest is
+not implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
-powerbox shareCap, Identity
+Identity
 handoff, live-connection revocation, multi-view keyrings, legacy ApiSession,
 UDP networking, guest account conversion, a full `spk` CLI, admin system-log
 download, organization administration, bundle installation/default channels,
@@ -85,7 +85,8 @@ Implemented app-facing platform features (see `doc/develop/api-compat.md`):
   SAML 2.0 login, invites and signup.
 - Powerbox: offer path, request path over keyring grains, platform IP network
   capability request, saved capability view/revoke on the grain settings page.
-- Capability lifecycle: open/close/save/restore/drop/deleted views, `shareView`.
+- Capability lifecycle: open/close/save/restore/drop/deleted views, `shareView`,
+  `shareCap` (in-memory revocable membrane; no persisted row).
 - Scheduling, activity feed, notifications, email digests, email from apps.
 - WebDAV: all `web-session.capnp` HTTP methods, including `PROPFIND`,
   `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK`, and `ACL`.
@@ -103,7 +104,6 @@ Known app-facing gaps (tracked in `doc/develop/api-compat.md`):
 - Generic `SessionContext.request` (unimplemented by design) and cross-grain
   powerbox offers; consumer-side HTTP exposure of `ApiSession` (provider-side
   dispatch is implemented in M17-12).
-- `shareCap`.
 - Powerbox claim attenuation is partial and mints no SturdyRef; apps persist
   with `SandstormApi.save`.
 - `IpNetwork.getUdpPort` (UDP).

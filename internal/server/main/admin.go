@@ -62,6 +62,11 @@ const (
 	// grain id; the detail carries the hash prefix and folded label, never a
 	// token.
 	auditActionCapabilityRevoke = "capability.revoke"
+	// auditActionCapabilityShare records SandstormApi.shareCap (M17-14). The
+	// actor is the grain owner (the API has no user session); the target is
+	// the grain id and the detail is the folded display title, never a
+	// capability or token.
+	auditActionCapabilityShare = "capability.share"
 
 	// M6-03a: API token management. The target is the token's full hash hex
 	// (never the plaintext token); the detail carries the label, delivery,

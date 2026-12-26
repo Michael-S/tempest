@@ -97,14 +97,6 @@ func (api sandstormApiImpl) ShareView(ctx context.Context, p grain.SandstormApi_
 	return results.SetLink(link)
 }
 
-// ShareCap is deliberately unsupported (M4-05 R2). A correct membrane around
-// an arbitrary capability is a large sub-project, almost no app uses it, and
-// handing back a fake capability would be worse than a clear refusal.
-func (sandstormApiImpl) ShareCap(context.Context, grain.SandstormApi_shareCap) error {
-	return exc.New(exc.Unimplemented, "SandstormApi.shareCap",
-		"shareCap is not supported; use SessionContext.offer or shareView")
-}
-
 // viewShareInfo reads a view's permission count, deniedPermissions and app
 // title. The returned title is empty when the app did not set one.
 func viewShareInfo(ctx context.Context, view grain.UiView) (int, []bool, string, error) {

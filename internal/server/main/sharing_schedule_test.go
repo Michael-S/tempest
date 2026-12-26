@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"capnproto.org/go/capnp/v3"
-	"capnproto.org/go/capnp/v3/exc"
 	cpserver "capnproto.org/go/capnp/v3/server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,7 +39,7 @@ func newGrainAPI(srv *server, store session.Store, grainID types.GrainID) grain.
 	})
 }
 
-// ---- shareView / shareCap (M4-05 R1, R2) -----------------------------------
+// ---- shareView (M4-05 R1); shareCap tests are in sharecap_test.go (M17-14) --
 
 // shareView calls the RPC and copies the two capabilities out of the results
 // (the results message is recycled when the call ends). The caller releases
@@ -222,22 +221,6 @@ func TestShareViewLinkDropsRevokesToken(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-}
-
-func TestShareCapReturnsUnimplementedWithMessage(t *testing.T) {
-	db := openTestDB(t)
-	seedGrain(t, db, "id_alice")
-	srv, store := newTestServer(t, db)
-	api := newGrainAPI(srv, store, "grain123")
-	defer api.Release()
-
-	fut, rel := api.ShareCap(context.Background(), nil)
-	defer rel()
-	_, err := fut.Struct()
-	require.Error(t, err)
-	assert.Equal(t, exc.Unimplemented, exc.TypeOf(err))
-	assert.Contains(t, err.Error(), "offer",
-		"the refusal must point at SessionContext.offer")
 }
 
 // ---- stayAwake (M4-05 R3) --------------------------------------------------

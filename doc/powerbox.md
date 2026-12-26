@@ -1,9 +1,9 @@
 # Powerbox design
 
 Status: implemented foundation (M4-04a), offer path (M4-04b), request path
-(M4-04c), the platform's own `IpNetwork` source (M4-09b, below), and
-cross-grain attachments with claim attenuation (M17-13, below). The request
-sections describe shipped code.
+(M4-04c), the platform's own `IpNetwork` source (M4-09b, below), cross-grain
+attachments with claim attenuation (M17-13, below), and `shareCap` (M17-14,
+below). The request sections describe shipped code.
 
 The powerbox is the platform's capability-introduction service. An app either
 *offers* a capability to the user ("here is a document, do something with it")
@@ -324,24 +324,42 @@ snapshot (other than the offering grain); the JSON bridge carries the choice as
   membranes are tracked per session and revoked by `SessionContext.close` and
   `Shutdown`.
 
-## shareCap and shareView (M4-05)
+## shareCap and shareView (M4-05, M17-14)
 
-`SandstormApi.shareCap` remains unsupported on purpose. A correct implementation
-is a capability membrane: every call through the returned capability must be
-re-exported, permissions checked per method, and revocation propagated to every
-holder. That is a large sub-project, and almost no app in the compatibility
-matrix uses it. The method therefore returns a *documented* refusal rather than
-a fake capability:
+`SandstormApi.shareCap` (M17-14) returns a revocable, in-memory capability
+membrane. The schema method carries only `cap` and `displayInfo`: the app is
+expected to hand the capability over a communications link of its own, so
+there is no target account, permission mask or token parameter. The
+implementation (`internal/server/main/sharecap.go`) therefore:
 
-```
-exc.New(exc.Unimplemented, "SandstormApi.shareCap",
-    "shareCap is not supported; use SessionContext.offer or shareView")
-```
+- wraps `cap` in a generic forwarding membrane, so every interface passes
+  through unchanged; the membrane refuses calls with a clear "revoked" error
+  once the share is revoked;
+- returns `link`, a `SharingLink` whose `getPetname` is a mutable Assignable
+  carrying `displayInfo.title` (folded to one line and capped), falling back
+  to the grain title;
+- revokes the share when `link`'s last reference is dropped (matching "the
+  share is automatically revoked if `link` is discarded") or when the
+  connection or container ends, and re-checks the grain on every wrapped call:
+  calls are refused after the grain is trashed, purged or changes owner;
+- applies the grain owner's outside-collaboration organization policy, the same
+  `canCreateSharingLink` check `shareView` and shell link sharing use, because
+  the recipient is whatever channel the app uses;
+- writes one `capability.share` audit row with the grain owner as actor, the
+  grain id as target and the folded title as detail (never the capability or
+  a token).
 
-An app that needs to hand a capability to another user should use
-`SessionContext.offer` (the powerbox, above), which the user accepts in the
-shell and which attaches to their keyring with the platform's own
-authorization. An app that needs to share its own grain should use `shareView`.
+It creates no `grants` row, sharing token, API token or sturdy reference: the
+shell sharing pages cannot list or revoke these shares, and the share does not
+survive a server restart. The schema's "if `cap` is persistable, then both
+`sharedCap` and `link` also are" is therefore not met; an app that needs a
+durable share should use `SessionContext.offer` (the powerbox, above) or
+`shareView`, and a grain owner can always inspect the sharing UI's own links
+and grants. Because `SandstormApi` is per-grain with no caller session,
+`shareCap` has no per-user live-grant check and is attributed to the grain
+owner; API-token session caps remain enforced by the session-level membranes
+around capabilities handed to a user session, and `shareCap` neither mints nor
+widens any capability.
 
 `SandstormApi.shareView` is implemented without a membrane, which is what
 `grain.capnp`'s design note calls for: permissions are enforced when a
