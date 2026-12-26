@@ -5,7 +5,7 @@ Plan item: M17.9
 Depends on: M17-08
 Blocks: nothing
 Size: 1-2 days
-Status: planned
+Status: implemented (2026-12-25); see Implementation notes.
 
 ## Context
 
@@ -54,6 +54,18 @@ status live-region patterns. The server returns a DTO per grain
 (`grainId, title, status, reason`) and the shell does not infer state from
 timing.
 
+Resolved design choices (recommendations accepted): incoming retry is a new
+`POST /transfers/incoming/{id}/retry` that reuses the sealed remote token and
+resets failed grains (optionally a `grainIds` subset); the live policy
+(`enabled`, `offline`, `maxActive`, `allowPrivate`) rides on the top level of
+`GET /transfers` and `GET /transfers/{id}`; the outgoing picker data comes from
+a new `GET /transfers/outgoing/grains`; the policy page is a new
+`/admin/transfers` mirroring `/admin/mail` (active counts server-wide, latest
+20 failed grain rows plus failed transfers, one `transfer.policy` audit row per
+changed setting); outgoing rows show `expiresAt` and a Cancel control, with no
+separate "expire now" action or TTL field. The page is the `#/transfers` route
+with a "Transfers" sidebar link.
+
 ## Steps
 
 1. Add settings and policy checks.
@@ -85,3 +97,60 @@ and old tokens must not be resurrected.
 - A token shown once must not be recoverable from the list endpoint.
 - Do not let an admin toggle bypass the per-user owner check.
 - Keep progress text accessible and use live regions for status updates.
+
+## Implementation notes
+
+Implemented 2026-12-25. Server: `internal/server/main/transfers.go` gains
+`GET /transfers/outgoing/grains` (owner's owned live grains only),
+`POST /transfers/incoming/{id}/retry` (owner/direction/status checks, unseals
+the stored token, re-checks role, allowlist, SSRF policy and the per-account
+concurrency limit, resets the selected failed grain rows and reopens the
+transfer, audited as `transfer.retry`), and top-level policy fields
+(`enabled`, `offline`, `maxActive`, `allowPrivate`) on `GET /transfers` and
+`GET /transfers/{id}`. The retry handler reads policy/settings outside any
+transaction because a settings read opens its own query and locks the
+file-backed SQLite store. `internal/server/database/transfers.go` adds
+`TransferActiveCounts`, `RecentFailedTransferGrains`, `RecentFailedTransfers`,
+`ReopenTransferForRetry` and `ResetFailedTransferGrainForRetry`.
+`internal/server/main/admin_transfers.go` plus
+`templates/admin-transfers.html` implement GET/POST `/admin/transfers` (five
+live settings in one form, blank caps restore defaults, one `transfer.policy`
+audit row per changed setting, active counts and the 20 newest failed grains
+plus failed transfers, peer host only, no tokens/hashes), linked from
+`/admin`; `templates_test.go` expects 21 templates.
+
+Shell: `internal/server/embed/shell/views/transfers.js` registers the
+`#/transfers` route and `state.js` holds the transfer state, API calls and a
+2-second unref'd poll chain while any transfer is active. The page has an
+outgoing section (destination URL, owned-grain picker with empty = all,
+create button, once-only token box with Token/List URL/Backup URL copy
+controls and dismiss that clears the token from the DOM), an incoming section
+(source URL + token, preview, select grains, confirm, per-grain progress with
+Retry on failed grains and Cancel on active rows, offline notice), and history
+with live-region progress summary. Controls are hidden/disabled when
+`enabled` is false or offline blocks incoming. `router.js`, `main.js`,
+`views/shell.js` (title and sidebar item), `en.json` (104 keys) and
+`jstest/string-allowlist.txt` were updated.
+
+Deviations/notes: outgoing "expire" is the automatic 24-hour TTL shown as
+`expiresAt`; no manual expire action. "Recent failures" is the 20 newest failed
+grain rows and failed transfers across all accounts. Retry of a cancelled
+transfer or a still-running transfer is refused (409), and a grain that has not
+failed is refused (409). The admin page reuses the generic settings storage
+with no restart requirement.
+
+Tests: `TestTransfersShellOutgoingTokenShownOnce`,
+`TestTransfersShellIncomingReportsPerGrainFailure`,
+`TestTransfersDisabledHidesAndRejectsMutations`,
+`TestTransfersOwnerCannotTransferSharedGrain`,
+`TestAdminTransferPolicyAudited` (all in
+`internal/server/main/transfers_shell_test.go`), plus
+`TestTransferRetrySucceedsAfterTransientFailure`; four JS view tests in
+`internal/server/embed/jstest/transfers.test.js` covering token copy/once-only
+clearing, per-grain failure plus retry/cancel and progress live region,
+disabled/offline control hiding, and the incoming preview/confirm flow.
+
+Definition of done run: `make build`; `./scripts/run-tests.sh`;
+`./scripts/run-js-tests.sh` (173 pass); `go generate ./internal/browser/intl/...`;
+`./scripts/doc-check.sh`. `doc/transfers.md` updated for the UI, retry route,
+policy fields, admin page and audit actions. Manual browser DoD was not run.

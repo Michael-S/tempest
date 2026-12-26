@@ -200,7 +200,7 @@ name; look the table up in the migration that creates it.
 | `M17-06` | implemented |
 | `M17-07` | implemented |
 | `M17-08` | implemented |
-| `M17-09` | planned |
+| `M17-09` | implemented |
 | `M17-10` | planned |
 | `M17-11` | planned |
 | `M17-12` | planned |
@@ -3468,9 +3468,19 @@ Ordering notes:
   bounded by `TRANSFERS_MAX_BYTES`, validated as Sandstorm-format backups and
   restored per grain, with missing apps refused per grain and temp/staging
   cleaned on failure; five live `TRANSFERS_*` settings added and documented;
-  `doc/transfers.md` added). Next in plan order is `M17-09` (grain transfer
-  shell and policy); its dependency (`M17-08`) is merged. Next free migration
-  version is **23**.
+  `doc/transfers.md` added). `M17-09` is implemented (grain transfer shell UI
+  and admin policy: `#/transfers` shell page with a Transfers sidebar link for
+  outgoing token creation with a once-only copyable token box, incoming
+  source/token preview/select/confirm flow, per-grain progress with retry on
+  failed grains and cancel, and history; `GET /transfers/outgoing/grains` and
+  `POST /transfers/incoming/{id}/retry` reusing the sealed token, audited as
+  `transfer.retry`; `enabled`/`offline`/`maxActive`/`allowPrivate` policy
+  fields on `GET /transfers` and `GET /transfers/{id}`; `/admin/transfers`
+  page editing the five live settings, showing active counts and the 20 newest
+  failed grains plus failed transfers, one `transfer.policy` audit row per
+  changed setting; `doc/transfers.md` updated). Next in plan order is `M17-10`
+  (grain standby lifecycle); its dependencies (`M4-05`, `M6-05a`) are merged.
+  Next free migration version is **23**.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
@@ -3492,7 +3502,11 @@ Ordering notes:
   `spk` docs must state Tempest cannot sign apps for the legacy Sandstorm
   market (M17-22/M17-23). All other questions use the recorded
   recommendation. Update this note or the step files if a later decision
-  changes one of these.
+  changes one of these. M17-09 used the recorded recommendations: retry via
+  `POST /transfers/incoming/{id}/retry` reusing the sealed token, policy
+  fields on the list/detail responses, `GET /transfers/outgoing/grains`, a
+  `/admin/transfers` page mirroring `/admin/mail`, and expiry shown as
+  `expiresAt` with cancel only.
 
 ## Step file template
 
