@@ -3366,10 +3366,10 @@ Ordering and coordination notes:
 Added 2026-12-24 from `~/Documents/projects/tempest_plan.md` comparing this
 repository at `9e1fb85` against Sandstorm `dev` at
 `560c2ab4568e9a6db5ddcb735143d2085c5f40a7`. The series closes the remaining
-self-hosted feature gaps. The design choices in `design_choices.md` at the
-repository root have been answered and are reflected in the step files; use the
-step file as the specification (the resolved non-default answers are recorded
-in the ordering notes below).
+self-hosted feature gaps. The M17 design decisions (originally collected in a
+`design_choices.md` handoff, now applied and deleted) are reflected in the step
+files; use the step file as the specification (the resolved answers are
+recorded in the ordering notes below).
 
 Cross-cutting rules: all new settings are appended to `capnp/settings.capnp`
 (no field ordinals for list entries), secret settings use the existing
@@ -3393,7 +3393,7 @@ server work must pass `make build`, `./scripts/run-tests.sh`, and
 | `M17-09` | `M17-09-grain-transfer-shell-and-policy.md` | Transfer shell UI, admin policy and per-grain progress | P1 | M17-08 |
 | `M17-10` | `M17-10-grain-standby-lifecycle.md` | Idle grain standby/suspend and wake-on-request lifecycle | P1 | M4-05, M6-05a |
 | `M17-11` | `M17-11-grain-standby-ui-and-settings.md` | Standby status, per-grain/admin timeout controls | P2 | M17-10 |
-| `M17-12` | `M17-12-powerbox-create-new-and-publish-sources.md` | Full powerbox provider parity: sessions, manifest APIs, create-new/offer providers, quality matching | P1 | M4-04a, M4-04b, M4-04c |
+| `M17-12` | `M17-12-powerbox-create-new-and-publish-sources.md` | Full powerbox provider parity: provider sessions (`newRequestSession`/`newOfferSession`/`fulfillRequest`), manifest APIs (provider-side ApiSession), create-new/offer providers, quality/specificity matching | P1 | M4-04a, M4-04b, M4-04c |
 | `M17-13` | `M17-13-powerbox-cross-grain-offers-and-attenuation.md` | Cross-grain offers, persisted views, attenuated claims | P1 | M17-12 |
 | `M17-14` | `M17-14-powerbox-share-cap.md` | Implement `SandstormApi.shareCap` on shared grant/link rules | P1 | M17-12 |
 | `M17-15` | `M17-15-identity-capability-handoff.md` | Hand Identity capability to app sessions; activity mentions resolve | P1 | M4-01, M4-06a |
@@ -3504,7 +3504,28 @@ Ordering notes:
   fallback); `doc/configure.md` and `doc/troubleshoot.md` updated). Next in
   plan order is `M17-12` (full powerbox provider parity); its dependencies
   `M4-04a`, `M4-04b` and `M4-04c` are merged. Next free migration version is
-  **24**.
+  **24**. `M17-12` resolved choices (now in its step file; the
+  `design_choices.md` handoff was applied and deleted): provider UI sessions
+  through a new additive sealed `cookie.GrainSession.powerbox @4` purpose plus
+  `POST /shell/api/powerbox/providers/session` and
+  `/providers/{sessionId}/close` endpoints and the existing SSE stream
+  (`powerboxFulfilled`); manifest `PowerboxApi` dispatch is provider-side only
+  (in-process `ApiSession` capability wrapping the provider grain's
+  `WebSession` with `X-Sandstorm-Api` and intersected `X-Sandstorm-Permissions`;
+  consumer HTTP exposure deferred to M17-19); provider metadata read on demand
+  from stored manifests and cached ViewInfo (no new table, migration, startup
+  registry or install hook); shell-bridge JSON candidates carry
+  kind/providerId/label/actionLabel/quality, with append-only `OfferInfo`
+  fields `kind @6`, `providerId @7`, `quality @8` and no new `ExternalApi`
+  method; one postMessage request (`rpcId`) yields at most one token reply
+  (query list = disjunction) while a provider session may fulfill repeatedly
+  for several request sessions; specificity elimination uses conservative
+  syntactic implication over tags with quality order preferred > acceptable >
+  unacceptable; sources are keyring, provider grains, create-new
+  (`none`/`capability`), manifest APIs, and the existing network source, with
+  identity/email/web-publishing omitted explicitly and documented; the offer
+  modal gains a "Use with..." provider list and create-new with capability
+  input is offered only from the offer flow.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
@@ -3516,17 +3537,18 @@ Ordering notes:
   on every M17 feature step, including the optional lower-priority packaging
   and architecture steps; if a step is deferred, record it honestly in M17-29
   rather than marking the milestone complete.
-- The design choices in `design_choices.md` were answered before
-  implementation and are already reflected in the step files. Non-default
+- The M17 design choices were applied to the step files before
+  implementation (the `design_choices.md` handoff was deleted). Non-default
   answers: inbound mail delivers both the notification/fetch route and the
   `HackEmailSession` capability (M17-05; the capability is receive-only and
   read/delete use session-authenticated endpoints); grain standby treats only
-  in-flight requests as busy, not idle open tabs (M17-10); powerbox
-  `M17-12` covers full Sandstorm provider-schema parity in one step; and the
-  `spk` docs must state Tempest cannot sign apps for the legacy Sandstorm
-  market (M17-22/M17-23). All other questions use the recorded
-  recommendation. Update this note or the step files if a later decision
-  changes one of these. M17-09 used the recorded recommendations: retry via
+  in-flight requests as busy, not idle open tabs (M17-10); powerbox `M17-12`
+  covers full Sandstorm provider-schema parity in one step with the resolved
+  choices in its step file and the ordering note above; and the `spk` docs
+  must state Tempest cannot sign apps for the legacy Sandstorm market
+  (M17-22/M17-23). All other questions use the recorded recommendation.
+  Update this note or the step files if a later decision changes one of
+  these. M17-09 used the recorded recommendations: retry via
   `POST /transfers/incoming/{id}/retry` reusing the sealed token, policy
   fields on the list/detail responses, `GET /transfers/outgoing/grains`, a
   `/admin/transfers` page mirroring `/admin/mail`, and expiry shown as

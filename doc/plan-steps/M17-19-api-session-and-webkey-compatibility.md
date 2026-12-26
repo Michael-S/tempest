@@ -13,8 +13,12 @@ Status: planned
 `ApiSession`/HackSession surface. Tempest implements API tokens through shell
 HTTP routes (`internal/server/main/apitokens.go`, `apitoken.go`), but the
 capnp API session is a stub and old Sandstorm WebKeys/API session clients may
-call it. The capability lifecycle helpers exist. Line numbers are as of commit
-`9e1fb85`.
+call it. The capability lifecycle helpers exist. M17-12 adds a provider-side
+powerbox `ApiSession` capability (`internal/server/main/powerbox_api_session.go`
+wrapping a provider grain's `WebSession`) returned through `claimRequest`;
+this step owns the token-scoped API session clients and any consumer-side
+HTTP/bridge transport of those capabilities. Line numbers are as of commit
+`dedc02f`.
 
 ## Goal
 
