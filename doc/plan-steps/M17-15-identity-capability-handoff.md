@@ -5,7 +5,7 @@ Plan item: M17.15
 Depends on: M4-01, M4-06a
 Blocks: nothing
 Size: 1-2 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -81,3 +81,51 @@ appended, say so explicitly in this section.
 - A capability passed in a results message must be reference-managed correctly.
 - Never let an app-supplied Identity capability drive server-side user lookup
   unless it is minted by this server.
+
+## Implementation notes
+
+No capnp append was needed: `identity.capnp` already declares
+`UserInfo.identity @7 :Identity` (and `SandstormApi.getIdentityId @10` was
+already implemented). The capability is built from the profile the session
+path already reads, via the new `server.identityForProfile(accountID, profile,
+session)`; `identityForAccount` delegates to it with a nil session.
+
+`identityImpl` gained a `session *identitySession` revocation state.
+`sessionCtxImpl` carries the same pointer and `Shutdown` revokes it, so a
+capability the app kept after the session ended refuses `getProfile` (and
+`SandstormApi.getIdentityId` / `accountIDForIdentity` reject it). The server's
+own reference is transferred into the `UserInfo` message by `SetIdentity` and
+released with that message; the app's reference is not force-released (capnp
+has no way to drop an app-held capability), it is made unusable instead.
+
+Wiring sites: `getWebSessionWithOptions` (`server.go` `fillUserInfo`, all three
+session constructors: `newSession`, `newRequestSession`, `newOfferSession`) and
+`ensureHackEmailSession` (`inbound.go`, the M17-05 `HackEmailSession` path).
+`accountProfile` now also returns `accounts.disabledAt`; a disabled account
+gets no `UserInfo.identity` on a new session (R4). `copyUserInfoWithPermissions`
+(`attenuation.go`) forwards `UserInfo.identity` with `AddRef` so attenuated
+claim sessions (M17-13) keep it.
+
+`accountIDForIdentity` (`activity.go`) and `GetIdentityId`
+(`sandstorm-api.go`) now also refuse a revoked session identity; foreign,
+malformed and revoked identities are skipped cleanly by activity fan-out.
+
+Tests (`internal/server/main/identity_handoff_test.go`): the five named in the
+step (`TestSessionReceivesIdentityCapabilityForActingUser`,
+`TestIdentityCapabilityProfileCannotEnumerateOthers`,
+`TestActivityMentionResolvesIdentityAndDelivers`,
+`TestSessionReleaseDropsIdentityCapability`,
+`TestForeignIdentityRejectedByActivity`) plus
+`TestDisabledAccountGetsNoIdentityCapability`,
+`TestInboundEmailSessionReceivesIdentityCapability` and
+`TestAttenuatedSessionKeepsIdentityCapability`. RED proven by seven mutations
+(handoff disabled, disabled-account guard inverted, `Shutdown` revocation
+removed, `accountIDForIdentity` revoked check removed, attenuation copy
+removed, `GetProfile` revocation check removed, inbound handoff disabled).
+`fakeMainView` now records `gotIdentity` for the session tests.
+
+`doc/develop/api-compat.md` and `doc/roadmap.md` were updated in the code
+commit; the plan-doc updates (`00-index.md` and the M3-03/M4-01/M4-06a notes)
+are in the separate docs commit. No database schema change, so no importer
+mapping. `make build`, `./scripts/run-tests.sh` and `./scripts/doc-check.sh`
+pass. `M17-16` is next in plan order.

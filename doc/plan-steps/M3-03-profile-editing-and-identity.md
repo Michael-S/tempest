@@ -177,9 +177,10 @@ Deviations:
 4. `UserInfo.identityId` and `UserInfo.identity` were unset here. R7 lists only
    displayName/preferredHandle/pronouns/pictureUrl; `M4-01` later set
    `identityId` to a 32-byte digest of the account id (the bridge requires that
-   length). The `identity` capability is still unset: `M4-04a` shipped the
-   powerbox foundation only, and `M4-04c` returns an empty result for identity
-   requests in release 1 (its R2), so it remains future work.
+   length). `M17-15` later set `UserInfo.identity` to a session-scoped Identity
+   capability for the acting user; `M4-04a` shipped the powerbox foundation
+   only, and `M4-04c` returns an empty result for identity requests in release
+   1 (its R2), so a contacts/powerbox Identity source remains future work.
 5. `POST /account/profile` accepts partial JSON (any subset of the three
    fields), so the shell can save one control without resending all of them.
 

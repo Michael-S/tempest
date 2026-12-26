@@ -141,14 +141,17 @@ skipped ordinal ("Ordinals must be sequential with no holes"), so
    `UiView.ViewInfo.eventTypes` (`GrainViewInfo`); a grain that never booted
    has no cached ViewInfo, and the fallback is used. `body` stays empty: the
    schema event has no body.
-3. **Mentions cannot arrive from a real app yet.** R2 resolves
+3. **Mentions could not arrive from a real app yet.** R2 resolves
    `activity.users[].identity` by snapshot + type-assert on `identityImpl`
    (`activity.go:147`), which is correct for any identity the platform minted,
-   but no code path hands an `Identity` capability to an app today
-   (`server.identityForAccount` exists and is unused; the powerbox picker
-   offers grains only). App-driven mentions therefore resolve only once a
-   contacts/powerbox-Identity feature exists; the tests inject an
-   `identityImpl` directly. `backgroundActivity` and the owner-notification
+   but no code path handed an `Identity` capability to an app at this step
+   (`server.identityForAccount` existed and was unused; the powerbox picker
+   offers grains only). App-driven mentions therefore resolved only once a
+   contacts/powerbox-Identity feature existed; the tests inject an
+   `identityImpl` directly. `M17-15` has since handed the acting user's
+   `Identity` capability to apps in `UserInfo.identity`, so app-driven mentions
+   of handed identities resolve end to end; a contacts/powerbox Identity source
+   is still absent. `backgroundActivity` and the owner-notification
    path do not depend on it.
 4. **Owner as recipient.** R2 lists the grain owner when the type sets
    `notifySubscribers` or `autoSubscribeToGrain`, and this is implemented

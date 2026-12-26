@@ -206,7 +206,7 @@ name; look the table up in the migration that creates it.
 | `M17-12` | implemented |
 | `M17-13` | implemented |
 | `M17-14` | implemented |
-| `M17-15` | planned |
+| `M17-15` | implemented |
 | `M17-16` | planned |
 | `M17-17` | planned |
 | `M17-18` | planned |
@@ -829,9 +829,10 @@ Notes on ordering that differ from the plan's numbering:
   `Activity (N)` nav-link bell (class `activity-bell`), a feed grouped by
   grain, a 30 s poll chain started from `LoginSessionResult`, and click-through
   to `grain/<id><path>` (the path is now part of the iframe URL,
-  `OpenGrain.Path`). App-driven `users[].identity` mentions only resolve once
-  something hands an app an `Identity` capability, which nothing does today
-  (the owner and `backgroundActivity` paths work); see its Implementation
+  `OpenGrain.Path`). App-driven `users[].identity` mentions resolve once the
+  app is handed an `Identity` capability; `M17-15` now hands the acting user's
+  capability in `UserInfo.identity` (the owner and `backgroundActivity` paths
+  do not depend on it); see its Implementation
   notes. No importable source, so `import.go` is unchanged and the `M7-05a`
   row now says the feed restarts empty. `M4-05` has since been implemented
   (below), and `M4-06b` (also below) finished the pair: the email digest reads
@@ -3601,8 +3602,28 @@ Ordering notes:
   title); it creates no grants/tokens/sturdyRefs, stores no plaintext token and
   is not persistent (no migration or importer/parity change). Tests are in
   `sharecap_test.go`; `doc/powerbox.md`, `doc/develop/api-compat.md` and
-  `doc/roadmap.md` updated in the code commit. `M17-15` is next in plan order.
+  `doc/roadmap.md` updated in the code commit. `M17-15` followed it (below).
   See `M17-14`'s Implementation notes.
+- `M17-15` (Identity capability handoff) is implemented. No capnp append was
+  needed: `identity.capnp` already has `UserInfo.identity @7 :Identity`. The
+  session path builds the acting user's capability with the new
+  `server.identityForProfile(accountID, profile, session)` (used by
+  `getWebSessionWithOptions`' `fillUserInfo` for all three session
+  constructors and by `ensureHackEmailSession`), and
+  `copyUserInfoWithPermissions` forwards it through M17-13's attenuation
+  membrane. `identityImpl` carries an `identitySession` revocation state that
+  `sessionCtxImpl.Shutdown` revokes, so a capability the app kept refuses
+  `getProfile` and is rejected by `SandstormApi.getIdentityId` and
+  `accountIDForIdentity`; `accountProfile` now also returns
+  `accounts.disabledAt` and a disabled account gets no identity on a new
+  session. Activity `users[].identity` mentions of server-minted identities now
+  resolve end to end (feed and digest); foreign, malformed and revoked
+  identities are skipped. Tests are in `identity_handoff_test.go` (the five
+  named in the step plus disabled-account, inbound-session and attenuated-
+  session cases); RED proven by seven mutations. `doc/develop/api-compat.md`
+  and `doc/roadmap.md` were updated in the code commit; no database schema
+  change, so no importer mapping. `M17-16` is next in plan order. See
+  `M17-15`'s Implementation notes.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol

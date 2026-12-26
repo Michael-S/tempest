@@ -203,6 +203,7 @@ Post-step line map: `identity.go:29` (`identityIDForAccount`),
 `profile.go:292` (`applyProfileToUserInfo`, unchanged from M3-03).
 
 No `.capnp` change, so no schema or importer work. `UserInfo.identity @7`
-stays unset: the bridge only consults it for request sessions and
-`saveIdentityCaps`, which is powerbox territory (`M4-04`). `make test-app` and
+stayed unset here: the bridge only consults it for request sessions and
+`saveIdentityCaps`, which is powerbox territory (`M4-04`); `M17-15` later set
+it to the acting user's session-scoped Identity capability. `make test-app` and
 `./scripts/run-tests.sh` pass.
