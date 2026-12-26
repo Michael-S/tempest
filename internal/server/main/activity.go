@@ -158,11 +158,12 @@ func recordActivity(
 // accountIDForIdentity maps an Identity capability back to its account. It
 // only resolves identities minted by this server (identityImpl); an identity
 // from another server, a proxy, or a foreign implementation is not guessable
-// and is skipped, exactly as SandstormApi.getIdentityId treats one.
+// and is skipped, exactly as SandstormApi.getIdentityId treats one. An
+// identity handed to a session that has since ended is refused as well
+// (M17-15 R4).
 //
-// No code path hands an app an Identity capability yet (the powerbox picker
-// offers grains, not contacts), so today an app can only resolve identities it
-// was given by a future contacts feature; the actor and grain owner paths do
+// Apps receive the acting user's Identity in UserInfo.identity (M17-15), so a
+// mention of that identity resolves here; the actor and grain owner paths do
 // not depend on it.
 func accountIDForIdentity(id identity.Identity) (types.AccountID, bool) {
 	if !capnp.Client(id).IsValid() {
@@ -175,7 +176,7 @@ func accountIDForIdentity(id identity.Identity) (types.AccountID, bool) {
 		return "", false
 	}
 	impl, ok := srv.(identityImpl)
-	if !ok {
+	if !ok || impl.session.isRevoked() {
 		return "", false
 	}
 	return impl.accountID, true

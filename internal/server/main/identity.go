@@ -3,8 +3,10 @@ package servermain
 import (
 	"context"
 	"crypto/sha256"
+	"sync"
 
 	"capnproto.org/go/capnp/v3"
+	"capnproto.org/go/capnp/v3/exc"
 	"zenhack.net/go/tempest/capnp/identity"
 	"zenhack.net/go/tempest/capnp/util"
 	"zenhack.net/go/tempest/internal/common/types"
@@ -42,9 +44,51 @@ type identityImpl struct {
 	profile   identity.Profile
 	accountID types.AccountID
 	server    *server
+
+	// session, when non-nil, is the app session this capability was handed
+	// to in UserInfo.identity (M17-15). SessionContext.Shutdown revokes it,
+	// so a capability the app kept after the session ended refuses calls.
+	session *identitySession
+}
+
+// identitySession is the revocation state of one session-scoped Identity
+// capability. It is shared by the capability and the session context so
+// ending the session drops the capability (M17-15 R4).
+type identitySession struct {
+	mu      sync.Mutex
+	revoked bool
+}
+
+// revoke marks the session ended. It is idempotent and nil-safe.
+func (s *identitySession) revoke() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.revoked = true
+	s.mu.Unlock()
+}
+
+// isRevoked reports whether the session that owns the capability has ended.
+// A nil session means the capability is not session-scoped (identityForAccount
+// callers such as powerbox contacts and tests).
+func (s *identitySession) isRevoked() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.revoked
+}
+
+func identitySessionRevokedError() error {
+	return exc.New(exc.Failed, "Identity", "this identity capability is no longer valid")
 }
 
 func (id identityImpl) GetProfile(ctx context.Context, p identity.Identity_getProfile) error {
+	if id.session.isRevoked() {
+		return identitySessionRevokedError()
+	}
 	res, err := p.AllocResults()
 	if err != nil {
 		return err
@@ -120,9 +164,21 @@ func (s *server) identityForAccount(tx database.Tx, accountID types.AccountID) (
 	if err != nil {
 		return identity.Identity{}, err
 	}
+	return s.identityForProfile(accountID, profile, nil), nil
+}
+
+// identityForProfile builds an Identity capability from an already-read
+// profile. session, when non-nil, is the app session the capability is handed
+// to in UserInfo.identity; the session's Shutdown revokes it (M17-15 R4).
+func (s *server) identityForProfile(
+	accountID types.AccountID,
+	profile identity.Profile,
+	session *identitySession,
+) identity.Identity {
 	return identity.Identity_ServerToClient(identityImpl{
 		profile:   profile,
 		accountID: accountID,
 		server:    s,
-	}), nil
+		session:   session,
+	})
 }

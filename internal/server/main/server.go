@@ -1273,7 +1273,7 @@ func (s *server) getWebSessionWithOptions(
 	// The profile is also part of every new session's UserInfo. Read it
 	// here, outside the keyed session thunk, so a changed name is visible
 	// to the next session and not cached with the grain's container.
-	profile, err := s.accountProfile(accountID)
+	profile, accountDisabled, err := s.accountProfile(accountID)
 	if err != nil {
 		return websession.WebSession{}, err
 	}
@@ -1383,6 +1383,7 @@ func (s *server) getWebSessionWithOptions(
 				opened:        &openedViews{},
 				subs:          newSessionWatch(s, accountID, sess.GrainID, len(permissions)),
 				caps:          newAttenuatedCapRegistry(),
+				identity:      &identitySession{},
 			}
 			var sessionCtx hacksession.HackSessionContext
 			if sess.Powerbox != nil {
@@ -1414,7 +1415,20 @@ func (s *server) getWebSessionWithOptions(
 				for i, granted := range permissions {
 					userPermissions.Set(i, granted)
 				}
-				return s.applyProfileToUserInfo(userInfo, accountID, profile)
+				if err := s.applyProfileToUserInfo(userInfo, accountID, profile); err != nil {
+					return err
+				}
+				// M17-15: hand the acting user's Identity capability to the
+				// app. A disabled account gets none (R4), and the capability
+				// is revoked when the session ends (sessionCtxImpl.Shutdown).
+				if !accountDisabled {
+					if err := userInfo.SetIdentity(
+						s.identityForProfile(accountID, profile, baseCtx.identity),
+					); err != nil {
+						return err
+					}
+				}
+				return nil
 			}
 			var webSession websession.WebSession
 			switch {
@@ -1580,20 +1594,29 @@ func (s *server) grainPermissionsDigest(grainID types.GrainID, accountID types.A
 	return permissionsDigest(tx, accountID, grainID)
 }
 
-// accountProfile reads an account's stored profile in a short transaction.
-// It is used on the web-session path, where reading the profile with the
-// grain transaction would hold a lock across the container handshake.
-func (s *server) accountProfile(accountID types.AccountID) (identity.Profile, error) {
+// accountProfile reads an account's stored profile and whether an admin
+// disabled the account, in a short transaction. It is used on the web-session
+// path, where reading the profile with the grain transaction would hold a lock
+// across the container handshake. A disabled account gets no Identity
+// capability in new sessions (M17-15 R4).
+func (s *server) accountProfile(accountID types.AccountID) (identity.Profile, bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return identity.Profile{}, err
+		return identity.Profile{}, false, err
 	}
 	defer tx.Rollback()
 	profile, err := tx.AccountProfile(accountID)
 	if errors.Is(err, database.ErrNoSuchAccount) {
-		return identity.Profile{}, ErrNoAccess
+		return identity.Profile{}, false, ErrNoAccess
 	}
-	return profile, err
+	if err != nil {
+		return identity.Profile{}, false, err
+	}
+	disabled, err := tx.AccountDisabled(accountID)
+	if err != nil {
+		return identity.Profile{}, false, err
+	}
+	return profile, disabled, nil
 }
 
 // grainTrashed reports whether the grain is in the trash. A missing grain is

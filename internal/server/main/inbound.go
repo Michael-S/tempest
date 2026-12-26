@@ -353,7 +353,7 @@ func (s *server) ensureHackEmailSession(ctx context.Context, grainID types.Grain
 	if owner == "" {
 		return hacksession.HackEmailSession{}, errors.New("grain has no owner")
 	}
-	profile, err := s.accountProfile(owner)
+	profile, accountDisabled, err := s.accountProfile(owner)
 	if err != nil {
 		return hacksession.HackEmailSession{}, err
 	}
@@ -389,6 +389,7 @@ func (s *server) ensureHackEmailSession(ctx context.Context, grainID types.Grain
 	}
 
 	mainViewPtr := s.currentGrainMainViewPtr(grainID)
+	sessIdentity := &identitySession{}
 	sessionCtx := hacksession.HackSessionContext_ServerToClient(sessionCtxImpl{
 		perms:     permissions,
 		accountID: owner,
@@ -398,6 +399,7 @@ func (s *server) ensureHackEmailSession(ctx context.Context, grainID types.Grain
 		opened:    &openedViews{},
 		subs:      newSessionWatch(s, owner, grainID, permCount),
 		caps:      newAttenuatedCapRegistry(),
+		identity:  sessIdentity,
 	})
 	newSessionFut, rel := view.NewSession(ctx, func(p grain.UiView_newSession_Params) error {
 		userInfo, err := p.NewUserInfo()
@@ -416,6 +418,15 @@ func (s *server) ensureHackEmailSession(ctx context.Context, grainID types.Grain
 		}
 		if err := s.applyProfileToUserInfo(userInfo, owner, profile); err != nil {
 			return err
+		}
+		// M17-15: the owner's Identity capability, unless the account is
+		// disabled; revoked when the session context shuts down.
+		if !accountDisabled {
+			if err := userInfo.SetIdentity(
+				s.identityForProfile(owner, profile, sessIdentity),
+			); err != nil {
+				return err
+			}
 		}
 		p.SetSessionType(hacksession.HackEmailSession_TypeID)
 		_ = p.SetContext(grain.SessionContext(sessionCtx))

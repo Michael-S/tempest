@@ -54,6 +54,9 @@ type fakeMainView struct {
 	gotDisplayName, gotHandle, gotPictureURL string
 	gotPronouns                              identity.Profile_Pronouns
 	gotIdentityID                            []byte
+	// gotIdentity is the UserInfo.identity capability passed to the most
+	// recent newSession call (M17-15), held with an extra reference.
+	gotIdentity identity.Identity
 	// restoreFunc, when set, is what MainView.restore returns for a saved
 	// object. The object id it receives points into the call's message and
 	// is only valid during the call, so it is passed through rather than
@@ -232,6 +235,10 @@ func (v *fakeMainView) NewSession(ctx context.Context, p grain.UiView_newSession
 		return err
 	}
 	v.gotIdentityID = append([]byte(nil), v.gotIdentityID...)
+	if v.gotIdentity.IsValid() {
+		v.gotIdentity.Release()
+	}
+	v.gotIdentity = userInfo.Identity().AddRef()
 	if v.gotContext.IsValid() {
 		v.gotContext.Release()
 	}

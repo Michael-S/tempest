@@ -414,6 +414,16 @@ func copyUserInfoWithPermissions(
 				}
 			}
 		}
+		// M17-15: keep the acting user's Identity capability on attenuated
+		// sessions too. AddRef because SetIdentity steals the reference and
+		// src's message still owns its own.
+		if src.HasIdentity() {
+			if id := src.Identity(); id.IsValid() {
+				if err := dst.SetIdentity(id.AddRef()); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	perms, err := dst.NewPermissions(int32(len(eff)))
 	if err != nil {

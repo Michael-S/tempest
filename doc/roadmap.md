@@ -19,13 +19,13 @@ the `/admin/transfers` policy page), `M17-10` (idle grain standby with
 transparent wake-on-request), `M17-11` (grain standby settings UI, admin
 timeout controls and status), `M17-12` (full powerbox provider parity:
 provider sessions, create-new/offer/manifest-API sources, quality/specificity
-matching), `M17-13` (cross-grain powerbox offers and claim attenuation) and
-`M17-14` (`SandstormApi.shareCap` membrane) are implemented and the rest is
+matching), `M17-13` (cross-grain powerbox offers and claim attenuation),
+`M17-14` (`SandstormApi.shareCap` membrane) and `M17-15` (Identity capability
+handoff to app sessions) are implemented and the rest is
 not implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
-Identity
-handoff, live-connection revocation, multi-view keyrings, legacy ApiSession,
+live-connection revocation, multi-view keyrings, legacy ApiSession,
 UDP networking, guest account conversion, a full `spk` CLI, admin system-log
 download, organization administration, bundle installation/default channels,
 alternative init support, and ARM64 sandbox support. See "M17 Sandstorm parity
@@ -107,8 +107,9 @@ Known app-facing gaps (tracked in `doc/develop/api-compat.md`):
 - Powerbox claim attenuation is partial and mints no SturdyRef; apps persist
   with `SandstormApi.save`.
 - `IpNetwork.getUdpPort` (UDP).
-- Activity/notification identity mentions require an `Identity` capability that
-  is not yet handed to apps.
+- No contact picker/powerbox Identity source: apps receive the acting user's
+  `Identity` capability in `UserInfo.identity`, so they can mention identities
+  they were handed but cannot enumerate other accounts.
 - Guest-to-account conversion (`convertAnonymous`/`mergeAccounts`).
 
 # User interface

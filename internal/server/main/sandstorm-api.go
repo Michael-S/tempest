@@ -757,6 +757,9 @@ func (sandstormApiImpl) GetIdentityId(_ context.Context, p grain.SandstormApi_ge
 		return exc.New(exc.Unimplemented, "SandstormApi",
 			"getIdentityId: identity is from another server")
 	}
+	if id.session.isRevoked() {
+		return identitySessionRevokedError()
+	}
 	res, err := p.AllocResults()
 	if err != nil {
 		return err

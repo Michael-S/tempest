@@ -63,6 +63,12 @@ type sessionCtxImpl struct {
 	// references. nil is valid in unit tests (no registration, checks still
 	// enforced).
 	caps *attenuatedCapRegistry
+
+	// identity is the revocation state of the Identity capability handed to
+	// this session in UserInfo.identity (M17-15). Shutdown revokes it so a
+	// capability the app kept does not outlive the session. nil is valid in
+	// unit tests and for sessions that were given no identity.
+	identity *identitySession
 }
 
 func (c sessionCtxImpl) GetSharedPermissions(ctx context.Context, p grain.SessionContext_getSharedPermissions) error {
@@ -83,6 +89,9 @@ func (c sessionCtxImpl) Shutdown() {
 	if c.caps != nil {
 		c.caps.revokeAll("shutdown")
 	}
+	// M17-15 R4: the Identity capability handed to the app in UserInfo must
+	// not outlive the session.
+	c.identity.revoke()
 }
 
 func (c sessionCtxImpl) TieToUser(ctx context.Context, p grain.SessionContext_tieToUser) error {

@@ -34,7 +34,9 @@ it is not a claim that the third-party package was run end to end here.
   named account grants (`addGrant`, `listGrants`, `removeGrant`), permissions
   union and re-resolution, organization domain policy, guest/anonymous
   identities (no account conversion).
-- **Identity/session:** `UserInfo` profile fields, `identityId = sha256(accountId)`
+- **Identity/session:** `UserInfo` profile fields, `UserInfo.identity`
+  (session-scoped Identity capability for the acting user, revoked when the
+  session ends and omitted for disabled accounts), `identityId = sha256(accountId)`
   (32 bytes), `SandstormApi.getIdentityId`, tab ids, `getSessionId`,
   `getSharedPermissions().subscribe` live permission updates (`M4-02b`), logout
   and session revocation.
@@ -128,7 +130,7 @@ it is not a claim that the third-party package was run end to end here.
 | Cross-grain powerbox offers | implemented | `ExternalApi.acceptOfferInto @9` / the shell `targetGrainId` field attach an offered `UiView` to another grain the caller owns (grain-owned `sturdyRefs` row, live grant stored as the permission cap); `SandstormApi.listAttachedCapabilities @12` and cross-grain `restore` deliver it through an attenuation membrane (Tempest-only extension, no Sandstorm equivalent). |
 | Per-view keyring rows | limited | `AccountGrainPermissions` counts root keyring entries; rows written by `openView` are not separately surfaced as second grain-list entries (the grain list joins `grains`). |
 | Capabilities on an already-open connection | not revoked | Revoking a stored sturdyRef does not drop capabilities already handed to an open capnp connection; it keeps them until it closes. New sessions and the tie membrane re-check grants. |
-| Activity `users[].identity` mentions | partial | Resolved only once an app is handed an `Identity` capability; nothing does today. Owner and `backgroundActivity` paths work. |
+| Activity `users[].identity` mentions | implemented | Apps receive the acting user's `Identity` capability in `UserInfo.identity` (M17-15); mentions of server-minted identities resolve to that account, while foreign, malformed or revoked identities are skipped. There is no contact picker/powerbox Identity source, so an app can only mention identities it was handed. |
 | Renamed grain title in the app | not visible | Matches upstream Sandstorm's open TODO; the app keeps the title it was given at session start. |
 | Inbound email (`M6-04`) | not implemented | Conditional plan item skipped; outbound email from apps and digests work. |
 | LDAP login (`M17-02`) | implemented | `/login/ldap` form login over `ldaps://`/StartTLS with `/admin/ldap` group-to-role mappings (admin mappings need confirmation; roles refresh each login). |
