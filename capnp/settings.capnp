@@ -577,4 +577,18 @@ const adminSettings: List(Setting) = [
     type = (text = void),
     default = (text = ""),
   ),
+
+  ( # Suspend idle grains and release their resources, waking them on the
+    # next request (M17-10). Read live by the standby sweep.
+    name = "GRAIN_STANDBY_ENABLED",
+    type = (bool = void),
+    default = (bool = true),
+  ),
+  ( # Idle duration before a grain is suspended, as a Go duration string
+    # (e.g. "30m"). Bounded to 1m..24h. A per-grain override on the grain
+    # wins. Read live by the standby sweep.
+    name = "GRAIN_STANDBY_TIMEOUT",
+    type = (text = void),
+    default = (text = "30m"),
+  ),
 ];

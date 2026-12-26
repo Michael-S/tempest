@@ -547,6 +547,39 @@ func TestImportGrainDiskQuotaDefault(t *testing.T) {
 	assert.Zero(t, rec.ProjectID, "project id is assigned by the first disk-quota pass, not import")
 }
 
+// TestImportGrainStandbyDefault covers M17-10's legacy-parity note: Sandstorm
+// has no per-grain standby timeout or disable setting, so
+// grains.standbyTimeout and grains.standbyDisabled stay NULL and imported
+// grains use the server-wide GRAIN_STANDBY_TIMEOUT / GRAIN_STANDBY_ENABLED
+// defaults.
+func TestImportGrainStandbyDefault(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id": "id_alice", "type": "account", "signupKey": true,
+		"profile": bson.M{"name": "Alice", "handle": "alice"},
+	})
+	writeCollection(t, snapshotDir, "packages", importTestPackage(t, "pkg123"))
+	writeCollection(t, snapshotDir, "grains", bson.M{
+		"_id":       "grain123",
+		"packageId": "pkg123",
+		"title":     "Imported Grain",
+		"userId":    "id_alice",
+	})
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	importOK(t, sqlitePath, snapshotDir)
+	db, err := database.OpenPath(sqlitePath)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	o, err := tx.GrainStandby("grain123")
+	require.NoError(t, err)
+	assert.Nil(t, o.TimeoutSeconds, "standbyTimeout must stay NULL (server default) on import")
+	assert.Nil(t, o.Disabled, "standbyDisabled must stay NULL (server default) on import")
+}
+
 // TestImportPackageDeletionBlockedWhileGrainExists covers M1-09's legacy
 // parity case: an imported app is global (owner NULL), so the server-side
 // uninstall rule makes it admin-only, and the imported grain still counts as

@@ -401,6 +401,9 @@ func validateValue(name, value string) error {
 				return fmt.Errorf("settings: TRANSFERS_MAX_BYTES must be a positive byte count, got %q", value)
 			}
 			return nil
+		case "GRAIN_STANDBY_TIMEOUT":
+			_, err := ParseStandbyTimeout(value)
+			return err
 		case "TRANSFERS_MAX_ACTIVE":
 			if value == "" {
 				return nil

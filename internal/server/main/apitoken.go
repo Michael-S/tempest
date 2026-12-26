@@ -248,6 +248,10 @@ func (s *server) serveAPIToken(
 		opts.fixed = true
 		opts.permissions = auth.token.Permissions
 	}
+	// The request is in flight for the grain until it finishes; the standby
+	// sweep must not suspend the container mid-request (M17-10 R2).
+	endStandby := s.beginGrainActivity(auth.grainID)
+	defer endStandby()
 	ws, err := s.getWebSessionWithOptions(req.Context(), wsp, sess, opts)
 	if errors.Is(err, ErrGrainTrashed) || errors.Is(err, ErrNoAccess) {
 		http.Error(w, "forbidden", http.StatusForbidden)

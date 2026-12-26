@@ -53,6 +53,7 @@ var migrations = []Migration{
 	{Version: 20, Description: "groupRoleMap", Up: upgradeGroupRoleMap},
 	{Version: 21, Description: "mailboxes", Up: upgradeMailboxes},
 	{Version: 22, Description: "transfers", Up: upgradeTransfers},
+	{Version: 23, Description: "grains.standbyTimeout/standbyDisabled", Up: upgradeGrainStandby},
 }
 
 // upgradeTransfers creates the server-to-server transfer tables (M17-08).
@@ -201,6 +202,16 @@ func upgradeGrainLimits(tx *sql.Tx) error {
 		return err
 	}
 	return addColumnIfMissing(tx, "grains", "cpuMax", "TEXT")
+}
+
+// upgradeGrainStandby adds the per-grain standby overrides (M17-10).
+// standbyTimeout is seconds (NULL = the GRAIN_STANDBY_TIMEOUT default);
+// standbyDisabled is 1/0 (NULL = the GRAIN_STANDBY_ENABLED default).
+func upgradeGrainStandby(tx *sql.Tx) error {
+	if err := addColumnIfMissing(tx, "grains", "standbyTimeout", "INTEGER"); err != nil {
+		return err
+	}
+	return addColumnIfMissing(tx, "grains", "standbyDisabled", "INTEGER")
 }
 
 // upgradeAPITokens creates the table behind API tokens (M6-03a).

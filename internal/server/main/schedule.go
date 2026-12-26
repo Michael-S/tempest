@@ -241,6 +241,12 @@ func (s *server) runScheduledJob(job database.ScheduledJob, now time.Time) {
 		return
 	}
 
+	// A running job is activity for the grain: the standby sweep must not
+	// suspend the container mid-job (M17-10 R2), and the job wakes a sleeping
+	// grain through grainMainView below.
+	endStandby := s.beginGrainActivity(job.GrainID)
+	defer endStandby()
+
 	view, err := s.grainMainView(ctx, job.GrainID)
 	if err != nil {
 		// The container could not be started. This is not the app's fault,

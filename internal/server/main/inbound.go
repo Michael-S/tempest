@@ -448,6 +448,11 @@ func (s *server) currentGrainMainViewPtr(grainID types.GrainID) *grainMainView {
 // deliverToHackEmailSession sends the parsed message through the app's
 // Sandstorm-compatible HackEmailSession receive capability (R8).
 func (s *server) deliverToHackEmailSession(ctx context.Context, grainID types.GrainID, parsed mail.ParsedMessage) error {
+	// Delivery is activity for the grain: it wakes a sleeping grain and the
+	// standby sweep must not suspend it mid-delivery (M17-10 R2).
+	endStandby := s.beginGrainActivity(grainID)
+	defer endStandby()
+
 	client, err := s.ensureHackEmailSession(ctx, grainID)
 	if err != nil {
 		return err

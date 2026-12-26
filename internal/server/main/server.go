@@ -244,6 +244,18 @@ type server struct {
 	grainResourcesDone     chan struct{}
 	grainResourcesInterval time.Duration
 
+	// Grain standby (M17-10). standby tracks idle time, in-flight requests
+	// and sleeping grains in memory; standbyCancel stops the sweep loop and
+	// standbyDone is closed when it exits, so Release can wait for it before
+	// releasing containers. keepalive is the same registry the ContainerSet
+	// uses, kept here so the sweep can read stayAwake leases without taking
+	// the state lock.
+	standby         *standbyState
+	standbyCancel   context.CancelFunc
+	standbyDone     chan struct{}
+	standbyInterval time.Duration
+	keepalive       *keepaliveRegistry
+
 	// interfaceMetrics holds the M9-06 per-interface request/byte counters.
 	// It is a value field with lazy map initialization so a minimal server
 	// value in a unit test is safe.
@@ -322,6 +334,7 @@ type containerStarter func(
 func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session.Store) *server {
 	keepalive := newKeepaliveRegistry()
 	stayAwakes := newStayAwakeRegistry(lg, keepalive, db)
+	standby := newStandbyState()
 	settingsLayer := settings.NewLayered(db)
 	s := &server{
 		cfg:          cfg,
@@ -340,6 +353,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 				keepalive:           keepalive,
 				stayAwakes:          stayAwakes,
 				settings:            settingsLayer,
+				standby:             standby,
 			},
 			grainSessions: make(map[grainSessionKey]grainSession),
 		}),
@@ -357,6 +371,10 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 		grainResourcesDone:     make(chan struct{}),
 		grainResourcesInterval: grainResourceSampleInterval,
 		eventStreamsClosed:     make(chan struct{}),
+		standby:                standby,
+		standbyDone:            make(chan struct{}),
+		standbyInterval:        grainStandbySweepInterval,
+		keepalive:              keepalive,
 	}
 	// M9-03: capture each grain's final cgroup usage just before the exit
 	// path removes its cgroup directory, so a stopped container keeps its
@@ -440,6 +458,11 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	resCtx, resCancel := context.WithCancel(context.Background())
 	s.grainResourcesCancel = resCancel
 	go s.grainResourceLoop(resCtx)
+	// M17-10: suspend idle grains and release their containers. The loop
+	// starts at the first tick; tests call sweepStandbyOnce directly.
+	standbyCtx, standbyCancel := context.WithCancel(context.Background())
+	s.standbyCancel = standbyCancel
+	go s.standbyLoop(standbyCtx)
 	// M17-08: incoming transfer workers derive from transferCtx; Release
 	// cancels it and waits for transferWG before closing the database.
 	s.transferCtx, s.transferStop = context.WithCancel(context.Background())
@@ -578,6 +601,12 @@ func (s *server) Handler() http.Handler {
 							"error", err)
 					}
 				}
+				// This request is in flight for the grain until it finishes:
+				// the standby sweep must not suspend the container under it
+				// (M17-10 R2). An idle open tab holds no request and does
+				// not defer standby.
+				endStandby := s.beginGrainActivity(sess.GrainID)
+				defer endStandby()
 				var wsp webSessionParams
 				wsp.FromRequest(s.cfg.HTTP, req)
 				// A grain over its disk quota refuses writes through the
@@ -1244,6 +1273,10 @@ func (s *server) getWebSessionWithOptions(
 		if _, ok := state.containers.containersByGrainID[sess.GrainID]; !ok {
 			state.containers.containersByGrainID[sess.GrainID] = c
 		}
+		// Waking a grain from standby: record it running so the next sweep
+		// measures idleness from now (M17-10 R4). ContainerSet.Start does
+		// the same for the real factory.
+		s.markGrainRunning(sess.GrainID)
 		webSessionThunk := thunk.Go(func() orerr.OrErr[websession.WebSession] {
 			mainView := grain.MainView(c.Bootstrap.AddRef())
 			defer mainView.Release()
@@ -1474,6 +1507,9 @@ func (s *server) dropGrainData(grainID types.GrainID) (container.Container, bool
 	s.state.With(func(st *serverState) {
 		st.containers.deleteRing(grainID)
 	})
+	if s.standby != nil {
+		s.standby.forget(grainID)
+	}
 	return killed, found
 }
 
@@ -1573,6 +1609,14 @@ func (s *server) Release() {
 		s.grainResourcesCancel()
 		<-s.grainResourcesDone
 		s.grainResourcesCancel = nil
+	}
+	// Stop the standby sweep (M17-10) before the database closes and before
+	// the containers are released: shutdown cleans up normally instead of
+	// suspending grains one by one (R5).
+	if s.standbyCancel != nil {
+		s.standbyCancel()
+		<-s.standbyDone
+		s.standbyCancel = nil
 	}
 	s.stayAwakes.close()
 	s.powerbox.releaseAll()

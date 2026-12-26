@@ -77,6 +77,12 @@ type ContainerSet struct {
 	// usage just before its cgroup directory is removed (M9-03). The server
 	// sets it to resourceSampler.recordFinal.
 	onCgroupExit func(types.GrainID, cgroup.Usage)
+
+	// standby tracks per-grain activity and sleeping state (M17-10). Start
+	// marks a grain running here so every container start path (web session,
+	// shell create, powerbox, scheduled job) wakes it from standby. It is
+	// shared with the server and guarded by its own lock.
+	standby *standbyState
 }
 
 // Acquire increments the grain's stay-awake count and returns a handle id for
@@ -192,6 +198,9 @@ func (cset *ContainerSet) Start(ctx context.Context, lg *slog.Logger, db databas
 	}.Start(ctx)
 	if err == nil {
 		cset.containersByGrainID[grainID] = c
+		if cset.standby != nil {
+			cset.standby.markRunning(grainID)
+		}
 		if old, ok := cset.views[grainID]; ok && old != view {
 			old.clear()
 		}

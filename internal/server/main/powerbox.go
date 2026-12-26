@@ -842,7 +842,10 @@ func beginPowerboxRequestForGrain(
 	}
 
 	// The app will use the capability, so the picked grain has to be
-	// running. Containers are started lazily; this is the first use.
+	// running. Containers are started lazily; this is the first use, and it
+	// wakes a sleeping grain (M17-10 R4) while the request is in flight.
+	endStandby := srv.beginGrainActivity(pickedGrain)
+	defer endStandby()
 	view, err := srv.currentGrainView(ctx, pickedGrain)
 	if err != nil {
 		return "", err

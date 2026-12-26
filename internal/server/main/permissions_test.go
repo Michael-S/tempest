@@ -19,6 +19,11 @@ func openTestDB(t *testing.T) database.DB {
 	t.Helper()
 	sqlDB, err := sql.Open("sqlite3", ":memory:")
 	require.NoError(t, err)
+	// Every pooled connection to :memory: is a separate, empty database.
+	// Background loops (the standby sweep, the notifier) query on their own
+	// goroutines, so keep the pool to the one connection the schema was
+	// created on.
+	sqlDB.SetMaxOpenConns(1)
 	db, err := database.InitDB(sqlDB)
 	require.NoError(t, err)
 	t.Cleanup(func() {

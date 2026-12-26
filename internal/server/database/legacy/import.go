@@ -747,6 +747,12 @@ func decodeGrainDoc(raw bson.Raw) (grainDoc, error) {
 // check, and grains.projectId stays NULL until the disk-quota pass assigns
 // one (project quotas are optional and filesystem-dependent). Covered by
 // TestImportGrainDiskQuotaDefault.
+//
+// Legacy import parity (M17-10): Sandstorm has no per-grain standby timeout
+// or disable setting, so grains.standbyTimeout and grains.standbyDisabled are
+// left NULL. Imported grains therefore use the server-wide
+// GRAIN_STANDBY_TIMEOUT / GRAIN_STANDBY_ENABLED defaults. Covered by
+// TestImportGrainStandbyDefault.
 func importGrains(snapshotDir string, tx database.Tx, summary *Summary) (map[types.GrainID]decodedGrainViewInfo, error) {
 	viewInfos := make(map[types.GrainID]decodedGrainViewInfo)
 	err := exn.Try0(func(throw exn.Thrower) {

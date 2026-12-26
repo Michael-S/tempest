@@ -392,6 +392,7 @@ func (s *server) createGrainFromPackage(
 				st.containers.containersByGrainID[grainID] = c
 			}
 		})
+		s.markGrainRunning(grainID)
 
 		dto = shellGrainDTO{
 			ID:           string(grainID),
