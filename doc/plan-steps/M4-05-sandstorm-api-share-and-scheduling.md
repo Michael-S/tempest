@@ -49,7 +49,9 @@ R1. **shareView**: create a sharing token for the grain (`M0-04`'s
      title. Keep it in memory; it is not persistent unless the cap is.
 R2. **shareCap**: return
    `exc.New(exc.Unimplemented, "SandstormApi.shareCap", "shareCap is not supported; use SessionContext.offer or shareView")`.
-   Document in `doc/powerbox.md`. Do not return a fake capability.
+   Document in `doc/powerbox.md`. Do not return a fake capability. (This was
+   the M4-05 behaviour; M17-14 has since replaced the stub with the
+   schema-faithful in-memory revocable membrane, below.)
 R3. **stayAwake**: implement a keepalive refcount in `ContainerSet`:
    - `Acquire(grainID) (handleID, error)` increments; `Release(handleID)`
      decrements
@@ -278,3 +280,14 @@ staying alive after the tab closes, and a scheduled job firing in a real app —
 were **not run**: they need an installed `make install` layout with the sandbox
 launcher, which this tree does not have. The behaviour is covered by the unit
 tests above at the `SandstormApi` seam, not by an end-to-end browser check.
+
+### Later change: shareCap (M17-14)
+
+`M17-14` replaced the `shareCap` `Unimplemented` stub with the schema-faithful
+in-memory revocable membrane in `internal/server/main/sharecap.go` (the schema
+method has only `cap` and `displayInfo`; it returns a forwarding membrane and a
+petname-bearing `SharingLink`, revokes on link drop/grain trash/owner change,
+applies the org link policy and writes a `capability.share` audit row, and
+creates no grant or token rows). `TestShareCapReturnsUnimplementedWithMessage`
+was replaced by the M17-14 tests in `sharecap_test.go`; see
+`M17-14-powerbox-share-cap.md`.

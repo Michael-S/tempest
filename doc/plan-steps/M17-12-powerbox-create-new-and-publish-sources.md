@@ -300,7 +300,8 @@ R6. Implement create-new and offer-provider flows, and manifest `PowerboxApi`
 
 R7. Keep direct `SessionContext.request` unimplemented with the existing
    message; document that postMessage + `claimRequest`/`fulfillRequest` is the
-   contract (as upstream). Keep `shareCap` unimplemented until M17-14.
+   contract (as upstream). `shareCap` stayed unimplemented in this step and
+   M17-14 has since implemented it.
 
 R8. Add tests for lookup/matching, provider selection, fulfillRequest,
    create-new with/without an offer, manifest PowerboxApi dispatch, decline/

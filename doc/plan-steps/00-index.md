@@ -205,7 +205,7 @@ name; look the table up in the migration that creates it.
 | `M17-11` | implemented |
 | `M17-12` | implemented |
 | `M17-13` | implemented |
-| `M17-14` | planned |
+| `M17-14` | implemented |
 | `M17-15` | planned |
 | `M17-16` | planned |
 | `M17-17` | planned |
@@ -840,8 +840,10 @@ Notes on ordering that differ from the plan's numbering:
   mints an ordinary sharing token (the app's view permissions minus
   `deniedPermissions`, subject to M3-08's org link policy), returns the same
   `UiView` capability and an in-memory `ViewSharingLink` whose `Shutdown`
-  revokes the token; `shareCap` returns the documented `Unimplemented` and is
-  written up in `doc/powerbox.md`. `stayAwake` holds a per-grain keepalive
+  revokes the token; `shareCap` originally returned the documented
+  `Unimplemented` (written up in `doc/powerbox.md`) and `M17-14` has since
+  replaced it with the schema-faithful in-memory revocable membrane (below).
+  `stayAwake` holds a per-grain keepalive
   (`ContainerSet.Acquire`/`ReleaseKeepalive`, R3's `Release` name was taken by
   the container shutdown) and registers the app's `OngoingNotification` in an
   registry (`internal/server/main/stayawake.go`) with a 24 h safety expiry:
@@ -3395,7 +3397,7 @@ server work must pass `make build`, `./scripts/run-tests.sh`, and
 | `M17-11` | `M17-11-grain-standby-ui-and-settings.md` | Standby status, per-grain/admin timeout controls | P2 | M17-10 |
 | `M17-12` | `M17-12-powerbox-create-new-and-publish-sources.md` | Full powerbox provider parity: provider sessions (`newRequestSession`/`newOfferSession`/`fulfillRequest`), manifest APIs (provider-side ApiSession), create-new/offer providers, quality/specificity matching | P1 | M4-04a, M4-04b, M4-04c |
 | `M17-13` | `M17-13-powerbox-cross-grain-offers-and-attenuation.md` | Cross-grain offers, persisted views, attenuated claims | P1 | M17-12 |
-| `M17-14` | `M17-14-powerbox-share-cap.md` | Implement `SandstormApi.shareCap` on shared grant/link rules | P1 | M17-12 |
+| `M17-14` | `M17-14-powerbox-share-cap.md` | Implement schema-faithful `SandstormApi.shareCap` revocable membrane | P1 | M17-12 |
 | `M17-15` | `M17-15-identity-capability-handoff.md` | Hand Identity capability to app sessions; activity mentions resolve | P1 | M4-01, M4-06a |
 | `M17-16` | `M17-16-open-connection-revocation.md` | Invalidate capabilities on already-open app connections | P1 | M4-03b |
 | `M17-17` | `M17-17-multiview-keyring-model.md` | First-class per-view keyring rows/backfill and listing queries | P1 | M4-02b, M1-02a |
@@ -3584,8 +3586,23 @@ Ordering notes:
   refused), empty/all-false masks keep the existing tied behavior, and
   `sessionCtxImpl.close`/`Shutdown` revoke the per-session membranes. The shell
   offer modal gains a target picker over owned live grains and `shellGrainDTO`
-  carries `owned`. `M17-14` is next in plan order. See `M17-13`'s
+  carries `owned`. `M17-14` followed it (below). See `M17-13`'s
   Implementation notes.
+- `M17-14` (SandstormApi.shareCap) is implemented using the recorded
+  recommendations (formerly in `design_choices.md`, now folded into its step
+  file and the handoff deleted): the schema `shareCap @2` has only `cap` and
+  `displayInfo`, so `ShareCap` returns a generic in-memory forwarding membrane
+  (`internal/server/main/sharecap.go`) plus a `SharingLink` whose petname is
+  the folded display title (fallback grain title); dropping the link,
+  connection/container teardown, grain trash/purge or owner change revokes the
+  membrane (grain liveness/ownership re-checked per call); it is grain-owner
+  scoped with `canCreateSharingLink` org-policy refusal and writes one
+  `capability.share` audit row (actor owner, target grain id, detail folded
+  title); it creates no grants/tokens/sturdyRefs, stores no plaintext token and
+  is not persistent (no migration or importer/parity change). Tests are in
+  `sharecap_test.go`; `doc/powerbox.md`, `doc/develop/api-compat.md` and
+  `doc/roadmap.md` updated in the code commit. `M17-15` is next in plan order.
+  See `M17-14`'s Implementation notes.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
