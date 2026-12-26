@@ -13,6 +13,7 @@ const FIXED_ROUTES = {
   sharing: "sharing",
   published: "published",
   "api-tokens": "api-tokens",
+  transfers: "transfers",
   "account/sessions": "account/sessions",
   "account/profile": "account/profile",
   activity: "activity",

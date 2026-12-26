@@ -30,6 +30,7 @@ import "./views/open_grains.js";
 import "./views/published.js";
 import "./views/redeem.js";
 import "./views/sharing.js";
+import "./views/transfers.js";
 
 const shellActions = { sendLoginEmail, navigateToLoginToken };
 

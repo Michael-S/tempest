@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="/style.css" />
+<title>{{T "admin.transfers.title"}}</title>
+</head>
+<body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
+<h1>{{T "admin.transfers.title"}}</h1>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin">{{T "nav.administration"}}</a></p></nav>
+<p>{{T "admin.transfers.explain"}}</p>
+
+<h2>{{T "admin.transfers.status_title"}}</h2>
+<p>{{T "admin.transfers.active_counts" .ActiveOutgoing .ActiveIncoming .ActiveTotal}}</p>
+{{if .Offline}}<p><strong>{{T "admin.transfers.offline_note"}}</strong></p>{{end}}
+
+<h2>{{T "admin.transfers.policy_title"}}</h2>
+<p>{{T "admin.transfers.policy_explain"}}</p>
+<form action="/admin/transfers" method="post">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  <p>
+    <label for="transfers-enabled">{{T "admin.transfers.policy_enabled"}}</label>
+    <input id="transfers-enabled" type="checkbox" name="enabled" value="true" {{if .PolicyEnabled}}checked{{end}} />
+  </p>
+  <p>
+    <label for="transfers-allow-private">{{T "admin.transfers.policy_allow_private"}}</label>
+    <input id="transfers-allow-private" type="checkbox" name="allow_private" value="true" {{if .PolicyAllowPrivate}}checked{{end}} />
+  </p>
+  <p>
+    <label for="transfers-max-bytes">{{T "admin.transfers.policy_max_bytes"}}</label>
+    <input id="transfers-max-bytes" type="text" inputmode="numeric" name="max_bytes" value="{{.MaxBytes}}" />
+    <small>{{T "admin.transfers.policy_default" .DefaultMaxBytes}}</small>
+  </p>
+  <p>
+    <label for="transfers-max-active">{{T "admin.transfers.policy_max_active"}}</label>
+    <input id="transfers-max-active" type="text" inputmode="numeric" name="max_active" value="{{.MaxActive}}" />
+    <small>{{T "admin.transfers.policy_default" .DefaultMaxActive}}</small>
+  </p>
+  <p>
+    <label for="transfers-allowed-hosts">{{T "admin.transfers.policy_allowed_hosts"}}</label>
+    <input id="transfers-allowed-hosts" type="text" name="allowed_hosts" value="{{.AllowedHosts}}" />
+    <small>{{T "admin.transfers.policy_allowed_hosts_help"}}</small>
+  </p>
+  <p><button type="submit">{{T "admin.transfers.policy_save"}}</button></p>
+</form>
+
+<h2>{{T "admin.transfers.failures_title"}}</h2>
+<p>{{T "admin.transfers.failures_note"}}</p>
+{{if .Failures}}
+<table>
+<thead><tr>
+  <th scope="col">{{T "admin.transfers.col_time"}}</th>
+  <th scope="col">{{T "admin.transfers.col_direction"}}</th>
+  <th scope="col">{{T "admin.transfers.col_peer"}}</th>
+  <th scope="col">{{T "admin.transfers.col_grain"}}</th>
+  <th scope="col">{{T "admin.transfers.col_reason"}}</th>
+</tr></thead>
+<tbody>
+{{range .Failures}}<tr>
+  <td>{{.CreatedAt}}</td>
+  <td>{{.Direction}}</td>
+  <td>{{if .Host}}<code>{{.Host}}</code>{{end}}</td>
+  <td>{{.Title}} <code>{{.GrainID}}</code></td>
+  <td>{{.Reason}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>{{T "admin.transfers.no_failed_grains"}}</p>{{end}}
+
+{{if .FailedTransfers}}
+<h3>{{T "admin.transfers.failed_transfers_title"}}</h3>
+<table>
+<thead><tr>
+  <th scope="col">{{T "admin.transfers.col_time"}}</th>
+  <th scope="col">{{T "admin.transfers.col_direction"}}</th>
+  <th scope="col">{{T "admin.transfers.col_peer"}}</th>
+  <th scope="col">{{T "admin.transfers.col_error"}}</th>
+</tr></thead>
+<tbody>
+{{range .FailedTransfers}}<tr>
+  <td>{{.CreatedAt}}</td>
+  <td>{{.Direction}}</td>
+  <td>{{if .Host}}<code>{{.Host}}</code>{{end}}</td>
+  <td>{{.Error}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}
+</main>
+</body>
+</html>

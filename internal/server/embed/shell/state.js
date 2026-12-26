@@ -155,6 +155,30 @@ function initialState() {
     // confirmation modal.
     grainSettings: initialGrainSettings(),
     apiTokenShown: "",
+    // Grain transfers page (M17-09).
+    transfers: [],
+    transfersLoaded: false,
+    transfersError: "",
+    transfersPolicy: {
+      enabled: true,
+      offline: false,
+      maxActive: 1,
+      allowPrivate: false,
+    },
+    transferOwnedGrains: [],
+    transferOwnedGrainsLoaded: false,
+    transferOutgoingBusy: false,
+    transferSelectedGrains: {},
+    transferDestination: "",
+    transferShown: null,
+    transferIncomingSource: "",
+    transferIncomingToken: "",
+    transferIncomingPreview: [],
+    transferIncomingPreviewed: false,
+    transferIncomingSelected: {},
+    transferIncomingError: "",
+    transferIncomingBusy: false,
+    transferPolling: false,
     // Activity feed, unread bell and ongoing-notification strip (M12-15).
     activityFeed: [],
     activityLoaded: false,
@@ -3286,6 +3310,573 @@ export async function revokeAPIToken(id) {
   await loadAPITokens();
   return true;
 }
+
+// ---------------------------------------------------------------------------
+// Grain transfers page (M17-09). The server returns per-grain statuses and the
+// live transfer policy; the shell never infers state from timing. A token is
+// only ever held in transferShown (the once-only creation response) and is
+// never read back from history.
+
+export const TRANSFER_POLL_MS = 2000;
+
+let transferPollGeneration = 0;
+
+function normalizeTransferGrain(raw) {
+  const g = raw && typeof raw === "object" ? raw : {};
+  return {
+    grainId: String(g.grainId ?? ""),
+    title: String(g.title ?? ""),
+    appId: String(g.appId ?? ""),
+    appVersion: Number(g.appVersion) || 0,
+    packageId: String(g.packageId ?? ""),
+    size: Number(g.size) || 0,
+    lastUsed: Number(g.lastUsed) || 0,
+    status: String(g.status ?? ""),
+    reason: String(g.reason ?? ""),
+    localGrainId: String(g.localGrainId ?? ""),
+  };
+}
+
+function normalizeTransfer(raw) {
+  const tr = raw && typeof raw === "object" ? raw : {};
+  return {
+    id: String(tr.id ?? ""),
+    direction: String(tr.direction ?? ""),
+    status: String(tr.status ?? ""),
+    source: String(tr.source ?? ""),
+    destination: String(tr.destination ?? ""),
+    createdAt: String(tr.createdAt ?? ""),
+    expiresAt: String(tr.expiresAt ?? ""),
+    completedAt: String(tr.completedAt ?? ""),
+    cancelledAt: String(tr.cancelledAt ?? ""),
+    error: String(tr.error ?? ""),
+    grains: Array.isArray(tr.grains)
+      ? tr.grains.map(normalizeTransferGrain)
+      : [],
+  };
+}
+
+function normalizeTransferPolicy(raw) {
+  const p = raw && typeof raw === "object" ? raw : {};
+  return {
+    enabled: p.enabled !== false,
+    offline: !!p.offline,
+    maxActive: Number(p.maxActive) > 0 ? Number(p.maxActive) : 1,
+    allowPrivate: !!p.allowPrivate,
+  };
+}
+
+export function resetTransfers(st = state) {
+  transferPollGeneration += 1;
+  st.transfers = [];
+  st.transfersLoaded = false;
+  st.transfersError = "";
+  st.transfersPolicy = {
+    enabled: true,
+    offline: false,
+    maxActive: 1,
+    allowPrivate: false,
+  };
+  st.transferOwnedGrains = [];
+  st.transferOwnedGrainsLoaded = false;
+  st.transferOutgoingBusy = false;
+  st.transferSelectedGrains = {};
+  st.transferDestination = "";
+  st.transferShown = null;
+  st.transferIncomingSource = "";
+  st.transferIncomingToken = "";
+  st.transferIncomingPreview = [];
+  st.transferIncomingPreviewed = false;
+  st.transferIncomingSelected = {};
+  st.transferIncomingError = "";
+  st.transferIncomingBusy = false;
+  st.transferPolling = false;
+}
+
+export function transferIsActive(tr) {
+  if (!tr || typeof tr !== "object") {
+    return false;
+  }
+  if (tr.direction === "outgoing") {
+    return tr.status === "active";
+  }
+  if (tr.status === "pending" || tr.status === "running") {
+    return true;
+  }
+  return (Array.isArray(tr.grains) ? tr.grains : []).some(
+    (g) =>
+      g &&
+      (g.status === "pending" ||
+        g.status === "downloading" ||
+        g.status === "restoring")
+  );
+}
+
+// maybeScheduleTransferPoll keeps the page's per-grain progress fresh while
+// any incoming transfer still has work left. The timer is unref'd so Node tests
+// never hang on it, and a generation counter invalidates stale chains after a
+// logout or reset.
+export function maybeScheduleTransferPoll(st = state) {
+  if (!hasUserSession(st)) {
+    st.transferPolling = false;
+    return;
+  }
+  const active = (Array.isArray(st.transfers) ? st.transfers : []).some(
+    transferIsActive
+  );
+  if (!active) {
+    st.transferPolling = false;
+    return;
+  }
+  if (st.transferPolling) {
+    return;
+  }
+  st.transferPolling = true;
+  const generation = ++transferPollGeneration;
+  const scheduleNext = () => {
+    const timer = setTimeout(tick, TRANSFER_POLL_MS);
+    if (timer && typeof timer.unref === "function") {
+      timer.unref();
+    }
+  };
+  const tick = async () => {
+    if (generation !== transferPollGeneration || !hasUserSession()) {
+      if (generation === transferPollGeneration) {
+        state.transferPolling = false;
+      }
+      return;
+    }
+    if (
+      !(Array.isArray(state.transfers) ? state.transfers : []).some(
+        transferIsActive
+      )
+    ) {
+      state.transferPolling = false;
+      return;
+    }
+    await loadTransfers();
+    if (generation !== transferPollGeneration) {
+      return;
+    }
+    if (
+      (Array.isArray(state.transfers) ? state.transfers : []).some(
+        transferIsActive
+      )
+    ) {
+      scheduleNext();
+    } else {
+      state.transferPolling = false;
+    }
+  };
+  scheduleNext();
+}
+
+export async function loadTransfers() {
+  if (!hasUserSession()) {
+    resetTransfers();
+    return false;
+  }
+  try {
+    const data = await apiFetch("/transfers");
+    if (!data || typeof data !== "object" || !Array.isArray(data.transfers)) {
+      dispatch({ type: "AddError", error: l10nText("errors.transfers_read") });
+      return false;
+    }
+    dispatch({
+      type: "TransfersLoaded",
+      transfers: data.transfers.map(normalizeTransfer),
+      policy: normalizeTransferPolicy(data),
+    });
+    return true;
+  } catch (err) {
+    dispatch({
+      type: "AddError",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+}
+
+export async function loadTransferOwnedGrains() {
+  if (!hasUserSession()) {
+    return false;
+  }
+  if (!state.transfersPolicy || !state.transfersPolicy.enabled) {
+    dispatch({ type: "TransferOwnedGrainsLoaded", grains: [] });
+    return true;
+  }
+  try {
+    const data = await apiFetch("/transfers/outgoing/grains");
+    if (!data || typeof data !== "object" || !Array.isArray(data.grains)) {
+      dispatch({
+        type: "AddError",
+        error: l10nText("errors.transfers_grains"),
+      });
+      return false;
+    }
+    dispatch({
+      type: "TransferOwnedGrainsLoaded",
+      grains: data.grains.map((raw) => {
+        const g = raw && typeof raw === "object" ? raw : {};
+        return {
+          id: String(g.id ?? ""),
+          title: String(g.title ?? ""),
+          appId: String(g.appId ?? ""),
+          appVersion: Number(g.appVersion) || 0,
+          packageId: String(g.packageId ?? ""),
+          size: Number(g.size) || 0,
+        };
+      }),
+    });
+    return true;
+  } catch (err) {
+    dispatch({
+      type: "AddError",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+}
+
+// loadTransfersPage loads the history/policy and, when allowed, the outgoing
+// grain picker.
+export async function loadTransfersPage() {
+  if (!hasUserSession()) {
+    resetTransfers();
+    return false;
+  }
+  const ok = await loadTransfers();
+  await loadTransferOwnedGrains();
+  return ok;
+}
+
+export async function createOutgoingTransfer() {
+  if (!hasUserSession() || !state.transfersPolicy.enabled) {
+    return false;
+  }
+  const body = {};
+  const destination = String(state.transferDestination ?? "").trim();
+  if (destination !== "") {
+    body.destination = destination;
+  }
+  const selected = Object.keys(state.transferSelectedGrains || {}).filter(
+    (id) => state.transferSelectedGrains[id]
+  );
+  if (selected.length > 0) {
+    body.grainIds = selected;
+  }
+  dispatch({ type: "TransferOutgoingBusy", busy: true });
+  let res;
+  try {
+    res = await apiFetch("/transfers/outgoing", { method: "POST", body });
+  } catch (err) {
+    dispatch({ type: "TransferOutgoingBusy", busy: false });
+    dispatch({
+      type: "AddError",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+  if (!res || typeof res.token !== "string" || res.token === "") {
+    dispatch({ type: "TransferOutgoingBusy", busy: false });
+    dispatch({
+      type: "AddError",
+      error: l10nText("errors.transfers_read"),
+    });
+    return false;
+  }
+  dispatch({
+    type: "TransferOutgoingCreated",
+    shown: {
+      id: String(res.id ?? ""),
+      token: res.token,
+      listUrl: String(res.listUrl ?? ""),
+      backupUrl: String(res.backupUrl ?? ""),
+      expiresAt: String(res.expiresAt ?? ""),
+      destination,
+    },
+  });
+  return true;
+}
+
+export async function previewTransferIncoming() {
+  if (!hasUserSession() || !state.transfersPolicy.enabled) {
+    return false;
+  }
+  const source = String(state.transferIncomingSource ?? "").trim();
+  const token = String(state.transferIncomingToken ?? "").trim();
+  if (source === "") {
+    dispatch({
+      type: "TransferIncomingErrorSet",
+      error: l10nText("transfers.invalid_source"),
+    });
+    return false;
+  }
+  if (!/^[0-9a-f]{64}$/.test(token)) {
+    dispatch({
+      type: "TransferIncomingErrorSet",
+      error: l10nText("transfers.invalid_token"),
+    });
+    return false;
+  }
+  dispatch({ type: "TransferIncomingBusy", busy: true });
+  let res;
+  try {
+    res = await apiFetch("/transfers/incoming", {
+      method: "POST",
+      body: { source, token },
+    });
+  } catch (err) {
+    dispatch({ type: "TransferIncomingBusy", busy: false });
+    dispatch({
+      type: "TransferIncomingErrorSet",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+  if (!res || !Array.isArray(res.grains)) {
+    dispatch({ type: "TransferIncomingBusy", busy: false });
+    dispatch({
+      type: "TransferIncomingErrorSet",
+      error: l10nText("errors.transfers_read"),
+    });
+    return false;
+  }
+  dispatch({
+    type: "TransferIncomingPreviewed",
+    grains: res.grains.map((raw) => {
+      const g = raw && typeof raw === "object" ? raw : {};
+      return {
+        id: String(g.id ?? ""),
+        title: String(g.title ?? ""),
+        appId: String(g.appId ?? ""),
+        appVersion: Number(g.appVersion) || 0,
+        packageId: String(g.packageId ?? ""),
+        size: Number(g.size) || 0,
+        lastUsed: Number(g.lastUsed) || 0,
+      };
+    }),
+  });
+  return true;
+}
+
+export async function confirmTransferIncoming() {
+  if (!hasUserSession() || !state.transfersPolicy.enabled) {
+    return false;
+  }
+  const source = String(state.transferIncomingSource ?? "").trim();
+  const token = String(state.transferIncomingToken ?? "").trim();
+  const grains = Object.keys(state.transferIncomingSelected || {}).filter(
+    (id) => state.transferIncomingSelected[id]
+  );
+  if (grains.length === 0) {
+    dispatch({
+      type: "TransferIncomingErrorSet",
+      error: l10nText("transfers.select_at_least_one"),
+    });
+    return false;
+  }
+  dispatch({ type: "TransferIncomingBusy", busy: true });
+  try {
+    await apiFetch("/transfers/incoming", {
+      method: "POST",
+      body: { source, token, grains },
+    });
+  } catch (err) {
+    dispatch({ type: "TransferIncomingBusy", busy: false });
+    dispatch({
+      type: "TransferIncomingErrorSet",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+  dispatch({ type: "TransferIncomingStarted" });
+  await loadTransfers();
+  return true;
+}
+
+export async function cancelTransfer(direction, id) {
+  const target = String(id ?? "");
+  if (target === "" || !hasUserSession()) {
+    return false;
+  }
+  const prefix =
+    direction === "outgoing"
+      ? "/transfers/outgoing/"
+      : "/transfers/incoming/";
+  try {
+    await apiFetch(`${prefix}${encodeURIComponent(target)}/cancel`, {
+      method: "POST",
+    });
+  } catch (err) {
+    dispatch({ type: "AddError", error: accountRequestErrorText(err) });
+    return false;
+  }
+  await loadTransfers();
+  return true;
+}
+
+export async function retryTransfer(id, grainId = "") {
+  const target = String(id ?? "");
+  if (target === "" || !hasUserSession()) {
+    return false;
+  }
+  const body = {};
+  const grain = String(grainId ?? "");
+  if (grain !== "") {
+    body.grainIds = [grain];
+  }
+  try {
+    await apiFetch(
+      `/transfers/incoming/${encodeURIComponent(target)}/retry`,
+      { method: "POST", body }
+    );
+  } catch (err) {
+    dispatch({ type: "AddError", error: accountRequestErrorText(err) });
+    return false;
+  }
+  await loadTransfers();
+  return true;
+}
+
+registerMessage("TransfersLoaded", (st, msg) => {
+  st.transfers = Array.isArray(msg.transfers) ? msg.transfers : [];
+  st.transfersPolicy = normalizeTransferPolicy(msg.policy);
+  st.transfersLoaded = true;
+  st.transfersError = "";
+  maybeScheduleTransferPoll(st);
+});
+
+registerMessage("TransferOwnedGrainsLoaded", (st, msg) => {
+  st.transferOwnedGrains = Array.isArray(msg.grains) ? msg.grains : [];
+  st.transferOwnedGrainsLoaded = true;
+  for (const id of Object.keys(st.transferSelectedGrains || {})) {
+    if (!st.transferOwnedGrains.some((g) => g.id === id)) {
+      delete st.transferSelectedGrains[id];
+    }
+  }
+});
+
+registerMessage("EditTransferDestination", (st, msg) => {
+  st.transferDestination = String(msg.value ?? "");
+});
+
+registerMessage("ToggleTransferGrain", (st, msg) => {
+  const id = String(msg.grainId ?? "");
+  if (id === "") {
+    return;
+  }
+  if (!st.transferSelectedGrains || typeof st.transferSelectedGrains !== "object") {
+    st.transferSelectedGrains = {};
+  }
+  st.transferSelectedGrains[id] = !st.transferSelectedGrains[id];
+});
+
+registerMessage("SelectAllTransferGrains", (st) => {
+  const next = {};
+  for (const g of Array.isArray(st.transferOwnedGrains) ? st.transferOwnedGrains : []) {
+    if (g && g.id) {
+      next[g.id] = true;
+    }
+  }
+  st.transferSelectedGrains = next;
+});
+
+registerMessage("ClearTransferGrains", (st) => {
+  st.transferSelectedGrains = {};
+});
+
+registerMessage("TransferOutgoingBusy", (st, msg) => {
+  st.transferOutgoingBusy = !!msg.busy;
+});
+
+registerMessage("TransferOutgoingCreated", (st, msg) => {
+  st.transferOutgoingBusy = false;
+  st.transferShown = msg.shown && typeof msg.shown === "object" ? msg.shown : null;
+  st.transferSelectedGrains = {};
+  st.transferDestination = "";
+  void loadTransfers();
+});
+
+registerMessage("DismissTransferShown", (st) => {
+  st.transferShown = null;
+});
+
+registerMessage("EditTransferIncomingSource", (st, msg) => {
+  st.transferIncomingSource = String(msg.value ?? "");
+  st.transferIncomingError = "";
+});
+
+registerMessage("EditTransferIncomingToken", (st, msg) => {
+  st.transferIncomingToken = String(msg.value ?? "");
+  st.transferIncomingError = "";
+});
+
+registerMessage("ToggleTransferIncomingGrain", (st, msg) => {
+  const id = String(msg.grainId ?? "");
+  if (id === "") {
+    return;
+  }
+  if (
+    !st.transferIncomingSelected ||
+    typeof st.transferIncomingSelected !== "object"
+  ) {
+    st.transferIncomingSelected = {};
+  }
+  st.transferIncomingSelected[id] = !st.transferIncomingSelected[id];
+});
+
+registerMessage("SelectAllTransferIncomingGrains", (st, msg) => {
+  const next = {};
+  for (const g of Array.isArray(st.transferIncomingPreview)
+    ? st.transferIncomingPreview
+    : []) {
+    if (g && g.id && (!Array.isArray(msg.ids) || msg.ids.includes(g.id))) {
+      next[g.id] = true;
+    }
+  }
+  st.transferIncomingSelected = next;
+});
+
+registerMessage("TransferIncomingBusy", (st, msg) => {
+  st.transferIncomingBusy = !!msg.busy;
+});
+
+registerMessage("TransferIncomingErrorSet", (st, msg) => {
+  st.transferIncomingError = String(msg.error ?? "");
+});
+
+registerMessage("TransferIncomingPreviewed", (st, msg) => {
+  st.transferIncomingBusy = false;
+  st.transferIncomingError = "";
+  st.transferIncomingPreview = Array.isArray(msg.grains) ? msg.grains : [];
+  st.transferIncomingPreviewed = true;
+  const next = {};
+  for (const g of st.transferIncomingPreview) {
+    if (g && g.id) {
+      next[g.id] = true;
+    }
+  }
+  st.transferIncomingSelected = next;
+});
+
+registerMessage("TransferIncomingBack", (st) => {
+  st.transferIncomingPreview = [];
+  st.transferIncomingPreviewed = false;
+  st.transferIncomingSelected = {};
+  st.transferIncomingError = "";
+});
+
+registerMessage("TransferIncomingStarted", (st) => {
+  st.transferIncomingBusy = false;
+  st.transferIncomingPreview = [];
+  st.transferIncomingPreviewed = false;
+  st.transferIncomingSelected = {};
+  st.transferIncomingSource = "";
+  st.transferIncomingToken = "";
+  st.transferIncomingError = "";
+  void loadTransfers();
+});
 
 registerMessage("PublishedSitesLoaded", (st, msg) => {
   st.publishedSites = Array.isArray(msg.sites) ? msg.sites : [];

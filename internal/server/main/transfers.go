@@ -418,6 +418,12 @@ type transferIncomingRequest struct {
 	Grains []string `json:"grains"`
 }
 
+// transferRetryRequest optionally narrows POST /transfers/incoming/{id}/retry
+// to specific failed grains; an empty list retries every failed grain.
+type transferRetryRequest struct {
+	GrainIDs []string `json:"grainIds"`
+}
+
 // transferRemoteGrain is one grain entry of the remote list response, also
 // used for the incoming preview (before anything is persisted).
 type transferRemoteGrain struct {
@@ -465,6 +471,51 @@ type transferJSON struct {
 	CancelledAt *string             `json:"cancelledAt,omitempty"`
 	Error       string              `json:"error,omitempty"`
 	Grains      []transferGrainJSON `json:"grains"`
+}
+
+// transferPolicyFields is the live transfer policy the shell reads to disable
+// controls the server would refuse (M17-09). It is embedded at the top level of
+// the list, detail and retry responses, never per transfer.
+type transferPolicyFields struct {
+	Enabled      bool `json:"enabled"`
+	Offline      bool `json:"offline"`
+	MaxActive    int  `json:"maxActive"`
+	AllowPrivate bool `json:"allowPrivate"`
+}
+
+type transfersListResponse struct {
+	Transfers []transferJSON `json:"transfers"`
+	transferPolicyFields
+}
+
+type transferDetailResponse struct {
+	transferJSON
+	transferPolicyFields
+}
+
+// transferPolicyFieldsSnapshot reads the live transfer policy from settings.
+func (s *server) transferPolicyFieldsSnapshot() transferPolicyFields {
+	allowPrivate := false
+	if s.settings != nil {
+		allowPrivate = s.settings.GetBool(transferAllowPrivateSetting)
+	}
+	return transferPolicyFields{
+		Enabled:      s.transfersEnabled(),
+		Offline:      s.offlineModeEnabled(),
+		MaxActive:    s.transferMaxActive(),
+		AllowPrivate: allowPrivate,
+	}
+}
+
+// transferOwnedGrainJSON is one selectable owned live grain on the outgoing
+// picker (GET /transfers/outgoing/grains).
+type transferOwnedGrainJSON struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	AppID      string `json:"appId"`
+	AppVersion uint32 `json:"appVersion"`
+	PackageID  string `json:"packageId"`
+	Size       uint64 `json:"size"`
 }
 
 func formatTransferTime(t time.Time) string {
@@ -1080,6 +1131,9 @@ func (s *server) handleTransfersList(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
+	// Read the live policy before the transaction: a settings read opens its
+	// own query and would lock the database on a file-backed SQLite store.
+	policy := s.transferPolicyFieldsSnapshot()
 	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("listing transfers: begin", "error", err)
@@ -1103,7 +1157,10 @@ func (s *server) handleTransfersList(w http.ResponseWriter, req *http.Request) {
 		}
 		out = append(out, transferJSONFrom(tr, rows))
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{"transfers": out})
+	s.writeJSON(w, http.StatusOK, transfersListResponse{
+		Transfers:            out,
+		transferPolicyFields: policy,
+	})
 }
 
 // handleTransferGet implements GET /transfers/{id}: one transfer of the
@@ -1113,6 +1170,9 @@ func (s *server) handleTransferGet(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
+	// Snapshot the live policy before the read transaction (see the list
+	// handler: a settings read mid-transaction would lock the database).
+	policy := s.transferPolicyFieldsSnapshot()
 	id := mux.Vars(req)["id"]
 	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
@@ -1137,7 +1197,326 @@ func (s *server) handleTransferGet(w http.ResponseWriter, req *http.Request) {
 		s.writeJSONError(w, http.StatusInternalServerError, "could not read transfer")
 		return
 	}
-	s.writeJSON(w, http.StatusOK, transferJSONFrom(tr, rows))
+	s.writeJSON(w, http.StatusOK, transferDetailResponse{
+		transferJSON:         transferJSONFrom(tr, rows),
+		transferPolicyFields: policy,
+	})
+}
+
+// handleTransferOutgoingGrains implements GET /transfers/outgoing/grains: the
+// caller's owned, live (not trashed) grains that POST /transfers/outgoing can
+// authorize. Shared grains are excluded: a grant never allows exporting the
+// owner's data.
+func (s *server) handleTransferOutgoingGrains(w http.ResponseWriter, req *http.Request) {
+	_, accountID, ok := s.requireSession(w, req)
+	if !ok {
+		return
+	}
+	if !s.transfersEnabled() {
+		s.writeJSONError(w, http.StatusForbidden, "transfers are disabled")
+		return
+	}
+	tx, err := s.db.BeginTx(req.Context())
+	if err != nil {
+		s.log.Error("outgoing transfer grains: begin", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not list grains")
+		return
+	}
+	defer tx.Rollback()
+	role, err := tx.AccountRole(accountID)
+	if err != nil {
+		s.log.Error("outgoing transfer grains: role", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not list grains")
+		return
+	}
+	if !role.Encompasses(types.RoleUser) {
+		s.writeJSONError(w, http.StatusForbidden, ErrInsufficientRole.Error())
+		return
+	}
+	live, err := tx.OwnedLiveGrains(accountID)
+	if err != nil {
+		s.log.Error("outgoing transfer grains: owned grains", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not list grains")
+		return
+	}
+	out := make([]transferOwnedGrainJSON, 0, len(live))
+	for _, g := range live {
+		out = append(out, transferOwnedGrainJSON{
+			ID:         string(g.ID),
+			Title:      g.Title,
+			AppID:      g.AppID,
+			AppVersion: g.AppVersion,
+			PackageID:  g.PackageID,
+			Size:       g.Size,
+		})
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"grains": out})
+}
+
+// handleTransferRetry implements POST /transfers/incoming/{id}/retry: it
+// resets the failed grain rows of a finished incoming transfer (all failed
+// grains when grainIds is omitted) back to pending, reopens the transfer and
+// relaunches the worker with the sealed remote token, so the user does not
+// have to paste the token again. Cancelled and still-active transfers cannot
+// be retried; the owner, role, policy, allowlist, SSRF and concurrency checks
+// all apply just like a new incoming transfer.
+//
+// The handler reads the transfer in a short read transaction, performs every
+// settings/database-backed policy check outside a transaction (a settings read
+// opens its own query on a file-backed SQLite store), then re-validates and
+// updates inside one write transaction.
+func (s *server) handleTransferRetry(w http.ResponseWriter, req *http.Request) {
+	sess, accountID, ok := s.requireSession(w, req)
+	if !ok {
+		return
+	}
+	if !s.requireShellCSRF(w, req, sess) {
+		return
+	}
+	if !s.transfersEnabled() {
+		s.writeJSONError(w, http.StatusForbidden, "transfers are disabled")
+		return
+	}
+	if s.offlineModeEnabled() {
+		s.writeJSONError(w, http.StatusForbidden,
+			"offline mode is enabled; incoming transfers are disabled")
+		return
+	}
+	var body transferRetryRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, transferMaxBodyBytes))
+	if err := dec.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	var wanted []types.GrainID
+	seen := make(map[types.GrainID]bool, len(body.GrainIDs))
+	for _, raw := range body.GrainIDs {
+		id := types.GrainID(strings.TrimSpace(raw))
+		if id == "" {
+			s.writeJSONError(w, http.StatusBadRequest, "grain id is required")
+			return
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		wanted = append(wanted, id)
+	}
+	id := mux.Vars(req)["id"]
+
+	// Phase 1: read the transfer and its grains, then close the transaction.
+	tr, targets, status, msg, ok := s.transferRetryTargets(req, accountID, id, wanted)
+	if !ok {
+		if msg != "" {
+			s.writeJSONError(w, status, msg)
+		}
+		return
+	}
+
+	// Phase 2: policy, role, network, token and concurrency checks, all
+	// outside any transaction so settings and role reads never overlap it.
+	role, err := s.accountRole(req.Context(), accountID)
+	if err != nil {
+		s.log.Error("retrying transfer: role", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not retry transfer")
+		return
+	}
+	if !role.Encompasses(types.RoleUser) {
+		s.writeJSONError(w, http.StatusForbidden, ErrInsufficientRole.Error())
+		return
+	}
+	source, err := validateTransferServerURL(tr.RemoteURL)
+	if err != nil {
+		s.writeJSONError(w, http.StatusConflict,
+			"the transfer source URL is no longer valid; start a new transfer")
+		return
+	}
+	if !s.transferHostAllowed(source.Hostname(), source.Host) {
+		s.writeJSONError(w, http.StatusForbidden, fmt.Sprintf(
+			"source host %q is not in %s", source.Hostname(), transferAllowedHostsSetting))
+		return
+	}
+	if transferHTTPTransport == nil {
+		if err := s.transferPolicy().Check(source.Hostname()); err != nil {
+			s.writeJSONError(w, http.StatusForbidden,
+				"source server is not permitted by the network policy: "+err.Error())
+			return
+		}
+	}
+	plainToken, err := s.sessionStore.UnsealToken(tr.TokenSealed)
+	if err != nil || !validTransferToken(string(plainToken)) {
+		if err != nil {
+			s.log.Warn("retrying transfer: could not unseal token",
+				"error", err, "transfer", tr.ID)
+		}
+		s.writeJSONError(w, http.StatusConflict,
+			"the stored transfer token cannot be used; start a new transfer")
+		return
+	}
+	token := string(plainToken)
+	maxActive := s.transferMaxActive()
+	policy := s.transferPolicyFieldsSnapshot()
+
+	// Phase 3: re-validate and update in one write transaction.
+	tx, err := s.db.BeginTx(req.Context())
+	if err != nil {
+		s.log.Error("retrying transfer: begin", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not retry transfer")
+		return
+	}
+	defer tx.Rollback()
+	_, _, status, msg, ok = s.transferRetryTargetsTx(tx, accountID, id, wanted)
+	if !ok {
+		if msg != "" {
+			s.writeJSONError(w, status, msg)
+		}
+		return
+	}
+	active, err := tx.ActiveIncomingTransfers(accountID)
+	if err != nil {
+		s.log.Error("retrying transfer: counting active", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not retry transfer")
+		return
+	}
+	if active >= maxActive {
+		s.writeJSONError(w, http.StatusTooManyRequests,
+			fmt.Sprintf("too many incoming transfers in progress (limit %d)", maxActive))
+		return
+	}
+	reopened, err := tx.ReopenTransferForRetry(id)
+	if err != nil {
+		s.log.Error("retrying transfer: reopen", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not retry transfer")
+		return
+	}
+	if !reopened {
+		s.writeJSONError(w, http.StatusConflict, "transfer cannot be retried")
+		return
+	}
+	for _, grainID := range targets {
+		reset, err := tx.ResetFailedTransferGrainForRetry(id, grainID)
+		if err != nil {
+			s.log.Error("retrying transfer: reset grain", "error", err,
+				"transfer", id, "grain", grainID)
+			s.writeJSONError(w, http.StatusInternalServerError, "could not retry transfer")
+			return
+		}
+		if !reset {
+			s.writeJSONError(w, http.StatusConflict,
+				fmt.Sprintf("grain %q has not failed", grainID))
+			return
+		}
+	}
+	detail := fmt.Sprintf("source=%s grains=%d", source.Host, len(targets))
+	if err := s.writeAudit(tx, accountID, auditActionTransferRetry, id, detail); err != nil {
+		s.log.Error("retrying transfer: audit", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not retry transfer")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		s.log.Error("retrying transfer: commit", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not retry transfer")
+		return
+	}
+	s.log.Info("Retried incoming transfer",
+		"transfer", tr.ID, "account", accountID, "grains", len(targets),
+		"sourceHost", source.Host)
+
+	s.launchIncomingTransfer(tr, source, token)
+	dto, err := s.loadTransferDTO(tr.ID)
+	if err != nil {
+		s.log.Error("retrying transfer: reload", "error", err, "transfer", tr.ID)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not retry transfer")
+		return
+	}
+	s.writeJSON(w, http.StatusAccepted, transferDetailResponse{
+		transferJSON:         dto,
+		transferPolicyFields: policy,
+	})
+}
+
+// transferRetryTargets loads the transfer in a short read transaction and
+// resolves the failed grain rows to retry. On failure it returns ok=false
+// with an HTTP status and user-facing message (empty message = response
+// already written).
+func (s *server) transferRetryTargets(
+	req *http.Request,
+	accountID types.AccountID,
+	id string,
+	wanted []types.GrainID,
+) (tr database.Transfer, targets []types.GrainID, status int, msg string, ok bool) {
+	tx, err := s.db.BeginTx(req.Context())
+	if err != nil {
+		s.log.Error("retrying transfer: begin", "error", err)
+		return database.Transfer{}, nil, http.StatusInternalServerError,
+			"could not retry transfer", false
+	}
+	defer tx.Rollback()
+	return s.transferRetryTargetsTx(tx, accountID, id, wanted)
+}
+
+// transferRetryTargetsTx is transferRetryTargets inside a caller-owned
+// transaction.
+func (s *server) transferRetryTargetsTx(
+	tx database.Tx,
+	accountID types.AccountID,
+	id string,
+	wanted []types.GrainID,
+) (tr database.Transfer, targets []types.GrainID, status int, msg string, ok bool) {
+	tr, err := tx.TransferByID(id)
+	if errors.Is(err, database.ErrNoSuchTransfer) ||
+		(err == nil && (tr.AccountID != accountID || tr.Direction != database.TransferDirectionIncoming)) {
+		return database.Transfer{}, nil, http.StatusNotFound, "no such transfer", false
+	}
+	if err != nil {
+		s.log.Error("retrying transfer: read", "error", err)
+		return database.Transfer{}, nil, http.StatusInternalServerError,
+			"could not retry transfer", false
+	}
+	switch tr.Status {
+	case database.TransferStatusCompleted, database.TransferStatusFailed:
+	case database.TransferStatusCancelled:
+		return database.Transfer{}, nil, http.StatusConflict,
+			"cancelled transfers cannot be retried", false
+	default:
+		return database.Transfer{}, nil, http.StatusConflict,
+			"transfer is still in progress", false
+	}
+	rows, err := tx.TransferGrainRows(id)
+	if err != nil {
+		s.log.Error("retrying transfer: grains", "error", err)
+		return database.Transfer{}, nil, http.StatusInternalServerError,
+			"could not retry transfer", false
+	}
+	rowsByID := make(map[types.GrainID]database.TransferGrain, len(rows))
+	for _, g := range rows {
+		rowsByID[g.GrainID] = g
+	}
+	if len(wanted) > 0 {
+		for _, grainID := range wanted {
+			g, found := rowsByID[grainID]
+			if !found {
+				return database.Transfer{}, nil, http.StatusBadRequest,
+					fmt.Sprintf("grain %q is not part of the transfer", grainID), false
+			}
+			if g.Status != database.TransferGrainFailed {
+				return database.Transfer{}, nil, http.StatusConflict,
+					fmt.Sprintf("grain %q has not failed", grainID), false
+			}
+			targets = append(targets, grainID)
+		}
+	} else {
+		for _, g := range rows {
+			if g.Status == database.TransferGrainFailed {
+				targets = append(targets, g.GrainID)
+			}
+		}
+	}
+	if len(targets) == 0 {
+		return database.Transfer{}, nil, http.StatusConflict,
+			"no failed grains to retry", false
+	}
+	return tr, targets, 0, "", true
 }
 
 // handleTransferCancel returns the handler for POST

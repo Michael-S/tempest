@@ -336,6 +336,140 @@ func (tx Tx) OwnedLiveGrains(accountID types.AccountID) ([]LiveGrain, error) {
 	return ret, exc.WrapError("OwnedLiveGrains", rows.Err())
 }
 
+// TransferActiveCounts counts active transfers server-wide at now: outgoing
+// tokens still active and unexpired, and incoming transfers pending or
+// running. The admin policy page reports the two counts.
+func (tx Tx) TransferActiveCounts(now time.Time) (outgoing, incoming int, err error) {
+	err = tx.sqlTx.QueryRow(
+		`SELECT
+		   COALESCE(SUM(CASE WHEN direction = ? AND status = ? AND expiresAt > ? THEN 1 ELSE 0 END), 0),
+		   COALESCE(SUM(CASE WHEN direction = ? AND status IN (?, ?) THEN 1 ELSE 0 END), 0)
+		 FROM transfers`,
+		TransferDirectionOutgoing, TransferStatusActive, now.Unix(),
+		TransferDirectionIncoming, TransferStatusPending, TransferStatusRunning,
+	).Scan(&outgoing, &incoming)
+	return outgoing, incoming, exc.WrapError("TransferActiveCounts", err)
+}
+
+// FailedTransferGrain is one failed per-grain row of any transfer, joined with
+// the transfer's direction, remote host and creation time for the admin
+// policy page's recent-failures list. It carries no token or token hash.
+type FailedTransferGrain struct {
+	TransferID string
+	Direction  string
+	RemoteURL  string
+	GrainID    types.GrainID
+	Title      string
+	Status     string
+	Reason     string
+	CreatedAt  time.Time
+}
+
+// RecentFailedTransferGrains lists failed per-grain rows across all accounts,
+// newest transfer first, bounded by limit.
+func (tx Tx) RecentFailedTransferGrains(limit int) ([]FailedTransferGrain, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := tx.sqlTx.Query(
+		`SELECT t.id, t.direction, t.remoteUrl, tg.grainId, tg.title,
+		        tg.status, tg.reason, t.createdAt
+		 FROM transferGrains tg JOIN transfers t ON t.id = tg.transferId
+		 WHERE tg.status = ?
+		 ORDER BY t.createdAt DESC, t.id DESC, tg.title, tg.grainId
+		 LIMIT ?`,
+		TransferGrainFailed, limit,
+	)
+	if err != nil {
+		return nil, exc.WrapError("RecentFailedTransferGrains", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ret []FailedTransferGrain
+	for rows.Next() {
+		var (
+			g         FailedTransferGrain
+			createdAt int64
+		)
+		if err := rows.Scan(&g.TransferID, &g.Direction, &g.RemoteURL,
+			&g.GrainID, &g.Title, &g.Status, &g.Reason, &createdAt); err != nil {
+			return nil, exc.WrapError("RecentFailedTransferGrains", err)
+		}
+		g.CreatedAt = time.Unix(createdAt, 0)
+		ret = append(ret, g)
+	}
+	return ret, exc.WrapError("RecentFailedTransferGrains", rows.Err())
+}
+
+// RecentFailedTransfers lists transfers that finished with status failed,
+// newest first, bounded by limit.
+func (tx Tx) RecentFailedTransfers(limit int) ([]Transfer, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := tx.sqlTx.Query(
+		`SELECT `+transferColumns+` FROM transfers
+		 WHERE status = ?
+		 ORDER BY COALESCE(completedAt, createdAt) DESC, id DESC
+		 LIMIT ?`,
+		TransferStatusFailed, limit,
+	)
+	if err != nil {
+		return nil, exc.WrapError("RecentFailedTransfers", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ret []Transfer
+	for rows.Next() {
+		tr, err := scanTransfer(rows)
+		if err != nil {
+			return nil, exc.WrapError("RecentFailedTransfers", err)
+		}
+		ret = append(ret, tr)
+	}
+	return ret, exc.WrapError("RecentFailedTransfers", rows.Err())
+}
+
+// ReopenTransferForRetry moves a finished incoming transfer back to pending so
+// its failed grains can be pulled again. It reports whether a row changed; a
+// cancelled, active or unknown transfer yields (false, nil).
+func (tx Tx) ReopenTransferForRetry(id string) (bool, error) {
+	res, err := tx.sqlTx.Exec(
+		`UPDATE transfers SET status = ?, completedAt = NULL, "error" = NULL
+		 WHERE id = ? AND direction = ? AND status IN (?, ?)`,
+		TransferStatusPending, id, TransferDirectionIncoming,
+		TransferStatusCompleted, TransferStatusFailed,
+	)
+	if err != nil {
+		return false, exc.WrapError("ReopenTransferForRetry", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, exc.WrapError("ReopenTransferForRetry", err)
+	}
+	return n > 0, nil
+}
+
+// ResetFailedTransferGrainForRetry marks one failed grain row of a transfer
+// pending again with a cleared reason and local grain id. It reports whether
+// the row was failed (and therefore reset).
+func (tx Tx) ResetFailedTransferGrainForRetry(
+	transferID string,
+	grainID types.GrainID,
+) (bool, error) {
+	res, err := tx.sqlTx.Exec(
+		`UPDATE transferGrains SET status = ?, reason = '', localGrainId = ''
+		 WHERE transferId = ? AND grainId = ? AND status = ?`,
+		TransferGrainPending, transferID, string(grainID), TransferGrainFailed,
+	)
+	if err != nil {
+		return false, exc.WrapError("ResetFailedTransferGrainForRetry", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, exc.WrapError("ResetFailedTransferGrainForRetry", err)
+	}
+	return n > 0, nil
+}
+
 // SetTransferGrainStatus updates one grain's progress row.
 func (tx Tx) SetTransferGrainStatus(
 	transferID string,

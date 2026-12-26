@@ -5,9 +5,21 @@ short-lived, user-authorized bearer tokens. The transfer uses the
 Sandstorm-compatible grain backup layout (`data/` plus stream-framed
 metadata, see [Backup](backup.md)) as its wire format.
 
-Transfers are currently driven through JSON endpoints under `/transfers/`; a
-shell page and admin policy page are planned. Every endpoint is on the root
-host.
+Owners start and follow transfers from the shell's **Transfers** page
+(`#/transfers`); administrators configure the policy on `/admin/transfers`.
+Every action is backed by the JSON endpoints under `/transfers/` described
+below. Every endpoint is on the root host.
+
+The Transfers page has an outgoing form (pick owned live grains or leave every
+box unchecked for all, optionally record the destination URL, create a token
+shown once with copy buttons, then cancel it), an incoming form (paste a
+source URL and token, preview and select the remote grains, confirm that they
+will be restored into your account, then follow per-grain progress and retry a
+failed grain or cancel), and the incoming/outgoing history with per-grain
+statuses and reasons. A token is only ever held in the creation response: the
+history, detail and list responses never repeat it. The shell disables the
+outgoing controls when `TRANSFERS_ENABLED` is false and the incoming controls
+when transfers are disabled or `OFFLINE_MODE` is on.
 
 ## Protocol
 
@@ -49,7 +61,20 @@ The destination user starts an incoming pull (session cookie + CSRF header):
 - `GET /transfers` lists the caller's incoming and outgoing transfers newest
   first; `GET /transfers/{id}` returns one transfer with per-grain status
   (`pending`, `downloading`, `restoring`, `done`, `failed`, `cancelled`),
-  reason and restored grain id.
+  reason and restored grain id. Both responses also carry the live policy
+  fields (`enabled`, `offline`, `maxActive`, `allowPrivate`) at the top level
+  so the shell can disable controls the server would refuse.
+- `GET /transfers/outgoing/grains` lists `{ "grains": [...] }` from the
+  caller's owned, not-trashed grains that `POST /transfers/outgoing` can
+  authorize. A grain shared with the caller is never listed or exportable.
+- `POST /transfers/incoming/{id}/retry` resets the failed grains of a finished
+  incoming transfer back to `pending` (only `{"grainIds": [...]}` when given,
+  otherwise every failed grain), reopens the transfer and relaunches the
+  worker with the sealed remote token, so the token does not have to be pasted
+  again. A completed or failed transfer can be retried; a cancelled or
+  still-running one, a grain that has not failed, or a request from another
+  account is refused (409/400/404), and the role, policy, allowlist, SSRF and
+  concurrency checks apply exactly as for a new incoming transfer.
 - `POST /transfers/incoming/{id}/cancel` cancels an incoming transfer
   (idempotent; stops an in-flight download and marks remaining grains
   cancelled). `POST /transfers/outgoing/{id}/cancel` cancels an outgoing
@@ -121,4 +146,17 @@ normal per-grain disk quota (`DISK_QUOTA_BYTES`).
 
 Audit actions (no token values, only transfer ids, grain ids and host names):
 `transfer.outgoing.create`, `transfer.incoming.create`, `transfer.backup`,
-`transfer.cancel`, `transfer.complete`.
+`transfer.retry`, `transfer.cancel`, `transfer.complete`, and
+`transfer.policy` (one row per changed `TRANSFERS_*` setting from
+`/admin/transfers`).
+
+## Admin policy page
+
+`/admin/transfers` mirrors `/admin/mail`: one form edits
+`TRANSFERS_ENABLED`, `TRANSFERS_ALLOW_PRIVATE`, `TRANSFERS_MAX_BYTES`,
+`TRANSFERS_MAX_ACTIVE` and `TRANSFERS_ALLOWED_HOSTS` (all live, no restart; a
+blank cap restores the schema default), and the page shows the server-wide
+active counts (outgoing tokens still active and unexpired, incoming transfers
+pending or running) plus the 20 newest failed per-grain rows and failed
+transfers with their reasons. It never shows a token, token hash or peer URL
+credentials, and every changed setting writes one `transfer.policy` audit row.

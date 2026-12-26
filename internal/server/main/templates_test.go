@@ -12,8 +12,8 @@ func TestTemplatesEmbeddedAndParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 20 {
-		t.Fatalf("embedded template count = %d, want 20", len(entries))
+	if len(entries) != 21 {
+		t.Fatalf("embedded template count = %d, want 21", len(entries))
 	}
 	for _, e := range entries {
 		name := e.Name()
@@ -42,7 +42,7 @@ func TestTemplatesEmbeddedAndParse(t *testing.T) {
 		"login-error": loginErrorTmpl, "signup": signupTmpl, "invites": inviteListTmpl,
 		"login-dev": loginDevTmpl, "admin-orgs": adminOrgsTmpl, "admin-org": adminOrgTmpl,
 		"login-email": loginEmailTmpl, "admin-ldap": adminLDAPTmpl, "login-ldap": loginLDAPTmpl,
-		"admin-mail": adminMailTmpl,
+		"admin-mail": adminMailTmpl, "admin-transfers": adminTransfersTmpl,
 	}
 	if len(vars) != len(entries) {
 		t.Fatalf("template var count = %d, want %d", len(vars), len(entries))
@@ -59,8 +59,8 @@ func TestTemplatesAccessibilityBasics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 20 {
-		t.Fatalf("embedded template count = %d, want 20", len(entries))
+	if len(entries) != 21 {
+		t.Fatalf("embedded template count = %d, want 21", len(entries))
 	}
 	thTag := regexp.MustCompile(`(?s)<th\b[^>]*>`)
 	for _, e := range entries {

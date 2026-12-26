@@ -875,6 +875,8 @@ func (s *server) Handler() http.Handler {
 	// JSON routes for their owner.
 	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/outgoing").Methods("POST").
 		HandlerFunc(s.handleTransferOutgoingCreate)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/outgoing/grains").Methods("GET").
+		HandlerFunc(s.handleTransferOutgoingGrains)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/list").Methods("GET").
 		HandlerFunc(s.handleTransferList)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/backup/{grainId}").Methods("GET").
@@ -887,6 +889,8 @@ func (s *server) Handler() http.Handler {
 		HandlerFunc(s.handleTransferGet)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/incoming/{id}/cancel").Methods("POST").
 		HandlerFunc(s.handleTransferCancel(database.TransferDirectionIncoming))
+	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/incoming/{id}/retry").Methods("POST").
+		HandlerFunc(s.handleTransferRetry)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/transfers/outgoing/{id}/cancel").Methods("POST").
 		HandlerFunc(s.handleTransferCancel(database.TransferDirectionOutgoing))
 
@@ -998,6 +1002,11 @@ func (s *server) Handler() http.Handler {
 		HandlerFunc(s.handleAdminMail)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/mail").Methods("POST").
 		HandlerFunc(s.handleAdminMailSave)
+	// Grain transfer policy and diagnostics (M17-09).
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/transfers").Methods("GET").
+		HandlerFunc(s.handleAdminTransfers)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/transfers").Methods("POST").
+		HandlerFunc(s.handleAdminTransfersSave)
 
 	// Per-grain cgroup overrides (M6-05a R4). Like /admin/apps, one page plus
 	// one POST per grain; failures are rendered, mutations are audited.

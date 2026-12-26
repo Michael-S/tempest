@@ -42,6 +42,8 @@ function pageTitle(st, t) {
       return t("title.published_sites");
     case "api-tokens":
       return t("title.api_tokens");
+    case "transfers":
+      return t("title.transfers");
     case "account/sessions":
       return t("title.active_sessions");
     case "account/profile":
@@ -94,6 +96,8 @@ function currentNavHref(st) {
       return "#/published";
     case "api-tokens":
       return "#/api-tokens";
+    case "transfers":
+      return "#/transfers";
     case "account/sessions":
       return "#/account/sessions";
     case "account/profile":
@@ -425,6 +429,7 @@ export function createShellView(root, options = {}) {
         item("#/sharing", t("nav.shared_links")),
         item("#/published", t("nav.published_sites")),
         item("#/api-tokens", t("nav.api_tokens")),
+        item("#/transfers", t("nav.transfers")),
         item("#/account/sessions", t("nav.active_sessions")),
         item("#/account/profile", t("nav.account_profile"))
       );

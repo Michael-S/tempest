@@ -97,6 +97,11 @@ const (
 	auditActionTransferComplete       = "transfer.complete"
 	auditActionTransferCancel         = "transfer.cancel"
 	auditActionTransferBackup         = "transfer.backup"
+	// auditActionTransferRetry records retrying failed grains of an incoming
+	// transfer (M17-09); auditActionTransferPolicy records each changed
+	// TRANSFERS_* setting on /admin/transfers.
+	auditActionTransferRetry  = "transfer.retry"
+	auditActionTransferPolicy = "transfer.policy"
 )
 
 type adminUserRow struct {
