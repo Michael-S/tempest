@@ -12,6 +12,7 @@
 <h1>{{T "admin.grains.heading"}}</h1>
 <nav aria-label="{{T "nav.administration"}}"><p><a href="/admin">{{T "nav.administration"}}</a></p></nav>
 <p>{{T "admin.grains.explain" .DefaultMem .DefaultCPU .DefaultPids .DefaultDisk}}</p>
+<p>{{T "admin.grains.standby_explain" .DefaultStandby}}</p>
 <table>
 <thead><tr>
   <th scope="col">{{T "admin.col.grain"}}</th><th scope="col">{{T "admin.col.owner"}}</th><th scope="col">{{T "admin.grains.memory_max"}}</th><th scope="col">{{T "admin.grains.cpu_max"}}</th><th scope="col">{{T "admin.grains.disk_quota"}}</th><th scope="col"></th>
@@ -32,6 +33,16 @@
       </label>
       <label>{{T "admin.grains.disk_quota"}}<span class="visually-hidden"> {{.Title}}</span>
         <input type="text" name="diskQuota" value="{{.DiskQuota}}" placeholder="{{$.DefaultDisk}}" />
+      </label>
+      <label>{{T "admin.grains.standby_timeout"}}<span class="visually-hidden"> {{.Title}}</span>
+        <input type="text" name="standbyTimeout" value="{{.StandbyTimeout}}" placeholder="{{$.DefaultStandby}}" />
+      </label>
+      <label>{{T "admin.grains.standby_disabled"}}<span class="visually-hidden"> {{.Title}}</span>
+        <select name="standbyDisabled">
+          <option value="inherit"{{if eq .StandbyDisabled ""}} selected{{end}}>{{T "admin.grains.standby_inherit"}}</option>
+          <option value="disabled"{{if eq .StandbyDisabled "disabled"}} selected{{end}}>{{T "admin.grains.standby_off"}}</option>
+          <option value="enabled"{{if eq .StandbyDisabled "enabled"}} selected{{end}}>{{T "admin.grains.standby_on"}}</option>
+        </select>
       </label>
       <button type="submit">{{T "common.save"}}<span class="visually-hidden"> {{.Title}}</span></button>
     </form>

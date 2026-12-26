@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gorilla/mux"
 
@@ -12,6 +13,7 @@ import (
 	"zenhack.net/go/tempest/internal/server/cgroup"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/diskquota"
+	"zenhack.net/go/tempest/internal/server/settings"
 )
 
 // auditActionGrainLimits records an admin changing a grain's per-grain cgroup
@@ -20,16 +22,18 @@ const auditActionGrainLimits = "grain.limits"
 
 // adminGrainRow is one grain on /admin/grains.
 type adminGrainRow struct {
-	ID         string
-	Title      string
-	Owner      string
-	OwnerName  string
-	MemoryMax  string
-	CPUMax     string
-	DiskQuota  string
-	DiskUsed   uint64
-	DefaultMem string
-	DefaultCPU string
+	ID              string
+	Title           string
+	Owner           string
+	OwnerName       string
+	MemoryMax       string
+	CPUMax          string
+	DiskQuota       string
+	DiskUsed        uint64
+	DefaultMem      string
+	DefaultCPU      string
+	StandbyTimeout  string
+	StandbyDisabled string
 }
 
 // handleAdminGrains implements GET /admin/grains: every grain with its stored
@@ -59,6 +63,13 @@ func (s *server) handleAdminGrains(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "could not load the grain list", http.StatusInternalServerError)
 		return
 	}
+	standbyOverrides, err := tx.AllGrainStandby()
+	if err != nil {
+		tx.Rollback()
+		s.log.Error("admin grains: loading standby overrides", "error", err)
+		http.Error(w, "could not load the grain list", http.StatusInternalServerError)
+		return
+	}
 	tx.Rollback()
 
 	defaults := cgroup.DefaultLimits()
@@ -70,38 +81,60 @@ func (s *server) handleAdminGrains(w http.ResponseWriter, req *http.Request) {
 	if v := strings.TrimSpace(s.settings.GetString("CPU_MAX")); v != "" {
 		defaultCPU = v
 	}
+	standbyEnabled, standbyTimeout := s.standbyServerDefaults()
 
 	data := adminGrainsData{
-		CSRFToken:   csrfToken,
-		DefaultMem:  defaultMem,
-		DefaultCPU:  defaultCPU,
-		DefaultPids: s.settings.GetString("PIDS_MAX"),
-		DefaultDisk: diskQuotaSetting(s.settings, s.log),
+		CSRFToken:             csrfToken,
+		DefaultMem:            defaultMem,
+		DefaultCPU:            defaultCPU,
+		DefaultPids:           s.settings.GetString("PIDS_MAX"),
+		DefaultDisk:           diskQuotaSetting(s.settings, s.log),
+		DefaultStandby:        settings.FormatStandbyTimeout(standbyTimeout),
+		DefaultStandbyEnabled: standbyEnabled,
+		DefaultStandbyTimeout: standbyTimeout,
 	}
 	for _, row := range rows {
+		o := standbyOverrides[row.ID]
+		standbyTimeoutText := ""
+		if o.TimeoutSeconds != nil {
+			standbyTimeoutText = settings.FormatStandbyTimeout(time.Duration(*o.TimeoutSeconds) * time.Second)
+		}
+		standbyDisabledText := ""
+		if o.Disabled != nil {
+			if *o.Disabled {
+				standbyDisabledText = "disabled"
+			} else {
+				standbyDisabledText = "enabled"
+			}
+		}
 		data.Grains = append(data.Grains, adminGrainRow{
-			ID:         string(row.ID),
-			Title:      row.Title,
-			Owner:      string(row.Owner),
-			OwnerName:  ownerNames[row.Owner],
-			MemoryMax:  row.MemoryMax,
-			CPUMax:     row.CPUMax,
-			DiskQuota:  row.DiskQuota,
-			DiskUsed:   row.DiskUsed,
-			DefaultMem: defaultMem,
-			DefaultCPU: defaultCPU,
+			ID:              string(row.ID),
+			Title:           row.Title,
+			Owner:           string(row.Owner),
+			OwnerName:       ownerNames[row.Owner],
+			MemoryMax:       row.MemoryMax,
+			CPUMax:          row.CPUMax,
+			DiskQuota:       row.DiskQuota,
+			DiskUsed:        row.DiskUsed,
+			DefaultMem:      defaultMem,
+			DefaultCPU:      defaultCPU,
+			StandbyTimeout:  standbyTimeoutText,
+			StandbyDisabled: standbyDisabledText,
 		})
 	}
 	s.renderHTML(req, w, http.StatusOK, adminGrainsTmpl, data)
 }
 
 type adminGrainsData struct {
-	CSRFToken   string
-	DefaultMem  string
-	DefaultCPU  string
-	DefaultPids string
-	DefaultDisk string
-	Grains      []adminGrainRow
+	CSRFToken             string
+	DefaultMem            string
+	DefaultCPU            string
+	DefaultPids           string
+	DefaultDisk           string
+	DefaultStandby        string
+	DefaultStandbyEnabled bool
+	DefaultStandbyTimeout time.Duration
+	Grains                []adminGrainRow
 }
 
 // handleAdminGrainLimits implements POST /admin/grains/{id}/limits. It stores
@@ -147,6 +180,40 @@ func (s *server) handleAdminGrainLimits(w http.ResponseWriter, req *http.Request
 		}
 	}
 
+	// Standby override fields are optional so existing limits-only posts keep
+	// an existing standby override untouched (M17-11).
+	standbyTimeoutRaw, hasStandbyTimeout := req.PostForm["standbyTimeout"]
+	standbyDisabledRaw, hasStandbyDisabled := req.PostForm["standbyDisabled"]
+	updateStandby := hasStandbyTimeout || hasStandbyDisabled
+	var standbyOverride database.GrainStandbyOverride
+	if hasStandbyTimeout {
+		raw := strings.TrimSpace(standbyTimeoutRaw[0])
+		if raw != "" {
+			d, err := settings.ParseStandbyOverride(raw)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			secs := int64(d / time.Second)
+			standbyOverride.TimeoutSeconds = &secs
+		}
+	}
+	if hasStandbyDisabled {
+		switch strings.TrimSpace(standbyDisabledRaw[0]) {
+		case "", "inherit":
+			standbyOverride.Disabled = nil
+		case "disabled":
+			v := true
+			standbyOverride.Disabled = &v
+		case "enabled":
+			v := false
+			standbyOverride.Disabled = &v
+		default:
+			http.Error(w, "standbyDisabled must be inherit, disabled or enabled", http.StatusBadRequest)
+			return
+		}
+	}
+
 	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin grain limits: beginning transaction", "error", err)
@@ -170,7 +237,28 @@ func (s *server) handleAdminGrainLimits(w http.ResponseWriter, req *http.Request
 		http.Error(w, "could not save the limits", http.StatusInternalServerError)
 		return
 	}
-	if oldMem == mem && oldCPU == cpu && oldRec.DiskQuota == disk {
+	oldStandby, err := tx.GrainStandby(grainID)
+	if err != nil {
+		if errors.Is(err, database.ErrNoSuchGrain) {
+			http.Error(w, "no such grain", http.StatusNotFound)
+			return
+		}
+		s.log.Error("admin grain limits: reading current standby override", "error", err)
+		http.Error(w, "could not save the limits", http.StatusInternalServerError)
+		return
+	}
+	// A partial post that names only one standby field keeps the other field
+	// as it was stored.
+	if updateStandby {
+		if !hasStandbyTimeout {
+			standbyOverride.TimeoutSeconds = oldStandby.TimeoutSeconds
+		}
+		if !hasStandbyDisabled {
+			standbyOverride.Disabled = oldStandby.Disabled
+		}
+	}
+	standbyChanged := updateStandby && !standbyOverridesEqual(oldStandby, standbyOverride)
+	if oldMem == mem && oldCPU == cpu && oldRec.DiskQuota == disk && !standbyChanged {
 		http.Redirect(w, req, "/admin/grains", http.StatusSeeOther)
 		return
 	}
@@ -184,7 +272,18 @@ func (s *server) handleAdminGrainLimits(w http.ResponseWriter, req *http.Request
 		http.Error(w, "could not save the limits", http.StatusInternalServerError)
 		return
 	}
+	if standbyChanged {
+		if err := tx.SetGrainStandby(grainID, standbyOverride); err != nil {
+			s.log.Error("admin grain limits: storing standby override", "error", err)
+			http.Error(w, "could not save the limits", http.StatusInternalServerError)
+			return
+		}
+	}
 	detail := fmt.Sprintf("memoryMax=%q cpuMax=%q diskQuota=%q", mem, cpu, disk)
+	if standbyChanged {
+		timeoutText, disabledText := formatStandbyOverrideForAudit(standbyOverride)
+		detail += fmt.Sprintf(" standbyTimeout=%q standbyDisabled=%q", timeoutText, disabledText)
+	}
 	if err := s.writeAudit(tx, actor, auditActionGrainLimits, string(grainID), detail); err != nil {
 		s.log.Error("admin grain limits: audit", "error", err)
 		http.Error(w, "could not save the limits", http.StatusInternalServerError)
@@ -203,3 +302,36 @@ func (s *server) handleAdminGrainLimits(w http.ResponseWriter, req *http.Request
 }
 
 var adminGrainsTmpl = parsePage("admin-grains", templateSource("admin-grains"))
+
+// standbyOverridesEqual compares two stored standby overrides field by field.
+func standbyOverridesEqual(a, b database.GrainStandbyOverride) bool {
+	if (a.TimeoutSeconds == nil) != (b.TimeoutSeconds == nil) {
+		return false
+	}
+	if a.TimeoutSeconds != nil && *a.TimeoutSeconds != *b.TimeoutSeconds {
+		return false
+	}
+	if (a.Disabled == nil) != (b.Disabled == nil) {
+		return false
+	}
+	if a.Disabled != nil && *a.Disabled != *b.Disabled {
+		return false
+	}
+	return true
+}
+
+// formatStandbyOverrideForAudit renders the two override fields as the short
+// strings the grain.limits audit detail carries.
+func formatStandbyOverrideForAudit(o database.GrainStandbyOverride) (timeout, disabled string) {
+	if o.TimeoutSeconds != nil {
+		timeout = settings.FormatStandbyTimeout(time.Duration(*o.TimeoutSeconds) * time.Second)
+	}
+	if o.Disabled != nil {
+		if *o.Disabled {
+			disabled = "disabled"
+		} else {
+			disabled = "enabled"
+		}
+	}
+	return timeout, disabled
+}

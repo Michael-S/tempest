@@ -63,6 +63,27 @@ export function initialMailboxState() {
   };
 }
 
+// initialStandbyState is the grain settings page's standby panel (M17-11).
+export function initialStandbyState() {
+  return {
+    loaded: false,
+    loading: false,
+    loadFailed: false,
+    forbidden: false,
+    timeout: "",
+    disabled: null,
+    timeoutDraft: "",
+    disabledDraft: "",
+    serverEnabled: true,
+    serverTimeout: "",
+    isAdmin: false,
+    sleeping: false,
+    error: "",
+    statusKey: "",
+    saving: false,
+  };
+}
+
 function initialGrainSettings() {
   return {
     grainId: "",
@@ -74,6 +95,7 @@ function initialGrainSettings() {
     saved: [],
     confirm: null,
     mailbox: initialMailboxState(),
+    standby: initialStandbyState(),
   };
 }
 
@@ -1143,6 +1165,222 @@ registerMessage("DisableMailbox", (st, msg) => {
   }
 });
 
+// --- Grain standby settings panel (M17-11) --------------------------------
+
+function applyStandbyState(sb, data) {
+  const raw = data || {};
+  sb.serverEnabled = raw.serverEnabled !== false;
+  sb.serverTimeout =
+    typeof raw.serverTimeout === "string" ? raw.serverTimeout : "";
+  sb.isAdmin = raw.isAdmin === true;
+  sb.sleeping = raw.sleeping === true;
+  sb.timeout = typeof raw.timeout === "string" ? raw.timeout : "";
+  sb.disabled =
+    raw.disabled === null || raw.disabled === undefined
+      ? null
+      : raw.disabled === true;
+  sb.timeoutDraft = sb.timeout;
+  sb.disabledDraft =
+    sb.disabled === null ? "" : sb.disabled ? "disabled" : "enabled";
+}
+
+export async function loadStandby(id) {
+  if (!id) {
+    return false;
+  }
+  const gs = state.grainSettings;
+  if (!gs || gs.grainId !== id) {
+    return false;
+  }
+  const sb = gs.standby || initialStandbyState();
+  gs.standby = sb;
+  sb.loading = true;
+  const path = `/grain/${encodeURIComponent(String(id))}/standby`;
+  try {
+    const data = await apiFetch(path);
+    dispatch({ type: "StandbyLoaded", id, standby: data });
+    return true;
+  } catch (err) {
+    if (err && err.status === 403) {
+      dispatch({ type: "StandbyForbidden", id, error: err });
+      return false;
+    }
+    dispatch({ type: "StandbyLoadFailed", id, error: err });
+    return false;
+  }
+}
+
+function standbyDisabledPostValue(value) {
+  if (value === "disabled") {
+    return true;
+  }
+  if (value === "enabled") {
+    return false;
+  }
+  return null;
+}
+
+export async function saveGrainStandby(id, timeout, disabled) {
+  if (!id) {
+    return false;
+  }
+  const gs = state.grainSettings;
+  if (!gs || gs.grainId !== id) {
+    return false;
+  }
+  const sb = gs.standby || initialStandbyState();
+  gs.standby = sb;
+  sb.saving = true;
+  sb.error = "";
+  const body = {
+    timeout: String(timeout ?? "").trim(),
+    disabled: standbyDisabledPostValue(String(disabled ?? "")),
+  };
+  const path = `/grain/${encodeURIComponent(String(id))}/standby`;
+  try {
+    const data = await apiFetch(path, { method: "POST", body });
+    dispatch({
+      type: "StandbyUpdated",
+      id,
+      standby: data,
+      cleared: body.timeout === "" && body.disabled === null,
+    });
+    return true;
+  } catch (err) {
+    dispatch({ type: "StandbyUpdateFailed", id, error: err });
+    return false;
+  }
+}
+
+registerMessage("StandbyTimeoutDraft", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  const sb = gs.standby || (gs.standby = initialStandbyState());
+  sb.timeoutDraft = String(msg.value ?? "");
+});
+
+registerMessage("StandbyDisabledDraft", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  const sb = gs.standby || (gs.standby = initialStandbyState());
+  sb.disabledDraft = String(msg.value ?? "");
+});
+
+registerMessage("SaveStandby", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  const sb = gs.standby || (gs.standby = initialStandbyState());
+  void saveGrainStandby(
+    msg.id,
+    sb.timeoutDraft ?? "",
+    sb.disabledDraft ?? ""
+  );
+});
+
+registerMessage("ClearStandby", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  void saveGrainStandby(msg.id, "", "");
+});
+
+registerMessage("StandbyLoaded", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  const sb = gs.standby || (gs.standby = initialStandbyState());
+  applyStandbyState(sb, msg.standby);
+  sb.loading = false;
+  sb.loaded = true;
+  sb.loadFailed = false;
+  sb.forbidden = false;
+  sb.error = "";
+});
+
+registerMessage("StandbyForbidden", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  const sb = gs.standby || (gs.standby = initialStandbyState());
+  sb.loading = false;
+  sb.loaded = true;
+  sb.loadFailed = false;
+  sb.forbidden = true;
+  sb.error = "";
+});
+
+registerMessage("StandbyLoadFailed", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  const sb = gs.standby || (gs.standby = initialStandbyState());
+  sb.loading = false;
+  sb.loaded = true;
+  sb.loadFailed = true;
+  sb.forbidden = false;
+  sb.error = errorText(msg.error, "");
+});
+
+registerMessage("StandbyUpdated", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  const sb = gs.standby || (gs.standby = initialStandbyState());
+  applyStandbyState(sb, msg.standby);
+  sb.saving = false;
+  sb.loaded = true;
+  sb.loadFailed = false;
+  sb.forbidden = false;
+  sb.error = "";
+  sb.statusKey = msg.cleared ? "grain.standby_cleared" : "grain.standby_saved";
+});
+
+registerMessage("StandbyUpdateFailed", (st, msg) => {
+  const gs = st.grainSettings;
+  if (!gs || gs.grainId !== msg.id) {
+    return;
+  }
+  const sb = gs.standby || (gs.standby = initialStandbyState());
+  sb.saving = false;
+  sb.error = errorText(msg.error, standbySaveFailedText(st));
+});
+
+function standbySaveFailedText(st = state) {
+  if (st && st.l10n && typeof st.l10n.t === "function") {
+    return st.l10n.t("grain.standby_save_failed");
+  }
+  return "grain.standby_save_failed";
+}
+
+// GrainsStandbyUpdated merges the runtime sleeping/running flags polled for
+// the caller's visible grains into the existing snapshot. It never touches
+// sessionToken, so open iframes are not reloaded.
+registerMessage("GrainsStandbyUpdated", (st, msg) => {
+  const list = Array.isArray(msg.grains) ? msg.grains : [];
+  for (const row of list) {
+    if (!row || typeof row.id !== "string") {
+      continue;
+    }
+    const grain = st.grains && st.grains[row.id];
+    if (!grain) {
+      continue;
+    }
+    grain.sleeping = row.sleeping === true;
+    grain.running = row.running === true;
+  }
+});
+
 // --- Share dialog and shared-links page (M12-12) ---------------------------
 //
 // The share dialog state lives in state.share (one dialog at a time). Opening
@@ -1756,6 +1994,7 @@ registerMessage("Navigate", (st, msg) => {
         st.grainSettings.grainId = id;
         void loadCapabilities(id);
         void loadMailbox(id);
+        void loadStandby(id);
       }
       if (focus.name === "share-grain") {
         openShareDialogOn(st, id);
@@ -2185,6 +2424,17 @@ registerMessage("GrainsLoaded", (st, msg) => {
   ) {
     void loadMailbox(st.grainSettings.grainId);
   }
+  if (
+    st.focus &&
+    st.focus.name === "grain-settings" &&
+    st.grainSettings &&
+    st.grainSettings.grainId &&
+    st.grainSettings.standby &&
+    !st.grainSettings.standby.loaded &&
+    !st.grainSettings.standby.loading
+  ) {
+    void loadStandby(st.grainSettings.grainId);
+  }
 });
 
 registerMessage("GrainCreated", (st, msg) => {
@@ -2601,11 +2851,12 @@ export async function pollActivity(since = 0) {
   const cursor = activityCursor(since);
   state.activityInFlight = true;
   try {
-    const [activity, notifications] = await Promise.allSettled([
+    const [activity, notifications, standby] = await Promise.allSettled([
       apiFetch(
         `/shell/api/activity?since=${encodeURIComponent(String(cursor))}`
       ),
       apiFetch("/shell/api/notifications"),
+      apiFetch("/shell/api/standby"),
     ]);
     if (generation !== state.activityGeneration) {
       return false;
@@ -2634,6 +2885,13 @@ export async function pollActivity(since = 0) {
         type: "NotificationsFetched",
         notifications: data.notifications,
       });
+    }
+    if (standby.status === "fulfilled") {
+      const data =
+        standby.value && typeof standby.value === "object"
+          ? standby.value
+          : {};
+      dispatch({ type: "GrainsStandbyUpdated", grains: data.grains });
     }
     return activity.status === "fulfilled";
   } finally {

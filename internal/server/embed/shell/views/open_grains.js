@@ -34,9 +34,11 @@ import { createDebugLogPanel, createUsagePanel } from "./grain_panels.js";
 
 function makeOpenGrainRow(id, options, closeLabel) {
   const link = el("a", { class: "open-grain-tab__title" });
+  const stateNode = el("span", { class: "open-grain-tab__state" });
   const closeBtn = closeButton(closeLabel);
   const titleRow = el("div", { class: "open-grain-tab__title-row" }, [
     link,
+    stateNode,
     closeBtn,
   ]);
 
@@ -86,6 +88,7 @@ function makeOpenGrainRow(id, options, closeLabel) {
     li,
     titleRow,
     link,
+    state: stateNode,
     closeButton: closeBtn,
     menuNav,
     menuList,
@@ -173,6 +176,18 @@ function updateOpenGrainRow(row, grain, st, ctx, options) {
   const title = grain && grain.title ? grain.title : "";
   setText(row.link, title);
   setAttr(row.link, "href", "#/grain/" + id);
+  if (grain && grain.sleeping === true) {
+    setText(row.state, t("grain.state_sleeping"));
+    row.state.className = "open-grain-tab__state open-grain-tab__state--sleeping";
+    setAttr(row.state, "hidden", null);
+  } else if (grain && grain.running === true) {
+    setText(row.state, t("grain.state_running"));
+    row.state.className = "open-grain-tab__state open-grain-tab__state--running";
+    setAttr(row.state, "hidden", null);
+  } else {
+    setText(row.state, "");
+    setAttr(row.state, "hidden", true);
+  }
   setAttr(
     row.menuNav,
     "aria-label",

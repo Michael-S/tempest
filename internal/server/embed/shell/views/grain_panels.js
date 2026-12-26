@@ -332,6 +332,207 @@ function mailboxStatusText(key, t) {
   return "";
 }
 
+// standbyStatusText translates a known standby status key with literal t()
+// calls so the i18n extractor sees every key.
+function standbyStatusText(key, t) {
+  if (key === "grain.standby_saved") {
+    return t("grain.standby_saved");
+  }
+  if (key === "grain.standby_cleared") {
+    return t("grain.standby_cleared");
+  }
+  return "";
+}
+
+// buildStandbySection renders the grain's standby controls (M17-11 R1): the
+// runtime running/asleep state, the server-wide defaults it inherits, the
+// per-grain timeout and disable overrides with save/clear buttons, and an
+// admin-only link to the server-wide settings page. A non-owner gets the
+// owner-only notice, matching the inbound-mail panel.
+function buildStandbySection(sb, grainId, t, dispatch) {
+  const section = el("section", {
+    class: "grain-settings__section grain-settings__standby",
+  });
+  section.appendChild(el("h3", null, t("grain.standby_title")));
+  const state = sb || {};
+
+  if (state.forbidden) {
+    section.appendChild(
+      el(
+        "p",
+        { class: "standby__owner-only" },
+        t("grain.standby_owner_only")
+      )
+    );
+    return section;
+  }
+  if (state.loadFailed) {
+    const message =
+      typeof state.error === "string" && state.error !== ""
+        ? state.error
+        : t("grain.standby_load_failed");
+    section.appendChild(
+      el("p", { class: "standby__error", role: "alert" }, message)
+    );
+    return section;
+  }
+  if (!state.loaded) {
+    section.appendChild(el("p", { class: "standby__loading" }, t("common.loading")));
+    return section;
+  }
+
+  section.appendChild(el("p", { class: "standby__help" }, t("grain.standby_help")));
+  section.appendChild(
+    el(
+      "p",
+      { class: "standby__state" },
+      t(
+        state.sleeping
+          ? "grain.standby_state_sleeping"
+          : "grain.standby_state_running"
+      )
+    )
+  );
+  const serverDefaultMode = state.serverEnabled
+    ? t("grain.standby_enabled")
+    : t("grain.standby_disabled");
+  const serverTimeout =
+    typeof state.serverTimeout === "string" ? state.serverTimeout : "";
+  section.appendChild(
+    el(
+      "p",
+      { class: "standby__server-default" },
+      t("grain.standby_server_defaults", serverDefaultMode, serverTimeout)
+    )
+  );
+
+  if (typeof state.error === "string" && state.error !== "") {
+    section.appendChild(
+      el("p", { class: "standby__error", role: "alert" }, state.error)
+    );
+  }
+  if (typeof state.statusKey === "string" && state.statusKey !== "") {
+    section.appendChild(
+      el(
+        "p",
+        {
+          class: "standby__status",
+          role: "status",
+          "aria-live": "polite",
+        },
+        standbyStatusText(state.statusKey, t)
+      )
+    );
+  }
+
+  const idBase = String(grainId);
+  const timeoutId = `standby-timeout-${idBase}`;
+  const disabledId = `standby-disabled-${idBase}`;
+  const timeoutInput = el("input", {
+    type: "text",
+    id: timeoutId,
+    name: "standbyTimeout",
+    class: "standby__timeout",
+  });
+  timeoutInput.value =
+    typeof state.timeoutDraft === "string" ? state.timeoutDraft : "";
+  setAttr(timeoutInput, "placeholder", serverTimeout);
+  timeoutInput.addEventListener("input", () => {
+    dispatch({
+      type: "StandbyTimeoutDraft",
+      id: grainId,
+      value: timeoutInput.value || "",
+    });
+  });
+
+  const disabledSelect = el("select", {
+    id: disabledId,
+    name: "standbyDisabled",
+    class: "standby__disabled",
+  });
+  const optionInherit = el("option", { value: "" }, t("grain.standby_inherit"));
+  const optionDisable = el(
+    "option",
+    { value: "disabled" },
+    t("grain.standby_disable")
+  );
+  const optionEnable = el(
+    "option",
+    { value: "enabled" },
+    t("grain.standby_enable")
+  );
+  disabledSelect.appendChild(optionInherit);
+  disabledSelect.appendChild(optionDisable);
+  disabledSelect.appendChild(optionEnable);
+  disabledSelect.value =
+    typeof state.disabledDraft === "string" ? state.disabledDraft : "";
+  disabledSelect.addEventListener("change", () => {
+    dispatch({
+      type: "StandbyDisabledDraft",
+      id: grainId,
+      value: disabledSelect.value || "",
+    });
+  });
+
+  const timeoutLabel = el(
+    "label",
+    { for: timeoutId, class: "standby__field" },
+    t("grain.standby_timeout_label")
+  );
+  const disabledLabel = el(
+    "label",
+    { for: disabledId, class: "standby__field" },
+    t("grain.standby_disabled_label")
+  );
+  section.appendChild(timeoutLabel);
+  section.appendChild(timeoutInput);
+  section.appendChild(disabledLabel);
+  section.appendChild(disabledSelect);
+
+  const actions = el("div", { class: "standby__actions" });
+  const save = el(
+    "button",
+    { type: "button", class: "standby__save" },
+    t("grain.standby_save")
+  );
+  save.addEventListener("click", () => {
+    dispatch({ type: "SaveStandby", id: grainId });
+  });
+  const clear = el(
+    "button",
+    { type: "button", class: "standby__clear" },
+    t("grain.standby_clear")
+  );
+  clear.addEventListener("click", () => {
+    dispatch({ type: "ClearStandby", id: grainId });
+  });
+  if (state.saving) {
+    setAttr(save, "disabled", true);
+    setAttr(clear, "disabled", true);
+  }
+  actions.appendChild(save);
+  actions.appendChild(clear);
+  section.appendChild(actions);
+
+  if (state.isAdmin) {
+    section.appendChild(
+      el(
+        "p",
+        { class: "standby__admin" },
+        [
+          t("grain.standby_admin_hint") + " ",
+          el(
+            "a",
+            { href: "/admin/settings", class: "standby__admin-link" },
+            t("grain.standby_admin_link")
+          ),
+        ]
+      )
+    );
+  }
+  return section;
+}
+
 // buildMailboxSection renders the grain's inbound-mail controls (M17-06 R1/R2):
 // the current address with a copy button and accessible live status, rotate
 // (with confirmation), and disable/enable. Shared viewers who cannot manage
@@ -828,6 +1029,7 @@ export function createGrainSettingsView() {
       );
     }
     kids.push(buildMailboxSection(gs.mailbox, grainId, t, dispatch));
+    kids.push(buildStandbySection(gs.standby, grainId, t, dispatch));
     if (!gs.loaded) {
       kids.push(t("common.loading"));
     } else if (!gs.loadFailed) {

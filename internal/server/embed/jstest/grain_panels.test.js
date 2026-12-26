@@ -140,6 +140,15 @@ function makeFakeServer(initial = {}) {
       addresses: [],
     },
     mailboxError: null,
+    standby: initial.standby || {
+      timeout: "",
+      disabled: null,
+      serverEnabled: true,
+      serverTimeout: "30m",
+      isAdmin: false,
+      sleeping: false,
+    },
+    standbyError: null,
     revoke: [],
     revokeMutates: true,
   };
@@ -207,6 +216,16 @@ function makeFakeServer(initial = {}) {
         });
       }
       return response(200, opts.mailbox);
+    }
+
+    match = path.match(/^\/grain\/([^/]+)\/standby$/);
+    if (method === "GET" && match) {
+      if (opts.standbyError) {
+        return response(opts.standbyError.status, {
+          error: opts.standbyError.error,
+        });
+      }
+      return response(200, opts.standby);
     }
 
     match = path.match(/^\/shell\/api\/grains\/([^/]+)\/capabilities\/revoke$/);
@@ -944,21 +963,22 @@ test("grain settings loads capabilities, renders offered/saved tables and empty/
   node = renderRoute("grain-settings");
   assert.match(node.textContent, /Settings for Alpha/);
   const sections = node.querySelectorAll(".grain-settings__section");
-  assert.equal(sections.length, 3);
+  assert.equal(sections.length, 4);
   assert.equal(
     sections[0].querySelector("h3").textContent,
     "Inbound email"
   );
+  assert.equal(sections[1].querySelector("h3").textContent, "Standby");
   assert.equal(
-    sections[1].querySelector("h3").textContent,
+    sections[2].querySelector("h3").textContent,
     "Offered capabilities"
   );
   assert.equal(
-    sections[2].querySelector("h3").textContent,
+    sections[3].querySelector("h3").textContent,
     "Saved capabilities"
   );
 
-  const offeredTable = sections[1].querySelector(".capabilities-table");
+  const offeredTable = sections[2].querySelector(".capabilities-table");
   assert.ok(offeredTable);
   const offeredRows = offeredTable.querySelectorAll("tbody tr");
   assert.equal(offeredRows.length, 4);
@@ -991,7 +1011,7 @@ test("grain settings loads capabilities, renders offered/saved tables and empty/
   // No decoded details placeholder.
   assert.match(offeredRows[3].textContent, /No decoded details/);
 
-  const savedTable = sections[2].querySelector(".capabilities-table");
+  const savedTable = sections[3].querySelector(".capabilities-table");
   const savedRows = savedTable.querySelectorAll("tbody tr");
   assert.equal(savedRows.length, 3);
   const headers = savedTable.querySelectorAll("th").map((th) => th.textContent);

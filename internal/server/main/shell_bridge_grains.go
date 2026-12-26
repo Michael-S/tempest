@@ -71,6 +71,8 @@ type shellGrainDTO struct {
 	UpdateAvailable  bool             `json:"updateAvailable"`
 	UpdateAppVersion uint32           `json:"updateAppVersion"`
 	UpdateUpgradable bool             `json:"updateUpgradable"`
+	Sleeping         bool             `json:"sleeping"`
+	Running          bool             `json:"running"`
 }
 
 type shellGrainsResponse struct {
@@ -175,6 +177,7 @@ func (s *server) shellGrainDTOs(
 			Subdomain:    string(id),
 			ViewInfo:     emptyShellViewInfo(),
 		}
+		dto.Sleeping, dto.Running = s.grainRuntimeState(id)
 		viewInfo, ok, err := tx.GrainViewInfo(id)
 		switch {
 		case err != nil:
@@ -400,6 +403,7 @@ func (s *server) createGrainFromPackage(
 			SessionToken: sessionToken,
 			Subdomain:    string(grainID),
 			ViewInfo:     emptyShellViewInfo(),
+			Running:      true,
 		}
 
 		// Cache the app's ViewInfo now, so the share dialog can show the

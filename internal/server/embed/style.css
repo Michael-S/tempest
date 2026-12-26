@@ -1673,6 +1673,47 @@ label {
 	color: var(--error-color);
 }
 
+/* M17-11: grain standby state badges and grain settings standby panel. */
+.grain-state,
+.open-grain-tab__state {
+	margin-left: var(--sz-4);
+	padding: 0 var(--sz-4);
+	border: var(--sz-1) solid var(--card-border-color);
+	border-radius: var(--radius-sm);
+	font-size: var(--font-size-sm);
+	color: var(--muted-color);
+}
+.grain-state--sleeping,
+.open-grain-tab__state--sleeping {
+	font-style: italic;
+}
+.standby__help,
+.standby__state,
+.standby__server-default,
+.standby__status {
+	margin: var(--sz-8) 0;
+}
+.standby__status {
+	color: var(--muted-color);
+}
+.grain-settings__standby .standby__field {
+	display: block;
+	margin-top: var(--sz-8);
+}
+.grain-settings__standby .standby__timeout,
+.grain-settings__standby .standby__disabled {
+	margin-top: var(--sz-2);
+}
+.standby__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sz-8);
+	margin: var(--sz-8) 0;
+}
+.standby__error {
+	color: var(--error-color);
+}
+
 @media (max-width: 640px) {
 	.grain-settings__table-scroll {
 		max-width: 100%;

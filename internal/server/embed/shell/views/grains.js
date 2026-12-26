@@ -59,13 +59,16 @@ function sortedGrains(map) {
 // or the unavailable explanation. Nodes are reused across renders.
 function makeGrainRow() {
   const link = el("a");
+  const stateNode = el("span", { class: "grain-state" });
   const span = el("span", { class: "grain-list-item" });
   span.appendChild(link);
+  span.appendChild(stateNode);
   const li = el("li", null, span);
   const row = {
     li,
     span,
     link,
+    state: stateNode,
     current: null,
     ctx: null,
     badge: null,
@@ -76,6 +79,23 @@ function makeGrainRow() {
       }
       row.badge = null;
       row.badgeKey = "";
+    },
+    updateState() {
+      const grain = row.current;
+      const ctx = row.ctx;
+      const t = ctx.t;
+      if (grain.sleeping === true) {
+        setText(row.state, t("grain.state_sleeping"));
+        row.state.className = "grain-state grain-state--sleeping";
+        setHidden(row.state, false);
+      } else if (grain.running === true) {
+        setText(row.state, t("grain.state_running"));
+        row.state.className = "grain-state grain-state--running";
+        setHidden(row.state, false);
+      } else {
+        setText(row.state, "");
+        setHidden(row.state, true);
+      }
     },
     updateBadge() {
       const grain = row.current;
@@ -154,6 +174,7 @@ function makeGrainRow() {
       row.ctx = ctx;
       setAttr(row.link, "href", "#/grain/" + String(grain.id));
       setText(row.link, grain.title ?? "");
+      row.updateState();
       row.updateBadge();
     },
   };

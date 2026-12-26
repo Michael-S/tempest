@@ -61,8 +61,11 @@ Admins can see grain memory usage next to the server's own snapshot at
 `/admin/resources` (linked from `/admin`). The top section is the same server
 snapshot `tempest stats` prints: process RSS/PSS/VmHWM, the Go heap and GC
 counters, the service cgroup's current and maximum memory, running containers,
-cached grain sessions and retained debug-log rings. The grain table lists every
-running or recently sampled grain with its title, owner, app, latest
+cached grain sessions and retained debug-log rings. A "Grain standby" section
+shows the standby policy, idle timeout, running and asleep grain counts, and
+the last sweep time and suspended count; a sleeping grain's row is marked
+"asleep". The grain table lists every
+running, asleep or recently sampled grain with its title, owner, app, latest
 `memory.current`, `memory.peak`, limit, anon/file split, `memory.events`
 limit counters and how many 15-second samples are retained in memory (about 30
 minutes of history; history is lost on restart). The page groups the same

@@ -284,6 +284,8 @@ func (s *server) registerShellBridge(r *mux.Router) {
 	s.shellRoute(r, http.MethodGet, "/shell/api/grains/{id}/usage", s.handleShellUsage)
 	s.shellRoute(r, http.MethodGet, "/shell/api/grains/{id}/capabilities", s.handleShellCapabilities)
 	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/capabilities/revoke", s.handleShellRevokeCapability)
+	// M17-11: runtime sleeping/running state for the caller's visible grains.
+	s.shellRoute(r, http.MethodGet, "/shell/api/standby", s.handleShellStandby)
 	// M12-11: sharing tokens, grants, account lookup and share-link redeem.
 	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/sharing-tokens", s.handleShellMakeSharingToken)
 	s.shellRoute(r, http.MethodGet, "/shell/api/grains/{id}/sharing-tokens", s.handleShellListSharingTokens)

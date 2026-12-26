@@ -121,7 +121,7 @@ start.
 | `TRANSFERS_MAX_ACTIVE` | text | `1` | no | Maximum concurrent incoming transfers per account. Further requests answer 429. An invalid value falls back to the default. Read live. |
 | `TRANSFERS_ALLOWED_HOSTS` | text | empty | no | Optional comma-separated allowlist of transfer peer hosts (`host` or `host:port`, case-insensitive) for incoming sources and outgoing destinations. Empty allows any host the transfer SSRF policy permits. Read live. |
 | `GRAIN_STANDBY_ENABLED` | bool | `true` | no | Suspend idle grains after `GRAIN_STANDBY_TIMEOUT` and release their container, waking them transparently on the next request. Grains with a `stayAwake` lease, an in-flight request or a running scheduled job stay running. Set to `false` to disable grain standby. Read live by the standby sweep. |
-| `GRAIN_STANDBY_TIMEOUT` | text | `30m` | no | Idle duration before a grain is suspended, as a Go duration string (for example `30m`, `2h`). Bounded to `1m`..`24h`; an empty or invalid value uses the default with a warning. A per-grain override on the grain wins. Read live by the standby sweep. |
+| `GRAIN_STANDBY_TIMEOUT` | text | `30m` | no | Idle duration before a grain is suspended, as a Go duration string (for example `30m`, `2h`). Bounded to `1m`..`24h`; an empty or invalid value uses the default with a warning. A per-grain override on the grain settings page (or `/admin/grains`) wins. Read live by the standby sweep. |
 
 ## Grain transfers
 
@@ -140,13 +140,22 @@ reachability notes, and audit actions.
 Idle grains are suspended after `GRAIN_STANDBY_TIMEOUT` (default 30 minutes,
 bounded to 1 minute..24 hours): the sweep stops the grain's container and
 releases its process and cgroup resources, then the next authorized request
-starts it again transparently. Suspension never deletes grain data or the
-grain's database row. A grain is idle only when it has no request in flight,
-no `stayAwake` lease and no running scheduled job; an open browser tab with no
-request does not keep it awake. A per-grain timeout or disable override wins
-over the server-wide settings. Set `GRAIN_STANDBY_ENABLED=false` to turn
-standby off. Shutting down the server releases all containers normally rather
-than suspending grains one by one.
+starts it again transparently. Suspension never deletes grain data, the grain's
+database row, or active sessions. A grain is idle only when it has no request
+in flight, no `stayAwake` lease and no running scheduled job; an open browser
+tab with no request does not keep it awake.
+
+A per-grain timeout or disable override wins over the server-wide settings. The
+grain owner edits or clears it in the shell's grain settings panel (blank
+timeout and "Use server default" revert to the server defaults); an admin can
+edit it on `/admin/grains`. The shell's grain list and open-grain tabs show
+"Running" or "Asleep" for each grain, and the settings panel shows the live
+state plus the server defaults. Admins change the server-wide defaults
+(`GRAIN_STANDBY_ENABLED` and `GRAIN_STANDBY_TIMEOUT`) on `/admin/settings`; the
+grain settings panel links admins there. Set `GRAIN_STANDBY_ENABLED=false` to
+turn standby off. `/admin/resources` summarises the running and asleep counts
+and the last sweep result. Shutting down the server releases all containers
+normally rather than suspending grains one by one.
 
 ## Disk quotas and the filesystem
 

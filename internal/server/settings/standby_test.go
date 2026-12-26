@@ -33,3 +33,34 @@ func TestParseStandbyTimeoutDefault(t *testing.T) {
 		t.Fatalf("ParseStandbyTimeout(2h) = %v, %v", d, err)
 	}
 }
+
+func TestParseStandbyOverride(t *testing.T) {
+	for _, raw := range []string{"1m", "30m", "2h", "24h", " 90s "} {
+		if _, err := ParseStandbyOverride(raw); err != nil {
+			t.Errorf("ParseStandbyOverride(%q) = %v, want nil", raw, err)
+		}
+	}
+	for _, raw := range []string{"", "5s", "25h", "not-a-duration"} {
+		if _, err := ParseStandbyOverride(raw); err == nil {
+			t.Errorf("ParseStandbyOverride(%q) = nil, want error", raw)
+		}
+	}
+}
+
+func TestFormatStandbyTimeout(t *testing.T) {
+	cases := []struct {
+		in   time.Duration
+		want string
+	}{
+		{time.Hour, "1h"},
+		{2 * time.Hour, "2h"},
+		{30 * time.Minute, "30m"},
+		{90 * time.Second, "90s"},
+		{90 * time.Minute, "90m"},
+	}
+	for _, tc := range cases {
+		if got := FormatStandbyTimeout(tc.in); got != tc.want {
+			t.Errorf("FormatStandbyTimeout(%v) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

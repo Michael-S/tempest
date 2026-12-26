@@ -885,6 +885,13 @@ func (s *server) Handler() http.Handler {
 	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/mailbox/disable").Methods("POST").
 		HandlerFunc(s.handleGrainMailboxDisable)
 
+	// Grain standby overrides (M17-11): owner or admin view and update the
+	// per-grain timeout/disabled override; reading never wakes a grain.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/standby").Methods("GET").
+		HandlerFunc(s.handleGrainStandbyGet)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/grain/{id}/standby").Methods("POST").
+		HandlerFunc(s.handleGrainStandbyUpdate)
+
 	// Inbound mail (M17-05): the grain-scoped listing and raw fetch plus the
 	// session+CSRF read/delete operations. The fetch route never changes
 	// read state; it always answers as a raw attachment.

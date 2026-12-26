@@ -28,6 +28,14 @@
   <li>{{T "admin.resources.grain_sessions"}}: {{.Server.GrainSessions}}</li>
   <li>{{T "admin.resources.debug_rings"}}: {{.Server.DebugRings}} / {{.Server.DebugRingBytes}}</li>
 </ul>
+<h2>{{T "admin.resources.standby"}}</h2>
+<ul>
+  <li>{{T "admin.resources.standby_enabled"}}: {{if .Standby.Enabled}}{{T "admin.resources.standby_on"}}{{else}}{{T "admin.resources.standby_off"}}{{end}}</li>
+  <li>{{T "admin.resources.standby_timeout"}}: {{.Standby.Timeout}}</li>
+  <li>{{T "admin.resources.standby_running"}}: {{.Standby.Running}}</li>
+  <li>{{T "admin.resources.standby_sleeping"}}: {{.Standby.Sleeping}}</li>
+  <li>{{T "admin.resources.standby_last_sweep"}}: {{if .Standby.LastSweep}}{{.Standby.LastSweep}}{{else}}{{T "admin.resources.standby_never"}}{{end}} ({{T "admin.resources.standby_suspended"}} {{.Standby.LastSuspended}})</li>
+</ul>
 <h2>{{T "admin.resources.grains"}}</h2>
 {{if .HasSamples}}
 <table>
@@ -50,7 +58,7 @@
   <td><a href="/admin/grains/{{.ID}}/resources">{{.Title}}</a> <code>{{.ID}}</code></td>
   <td>{{.OwnerName}}</td>
   <td>{{.AppLabel}}</td>
-  <td>{{if .Pending}}{{T "admin.resources.status_pending"}}{{else if .Final}}{{T "admin.resources.status_final"}}{{else if .Running}}{{T "admin.resources.status_running"}}{{else}}{{T "admin.resources.status_stopped"}}{{end}}</td>
+  <td>{{if .Sleeping}}{{T "admin.resources.status_asleep"}}{{else if .Pending}}{{T "admin.resources.status_pending"}}{{else if .Final}}{{T "admin.resources.status_final"}}{{else if .Running}}{{T "admin.resources.status_running"}}{{else}}{{T "admin.resources.status_stopped"}}{{end}}</td>
   <td>{{.Current}}</td>
   <td>{{.Peak}}</td>
   <td>{{if .Pending}}{{T "admin.resources.unavailable"}}{{else if .LimitUnlimited}}{{T "grain.unlimited"}}{{else}}{{.Limit}}{{end}}</td>

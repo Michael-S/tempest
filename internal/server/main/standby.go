@@ -197,6 +197,44 @@ func (s *server) grainStandbyStatus(grainID types.GrainID) (sleeping bool, lastU
 	return sleeping, lastUsed, ok
 }
 
+// grainRuntimeState reports whether grainID is asleep (suspended by standby)
+// and whether a container is currently running for it. It reads only the
+// server-owned state and never starts or stops a container (M17-11 R2).
+func (s *server) grainRuntimeState(grainID types.GrainID) (sleeping, running bool) {
+	if s == nil {
+		return false, false
+	}
+	if s.standby != nil {
+		sleeping = s.standby.isSleeping(grainID)
+	}
+	s.state.With(func(st *serverState) {
+		_, running = st.containers.containersByGrainID[grainID]
+	})
+	return sleeping, running
+}
+
+// standbyServerDefaults returns the live server-wide standby defaults: whether
+// standby is enabled and the parsed timeout (defaulting on an unset or invalid
+// value). It reads the layered settings source, so callers must not hold a
+// database transaction when calling it.
+func (s *server) standbyServerDefaults() (enabled bool, timeout time.Duration) {
+	enabled = true
+	timeout = settings.DefaultStandbyTimeout
+	if s.settings == nil {
+		return enabled, timeout
+	}
+	enabled = s.settings.GetBool("GRAIN_STANDBY_ENABLED")
+	if raw := s.settings.GetString("GRAIN_STANDBY_TIMEOUT"); raw != "" {
+		if d, err := settings.ParseStandbyTimeout(raw); err == nil {
+			timeout = d
+		} else if s.log != nil {
+			s.log.Warn("invalid standby timeout; using default",
+				"setting", "GRAIN_STANDBY_TIMEOUT", "error", err)
+		}
+	}
+	return enabled, timeout
+}
+
 // StandbyStats reports running and sleeping grain counts and the last sweep
 // result (M17-10 R6). It snapshots the running container map under the state
 // lock and never starts or stops a container.

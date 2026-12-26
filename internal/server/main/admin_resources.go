@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"time"
 
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/resourcemon"
+	"zenhack.net/go/tempest/internal/server/settings"
 )
 
 // handleAdminResources implements GET /admin/resources (M9-04): a read-only
@@ -19,6 +21,10 @@ func (s *server) handleAdminResources(w http.ResponseWriter, req *http.Request) 
 	if !ok {
 		return
 	}
+
+	// Read the live standby settings before opening the transaction: the
+	// layered settings source queries the database itself.
+	standbyEnabled, standbyTimeout := s.standbyServerDefaults()
 
 	snap := s.Snapshot()
 
@@ -83,7 +89,8 @@ func (s *server) handleAdminResources(w http.ResponseWriter, req *http.Request) 
 	for _, row := range rows {
 		hist := overview[row.ID]
 		isRunning := running[row.ID]
-		if len(hist) == 0 && !isRunning {
+		sleeping, _ := s.grainRuntimeState(row.ID)
+		if len(hist) == 0 && !isRunning && !sleeping {
 			continue
 		}
 
@@ -96,6 +103,7 @@ func (s *server) handleAdminResources(w http.ResponseWriter, req *http.Request) 
 			PackageID:   row.PackageID,
 			AppLabel:    row.AppID,
 			Running:     isRunning,
+			Sleeping:    sleeping,
 			SampleCount: len(hist),
 		}
 		if gr.AppLabel == "" {
@@ -175,6 +183,17 @@ func (s *server) handleAdminResources(w http.ResponseWriter, req *http.Request) 
 	}
 	data.HasSamples = len(data.Grains) > 0
 	data.Interfaces = buildAdminResourceInterfaces(snap.Interfaces)
+	standbyStats := s.StandbyStats()
+	data.Standby = adminResourcesStandby{
+		Enabled:       standbyEnabled,
+		Timeout:       settings.FormatStandbyTimeout(standbyTimeout),
+		Running:       standbyStats.Running,
+		Sleeping:      standbyStats.Sleeping,
+		LastSuspended: standbyStats.LastSuspended,
+	}
+	if !standbyStats.LastSweep.IsZero() {
+		data.Standby.LastSweep = standbyStats.LastSweep.UTC().Format(time.RFC3339)
+	}
 	s.renderHTML(req, w, http.StatusOK, adminResourcesTmpl, data)
 }
 
@@ -256,11 +275,23 @@ func byteCount(v int64) uint64 {
 
 type adminResourcesData struct {
 	Server     adminResourcesServerSummary
+	Standby    adminResourcesStandby
 	Grains     []adminResourceGrainRow
 	Totals     adminResourceTotals
 	ByApp      []adminResourceAppRow
 	HasSamples bool
 	Interfaces adminResourcesInterfaces
+}
+
+// adminResourcesStandby is the standby diagnostics summary (M17-11 R3):
+// server-wide policy, current running/asleep counts and the last sweep result.
+type adminResourcesStandby struct {
+	Enabled       bool
+	Timeout       string
+	Running       int
+	Sleeping      int
+	LastSweep     string
+	LastSuspended int
 }
 
 type adminResourcesInterfaces struct {
@@ -333,6 +364,7 @@ type adminResourceGrainRow struct {
 	PackageID      string
 	AppLabel       string
 	Running        bool
+	Sleeping       bool
 	Pending        bool
 	Final          bool
 	Current        string
