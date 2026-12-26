@@ -201,7 +201,7 @@ name; look the table up in the migration that creates it.
 | `M17-07` | implemented |
 | `M17-08` | implemented |
 | `M17-09` | implemented |
-| `M17-10` | planned |
+| `M17-10` | implemented |
 | `M17-11` | planned |
 | `M17-12` | planned |
 | `M17-13` | planned |
@@ -1095,7 +1095,7 @@ Notes on ordering that differ from the plan's numbering:
   legacy-import test fixtures had to seed the package/owner rows their grains
   referenced once foreign keys were on. Most suites still open plain
   `:memory:` DSNs without enforcement; only `TestForeignKeysEnforced` and the
-  importer tests exercise it. Next free migration version is **23**; append,
+  importer tests exercise it. Next free migration version is **24**; append,
   never renumber. See `M5-03`'s Implementation notes.
 - `M5-04` (whole-server backup and restore) is implemented. The engine is
   `internal/server/backup` (host-buildable, no server dependency): `Backup` writes
@@ -1373,7 +1373,7 @@ Notes on ordering that differ from the plan's numbering:
   Implementation notes): no new capnp schema, static serving, the two extra
   columns, owner-chosen `allowScripts`, `TestRateLimit` renamed
   `TestPublicHostRateLimit` (name collision), manual DoD not run. No new
-  ordinals were touched. Next free migration version is **23** (18 was used by
+  ordinals were touched. Next free migration version is **24** (18 was used by
   `M6-05a`, 19 by `M6-05b`). The doc updates are in a separate commit per the user's
   request. `M6-03a` and `M6-03b` have since been implemented (below);
   **`M6-04` is conditional (not scheduled)**; `M6-05a` and `M6-05b` are done;
@@ -1411,7 +1411,7 @@ Notes on ordering that differ from the plan's numbering:
   `TestAPITokenCRUD`, `TestAPITokenCleanup`, `TestImportAPIWebkeyTokens`;
   RED proven by seven mutations. `make build` and
   `./scripts/run-tests.sh -count=1` pass; the manual browser DoD was not run
-  and the page was verified by reading. Next free migration version is **23**
+  and the page was verified by reading. Next free migration version is **24**
   (18 was used by `M6-05a`, 19 by `M6-05b`).
   `M6-03b` has since been implemented (below); `M6-04` is conditional (not scheduled), `M6-05a` and `M6-05b` are implemented (below), and `M6-06` has since been implemented (below); **`M7-01a`, `M7-01b`, `M7-02`, `M7-03b`, `M7-04` and `M7-05a` have since been implemented (below); `M7-05b` followed and closed the plan (below)**. See `M6-03a`'s Implementation notes.
 - `M6-03b` (API token serving) is implemented and was next in plan order once
@@ -1561,7 +1561,7 @@ Notes on ordering that differ from the plan's numbering:
   `scripts/doc-check.sh` pass; the manual tiny-quota DoD was not run (needs an
   installed launcher) and is covered by the size-check/session/route tests;
   the shell Disk row was type-checked by `make build` (wasm) and verified by
-  reading. Next free migration version is **23**.
+  reading. Next free migration version is **24**.
 
 - `M6-06` (sandbox hardening and audit follow-up) is implemented and was next
   in plan order once `M6-05b` merged. **R2's named API does not exist in the
@@ -1806,7 +1806,7 @@ Notes on ordering that differ from the plan's numbering:
   `scripts/check-fixmes.sh` and `scripts/ci-lint.sh` pass (ci-lint after the
   commit). RED was proven by mutating the muted palette colour (contrast test),
   `FocusTrap.Close` (trap test), and one close-button `aria-label` (AST gate).
-  Next free migration version is **23**. `M7-05a` and `M7-05b` followed and
+  Next free migration version is **24**. `M7-05a` and `M7-05b` followed and
   closed the plan (`Depends on: M5-03, M1-02a, M1-06, M1-07, M2-04, M3-01,
   M3-02, M3-04`; all implemented; `M6-04` stays conditional and is the only
   unscheduled step left besides the out-of-scope `M6-07`). See `M7-03b`'s
@@ -3478,9 +3478,19 @@ Ordering notes:
   fields on `GET /transfers` and `GET /transfers/{id}`; `/admin/transfers`
   page editing the five live settings, showing active counts and the 20 newest
   failed grains plus failed transfers, one `transfer.policy` audit row per
-  changed setting; `doc/transfers.md` updated). Next in plan order is `M17-10`
-  (grain standby lifecycle); its dependencies (`M4-05`, `M6-05a`) are merged.
-  Next free migration version is **23**.
+  changed setting; `doc/transfers.md` updated). `M17-10` is implemented (grain
+  standby lifecycle: `GRAIN_STANDBY_ENABLED`/`GRAIN_STANDBY_TIMEOUT` settings,
+  migration 23 `grains.standbyTimeout`/`standbyDisabled` with
+  `database.Tx.GrainStandby`/`SetGrainStandby`/`AllGrainStandby`, in-memory
+  `standbyState` with injectable clock, a cancel/done sweep loop in
+  `internal/server/main/standby.go`, suspension through `dropGrainRuntime` +
+  `Wait` outside locks, wake-on-request via container start and web-session
+  recreation, in-flight request tracking on app/API-token/scheduled-job/
+  inbound-mail/powerbox paths, `StandbyStats` counters and a debug log;
+  `doc/configure.md` and `env.sh.example` updated; the M7-05a parity row and
+  `doc/migrate-from-sandstorm.md` row are added). Next in plan order is
+  `M17-11` (grain standby UI and settings); its dependency `M17-10` is merged.
+  Next free migration version is **24**.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol

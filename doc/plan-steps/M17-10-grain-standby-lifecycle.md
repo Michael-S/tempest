@@ -5,7 +5,7 @@ Plan item: M17.10
 Depends on: M4-05, M6-05a
 Blocks: M17-11
 Size: 3-4 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -102,3 +102,81 @@ seam and a fake clock.
 - Persisting `lastUsed` on every request will write-heavy the DB; throttle it.
 - Do not treat an open shell tab or capability connection as permanently busy:
   only requests in flight defer standby; an idle tab must suspend normally.
+
+## Implementation notes
+
+Implemented 2026-12-25.
+
+Settings and schema: `GRAIN_STANDBY_ENABLED` (bool, default true) and
+`GRAIN_STANDBY_TIMEOUT` (text, default `30m`, bounded to 1m..24h) are appended
+to `capnp/settings.capnp`; `settings.ParseStandbyTimeout` and
+`ValidateStandbyTimeoutSeconds` in `internal/server/settings/standby.go` share
+the bounds with `settings.Validate`. Migration **23**
+(`upgradeGrainStandby`) adds nullable `grains.standbyTimeout` (seconds) and
+`grains.standbyDisabled` (1/0). `internal/server/database/standby.go` adds
+`GrainStandbyOverride`, `Tx.GrainStandby`, `Tx.SetGrainStandby` and
+`Tx.AllGrainStandby` (nil fields mean NULL = server default; the sweep reads
+all overrides in one read transaction). Legacy parity: Sandstorm has no
+per-grain standby fields, so both columns stay NULL; `import.go` documents it,
+`TestImportGrainStandbyDefault` covers it, and the parity table /
+`doc/migrate-from-sandstorm.md` row is in the docs commit. No other table
+changed.
+
+Runtime: `internal/server/main/standby.go` holds `standbyState` (in-memory
+`lastUsed`, `inFlight` counter, `sleeping` set, injectable `now` clock, last
+sweep result and `StandbyStats` counters). `server.standbyLoop` follows the
+existing cancel/done lifecycle and starts from `newServer`; `Release` stops
+and waits for it before containers and the database are released (R5).
+`sweepStandbyOnce` snapshots settings and running grain ids, reads overrides in
+one transaction, skips disabled grains, grains with a non-zero `stayAwake`
+keepalive count, grains with requests in flight and grains idle for less than
+the effective timeout, then suspends through `dropGrainRuntime` and `Wait`
+outside every lock (`TestStandbySweepDoesNotHoldStateLockWhileKill` uses a
+blocking bootstrap releaser). The override read uses `BeginTx(ctx)` so
+`Release` can unblock a sweep waiting for a database connection; the
+servermain `openTestDB` test helper now pins the in-memory pool to one
+connection because background loops query on their own goroutine and each
+`:memory:` connection is a separate empty database. A newly seen container is
+recorded as active on
+the first sweep and must then be idle for a full timeout. `consider` marks the
+grain sleeping before the drop, and a drop that finds no container clears the
+mark. `dropGrainData` forgets all state for a trashed or purged grain.
+`ContainerSet.Start`, `getWebSession` (injected factory) and the shell create
+path call `markRunning`, which clears sleeping and resets last-used, so the
+next authorized request wakes the grain transparently with one fresh container
+and no duplicate session. `beginGrainActivity` wraps the ui-host app requests,
+API-token requests, scheduled job execution, inbound mail delivery and the
+powerbox picker; an idle open tab or capability connection is not tracked and
+does not defer standby. Trash, purge, backup, update, restore and transfer
+handling drop the container through `dropGrainRuntime` before working, so the
+sweep has nothing to suspend and never races them. R6 is a debug log line per
+suspension (`grainID` only, no title or secrets) plus `server.StandbyStats()`
+(running/sleeping counts, last sweep time and last suspended count).
+
+Deviations/notes: (1) last activity is kept in runtime memory only, not
+persisted to the database; a restart starts with fresh activity (R1 allows DB
+or runtime state), so no per-request writes exist to throttle. (2) Timeout
+bounds were chosen as 1 minute to 24 hours. (3) A running scheduled job counts
+as an in-flight operation via `beginGrainActivity`; the sweep itself still
+wakes a sleeping grain for a due job through the normal container start path.
+(4) Shell/admin bridge requests that do not touch a container are not tracked
+and do not wake a grain; the shell's app iframe request does. (5)
+`TestStandbyWakesOnNextAuthorizedRequest` sets a tab id because the test calls
+`getWebSession` directly (the HTTP handler assigns one first).
+`TestStandbyRequestSweepRace` is the `-race` run; the manual/privileged DoD
+was not run (needs an installed launcher and is covered by the fake-container
+seam). M17-11 should reuse `Tx.GrainStandby`/`SetGrainStandby`,
+`settings.ParseStandbyTimeout`/`ValidateStandbyTimeoutSeconds`,
+`server.StandbyStats()` and the `grainStandbyStatus`/`isSleeping` helpers.
+
+Tests: `TestStandbySweepSuspendsIdleGrainAndReleasesContainer`,
+`TestStandbyKeepsStayAwakeGrain`, `TestStandbyWakesOnNextAuthorizedRequest`,
+`TestStandbySkipsActiveRequestAndBusyOperation`,
+`TestStandbyTimeoutOverrideAndDisable`,
+`TestStandbySweepDoesNotHoldStateLockWhileKill`,
+`TestStandbyRequestSweepRace` (all in `internal/server/main/standby_test.go`),
+plus `TestGrainStandbyCRUD`, `TestValidateGrainStandbyTimeout`,
+`TestParseStandbyTimeoutDefault` and `TestImportGrainStandbyDefault`. RED was
+proven by mutating the sweep, keepalive, in-flight, override, enabled and wake
+mark sites. Definition of done run: `make build`; `./scripts/run-tests.sh`;
+`./scripts/doc-check.sh`.

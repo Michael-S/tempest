@@ -15,7 +15,8 @@ controls and admin mail page), `M17-07` (Sandstorm-compatible grain backup
 format), `M17-08` (tokenized server-to-server grain transfers with
 SSRF-pinned downloads, per-grain restore status and transfer policy settings)
 and `M17-09` (grain transfer shell page, per-grain progress with retry, and
-the `/admin/transfers` policy page) are implemented and the rest is not
+the `/admin/transfers` policy page) and `M17-10` (idle grain standby with
+transparent wake-on-request) are implemented and the rest is not
 implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
