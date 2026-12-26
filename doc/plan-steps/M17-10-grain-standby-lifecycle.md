@@ -165,9 +165,11 @@ and do not wake a grain; the shell's app iframe request does. (5)
 `getWebSession` directly (the HTTP handler assigns one first).
 `TestStandbyRequestSweepRace` is the `-race` run; the manual/privileged DoD
 was not run (needs an installed launcher and is covered by the fake-container
-seam). M17-11 should reuse `Tx.GrainStandby`/`SetGrainStandby`,
+seam). M17-11 reused `Tx.GrainStandby`/`SetGrainStandby`,
 `settings.ParseStandbyTimeout`/`ValidateStandbyTimeoutSeconds`,
-`server.StandbyStats()` and the `grainStandbyStatus`/`isSleeping` helpers.
+`server.StandbyStats()` and the `grainStandbyStatus`/`isSleeping` helpers
+(`settings.ParseStandbyOverride`/`FormatStandbyTimeout` and
+`grainRuntimeState` were added by M17-11 on top of them).
 
 Tests: `TestStandbySweepSuspendsIdleGrainAndReleasesContainer`,
 `TestStandbyKeepsStayAwakeGrain`, `TestStandbyWakesOnNextAuthorizedRequest`,

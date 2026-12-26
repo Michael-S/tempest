@@ -202,7 +202,7 @@ name; look the table up in the migration that creates it.
 | `M17-08` | implemented |
 | `M17-09` | implemented |
 | `M17-10` | implemented |
-| `M17-11` | planned |
+| `M17-11` | implemented |
 | `M17-12` | planned |
 | `M17-13` | planned |
 | `M17-14` | planned |
@@ -3488,9 +3488,23 @@ Ordering notes:
   recreation, in-flight request tracking on app/API-token/scheduled-job/
   inbound-mail/powerbox paths, `StandbyStats` counters and a debug log;
   `doc/configure.md` and `env.sh.example` updated; the M7-05a parity row and
-  `doc/migrate-from-sandstorm.md` row are added). Next in plan order is
-  `M17-11` (grain standby UI and settings); its dependency `M17-10` is merged.
-  Next free migration version is **24**.
+  `doc/migrate-from-sandstorm.md` row are added). `M17-11` is implemented
+  (grain standby UI and settings: `GET`/`POST /grain/{id}/standby` for the
+  owner or an admin through `settings.ParseStandbyOverride`/`FormatStandbyTimeout`
+  and `Tx.SetGrainStandby`, a **Standby** section on the grain settings page
+  with live Running/Asleep status, server defaults, timeout/disable override
+  save and clear, and an admin link to `/admin/settings`; the `/admin/grains`
+  limits form gained standby override fields with `grain.limits` audit detail
+  and absent fields leave existing overrides untouched; `shellGrainDTO`
+  `sleeping`/`running` filled from `grainRuntimeState`, `GET /shell/api/standby`
+  polled alongside the activity poll and merged without reloading iframes,
+  grain-list and open-tab state badges; `/admin/resources` Grain standby
+  summary with running/asleep counts and last sweep result plus `asleep` row
+  status, including sleeping grains without samples; no Wake action (R4
+  fallback); `doc/configure.md` and `doc/troubleshoot.md` updated). Next in
+  plan order is `M17-12` (full powerbox provider parity); its dependencies
+  `M4-04a`, `M4-04b` and `M4-04c` are merged. Next free migration version is
+  **24**.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
