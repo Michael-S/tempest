@@ -761,6 +761,12 @@ func importGrains(snapshotDir string, tx database.Tx, summary *Summary) (map[typ
 			throw(err)
 			grain := doc.Grain
 
+			// Legacy import parity (M17-17): Sandstorm exports no per-view
+			// keyring rows; its shares land in grants and its saved
+			// capabilities are opaque sturdy refs. AddGrain therefore creates
+			// only the owner's root view row (with the per-view columns filled)
+			// and no non-root views are imported. Covered by
+			// TestImportedKeyringRowsMapOrRecordNoMapping.
 			throw(tx.AddGrain(grain))
 			summary.Grains++
 			if doc.HaveViewInfo {

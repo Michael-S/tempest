@@ -1,11 +1,16 @@
 package database
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"time"
+
+	"zenhack.net/go/tempest/internal/common/types"
 )
 
 // Migration is one step in the database's schema history.
@@ -55,6 +60,139 @@ var migrations = []Migration{
 	{Version: 22, Description: "transfers", Up: upgradeTransfers},
 	{Version: 23, Description: "grains.standbyTimeout/standbyDisabled", Up: upgradeGrainStandby},
 	{Version: 24, Description: "sturdyRefs.attenuatedPermissions", Up: upgradeSturdyRefPermissions},
+	{Version: 25, Description: "keyringEntries per-view columns and root backfill", Up: upgradeKeyringViews},
+}
+
+// upgradeKeyringViews makes each keyring entry a first-class view row (M17-17):
+// it adds the view's grain id, object id, title, root flag and created/updated
+// timestamps to keyringEntries, backfills them from the sturdyRefs rows they
+// already point at, creates a root entry for any grain whose owner has none,
+// and adds the partial unique index that keeps AttachGrain/AddView idempotent
+// per (account, grain, object).
+//
+// The migration is idempotent: column guards, COALESCE updates and the
+// "missing only" backfill insert make a rerun safe.
+func upgradeKeyringViews(tx *sql.Tx) error {
+	for _, col := range []struct{ name, decl string }{
+		{"grainId", "VARCHAR(22)"},
+		{"objectId", "BLOB"},
+		{"viewTitle", "TEXT"},
+		{"isRoot", "INTEGER NOT NULL DEFAULT 0"},
+		{"createdAt", "INTEGER"},
+		{"updatedAt", "INTEGER"},
+	} {
+		if err := addColumnIfMissing(tx, "keyringEntries", col.name, col.decl); err != nil {
+			return err
+		}
+	}
+
+	// Backfill every existing entry from the sturdyRef it references. The
+	// sturdyRef is authoritative for grainId/objectId and for the root marker
+	// (a NULL objectId is the grain's root UiView); the timestamps fall back
+	// to the sturdyRef's createdAt or the migration time when unknown.
+	now := time.Now().Unix()
+	if _, err := tx.Exec(
+		`UPDATE keyringEntries SET
+			grainId = COALESCE(grainId, (
+				SELECT sturdyRefs.grainId FROM sturdyRefs
+				WHERE sturdyRefs.sha256 = keyringEntries.sha256
+			)),
+			objectId = COALESCE(objectId, (
+				SELECT sturdyRefs.objectId FROM sturdyRefs
+				WHERE sturdyRefs.sha256 = keyringEntries.sha256
+			)),
+			isRoot = CASE WHEN (
+				SELECT sturdyRefs.objectId FROM sturdyRefs
+				WHERE sturdyRefs.sha256 = keyringEntries.sha256
+			) IS NULL THEN 1 ELSE 0 END,
+			createdAt = COALESCE(createdAt, (
+				SELECT sturdyRefs.createdAt FROM sturdyRefs
+				WHERE sturdyRefs.sha256 = keyringEntries.sha256
+			), ?),
+			updatedAt = COALESCE(updatedAt, (
+				SELECT sturdyRefs.createdAt FROM sturdyRefs
+				WHERE sturdyRefs.sha256 = keyringEntries.sha256
+			), ?),
+			viewTitle = COALESCE(viewTitle, '')
+		`,
+		now, now,
+	); err != nil {
+		return err
+	}
+
+	// A grain whose owner has no root keyring row at all predates the row
+	// AddGrain writes, or lost it through manual surgery. Recreate exactly
+	// the owner's root entry (never a non-owner's) with a fresh sturdyRef;
+	// this grants no one access they did not already have.
+	type missingRoot struct {
+		grainID types.GrainID
+		ownerID types.AccountID
+	}
+	var missing []missingRoot
+	rows, err := tx.Query(
+		`SELECT grains.id, grains.ownerId FROM grains
+		WHERE NOT EXISTS (
+			SELECT 1 FROM keyringEntries
+			WHERE keyringEntries.id = grains.id
+				AND keyringEntries.accountId = grains.ownerId
+		)`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var m missingRoot
+		if err := rows.Scan(&m.grainID, &m.ownerID); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		missing = append(missing, m)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+
+	for _, m := range missing {
+		token := make([]byte, 32)
+		if _, err := rand.Read(token); err != nil {
+			return err
+		}
+		sum := sha256.Sum256(token)
+		if _, err := tx.Exec(
+			`INSERT INTO sturdyRefs
+				(sha256, ownerType, owner, expires, grainId, objectId, createdAt)
+			VALUES (?, 'userkeyring', ?, ?, ?, NULL, ?)`,
+			sum[:], m.ownerID, int64(math.MaxInt64), m.grainID, now,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO keyringEntries
+				(id, accountId, sha256, appPermissions, grainId, objectId,
+				 viewTitle, isRoot, createdAt, updatedAt)
+			VALUES (?, ?, ?, '', ?, NULL, '', 1, ?, ?)`,
+			m.grainID, m.ownerID, sum[:], m.grainID, now, now,
+		); err != nil {
+			return err
+		}
+	}
+
+	stmts := []string{
+		`CREATE INDEX IF NOT EXISTS keyringentries_account_grain
+			ON keyringEntries(accountId, grainId)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS keyringentries_account_grain_object
+			ON keyringEntries(accountId, grainId, objectId)
+			WHERE grainId IS NOT NULL AND objectId IS NOT NULL`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // upgradeSturdyRefPermissions adds the permission cap column for cross-grain

@@ -153,6 +153,119 @@ func TestPendingMigrationAppliedInOrder(t *testing.T) {
 	assert.Equal(t, 3, cur)
 }
 
+// TestMigrationBackfillsRootViewsForExistingGrains covers M17-17 R4: migration
+// 25 fills the new per-view columns from each row's sturdyRef, creates the
+// owner's root keyring view for a grain that has none (and never grants a
+// non-owner access), and is safe to rerun.
+func TestMigrationBackfillsRootViewsForExistingGrains(t *testing.T) {
+	sqlDB, _ := openMigrateTestDB(t)
+	require.NoError(t, migrateList(sqlDB, quietLog(), migrations[:24]))
+
+	_, err := sqlDB.Exec(`INSERT INTO accounts(id, role, profile) VALUES ('a1', 'user', x'00'), ('b1', 'user', x'00')`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(`INSERT INTO packages(id, manifest, ready) VALUES ('p1', x'00', 1)`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(
+		`INSERT INTO grains(id, packageId, title, ownerId) VALUES
+		 ('g1', 'p1', 'Grain One', 'a1'),
+		 ('g2', 'p1', 'Grain Two', 'a1')`)
+	require.NoError(t, err)
+
+	// g1 has an old-shape root entry and an old-shape saved view.
+	_, err = sqlDB.Exec(
+		`INSERT INTO sturdyRefs(sha256, ownerType, owner, expires, grainId, createdAt)
+		 VALUES (x'0102', 'userkeyring', 'a1', 9223372036854775807, 'g1', 111)`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(
+		`INSERT INTO keyringEntries(id, accountId, sha256, appPermissions)
+		 VALUES ('g1', 'a1', x'0102', '')`)
+	require.NoError(t, err)
+	viewOID, err := encodeCapnp(newTestObjectID(t, 5))
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(
+		`INSERT INTO sturdyRefs(sha256, ownerType, owner, expires, grainId, objectId, createdAt)
+		 VALUES (x'0304', 'userkeyring', 'a1', 9223372036854775807, 'g1', ?, 222)`,
+		viewOID)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(
+		`INSERT INTO keyringEntries(id, accountId, sha256, appPermissions)
+		 VALUES ('view1', 'a1', x'0304', 't')`)
+	require.NoError(t, err)
+	// g2 has no keyring row at all.
+
+	require.NoError(t, Migrate(sqlDB, quietLog()))
+
+	var (
+		grainID              sql.NullString
+		objectID             []byte
+		isRoot               int
+		createdAt, updatedAt sql.NullInt64
+		title                string
+	)
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT grainId, objectId, isRoot, createdAt, updatedAt, viewTitle
+		 FROM keyringEntries WHERE id = 'g1' AND accountId = 'a1'`,
+	).Scan(&grainID, &objectID, &isRoot, &createdAt, &updatedAt, &title))
+	assert.Equal(t, "g1", grainID.String)
+	assert.Empty(t, objectID, "a root row has a NULL object id")
+	assert.Equal(t, 1, isRoot)
+	assert.Equal(t, int64(111), createdAt.Int64)
+	assert.Equal(t, int64(111), updatedAt.Int64)
+	assert.Empty(t, title)
+
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT grainId, objectId, isRoot, createdAt, updatedAt
+		 FROM keyringEntries WHERE id = 'view1' AND accountId = 'a1'`,
+	).Scan(&grainID, &objectID, &isRoot, &createdAt, &updatedAt))
+	assert.Equal(t, "g1", grainID.String)
+	assert.Equal(t, viewOID, objectID)
+	assert.Equal(t, 0, isRoot)
+	assert.Equal(t, int64(222), createdAt.Int64)
+	assert.Equal(t, int64(222), updatedAt.Int64)
+
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT grainId, objectId, isRoot, createdAt, updatedAt
+		 FROM keyringEntries WHERE id = 'g2' AND accountId = 'a1'`,
+	).Scan(&grainID, &objectID, &isRoot, &createdAt, &updatedAt))
+	assert.Equal(t, "g2", grainID.String)
+	assert.Empty(t, objectID)
+	assert.Equal(t, 1, isRoot)
+	assert.True(t, createdAt.Valid)
+	assert.True(t, updatedAt.Valid)
+
+	var refs int
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT COUNT(*) FROM sturdyRefs
+		 WHERE ownerType = 'userkeyring' AND owner = 'a1'
+		   AND grainId = 'g2' AND objectId IS NULL`,
+	).Scan(&refs))
+	assert.Equal(t, 1, refs, "the backfilled root entry has its own sturdyRef")
+
+	var otherRows int
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT COUNT(*) FROM keyringEntries WHERE accountId = 'b1'`,
+	).Scan(&otherRows))
+	assert.Zero(t, otherRows, "backfill must not grant a non-owner access")
+
+	var indexSQL string
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT sql FROM sqlite_master WHERE type = 'index'
+		   AND name = 'keyringentries_account_grain_object'`,
+	).Scan(&indexSQL))
+	assert.Contains(t, indexSQL, "accountId, grainId, objectId")
+
+	// The migration is idempotent: a rerun leaves the same three rows.
+	require.NoError(t, Migrate(sqlDB, quietLog()))
+	tx, err := sqlDB.Begin()
+	require.NoError(t, err)
+	require.NoError(t, upgradeKeyringViews(tx))
+	require.NoError(t, upgradeKeyringViews(tx))
+	require.NoError(t, tx.Commit())
+	var total int
+	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM keyringEntries`).Scan(&total))
+	assert.Equal(t, 3, total)
+}
+
 // TestFailingMigrationRollsBack checks that a migration which errors leaves
 // its version unrecorded and its own changes rolled back, while earlier
 // migrations stay applied.

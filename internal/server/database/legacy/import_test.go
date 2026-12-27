@@ -482,6 +482,57 @@ func TestImportGrainsAreLive(t *testing.T) {
 	assert.False(t, deletedAt.Valid, "imported grains must be live")
 }
 
+// TestImportedKeyringRowsMapOrRecordNoMapping covers M17-17's legacy-parity
+// requirement: Sandstorm has no per-view keyring rows to import, so imported
+// grains get only their owner's root view entry (with the new per-view columns
+// filled) and no non-root views appear.
+func TestImportedKeyringRowsMapOrRecordNoMapping(t *testing.T) {
+	snapshotDir := t.TempDir()
+	writeCollection(t, snapshotDir, "users", bson.M{
+		"_id": "id_alice", "type": "account", "signupKey": true,
+		"profile": bson.M{"name": "Alice", "handle": "alice"},
+	})
+	writeCollection(t, snapshotDir, "packages", importTestPackage(t, "pkg123"))
+	writeCollection(t, snapshotDir, "grains", bson.M{
+		"_id":       "grain123",
+		"packageId": "pkg123",
+		"title":     "Imported Grain",
+		"userId":    "id_alice",
+	})
+
+	sqlitePath := filepath.Join(t.TempDir(), "tempest.sqlite3")
+	importOK(t, sqlitePath, snapshotDir)
+
+	sqlDB, err := sql.Open("sqlite3", sqlitePath)
+	require.NoError(t, err)
+	defer func() { _ = sqlDB.Close() }()
+	db, err := database.InitDB(sqlDB)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+
+	keyring := tx.AccountKeyring("id_alice")
+	views, err := keyring.ViewsForAccount()
+	require.NoError(t, err)
+	require.Len(t, views, 1, "import creates only the owner's root view")
+	root := views[0]
+	assert.True(t, root.IsRoot)
+	assert.Equal(t, "grain123", string(root.ID))
+	assert.Equal(t, "grain123", string(root.GrainID))
+	assert.Equal(t, "id_alice", string(root.AccountID))
+	assert.Equal(t, "id_alice", string(root.GrainOwner))
+	assert.Equal(t, "Imported Grain", root.Title)
+	assert.False(t, root.ObjectID.IsValid())
+	assert.NotZero(t, root.CreatedAt)
+
+	nonRoot, err := keyring.Views()
+	require.NoError(t, err)
+	assert.Empty(t, nonRoot, "no per-view keyring rows are imported")
+}
+
 // TestImportGrainLimitsDefault covers M6-05a's legacy-parity note: Sandstorm
 // has no per-grain cgroup limit fields, so grains.memoryMax/grains.cpuMax are
 // left NULL and the imported grain uses the server-wide defaults.

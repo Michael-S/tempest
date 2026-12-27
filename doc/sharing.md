@@ -10,6 +10,15 @@ it redeemed and any named grant given to it. The grain owner always has full
 access. Apps declare their permissions and roles in their manifest; the share
 dialog lists the app's non-obsolete permissions and roles.
 
+A grain can also have per-view keyring entries created by `SessionContext.openView`:
+each saved view has its own keyring id, optional title (falling back to the grain
+title) and permission set, and belongs to one account's keyring. The grain's root
+view is its primary entry (keyed by the grain id); dropping a saved view removes
+only that entry and leaves the grain in place, while trashing or deleting the
+grain hides or cascades every saved view. Sharing remains grain-level for now:
+links and named grants attach the grain's root view, not an individual saved view
+(per-view sharing is planned for a later step).
+
 ## Sharing links
 
 A link is created from the grain's share dialog: pick a role or custom

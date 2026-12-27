@@ -93,13 +93,19 @@ func (kr Keyring) AttachGrain(grainID types.GrainID, permissions []bool) error {
 		}
 		permissions = unionPermissions(old, permissions)
 	}
+	now := time.Now().Unix()
 	_, err = kr.tx.sqlTx.Exec(
 		`INSERT INTO keyringEntries
-			(id, accountId, sha256, appPermissions)
-		VALUES (?, ?, ?, ?)
+			(id, accountId, sha256, appPermissions, grainId, objectId,
+			 viewTitle, isRoot, createdAt, updatedAt)
+		VALUES (?, ?, ?, ?, ?, NULL, '', 1, ?, ?)
 		ON CONFLICT(id, accountId) DO UPDATE SET
-			appPermissions = excluded.appPermissions
-	`, grainID, kr.id, hash[:], fmtPermissions(permissions))
+			appPermissions = excluded.appPermissions,
+			grainId = excluded.grainId,
+			objectId = NULL,
+			isRoot = 1,
+			updatedAt = excluded.updatedAt
+	`, grainID, kr.id, hash[:], fmtPermissions(permissions), grainID, now, now)
 	return err
 }
 
@@ -215,14 +221,20 @@ func (kr Keyring) AddView(
 		return "", exc.WrapError("AddView: reading existing entry", err)
 	}
 
+	now := time.Now().Unix()
 	_, err = kr.tx.sqlTx.Exec(
 		`INSERT INTO keyringEntries
-			(id, accountId, sha256, appPermissions)
-		VALUES (?, ?, ?, ?)
+			(id, accountId, sha256, appPermissions, grainId, objectId,
+			 viewTitle, isRoot, createdAt, updatedAt)
+		VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?)
 		ON CONFLICT(id, accountId) DO UPDATE SET
 			sha256 = excluded.sha256,
-			appPermissions = excluded.appPermissions
-	`, id, kr.id, hash[:], fmtPermissions(permissions))
+			appPermissions = excluded.appPermissions,
+			grainId = excluded.grainId,
+			objectId = excluded.objectId,
+			isRoot = 0,
+			updatedAt = excluded.updatedAt
+	`, id, kr.id, hash[:], fmtPermissions(permissions), grainID, oid, now, now)
 	if err != nil {
 		return "", exc.WrapError("AddView: inserting entry", err)
 	}
@@ -272,45 +284,112 @@ func (kr Keyring) RemoveView(id types.ViewID) error {
 	return nil
 }
 
-// KeyringView is one non-root view in an account's keyring: a saved object the
-// account opened, as opposed to the grain's root view (which is keyed by the
-// grain id and listed by AllUiViews).
+// ErrNoSuchView is returned by Keyring.RenameView when the account has no
+// keyring entry with the given view id.
+var ErrNoSuchView = errors.New("no such keyring view")
+
+// ErrCannotRenameRootView is returned by Keyring.RenameView when the entry
+// names the grain's root view. The root row's title is the grain title; rename
+// the grain instead.
+var ErrCannotRenameRootView = errors.New("cannot rename a grain's root view in the keyring")
+
+// KeyringView is one entry in an account's keyring (M17-17): either the grain's
+// root view (the row AddGrain/AttachGrain creates, keyed by the grain id, with
+// a NULL object id) or a non-root saved view another account/offer opened.
+// Title falls back to the grain title when the row has no own viewTitle; the
+// non-root listing Views() returns only the saved views, while ViewsForAccount
+// returns roots and saved views together.
 type KeyringView struct {
 	ID          types.ViewID
 	GrainID     types.GrainID
+	AccountID   types.AccountID
+	GrainOwner  types.AccountID
 	ObjectID    capnp.Struct
+	Title       string
 	Permissions []bool
+	IsRoot      bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
-// Views returns the account's non-root keyring entries, in no particular
-// order. It is the listing counterpart of AddView, used by tests today and by
-// the shell once it can render per-view rows; a grain's root view is not
-// included (AllUiViews reports those).
-func (kr Keyring) Views() ([]KeyringView, error) {
-	rows, err := kr.tx.sqlTx.Query(
-		`SELECT keyringEntries.id, sturdyRefs.grainId, sturdyRefs.objectId,
-			keyringEntries.appPermissions
+// keyringViewFilter narrows listViews. The zero value lists every view for
+// the account whose grain is live or trashed.
+type keyringViewFilter struct {
+	viewID      types.ViewID
+	grainID     types.GrainID
+	rootMode    int // 0 = all, 1 = root only, 2 = non-root only
+	deletedMode int // 0 = any, 1 = live only, 2 = trashed only
+}
+
+// listViews is the one SQL query behind Views, ViewsForAccount, ViewsForGrain,
+// View and AllUiViews. The sturdyRef remains authoritative for grainId,
+// objectId and the root marker (a NULL objectId is the grain's root UiView);
+// the keyringEntries columns added by migration 25 are preferred where set,
+// and the join keeps rows written by older code or tests readable.
+func (kr Keyring) listViews(f keyringViewFilter) ([]KeyringView, error) {
+	query := `
+		SELECT
+			keyringEntries.id,
+			COALESCE(keyringEntries.grainId, sturdyRefs.grainId),
+			keyringEntries.accountId,
+			grains.ownerId,
+			sturdyRefs.objectId,
+			COALESCE(NULLIF(keyringEntries.viewTitle, ''), grains.title),
+			keyringEntries.appPermissions,
+			CASE WHEN sturdyRefs.objectId IS NULL THEN 1 ELSE 0 END,
+			keyringEntries.createdAt,
+			sturdyRefs.createdAt,
+			keyringEntries.updatedAt
 		FROM keyringEntries
 			JOIN sturdyRefs ON sturdyRefs.sha256 = keyringEntries.sha256
+			JOIN grains ON grains.id = sturdyRefs.grainId
 		WHERE keyringEntries.accountId = ?
 			AND sturdyRefs.ownerType = 'userkeyring'
 			AND sturdyRefs.grainId IS NOT NULL
-			AND sturdyRefs.objectId IS NOT NULL`,
-		kr.id,
-	)
+			AND sturdyRefs.expires > ?`
+	args := []any{kr.id, time.Now().Unix()}
+	if f.viewID != "" {
+		query += ` AND keyringEntries.id = ?`
+		args = append(args, f.viewID)
+	}
+	if f.grainID != "" {
+		query += ` AND sturdyRefs.grainId = ?`
+		args = append(args, f.grainID)
+	}
+	switch f.rootMode {
+	case 1:
+		query += ` AND sturdyRefs.objectId IS NULL`
+	case 2:
+		query += ` AND sturdyRefs.objectId IS NOT NULL`
+	}
+	switch f.deletedMode {
+	case 1:
+		query += ` AND grains.deletedAt IS NULL`
+	case 2:
+		query += ` AND grains.deletedAt IS NOT NULL`
+	}
+	query += ` ORDER BY grains.id, CASE WHEN sturdyRefs.objectId IS NULL THEN 0 ELSE 1 END, keyringEntries.id`
+
+	rows, err := kr.tx.sqlTx.Query(query, args...)
 	if err != nil {
-		return nil, exc.WrapError("Views", err)
+		return nil, exc.WrapError("listViews", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var ret []KeyringView
 	for rows.Next() {
 		var (
-			id, grainID string
-			oid         []byte
-			perm        string
+			id, grainID, accountID, owner string
+			oid                           []byte
+			title, perm                   string
+			isRoot                        int
+			createdAt, refCreatedAt       sql.NullInt64
+			updatedAt                     sql.NullInt64
 		)
-		if err := rows.Scan(&id, &grainID, &oid, &perm); err != nil {
-			return nil, exc.WrapError("Views", err)
+		if err := rows.Scan(
+			&id, &grainID, &accountID, &owner, &oid, &title, &perm,
+			&isRoot, &createdAt, &refCreatedAt, &updatedAt,
+		); err != nil {
+			return nil, exc.WrapError("listViews", err)
 		}
 		bits, err := parsePermissions(perm)
 		if err != nil {
@@ -319,17 +398,101 @@ func (kr Keyring) Views() ([]KeyringView, error) {
 		view := KeyringView{
 			ID:          types.ViewID(id),
 			GrainID:     types.GrainID(grainID),
+			AccountID:   types.AccountID(accountID),
+			GrainOwner:  types.AccountID(owner),
+			Title:       title,
 			Permissions: bits,
+			IsRoot:      isRoot != 0,
 		}
 		if len(oid) > 0 {
 			view.ObjectID, err = decodeCapnp[capnp.Struct](oid)
 			if err != nil {
-				return nil, exc.WrapError("Views", err)
+				return nil, exc.WrapError("listViews", err)
 			}
+		}
+		if createdAt.Valid {
+			view.CreatedAt = time.Unix(createdAt.Int64, 0)
+		} else if refCreatedAt.Valid {
+			view.CreatedAt = time.Unix(refCreatedAt.Int64, 0)
+		}
+		if updatedAt.Valid {
+			view.UpdatedAt = time.Unix(updatedAt.Int64, 0)
+		} else if refCreatedAt.Valid {
+			view.UpdatedAt = time.Unix(refCreatedAt.Int64, 0)
 		}
 		ret = append(ret, view)
 	}
-	return ret, exc.WrapError("Views", rows.Err())
+	return ret, exc.WrapError("listViews", rows.Err())
+}
+
+// Views returns the account's non-root keyring entries. It is the listing
+// counterpart of AddView and keeps its original contract; ViewsForAccount
+// returns the root rows too.
+func (kr Keyring) Views() ([]KeyringView, error) {
+	return kr.listViews(keyringViewFilter{rootMode: 2})
+}
+
+// ViewsForAccount returns every keyring entry of the account, root rows and
+// non-root saved views alike, for live grains. This is the per-view listing
+// M17-18's shell bridge builds on; AllUiViews remains the one-row-per-grain
+// root summary for the existing grain list.
+func (kr Keyring) ViewsForAccount() ([]KeyringView, error) {
+	return kr.listViews(keyringViewFilter{deletedMode: 1})
+}
+
+// ViewsForGrain returns the account's keyring entries for one live grain: its
+// root row (when the account holds one) and every saved view the account
+// opened on it. A grain shared only through a named grant has no keyring row
+// here; grants are not views (AllUiViews still reports the grain through its
+// grant merge).
+func (kr Keyring) ViewsForGrain(grainID types.GrainID) ([]KeyringView, error) {
+	return kr.listViews(keyringViewFilter{grainID: grainID, deletedMode: 1})
+}
+
+// View resolves one keyring entry by id for this account. The returned view
+// carries the grain's owner (GrainOwner) and the stored permission set, so
+// callers do not need a second query to authorize a view action. Found is
+// false for an unknown id, another account's entry, or a trashed grain.
+func (kr Keyring) View(id types.ViewID) (KeyringView, bool, error) {
+	views, err := kr.listViews(keyringViewFilter{viewID: id, deletedMode: 1})
+	if err != nil {
+		return KeyringView{}, false, err
+	}
+	if len(views) == 0 {
+		return KeyringView{}, false, nil
+	}
+	return views[0], true, nil
+}
+
+// RenameView sets a non-root view's own title. The root row is refused
+// (ErrCannotRenameRootView): its title is the grain title, renamed through
+// RenameGrain. Unknown ids and another account's entries are refused with
+// ErrNoSuchView, never silently treated as this account's row.
+func (kr Keyring) RenameView(id types.ViewID, title string) error {
+	var oid []byte
+	err := kr.tx.sqlTx.QueryRow(
+		`SELECT sturdyRefs.objectId
+		FROM keyringEntries
+			JOIN sturdyRefs ON sturdyRefs.sha256 = keyringEntries.sha256
+		WHERE keyringEntries.id = ? AND keyringEntries.accountId = ?`,
+		id, kr.id,
+	).Scan(&oid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNoSuchView
+	}
+	if err != nil {
+		return exc.WrapError("RenameView", err)
+	}
+	if len(oid) == 0 {
+		return ErrCannotRenameRootView
+	}
+	_, err = kr.tx.sqlTx.Exec(
+		`UPDATE keyringEntries
+		SET viewTitle = ?, updatedAt = ?
+		WHERE id = ? AND accountId = ?`,
+		title, time.Now().Unix(), id, kr.id,
+	)
+	return exc.WrapError("RenameView", err)
 }
 
 func (tx Tx) NewSharingToken(
@@ -489,25 +652,25 @@ func (kr Keyring) AllTrashedViews() ([]UiViewInfo, error) {
 }
 
 func (kr Keyring) allUiViews(trashed bool) ([]UiViewInfo, error) {
-	deletedAtPredicate := "grains.deletedAt IS NULL"
+	deletedMode := 1
 	if trashed {
-		deletedAtPredicate = "grains.deletedAt IS NOT NULL"
+		deletedMode = 2
 	}
-	// A grain can be reachable both through a keyring entry (a redeemed link)
-	// and through a named grant (M2-04), so the two sources are merged by
-	// grain id with their permission sets unioned. Presenting it twice would
-	// duplicate the row in the grain list.
+	// Root rows only: one grain's saved views are separate keyring entries
+	// (M17-17) and must not duplicate the grain in this root summary. Named
+	// grants are merged by grain id with their permission sets unioned, so a
+	// grain reachable both ways appears once.
+	views, err := kr.listViews(keyringViewFilter{rootMode: 1, deletedMode: deletedMode})
+	if err != nil {
+		return nil, exc.WrapError("AccountUIViews", err)
+	}
 	var ret []UiViewInfo
 	index := make(map[types.GrainID]int)
 
-	add := func(id types.GrainID, title, owner, perm string) error {
-		bits, err := parsePermissions(perm)
-		if err != nil {
-			return err
-		}
+	add := func(id types.GrainID, title, owner string, bits []bool) {
 		if i, ok := index[id]; ok {
 			ret[i].Permissions = unionPermissions(ret[i].Permissions, bits)
-			return nil
+			return
 		}
 		index[id] = len(ret)
 		ret = append(ret, UiViewInfo{
@@ -518,52 +681,17 @@ func (kr Keyring) allUiViews(trashed bool) ([]UiViewInfo, error) {
 			},
 			Permissions: bits,
 		})
-		return nil
 	}
 
-	// deletedAtPredicate is one of two constants above, never user input.
-	rows, err := kr.tx.sqlTx.Query(
-		`SELECT
-			grains.id,
-			grains.title,
-			grains.ownerId,
-			keyringEntries.appPermissions
-		FROM
-			grains, sturdyRefs, keyringEntries
-		WHERE
-			keyringEntries.sha256 = sturdyRefs.sha256
-			AND sturdyRefs.grainId = grains.id
-			AND sturdyRefs.ownerType = 'userkeyring'
-			AND sturdyRefs.owner = ?
-			AND sturdyRefs.expires > ?
-			AND `+deletedAtPredicate+`
-		`,
+	for _, view := range views {
+		add(view.GrainID, view.Title, string(view.GrainOwner), view.Permissions)
+	}
 
-		kr.id,
-		time.Now().Unix(),
-	)
-	if err != nil {
-		return nil, exc.WrapError("AccountUIViews", err)
+	// Filters are one of the named combinations above, never user input.
+	deletedAtPredicate := "grains.deletedAt IS NULL"
+	if trashed {
+		deletedAtPredicate = "grains.deletedAt IS NOT NULL"
 	}
-	for rows.Next() {
-		var (
-			id, title, owner, perm string
-		)
-		if err := rows.Scan(&id, &title, &owner, &perm); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		if err := add(types.GrainID(id), title, owner, perm); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, exc.WrapError("AccountUIViews", err)
-	}
-	_ = rows.Close()
-
 	// Named grants: no sturdyRef and no expiry. deletedAtPredicate is reused
 	// verbatim; grants have no expiry of their own.
 	grantRows, err := kr.tx.sqlTx.Query(
@@ -592,9 +720,11 @@ func (kr Keyring) allUiViews(trashed bool) ([]UiViewInfo, error) {
 		if err := grantRows.Scan(&id, &title, &owner, &perm); err != nil {
 			return nil, err
 		}
-		if err := add(types.GrainID(id), title, owner, perm); err != nil {
+		bits, err := parsePermissions(perm)
+		if err != nil {
 			return nil, err
 		}
+		add(types.GrainID(id), title, owner, bits)
 	}
 	if err := grantRows.Err(); err != nil {
 		return nil, exc.WrapError("AccountUIViews", err)
