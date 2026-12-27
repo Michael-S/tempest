@@ -37,9 +37,10 @@ R2. Make grain listing queries return per-view rows where appropriate while
    permission set. Do not duplicate keyring SQL in handlers.
 R3. Define ownership semantics: a view entry belongs to the account's keyring;
    root view is the grain's primary entry; opening a view attaches the caller's
-   permissions at that moment; sharing a grain currently shares its root view
-   (document until M17-18 adds per-view sharing). A grain delete/trash cascades
-   all views; dropping one view does not delete the grain.
+   permissions at that moment; sharing a grain shares its root view, and M17-18
+   keeps sharing grain-level (labeled in the shell, documented as a
+   limitation). A grain delete/trash cascades all views; dropping one view does
+   not delete the grain.
 R4. Add migration/backfill for existing grains with no keyring row or root rows
    with missing fields; keep existing restored backups working. Add import
    mapping notes for Sandstorm keyring/view rows if present.
@@ -123,8 +124,9 @@ Migration runs on both fresh and existing test DBs.
   non-root views; `AllUiViews`/`AllTrashedViews` are wrappers over the same
   query filtered to root rows, then merged with named grants exactly as before,
   so the shell's one-row-per-grain summary is unchanged. No handler contains
-  keyring SQL; `shell_bridge_grains.go` still consumes `AllUiViews` until
-  `M17-18` switches presentation to `ViewsForAccount`.
+  keyring SQL; `shell_bridge_grains.go` still consumes `AllUiViews` for its
+  `grains` array; `M17-18` keeps that array and adds a `views` array built
+  from `ViewsForAccount` (plus synthetic roots for grant-only grains).
 - **Ownership semantics (R3).** `AttachGrain` writes the root row (`isRoot=1`,
   NULL `objectId`), `AddView` writes a non-root saved view (`isRoot=0`) with
   its own `viewTitle` (empty until renamed, so the grain title is the
@@ -132,8 +134,9 @@ Migration runs on both fresh and existing test DBs.
   set at that moment. Dropping a saved view deletes only its keyring row and
   sturdyRef; `PermanentlyDeleteGrain` still removes every account's views and
   refs, and trashing hides all views from `ViewsForAccount` while the trash
-  summary lists the grain's root row. Sharing remains grain/root-level and is
-  documented in `doc/sharing.md` until `M17-18`.
+  summary lists the grain's root row. Sharing remains grain/root-level;
+  `M17-18` keeps sharing grain-level and labels that scope in the shell share
+  dialog, as documented in `doc/sharing.md`.
 - **Legacy import parity.** Sandstorm has no per-view keyring rows to import
   (shares map to grants, saved capabilities are opaque). `import.go` documents
   that `AddGrain` creates only the owner's root row, and the new

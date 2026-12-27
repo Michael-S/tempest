@@ -3404,7 +3404,7 @@ server work must pass `make build`, `./scripts/run-tests.sh`, and
 | `M17-15` | `M17-15-identity-capability-handoff.md` | Hand Identity capability to app sessions; activity mentions resolve | P1 | M4-01, M4-06a |
 | `M17-16` | `M17-16-open-connection-revocation.md` | Invalidate capabilities on already-open app connections | P1 | M4-03b |
 | `M17-17` | `M17-17-multiview-keyring-model.md` | First-class per-view keyring rows/backfill and listing queries | P1 | M4-02b, M1-02a |
-| `M17-18` | `M17-18-multiview-shell-and-sharing-ui.md` | Shell multi-view list/actions and view-aware sharing presentation | P1 | M17-17 |
+| `M17-18` | `M17-18-multiview-shell-and-sharing-ui.md` | Shell per-view grain list/tabs/rename/drop and labeled grain-level sharing from saved views | P1 | M17-17 |
 | `M17-19` | `M17-19-api-session-and-webkey-compatibility.md` | Legacy ApiSession/WebKey capability compatibility over API tokens | P1 | M6-03a, M6-03b |
 | `M17-20` | `M17-20-udp-ip-network.md` | UDP IpNetwork port capability with policy/audit/limits | P1 | M4-09a, M4-09b |
 | `M17-21` | `M17-21-guest-account-conversion.md` | Guest conversion and explicit merge preserving grains/shares | P1 | M2-03, M3-01, M3-02 |
@@ -3678,6 +3678,26 @@ Ordering notes:
   four mutations. `make build`, `./scripts/run-tests.sh` and
   `./scripts/doc-check.sh` pass; see `M17-17`'s Implementation notes.
   Next free migration version is **26**; `M17-18` is next in plan order.
+- `M17-18` resolved choices (formerly in `design_choices.md`, now folded into
+  `M17-18-multiview-shell-and-sharing-ui.md`; the handoff was applied and
+  deleted): opening a saved view restores that saved `UiView` capability through
+  an additive `cookie.GrainSession.viewId @5` field and a
+  `MainView.restore(objectId)`-then-`newSession()` branch in
+  `getWebSessionWithOptions` (root/powerbox sessions unchanged; foreign,
+  dropped, trashed or mismatched views fail closed with 403); one tab per view,
+  with root views keeping `#/grain/<grainId>`/grain-id tab keys and non-root
+  views using `#/view/<viewId>` and view-id tab keys while iframe hosts and API
+  calls use `grainId`; and sharing stays grain-level, with every view DTO
+  reporting `sharingScope: "grain"` and the share dialog opened from a saved
+  view showing a clear grain-scope note (documented in `doc/sharing.md`,
+  `doc/ui-layout-vs-sandstorm.md` and `doc/develop/api-compat.md`). The grains
+  payload keeps `grains`/`trashed` and adds a `views` array (root + non-root
+  rows, icons from `/app-icon/<appId>/grain`, permissions, root marker, sealed
+  per-view session tokens, synthetic roots for grant-only grains) plus
+  `POST /shell/api/views/{id}/rename` and `/drop` (drop removes only the
+  caller's keyring entry/sturdyRef, revokes M17-16 capabilities and notifies
+  `MainView.drop` only at zero remaining refs; root rename/drop refused). No
+  database migration; next free migration version stays **26**.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
