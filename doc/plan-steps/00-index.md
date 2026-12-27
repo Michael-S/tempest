@@ -208,7 +208,7 @@ name; look the table up in the migration that creates it.
 | `M17-14` | implemented |
 | `M17-15` | implemented |
 | `M17-16` | implemented |
-| `M17-17` | planned |
+| `M17-17` | implemented |
 | `M17-18` | planned |
 | `M17-19` | planned |
 | `M17-20` | planned |
@@ -3508,7 +3508,7 @@ Ordering notes:
   status, including sleeping grains without samples; no Wake action (R4
   fallback); `doc/configure.md` and `doc/troubleshoot.md` updated).
   `M17-12` is implemented (below). `M17-13` is implemented (below); the next
-  free migration version is **25**.
+  free migration version is **26** (25 is `M17-17`'s keyring view columns).
   `M17-12` resolved choices (now in its
   step file; the
   `design_choices.md` handoff was applied and deleted): provider UI sessions
@@ -3624,7 +3624,7 @@ Ordering notes:
   named in the step plus disabled-account, inbound-session and attenuated-
   session cases); RED proven by seven mutations. `doc/develop/api-compat.md`
   and `doc/roadmap.md` were updated in the code commit; no database schema
-  change, so no importer mapping. `M17-16` is next in plan order. See
+  change, so no importer mapping. `M17-16` followed it (implemented). See
   `M17-15`'s Implementation notes.
 - `M17-16` (revoke capabilities on already-open connections) is implemented and
   was next in plan order once `M17-15` merged. `internal/server/main/capregistry.go`
@@ -3649,13 +3649,35 @@ Ordering notes:
   returns no capability; subscription-handle cancellation stays per-observer
   and session teardown is the registry sweep; shell/bridge `ExternalApi`
   capabilities are not tracked (step scope is app connections); M17-17's
-  optional shared registry was not built and this registry can be reused by
-  it. Tests are in `capregistry_test.go` (the six named tests plus an
+  optional shared registry was not built or reused by M17-17 (this registry
+  remains available to later work). Tests are in `capregistry_test.go` (the six named tests plus an
   admin-disable case; the first uses a real in-process RPC connection and the
   suite passes under `-race`); RED proven by seven mutations. No schema
   change, so no importer mapping. `doc/develop/api-compat.md`,
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
-  **`M17-17` is next in plan order.** See `M17-16`'s Implementation notes.
+  **`M17-17` followed it (below); `M17-18` is next in plan order.** See
+  `M17-16`'s Implementation notes.
+- `M17-17` (multi-view keyring model) is implemented and was next in plan order
+  once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
+  `isRoot`, `createdAt` and `updatedAt` to `keyringEntries`, backfills them
+  from each row's sturdyRef, creates a fresh `userkeyring` sturdyRef plus root
+  keyring row for any grain whose owner has none (never for a non-owner), and
+  adds the partial unique index on `(accountId, grainId, objectId)` for
+  non-root rows. `KeyringView` gained account/owner/title/root/timestamps; one
+  shared `listViews` query in `internal/server/database/queries_keyring.go`
+  backs `ViewsForAccount`, `ViewsForGrain`, `View` (owner + permission set) and
+  `RenameView` (non-root only), while `Views()`, `AllUiViews()` and
+  `AllTrashedViews()` remain wrappers so the shell's one-row-per-grain summary
+  is unchanged. `AttachGrain`/`AddView` write the new columns and keep
+  idempotence; `PermanentlyDeleteGrain` still cascades all views and trashing
+  hides them. Sharing stays grain/root-level, documented in `doc/sharing.md`.
+  Import maps no per-view rows (each imported grain gets its owner root view);
+  the `M7-05a` parity table and `doc/migrate-from-sandstorm.md` have the row,
+  and `TestImportedKeyringRowsMapOrRecordNoMapping` covers it. Tests are the
+  five named in the step (plus column, rename and trash assertions); RED proven by
+  four mutations. `make build`, `./scripts/run-tests.sh` and
+  `./scripts/doc-check.sh` pass; see `M17-17`'s Implementation notes.
+  Next free migration version is **26**; `M17-18` is next in plan order.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
