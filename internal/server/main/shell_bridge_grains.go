@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/capnp/grain"
 	grainagent "zenhack.net/go/tempest/internal/capnp/grain-agent"
+	"zenhack.net/go/tempest/internal/common/appinfo"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
@@ -82,6 +84,146 @@ type shellGrainDTO struct {
 type shellGrainsResponse struct {
 	Grains  []shellGrainDTO `json:"grains"`
 	Trashed []shellGrainDTO `json:"trashed"`
+	Views   []shellViewDTO  `json:"views"`
+}
+
+// shellViewDTO is one live view entry in the shell snapshot (M17-18 R1):
+// either a grain's root view (viewId == grainId, empty session ViewID) or a
+// saved non-root view (viewId is the caller's keyring entry id). SessionToken
+// is a bearer credential for the view iframe: never log it. SharingScope is
+// always "grain" because sharing remains grain-level (M17-18 R3).
+type shellViewDTO struct {
+	ViewID       string `json:"viewId"`
+	GrainID      string `json:"grainId"`
+	Title        string `json:"title"`
+	IsRoot       bool   `json:"isRoot"`
+	AppID        string `json:"appId"`
+	IconURL      string `json:"iconUrl"`
+	Permissions  []bool `json:"permissions"`
+	SharingScope string `json:"sharingScope"`
+	SessionToken string `json:"sessionToken"`
+}
+
+// shellIconURL builds the grain icon URL from an app id (preferred) or a
+// package id (legacy packages have an empty appId). Empty when neither is
+// known.
+func shellIconURL(appID string, packageID types.ID[database.Package]) string {
+	key := appID
+	if key == "" {
+		key = string(packageID)
+	}
+	if key == "" {
+		return ""
+	}
+	return "/app-icon/" + url.PathEscape(key) + "/" + appinfo.IconGrain
+}
+
+// shellViewDTOs builds the per-view snapshot entries (M17-18 R1) from the
+// caller's live grains (liveDTOs, already sorted by grain title then id) and
+// the account's keyring rows (ViewsForAccount). Each grain emits its root view
+// first, then its non-root saved views sorted by title then view id. A grain
+// visible only through a named grant (no keyring row) gets a synthetic root.
+func (s *server) shellViewDTOs(
+	tx database.Tx,
+	sess session.UserSession,
+	accountID types.AccountID,
+	liveDTOs []shellGrainDTO,
+	viewRows []database.KeyringView,
+) ([]shellViewDTO, error) {
+	byGrain := make(map[types.GrainID][]database.KeyringView)
+	for _, view := range viewRows {
+		byGrain[view.GrainID] = append(byGrain[view.GrainID], view)
+	}
+	out := make([]shellViewDTO, 0, len(liveDTOs))
+	for _, dto := range liveDTOs {
+		grainID := types.GrainID(dto.ID)
+		appID, _, packageID, appErr := tx.GrainAppInfo(grainID)
+		if appErr != nil {
+			s.log.Warn("shell views: reading grain app info",
+				"grain", grainID, "error", appErr)
+			appID = ""
+			packageID = ""
+		}
+		iconURL := shellIconURL(appID, packageID)
+
+		rows := byGrain[grainID]
+		var root *database.KeyringView
+		var nonRoot []database.KeyringView
+		for i := range rows {
+			if rows[i].IsRoot {
+				if root == nil {
+					root = &rows[i]
+				}
+			} else {
+				nonRoot = append(nonRoot, rows[i])
+			}
+		}
+		slices.SortFunc(nonRoot, func(a, b database.KeyringView) int {
+			if c := strings.Compare(a.Title, b.Title); c != 0 {
+				return c
+			}
+			return strings.Compare(string(a.ID), string(b.ID))
+		})
+
+		emit := func(viewID, title, tokenViewID string, isRoot bool, perms []bool) error {
+			token, err := session.GrainSession{
+				GrainID:   grainID,
+				ViewID:    tokenViewID,
+				SessionID: sess.SessionID,
+				AccountID: string(accountID),
+			}.Seal(s.sessionStore)
+			if err != nil {
+				return err
+			}
+			copied := make([]bool, len(perms))
+			copy(copied, perms)
+			out = append(out, shellViewDTO{
+				ViewID:       viewID,
+				GrainID:      string(grainID),
+				Title:        title,
+				IsRoot:       isRoot,
+				AppID:        appID,
+				IconURL:      iconURL,
+				Permissions:  copied,
+				SharingScope: "grain",
+				SessionToken: token,
+			})
+			return nil
+		}
+
+		if root != nil {
+			if err := emit(string(grainID), root.Title, "", true, root.Permissions); err != nil {
+				return nil, err
+			}
+		} else {
+			// Grant-only grain (or a grain with only saved views): synthesize
+			// the root row and use the account's live grant permissions sized
+			// to the cached ViewInfo permission count.
+			n := len(dto.ViewInfo.Permissions)
+			if !dto.ViewInfoKnown {
+				if viewInfo, ok, err := tx.GrainViewInfo(grainID); err == nil && ok {
+					if defs, err := viewInfo.Permissions(); err == nil {
+						n = defs.Len()
+					}
+				}
+			}
+			perms, err := resolvePermissions(tx, accountID, grainID, n)
+			if err != nil {
+				s.log.Warn("shell views: resolving grant permissions",
+					"grain", grainID, "error", err)
+				perms = []bool{}
+			}
+			if err := emit(dto.ID, dto.Title, "", true, perms); err != nil {
+				return nil, err
+			}
+		}
+		for _, view := range nonRoot {
+			if err := emit(string(view.ID), view.Title, string(view.ID), false, view.Permissions); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
 }
 
 // emptyShellViewInfo returns the DTO for a grain whose ViewInfo is not
@@ -264,6 +406,18 @@ func (s *server) handleShellGrains(w http.ResponseWriter, req *http.Request) {
 		s.writeJSONError(w, http.StatusInternalServerError, "could not list grains")
 		return
 	}
+	viewRows, err := keyring.ViewsForAccount()
+	if err != nil {
+		s.log.Error("shell grains: listing views", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not list grains")
+		return
+	}
+	viewDTOs, err := s.shellViewDTOs(tx, sess, accountID, liveDTOs, viewRows)
+	if err != nil {
+		s.log.Error("shell grains: building view snapshot", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "could not list grains")
+		return
+	}
 	trashedDTOs, err := s.shellGrainDTOs(tx, sess, accountID, trashed, updatesByGrain)
 	if err != nil {
 		s.log.Error("shell grains: building trash snapshot", "error", err)
@@ -273,6 +427,7 @@ func (s *server) handleShellGrains(w http.ResponseWriter, req *http.Request) {
 	s.writeJSON(w, http.StatusOK, shellGrainsResponse{
 		Grains:  liveDTOs,
 		Trashed: trashedDTOs,
+		Views:   viewDTOs,
 	})
 }
 
@@ -578,6 +733,12 @@ func shellErrorStatus(err error) (int, string) {
 		return http.StatusNotFound, "no such grain"
 	case errors.Is(err, database.ErrNoSuchPackage):
 		return http.StatusNotFound, "no such package"
+	case errors.Is(err, database.ErrNoSuchView):
+		return http.StatusNotFound, "no such view"
+	case errors.Is(err, database.ErrCannotRenameRootView):
+		return http.StatusBadRequest, err.Error()
+	case errors.Is(err, database.ErrCannotRemoveRootView):
+		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, ErrGrainTrashed):
 		return http.StatusConflict, ErrGrainTrashed.Error()
 	default:

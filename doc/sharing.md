@@ -15,9 +15,20 @@ each saved view has its own keyring id, optional title (falling back to the grai
 title) and permission set, and belongs to one account's keyring. The grain's root
 view is its primary entry (keyed by the grain id); dropping a saved view removes
 only that entry and leaves the grain in place, while trashing or deleting the
-grain hides or cascades every saved view. Sharing remains grain-level for now:
-links and named grants attach the grain's root view, not an individual saved view
-(per-view sharing is planned for a later step).
+grain hides or cascades every saved view.
+
+The shell's grain list shows every saved view as its own row: opening a saved
+view (`#/view/<viewId>`) starts the app session from that saved `UiView`
+capability, and the row can be renamed or dropped (`POST /shell/api/views/...`)
+without touching the grain, its container or other accounts' views. Root rows
+keep the grain URLs (`#/grain/<grainId>`) and the existing grain lifecycle
+actions.
+
+Sharing remains grain-level: links and named grants attach the grain, not an
+individual saved view. A saved view's Share action opens the grain's share
+dialog (`#/share-grain/<grainId>?view=<viewId>`) with a visible note that
+sharing applies to the whole grain; per-view sharing is a documented
+limitation.
 
 ## Sharing links
 

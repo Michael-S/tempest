@@ -53,13 +53,22 @@ function pageTitle(st, t) {
     case "shared":
       return t("title.loading_shared");
     case "grain":
+    case "view":
     case "share-grain": {
       const id =
         (route.params && typeof route.params.id === "string"
           ? route.params.id
           : "") || st.focusedGrain;
-      const grain = id && st.grains ? st.grains[id] : null;
-      const title = grain && grain.title ? grain.title : id;
+      let grain = id && st.grains ? st.grains[id] : null;
+      let viewTitle = "";
+      if (route.name === "view") {
+        const view = id && st.views ? st.views[id] : null;
+        if (view) {
+          viewTitle = view.title ? String(view.title) : "";
+          grain = grain || (view.grainId && st.grains ? st.grains[view.grainId] : null);
+        }
+      }
+      const title = viewTitle || (grain && grain.title ? grain.title : id);
       return t("title.grain", title);
     }
     default:
@@ -506,10 +515,10 @@ export function createShellView(root, options = {}) {
       return;
     }
 
-    if (route.name === "grain") {
+    if (route.name === "grain" || route.name === "view") {
       const id =
         (route.params && typeof route.params.id === "string" && route.params.id) ||
-        st.focusedGrain;
+        (route.name === "view" ? st.focusedView : st.focusedGrain);
       if (id && st.openGrains && st.openGrains[id]) {
         if (pageKind !== "grain-open" || pageNode !== grainPageEmpty) {
           pageKind = "grain-open";

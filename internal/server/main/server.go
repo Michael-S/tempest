@@ -483,6 +483,11 @@ type grainSessionKey struct {
 	userSessionID string
 	grainID       types.GrainID
 
+	// viewID identifies the saved keyring view a session was opened from
+	// (M17-18). Empty for the grain's root view. A root session and a saved
+	// view session for the same grain and tab must not share one WebSession.
+	viewID string
+
 	// The browser tab the session belongs to. UiSessions are per-tab, so
 	// two tabs viewing the same grain must not share one WebSession.
 	tabID string
@@ -1207,6 +1212,12 @@ func (s *server) getWebSessionWithOptions(
 		return websession.WebSession{}, ErrNoAccess
 	}
 
+	// A powerbox provider session is never a saved-view session (M17-18):
+	// the two purposes are separate and mixing them fails closed.
+	if sess.Powerbox != nil && sess.ViewID != "" {
+		return websession.WebSession{}, ErrNoAccess
+	}
+
 	// A trashed grain is gone from the user's point of view, even for its
 	// owner and an admin. Check before resolving permissions or starting a
 	// container: an open tab must start failing on its next request.
@@ -1225,6 +1236,18 @@ func (s *server) getWebSessionWithOptions(
 	overQuota, err := s.grainOverQuota(sess.GrainID)
 	if err != nil {
 		return websession.WebSession{}, err
+	}
+
+	// A saved-view session (M17-18) must resolve to the caller's live
+	// keyring view on every request, before the session cache is consulted:
+	// dropping the view or revoking access makes the next request from an
+	// open view iframe fail closed instead of returning the cached session.
+	var view database.KeyringView
+	if sess.ViewID != "" {
+		view, err = s.viewForWebSession(accountID, sess.GrainID, types.ViewID(sess.ViewID))
+		if err != nil {
+			return websession.WebSession{}, err
+		}
 	}
 
 	// A powerbox provider session purpose (M17-12) is revalidated against the
@@ -1266,6 +1289,35 @@ func (s *server) getWebSessionWithOptions(
 		resolvePerms = func(_ database.Tx, n int) ([]bool, error) {
 			return sizePermissions(fixed, n), nil
 		}
+	} else if sess.ViewID != "" {
+		// A saved-view session intersects the account's live grant with the
+		// keyring view's stored permission set (an empty stored set means
+		// "the live grant"). The cache key includes both, so it never
+		// collides with a root session or survives a permission change.
+		liveKey, err := s.grainPermissionsDigest(sess.GrainID, accountID)
+		if err != nil {
+			return websession.WebSession{}, err
+		}
+		storedKey := "live"
+		if len(view.Permissions) > 0 {
+			storedKey = permissionsString(view.Permissions)
+		}
+		permissionsKey = "view:" + sess.ViewID + ":" + storedKey + ":" + liveKey
+		grainID := sess.GrainID
+		viewPerms := append([]bool(nil), view.Permissions...)
+		resolvePerms = func(tx database.Tx, n int) ([]bool, error) {
+			perms, err := resolvePermissions(tx, accountID, grainID, n)
+			if err != nil {
+				return nil, err
+			}
+			if len(viewPerms) > 0 {
+				stored := sizePermissions(viewPerms, n)
+				for i := range perms {
+					perms[i] = perms[i] && stored[i]
+				}
+			}
+			return perms, nil
+		}
 	} else {
 		permissionsKey, err = s.grainPermissionsDigest(sess.GrainID, accountID)
 		if err != nil {
@@ -1288,6 +1340,7 @@ func (s *server) getWebSessionWithOptions(
 	key := grainSessionKey{
 		userSessionID: string(sess.SessionID),
 		grainID:       sess.GrainID,
+		viewID:        sess.ViewID,
 		tabID:         sess.TabID,
 		permissions:   permissionsKey,
 
@@ -1362,6 +1415,34 @@ func (s *server) getWebSessionWithOptions(
 			}
 			if err = tx.Commit(); err != nil {
 				return orerr.New(websession.WebSession{}, err)
+			}
+
+			// M17-18: a saved-view session starts from the saved UiView
+			// capability instead of the grain root. Restoring it before
+			// NewSession means the app sees the saved document. Powerbox
+			// branches keep using mainView; ViewInfo caching stays on mainView.
+			var restoredView grain.UiView
+			if sess.ViewID != "" {
+				fut, rel := mainView.Restore(ctx, func(p grain.MainView_restore_Params) error {
+					return p.SetObjectId(view.ObjectID.ToPtr())
+				})
+				res, restoreErr := fut.Struct()
+				if restoreErr != nil {
+					rel()
+					s.log.Warn("saved view could not be restored",
+						"grain", sess.GrainID, "view", sess.ViewID, "error", restoreErr)
+					return orerr.New(websession.WebSession{}, ErrNoAccess)
+				}
+				// Read and reference the capability before releasing the
+				// call's results message; the pointer lives in that message.
+				restoredCap := res.Cap().AddRef()
+				rel()
+				if !restoredCap.IsValid() {
+					restoredCap.Release()
+					return orerr.New(websession.WebSession{}, ErrNoAccess)
+				}
+				restoredView = grain.UiView(restoredCap)
+				defer restoredView.Release()
 			}
 
 			// Token sessions cap tieToUser at the token's fixed set so a
@@ -1557,7 +1638,11 @@ func (s *server) getWebSessionWithOptions(
 				}
 				webSession = websession.WebSession(newSessionRes.Session().AddRef())
 			default:
-				newSessionFut, rel := mainView.NewSession(
+				sessionView := grain.UiView(mainView)
+				if sess.ViewID != "" {
+					sessionView = restoredView
+				}
+				newSessionFut, rel := sessionView.NewSession(
 					ctx,
 					func(p grain.UiView_newSession_Params) error {
 						userInfo, err := p.NewUserInfo()
@@ -1612,6 +1697,29 @@ func (s *server) grainPermissionsDigest(grainID types.GrainID, accountID types.A
 	}
 	defer tx.Rollback()
 	return permissionsDigest(tx, accountID, grainID)
+}
+
+// viewForWebSession resolves the caller's live keyring view for a saved-view
+// grain session (M17-18). Unknown, foreign, dropped, trashed, root or
+// other-grain views are ErrNoAccess, never a leak of which part failed.
+func (s *server) viewForWebSession(
+	accountID types.AccountID,
+	grainID types.GrainID,
+	viewID types.ViewID,
+) (database.KeyringView, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return database.KeyringView{}, err
+	}
+	defer tx.Rollback()
+	view, found, err := tx.AccountKeyring(accountID).View(viewID)
+	if err != nil {
+		return database.KeyringView{}, err
+	}
+	if !found || view.IsRoot || view.GrainID != grainID || !view.ObjectID.IsValid() {
+		return database.KeyringView{}, ErrNoAccess
+	}
+	return view, nil
 }
 
 // accountProfile reads an account's stored profile and whether an admin

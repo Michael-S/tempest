@@ -31,6 +31,7 @@ import {
 export function initialShareDialog() {
   return {
     grainId: "",
+    viewId: "",
     inited: false,
     checked: [],
     role: SHARE_ROLE_FULL_ACCESS,
@@ -107,11 +108,14 @@ function initialState() {
     bootError: null,
     focus: { name: "grains", params: {} },
     errors: [],
-    // Grain state (M12-05).
+    // Grain state (M12-05) and per-view rows (M17-18).
     grains: {},
+    views: {},
     openGrains: {},
     trashedGrains: {},
     focusedGrain: "",
+    focusedView: "",
+    viewStatus: "",
     // Open-grain DOM slots and tab persistence (M12-06).
     grainDomOrder: [],
     tabStateReady: false,
@@ -514,7 +518,14 @@ function openGrainTabOn(st, id, path) {
   }
   const normalized = String(path === null || path === undefined ? "" : path)
     .replace(/^\/+/, "");
+  const view = st.views && st.views[id];
+  const grainId =
+    view && typeof view.grainId === "string" && view.grainId !== ""
+      ? view.grainId
+      : id;
   st.openGrains[id] = {
+    viewId: id,
+    grainId,
     domIndex: index,
     path: normalized,
     reloadCount: 0,
@@ -545,7 +556,12 @@ export function persistOpenTabs(st = state) {
     if (!id) {
       continue;
     }
-    if (!st.grains || !st.grains[id]) {
+    // Visible tabs are the keys of st.views (root views use the grain id,
+    // saved views their keyring view id). The legacy grain map is kept as a
+    // fallback for snapshots that predate the views array.
+    const visible =
+      (st.views && st.views[id]) || (st.grains && st.grains[id]);
+    if (!visible) {
       continue;
     }
     const og = st.openGrains && st.openGrains[id];
@@ -558,8 +574,9 @@ export function persistOpenTabs(st = state) {
     writeStoredTabs("");
     return;
   }
+  const focusId = st.focusedView || st.focusedGrain || "";
   const focused =
-    st.openGrains && st.openGrains[st.focusedGrain] ? st.focusedGrain : "";
+    focusId && st.openGrains && st.openGrains[focusId] ? focusId : "";
   const encoded = encodeTabState(focused, tabs);
   if (!encoded) {
     writeStoredTabs("");
@@ -576,6 +593,44 @@ export function flushOpenTabs(st = state) {
   persistOpenTabs(st);
 }
 
+// viewIsRoot reports whether tab/view id names a grain's root view. Unknown
+// ids from legacy snapshots fall back to the grain map (root view id == grain
+// id, M17-18).
+function viewIsRoot(st, viewId) {
+  const view = st.views && st.views[viewId];
+  if (view) {
+    return !!view.isRoot;
+  }
+  return !!(st.grains && st.grains[viewId]);
+}
+
+// focusedTabId is the focused tab key. focusedView tracks the tab key for
+// both root and saved views; focusedGrain is kept as the focused grain id and
+// as a fallback for manually seeded state in tests.
+function focusedTabId(st) {
+  return (st && (st.focusedView || st.focusedGrain)) || "";
+}
+
+// tabGrainId resolves the parent grain id for a tab/view id (M17-18): root
+// views use the grain id as their key, saved views carry their grain id on
+// the view entry. API calls stay grain-addressed.
+function tabGrainId(st, tabId) {
+  const view = st && st.views && st.views[tabId];
+  if (view && typeof view.grainId === "string" && view.grainId !== "") {
+    return view.grainId;
+  }
+  const og = st && st.openGrains && st.openGrains[tabId];
+  if (og && typeof og.grainId === "string" && og.grainId !== "") {
+    return og.grainId;
+  }
+  return tabId;
+}
+
+function isGrainRoute(st) {
+  const name = st && st.focus && st.focus.name;
+  return name === "grain" || name === "view";
+}
+
 // beginGrainFocusOn mirrors the wasm shell's FocusGrain: every new focus
 // starts a fresh usage poll epoch and cancels the previous chain's polling
 // flag so a stale timer is ignored and a new chain can start.
@@ -584,31 +639,35 @@ function beginGrainFocusOn(st, id) {
   const og = st.openGrains[id];
   og.usageEpoch = (og.usageEpoch || 0) + 1;
   og.usagePolling = false;
-  st.focusedGrain = id;
+  st.focusedView = id;
+  st.focusedGrain = (og && og.grainId) || id;
+}
+
+function focusViewPathOn(st, id, path, updatePath, routeName) {
+  if (!id) {
+    return;
+  }
+  beginGrainFocusOn(st, id);
+  const og = st.openGrains[id];
+  if (updatePath) {
+    og.path = String(path === null || path === undefined ? "" : path).replace(
+      /^\/+/,
+      ""
+    );
+  }
+  st.focus = {
+    name: routeName || (viewIsRoot(st, id) ? "grain" : "view"),
+    params: { id, path: og.path || "" },
+  };
+  persistOpenTabs(st);
 }
 
 function focusGrainOn(st, id) {
-  if (!id) {
-    return;
-  }
-  beginGrainFocusOn(st, id);
-  const og = st.openGrains[id];
-  st.focus = { name: "grain", params: { id, path: og.path || "" } };
-  persistOpenTabs(st);
+  focusViewPathOn(st, id, "", false);
 }
 
 function focusGrainPathOn(st, id, path) {
-  if (!id) {
-    return;
-  }
-  beginGrainFocusOn(st, id);
-  const og = st.openGrains[id];
-  og.path = String(path === null || path === undefined ? "" : path).replace(
-    /^\/+/,
-    ""
-  );
-  st.focus = { name: "grain", params: { id, path: og.path } };
-  persistOpenTabs(st);
+  focusViewPathOn(st, id, path, true);
 }
 
 export function focusGrain(id) {
@@ -619,6 +678,12 @@ export function focusGrain(id) {
 export function focusGrainPath(id, path) {
   focusGrainPathOn(state, id, path);
   startGrainUsageOn(state, id);
+}
+
+// focusView opens or focuses a saved view tab (M17-18).
+export function focusView(viewId, path) {
+  focusViewPathOn(state, viewId, path, true);
+  startGrainUsageOn(state, viewId);
 }
 
 function closeGrainOn(st, id) {
@@ -636,8 +701,13 @@ function closeGrainOn(st, id) {
   if (index >= 0) {
     order[index] = "";
   }
-  if (st.focus && st.focus.name === "grain" && st.focusedGrain === id) {
+  if (
+    st.focus &&
+    (st.focus.name === "grain" || st.focus.name === "view") &&
+    (st.focusedView === id || st.focusedGrain === id)
+  ) {
     st.focus = { name: "grains", params: {} };
+    st.focusedView = "";
     st.focusedGrain = "";
   }
   persistOpenTabs(st);
@@ -661,7 +731,8 @@ export function toggleDebugLog(id) {
   if (!og.debugLogOpen) {
     return;
   }
-  if (!state.grains || !state.grains[id]) {
+  const grainId = tabGrainId(state, id);
+  if (!state.grains || !state.grains[grainId]) {
     return;
   }
   void fetchDebugLog(id, og.debugLogEpoch, 0);
@@ -673,7 +744,12 @@ export function toggleDebugLog(id) {
 // grain list. The filtered list replaces the stored one.
 function restoreOpenTabsOn(st) {
   st.tabStateReady = true;
-  const visible = new Set(Object.keys(st.grains || {}));
+  const visible = new Set(Object.keys(st.views || {}));
+  if (visible.size === 0) {
+    for (const id of Object.keys(st.grains || {})) {
+      visible.add(id);
+    }
+  }
   const saved = filterTabState(readStoredTabs(), visible);
   for (const tab of saved.tabs) {
     if (st.openGrains[tab.id]) {
@@ -708,8 +784,9 @@ export const USAGE_POLL_MS = 5000;
 export async function fetchDebugLog(id, epoch, sinceSeq) {
   const since =
     sinceSeq === null || sinceSeq === undefined ? 0 : Number(sinceSeq) || 0;
+  const grainId = tabGrainId(state, id);
   const path =
-    `/shell/api/grains/${encodeURIComponent(String(id))}/debug-log` +
+    `/shell/api/grains/${encodeURIComponent(String(grainId))}/debug-log` +
     `?sinceSeq=${encodeURIComponent(String(since))}`;
   try {
     const data = await apiFetch(path);
@@ -735,7 +812,8 @@ export async function pollDebugLog(id, epoch, sinceSeq) {
   if (!og || !og.debugLogOpen || (og.debugLogEpoch || 0) !== epoch) {
     return false;
   }
-  if (!state.grains || !state.grains[id]) {
+  const grainId = tabGrainId(state, id);
+  if (!state.grains || !state.grains[grainId]) {
     return false;
   }
   await fetchDebugLog(id, epoch, sinceSeq);
@@ -774,7 +852,8 @@ registerMessage("DebugLogLines", (st, msg) => {
 });
 
 export async function fetchGrainUsage(id, epoch) {
-  const path = `/shell/api/grains/${encodeURIComponent(String(id))}/usage`;
+  const grainId = tabGrainId(state, id);
+  const path = `/shell/api/grains/${encodeURIComponent(String(grainId))}/usage`;
   try {
     const usage = await apiFetch(path);
     dispatch({
@@ -797,11 +876,12 @@ export async function pollGrainUsage(id, epoch) {
   if (!og || (og.usageEpoch || 0) !== epoch) {
     return false;
   }
-  if (!state.focus || state.focus.name !== "grain" || state.focusedGrain !== id) {
+  if (!isGrainRoute(state) || focusedTabId(state) !== id) {
     og.usagePolling = false;
     return false;
   }
-  if (!state.grains || !state.grains[id]) {
+  const grainId = tabGrainId(state, id);
+  if (!state.grains || !state.grains[grainId]) {
     og.usagePolling = false;
     return false;
   }
@@ -823,14 +903,15 @@ function startGrainUsageOn(st, id) {
   if (!st || !id) {
     return false;
   }
-  if (!st.focus || st.focus.name !== "grain" || st.focusedGrain !== id) {
+  if (!isGrainRoute(st) || focusedTabId(st) !== id) {
     return false;
   }
   const og = st.openGrains && st.openGrains[id];
   if (!og || og.usagePolling) {
     return false;
   }
-  if (!st.grains || !st.grains[id]) {
+  const grainId = tabGrainId(st, id);
+  if (!st.grains || !st.grains[grainId]) {
     return false;
   }
   og.usagePolling = true;
@@ -845,7 +926,7 @@ registerMessage("GrainUsageReceived", (st, msg) => {
   }
   og.usage = msg.usage || {};
   og.usageLoaded = true;
-  if (!st.focus || st.focus.name !== "grain" || st.focusedGrain !== msg.id) {
+  if (!isGrainRoute(st) || focusedTabId(st) !== msg.id) {
     og.usagePolling = false;
     return;
   }
@@ -1410,15 +1491,23 @@ function initShareDialogFromGrain(dialog, grain) {
   return true;
 }
 
-function openShareDialogOn(st, grainId) {
+function openShareDialogOn(st, grainId, viewId) {
   st.share = initialShareDialog();
   st.share.grainId = grainId;
+  // Only a saved view that belongs to the dialog's grain is recorded; any
+  // other value (unknown, foreign, root) is ignored (M17-18 R3).
+  if (typeof viewId === "string" && viewId !== "") {
+    const view = st.views && st.views[viewId];
+    if (view && view.grainId === grainId && !view.isRoot) {
+      st.share.viewId = viewId;
+    }
+  }
   initShareDialogFromGrain(st.share, st.grains && st.grains[grainId]);
 }
 
 export function openShareDialog(grainId) {
   const id = String(grainId === null || grainId === undefined ? "" : grainId);
-  openShareDialogOn(state, id);
+  openShareDialogOn(state, id, "");
   return state.share;
 }
 
@@ -1973,9 +2062,26 @@ registerMessage("Navigate", (st, msg) => {
   const params = focus.params || {};
   const id = typeof params.id === "string" ? params.id : "";
   if (id !== "") {
-    st.focusedGrain = id;
     if (focus.name === "grain") {
-      focusGrainPathOn(st, id, typeof params.path === "string" ? params.path : "");
+      st.focusedGrain = id;
+      focusViewPathOn(
+        st,
+        id,
+        typeof params.path === "string" ? params.path : "",
+        true,
+        "grain"
+      );
+      startGrainUsageOn(st, id);
+      return;
+    }
+    if (focus.name === "view") {
+      focusViewPathOn(
+        st,
+        id,
+        typeof params.path === "string" ? params.path : "",
+        true,
+        "view"
+      );
       startGrainUsageOn(st, id);
       return;
     }
@@ -1987,6 +2093,7 @@ registerMessage("Navigate", (st, msg) => {
       const og = st.openGrains[id];
       og.usageEpoch = (og.usageEpoch || 0) + 1;
       og.usagePolling = false;
+      st.focusedView = id;
       st.focusedGrain = id;
       st.focus = focus;
       if (focus.name === "grain-settings") {
@@ -1997,7 +2104,11 @@ registerMessage("Navigate", (st, msg) => {
         void loadStandby(id);
       }
       if (focus.name === "share-grain") {
-        openShareDialogOn(st, id);
+        openShareDialogOn(
+          st,
+          id,
+          typeof params.viewId === "string" ? params.viewId : ""
+        );
         void loadGrants(id);
       }
       persistOpenTabs(st);
@@ -2118,12 +2229,43 @@ function grainMapFromList(list) {
   return out;
 }
 
+// viewMapFromList builds the per-view map keyed by viewId (M17-18). Root
+// views have viewId == grainId; saved views carry their keyring entry id.
+function viewMapFromList(list) {
+  const out = {};
+  if (!Array.isArray(list)) {
+    return out;
+  }
+  for (const view of list) {
+    if (
+      !view ||
+      typeof view.viewId !== "string" ||
+      view.viewId === "" ||
+      typeof view.grainId !== "string" ||
+      view.grainId === ""
+    ) {
+      continue;
+    }
+    out[view.viewId] = {
+      ...view,
+      renameInput:
+        typeof view.renameInput === "string" ? view.renameInput : "",
+    };
+  }
+  return out;
+}
+
 function grainURL(id, action) {
   return `/shell/api/grains/${encodeURIComponent(String(id))}/${action}`;
 }
 
-// loadGrains fetches GET /shell/api/grains and replaces both grain maps
-// atomically. A failed request keeps the prior state and appends the error.
+function viewURL(id, action) {
+  return `/shell/api/views/${encodeURIComponent(String(id))}/${action}`;
+}
+
+// loadGrains fetches GET /shell/api/grains and replaces the grain and view
+// maps atomically. A failed request keeps the prior state and appends the
+// error.
 export async function loadGrains() {
   try {
     const data = await apiFetch("/shell/api/grains");
@@ -2131,6 +2273,7 @@ export async function loadGrains() {
       type: "GrainsLoaded",
       grains: data ? data.grains : [],
       trashed: data ? data.trashed : [],
+      views: data ? data.views : [],
     });
     return true;
   } catch (err) {
@@ -2179,6 +2322,38 @@ export async function renameGrain(id, title) {
     dispatch({ type: "AddError", error: err });
     return false;
   }
+}
+
+// renameView renames a saved view (the caller's keyring row only) and updates
+// the local state without reloading the snapshot, so open iframes/tokens keep
+// working (M17-18 R2/R4).
+export async function renameView(viewId, title) {
+  try {
+    const res = await apiFetch(viewURL(viewId, "rename"), {
+      method: "POST",
+      body: { title },
+    });
+    const renamed = res && typeof res.title === "string" ? res.title : title;
+    dispatch({ type: "ViewRenamed", viewId, title: renamed });
+    return true;
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+}
+
+// dropView drops a saved view from the caller's keyring (never the grain),
+// then refreshes the snapshot like other lifecycle mutations (M17-18 R2/R4).
+export async function dropView(viewId) {
+  try {
+    await apiFetch(viewURL(viewId, "drop"), { method: "POST" });
+  } catch (err) {
+    dispatch({ type: "AddError", error: err });
+    return false;
+  }
+  dispatch({ type: "ViewDropped", viewId });
+  await loadGrains();
+  return true;
 }
 
 export async function trashGrain(id) {
@@ -2378,14 +2553,38 @@ export async function updateGrainApp(id) {
 registerMessage("GrainsLoaded", (st, msg) => {
   st.grains = grainMapFromList(msg.grains);
   st.trashedGrains = grainMapFromList(msg.trashed);
+  st.views = viewMapFromList(msg.views);
+  // Snapshots that predate the views array (old fixtures, older payloads)
+  // still render: synthesize a root view for every live grain. Root view id
+  // == grain id (M17-18 R2).
+  for (const id of Object.keys(st.grains)) {
+    if (!st.views[id]) {
+      const grain = st.grains[id];
+      st.views[id] = {
+        viewId: id,
+        grainId: id,
+        title: grain.title ?? "",
+        isRoot: true,
+        appId: "",
+        iconUrl: "",
+        permissions: [],
+        sharingScope: "grain",
+        sessionToken: grain.sessionToken ?? "",
+        renameInput: "",
+      };
+    }
+  }
   st.grainListLoaded = true;
   if (!st.tabStateReady) {
     restoreOpenTabsOn(st);
   }
-  // A deep-linked grain can arrive after the route and snapshot load in
-  // either order: start usage polling once its grain row exists.
+  // A deep-linked grain or saved view can arrive after the route and snapshot
+  // load in either order: start usage polling once its row exists.
   if (st.focus && st.focus.name === "grain" && st.focusedGrain) {
     startGrainUsageOn(st, st.focusedGrain);
+  }
+  if (st.focus && st.focus.name === "view" && st.focusedView) {
+    startGrainUsageOn(st, st.focusedView);
   }
   // A deep link to #/share-grain/<id> can arrive before the snapshot does;
   // initialise the dialog as soon as the app's permissions are known.
@@ -2396,6 +2595,18 @@ registerMessage("GrainsLoaded", (st, msg) => {
     st.share.grainId
   ) {
     const grain = st.grains[st.share.grainId];
+    if (st.focus.params && typeof st.focus.params.viewId === "string") {
+      const requested = st.focus.params.viewId;
+      const view = requested && st.views ? st.views[requested] : null;
+      if (
+        !st.share.viewId &&
+        view &&
+        view.grainId === st.share.grainId &&
+        !view.isRoot
+      ) {
+        st.share.viewId = requested;
+      }
+    }
     if (grain && !st.share.inited) {
       initShareDialogFromGrain(st.share, grain);
     }
@@ -2464,6 +2675,59 @@ registerMessage("GrainRenamed", (st, msg) => {
     grain.title = String(msg.title ?? "").trim();
     grain.renameInput = "";
   }
+  // The root view shares the grain title (root view id == grain id).
+  const rootView = st.views && st.views[msg.id];
+  if (rootView && rootView.isRoot && grain) {
+    rootView.title = grain.title;
+  }
+});
+
+// EditViewTitle tracks a saved view's rename draft; ViewRenamed applies the
+// server title in place without a snapshot reload (M17-18 R2/R4).
+registerMessage("EditViewTitle", (st, msg) => {
+  const view = st.views && st.views[msg.viewId];
+  if (view) {
+    view.renameInput = String(msg.value ?? "");
+  }
+});
+
+registerMessage("ViewRenamed", (st, msg) => {
+  const view = st.views && st.views[msg.viewId];
+  const title = String(msg.title ?? "").trim();
+  if (view) {
+    const grain = st.grains && st.grains[view.grainId];
+    const wasGrainTitle = !!(
+      grain &&
+      grain.title !== undefined &&
+      view.title === grain.title
+    );
+    view.title = title;
+    view.renameInput = "";
+    if (grain && (view.isRoot || wasGrainTitle)) {
+      grain.title = title;
+    }
+  }
+  st.viewStatus = l10nText("grain.view_renamed", title);
+});
+
+registerMessage("ViewDropped", (st, msg) => {
+  const view = st.views && st.views[msg.viewId];
+  const title = view && view.title ? String(view.title) : "";
+  if (st.views) {
+    delete st.views[msg.viewId];
+  }
+  if (st.openGrains && st.openGrains[msg.viewId]) {
+    closeGrainOn(st, msg.viewId);
+  }
+  st.viewStatus = l10nText("grain.view_dropped", title);
+});
+
+registerMessage("RenameView", (st, msg) => {
+  void renameView(msg.viewId, msg.title);
+});
+
+registerMessage("DropView", (st, msg) => {
+  void dropView(msg.viewId);
 });
 
 registerMessage("GrainTrashed", (st, msg) => {

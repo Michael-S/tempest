@@ -29,7 +29,19 @@ test("every documented hash parses to its route", () => {
     ],
     [
       "#/share-grain/grain123",
-      { name: "share-grain", params: { id: "grain123" } },
+      { name: "share-grain", params: { id: "grain123", viewId: "" } },
+    ],
+    [
+      "#/share-grain/grain123?view=view456",
+      { name: "share-grain", params: { id: "grain123", viewId: "view456" } },
+    ],
+    [
+      "#/view/view123",
+      { name: "view", params: { id: "view123", path: "" } },
+    ],
+    [
+      "#/view/view123/sub/page",
+      { name: "view", params: { id: "view123", path: "sub/page" } },
     ],
     [
       "#/grain-settings/grain123",

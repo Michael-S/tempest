@@ -272,6 +272,9 @@ func (s *server) registerShellBridge(r *mux.Router) {
 	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/delete", s.handleShellDeleteGrain)
 	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/restart", s.handleShellRestartGrain)
 	s.shellRoute(r, http.MethodPost, "/shell/api/grains/{id}/update-app", s.handleShellUpdateGrainApp)
+	// M17-18: saved-view rename and drop (the caller's keyring rows only).
+	s.shellRoute(r, http.MethodPost, "/shell/api/views/{id}/rename", s.handleShellRenameView)
+	s.shellRoute(r, http.MethodPost, "/shell/api/views/{id}/drop", s.handleShellDropView)
 	// M12-07: grouped apps list, upload install and uninstall.
 	s.shellRoute(r, http.MethodGet, "/shell/api/apps", s.handleShellApps)
 	// Package upload streams its body through its own installURLMaxSize

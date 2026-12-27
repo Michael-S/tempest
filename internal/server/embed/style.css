@@ -1714,9 +1714,71 @@ label {
 	color: var(--error-color);
 }
 
+/* M17-18: per-view grain-list rows, view actions and share scope label. */
+.grain-list-item {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--sz-8);
+}
+.view-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: var(--sz-24);
+	height: var(--sz-24);
+	flex: 0 0 auto;
+}
+.view-icon .app-icon {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+}
+.view-icon .app-icon--missing {
+	background: var(--muted-color);
+	border-radius: var(--radius-sm);
+	opacity: 0.4;
+}
+.view-actions {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--sz-4);
+}
+.view-action {
+	padding: var(--sz-2) var(--sz-4);
+	font-size: 0.875em;
+}
+.view-rename-form {
+	display: flex;
+	gap: var(--sz-4);
+	flex-basis: 100%;
+	min-width: 0;
+}
+.view-rename-form input {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.grain-list-status {
+	min-height: 1.2em;
+	margin: var(--sz-4) 0;
+	color: var(--muted-color);
+}
+.share-view-scope-note {
+	margin: var(--sz-8) 0;
+	color: var(--muted-color);
+	font-style: italic;
+}
+
 @media (max-width: 640px) {
 	.grain-settings__table-scroll {
 		max-width: 100%;
+	}
+	.view-rename-form {
+		flex-wrap: wrap;
+	}
+	.view-rename-form input {
+		flex-basis: 100%;
 	}
 }
 

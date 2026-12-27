@@ -86,6 +86,9 @@ function makeFakeServer(initial = {}) {
   const snapshot = {
     grains: (initial.grains || []).map((g) => ({ ...g })),
     trashed: (initial.trashed || []).map((g) => ({ ...g })),
+    ...(Array.isArray(initial.views)
+      ? { views: initial.views.map((v) => ({ ...v })) }
+      : {}),
   };
   const calls = [];
   const failures = new Map();
@@ -410,6 +413,84 @@ test("a grain deep link focuses the grain and sets its path", async () => {
     ID_A,
     "the deep-linked grain occupies slot 0"
   );
+});
+
+test("tab restore keeps old grain-id tabs and saved view-id tabs", async () => {
+  const VIEW_A = "AAAAAAAAAAAAAAAAAAAAAB";
+  const viewRow = (viewId, grainId, title, extra = {}) => ({
+    viewId,
+    grainId,
+    title,
+    isRoot: false,
+    appId: "app1",
+    iconUrl: "/app-icon/app1/grain",
+    permissions: [true],
+    sharingScope: "grain",
+    sessionToken: "vtok-" + viewId,
+    ...extra,
+  });
+  const server = makeFakeServer({
+    grains: [
+      grain(ID_A, "Alpha", { sessionToken: "tok-root" }),
+      grain(ID_B, "Beta", { sessionToken: "tok-b" }),
+    ],
+    views: [
+      viewRow(ID_A, ID_A, "Alpha", { isRoot: true, sessionToken: "tok-root" }),
+      viewRow(ID_B, ID_B, "Beta", { isRoot: true, sessionToken: "tok-b" }),
+      viewRow(VIEW_A, ID_A, "Saved doc", { sessionToken: "vtok-view" }),
+    ],
+  });
+  const { root, view, window } = setup(server);
+  window.localStorage.setItem(
+    StorageKey,
+    encode(VIEW_A, [
+      { id: ID_A, path: "" },
+      { id: VIEW_A, path: "doc/1" },
+      { id: ID_B, path: "" },
+    ])
+  );
+  await loadGrains();
+
+  assert.ok(state.openGrains[ID_A], "old grain-id tab restores");
+  assert.ok(state.openGrains[ID_B], "old grain-id tab restores");
+  assert.ok(state.openGrains[VIEW_A], "view-id tab restores");
+  assert.equal(state.openGrains[VIEW_A].grainId, ID_A);
+  assert.equal(state.openGrains[VIEW_A].path, "doc/1");
+  assert.equal(state.focusedView, VIEW_A);
+  assert.equal(state.focus.name, "view");
+  assert.deepEqual(state.focus.params, { id: VIEW_A, path: "doc/1" });
+
+  render(view);
+  let frames = root.querySelectorAll(".grain-iframe");
+  assert.equal(frames.length, 3);
+  const byTitle = (node) => node.getAttribute("title");
+  const rootFrame = frames.find((f) => byTitle(f) === "Alpha");
+  const viewFrame = frames.find((f) => byTitle(f) === "Saved doc");
+  assert.ok(rootFrame);
+  assert.ok(viewFrame);
+  assert.match(rootFrame.getAttribute("src"), /sandstorm-sid=tok-root/);
+  assert.match(viewFrame.getAttribute("src"), /sandstorm-sid=vtok-view/);
+  assert.match(viewFrame.getAttribute("src"), /ui-/);
+  assert.match(viewFrame.getAttribute("src"), new RegExp("ui-" + ID_A));
+  assert.equal(viewFrame.className, "grain-iframe");
+  assert.ok(rootFrame.className.includes("grain-iframe--inactive"));
+
+  // A deep link to the view keeps its hash route and path.
+  dispatch({ type: "Navigate", hash: "#/view/" + VIEW_A + "/other" });
+  assert.deepEqual(state.focus, {
+    name: "view",
+    params: { id: VIEW_A, path: "other" },
+  });
+  render(view);
+  frames = root.querySelectorAll(".grain-iframe");
+  const moved = frames.find((f) => byTitle(f) === "Saved doc");
+  assert.match(moved.getAttribute("src"), /path=%2Fother/);
+  assert.equal(moved.className, "grain-iframe");
+
+  // Closing the view tab leaves the parent grain's root tab open.
+  dispatch({ type: "CloseGrain", id: VIEW_A });
+  assert.equal(state.openGrains[VIEW_A], undefined);
+  assert.ok(state.openGrains[ID_A]);
 });
 
 test("tab restore after the first snapshot drops unknown ids and persists focus", async () => {

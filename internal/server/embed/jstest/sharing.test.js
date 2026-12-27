@@ -126,6 +126,9 @@ function makeFakeServer(initial = {}) {
   const snapshot = {
     grains: (initial.grains || []).map((g) => ({ ...g })),
     trashed: (initial.trashed || []).map((g) => ({ ...g })),
+    ...(Array.isArray(initial.views)
+      ? { views: initial.views.map((v) => ({ ...v })) }
+      : {}),
   };
   const accounts = (initial.accounts || []).map((a) => ({ ...a }));
   const grants = new Map();
@@ -585,6 +588,91 @@ test("a deep link to the share dialog initializes when the grain snapshot arrive
   assert.equal(state.share.grantsLoaded, true);
   render(view);
   assert.equal(state.errors.length, 0);
+});
+
+test("share dialog opened from a saved view labels grain-level scope", async () => {
+  const VIEW_ID = "AAAAAAAAAAAAAAAAAAAAAB";
+  const server = makeFakeServer({
+    grains: [grain(ID_A, "Alpha", { viewInfoKnown: true, viewInfo: viewInfo() })],
+    views: [
+      {
+        viewId: ID_A,
+        grainId: ID_A,
+        title: "Alpha",
+        isRoot: true,
+        appId: "app1",
+        iconUrl: "/app-icon/app1/grain",
+        permissions: [],
+        sharingScope: "grain",
+        sessionToken: "tok-root",
+      },
+      {
+        viewId: VIEW_ID,
+        grainId: ID_A,
+        title: "Saved doc",
+        isRoot: false,
+        appId: "app1",
+        iconUrl: "/app-icon/app1/grain",
+        permissions: [true],
+        sharingScope: "grain",
+        sessionToken: "tok-view",
+      },
+    ],
+    grants: { [ID_A]: [] },
+  });
+  const { view, root } = setup(server);
+  await loadGrains();
+
+  dispatch({
+    type: "Navigate",
+    hash: "#/share-grain/" + ID_A + "?view=" + VIEW_ID,
+  });
+  assert.equal(state.share.grainId, ID_A);
+  assert.equal(state.share.viewId, VIEW_ID);
+  await settle();
+  render(view);
+  let note = root.querySelector(".share-view-scope-note");
+  assert.ok(note, "the saved-view share dialog shows the grain-scope note");
+  assert.equal(note.getAttribute("role"), "note");
+  assert.equal(
+    note.textContent,
+    "Sharing applies to the whole grain, not just this saved view."
+  );
+
+  // Creating a link still calls the grain-id endpoint, not a per-view route.
+  dispatch({ type: "ConfirmShare", id: ID_A });
+  await settle();
+  assert.ok(
+    server.calls.find(
+      (c) =>
+        c.method === "POST" &&
+        c.path === `/shell/api/grains/${ID_A}/sharing-tokens`
+    ),
+    "sharing stays on the grain-id endpoint"
+  );
+  render(view);
+  note = root.querySelector(".share-view-scope-note");
+  assert.ok(note, "the note remains in link mode");
+  assert.equal(
+    server.calls.some((c) => c.path.startsWith("/shell/api/views/")),
+    false,
+    "no per-view sharing endpoint is called"
+  );
+
+  // Opening the grain's own share dialog (no view) shows no scope note.
+  dispatch({ type: "Navigate", hash: "#/share-grain/" + ID_A });
+  assert.equal(state.share.viewId, "");
+  render(view);
+  assert.equal(root.querySelector(".share-view-scope-note"), null);
+
+  // An unknown or foreign view id in the query is ignored.
+  dispatch({
+    type: "Navigate",
+    hash: "#/share-grain/" + ID_A + "?view=missingview",
+  });
+  assert.equal(state.share.viewId, "");
+  render(view);
+  assert.equal(root.querySelector(".share-view-scope-note"), null);
 });
 
 test("share dialog permission, role, note and expiry edits", async () => {

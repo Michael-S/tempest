@@ -52,6 +52,10 @@ struct GrainSession {
   # the ordinary UiView.newSession behaviour. The cookie only selects the
   # purpose; the server revalidates it against the live grant and the
   # provider session registry on every request.
+
+  viewId @5 :Text;
+  # Empty for the grain's root view. For a saved view, the caller's keyring
+  # view id; the server re-resolves and re-authorizes it on every request.
 }
 
 struct PowerboxSession {

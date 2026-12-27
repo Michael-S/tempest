@@ -28,7 +28,8 @@ user role.
 ```json
 {
   "grains": [grainDTO...],
-  "trashed": [grainDTO...]
+  "trashed": [grainDTO...],
+  "views": [viewDTO...]
 }
 ```
 
@@ -65,6 +66,32 @@ user role.
 ```
 
 - Both lists are sorted by title then id, so the snapshot is deterministic.
+- `views` (M17-18) is the live per-view list: one entry per root and saved
+  view, built from `Keyring.ViewsForAccount` plus a synthetic root view for a
+  grain the caller sees only through a named grant. Order is parent grain title
+  then grain id, the root row first, then saved views by title then view id.
+  `views` is live-only; trashed grains stay in `trashed`. `viewDTO` is:
+
+```json
+{
+  "viewId": "grain id for the root view, keyring view id for a saved view",
+  "grainId": "parent grain id",
+  "title": "view title or grain title fallback",
+  "isRoot": true,
+  "appId": "app id or empty",
+  "iconUrl": "/app-icon/<appId or packageId>/grain, or empty",
+  "permissions": [true],
+  "sharingScope": "grain",
+  "sessionToken": "sealed GrainSession for this view"
+}
+```
+
+  `permissions` is never null (the stored keyring permission set, or the live
+  grant set for a synthetic root). `sharingScope` is always `"grain"`:
+  sharing remains grain-level. A root view's token has an empty
+  `GrainSession.viewId`; a saved view's token carries its view id and the grain
+  UI path restores that saved `UiView` (fail closed with 403 if the view is
+  unknown, foreign, dropped, trashed or mismatched).
 - `sessionToken` is a fresh `session.GrainSession` for the caller, the same
   token the capnp keyring sync mints. It is a bearer credential for the grain
   iframe: never log it and never expose it from any other endpoint.
@@ -87,6 +114,8 @@ user role.
 | `POST /shell/api/grains/{id}/delete` | none | `{"ok":true}` |
 | `POST /shell/api/grains/{id}/restart` | none | `{"ok":true}` |
 | `POST /shell/api/grains/{id}/update-app` | none | `{"ok":bool,"message":"..."}` |
+| `POST /shell/api/views/{id}/rename` | `{"title":"..."}` | `{"viewId":"...","title":"<trimmed>"}` |
+| `POST /shell/api/views/{id}/drop` | none | `{"ok":true}` |
 
 - **Create** resolves the package by id, requires the user role and
   `packageAccessibleTo`, rejects an unknown package (404), an inaccessible
@@ -112,6 +141,38 @@ user role.
   failures are JSON errors (403/404/409/500); a success returns `ok:true` and
   the `updated from vN to vM` message after the pre-update backup and package
   switch.
+
+## Saved-view endpoints and shell routes (M17-18)
+
+`POST /shell/api/views/{id}/rename` and `POST /shell/api/views/{id}/drop`
+operate only on the caller's keyring rows (M17-18 R2):
+
+- `id` is a `types.ViewID`: the grain id for a root view or the keyring entry
+  id for a saved view. The handlers re-resolve the view in the caller's
+  keyring and re-check live grain access; unknown, foreign, dropped and
+  trashed views are 404 `"no such view"`, the root view is 400
+  (`database.ErrCannotRenameRootView` / `ErrCannotRemoveRootView`), and a lost
+  grain grant is 403.
+- Rename trims and validates the title with the same helper as grain rename
+  (empty or over 255 bytes is 400). It changes only the keyring row's title
+  and answers `{"viewId","title"}`; the shell updates the row locally with no
+  snapshot refetch so open iframes keep their session tokens.
+- Drop removes the caller's keyring row and its `userkeyring` sturdyRef
+  (`Keyring.RemoveView`), revokes M17-16 tracked capabilities for the saved
+  object id, and notifies `MainView.drop` only when `CountRefsToObject` reaches
+  zero in the same transaction. It never touches the grain row, container or
+  another account's views. The shell refreshes the snapshot after a drop.
+- The shell keeps sharing grain-level: every `viewDTO` carries
+  `sharingScope: "grain"`, and a saved view's share link is
+  `#/share-grain/<grainId>?view=<viewId>`. The dialog reads `st.share.viewId`
+  (validated against the caller's views for that grain) and shows a
+  `share.view_grain_scope` note (`role="note"`); all grant and token calls
+  stay on `/shell/api/grains/<grainId>/...`.
+- Shell routes: `#/grain/<grainId>` remains the root view; saved views use
+  `#/view/<viewId>[/path]`. Open tabs and tab persistence are keyed by the
+  tab's view id (root view id == grain id) while iframe hosts and API calls
+  resolve the parent `grainId`. `GET /shell/api/grains` `views[].sessionToken`
+  is used for the iframe; root sessions keep an empty `GrainSession.viewId`.
 
 The backup download (`POST /grain/{id}/backup`, with either the session's
 `X-Tempest-CSRF` header or a `csrf` field in an

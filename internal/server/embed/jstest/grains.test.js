@@ -50,6 +50,9 @@ function makeFakeServer(initial = {}) {
   const snapshot = {
     grains: (initial.grains || []).map((g) => ({ ...g })),
     trashed: (initial.trashed || []).map((g) => ({ ...g })),
+    ...(Array.isArray(initial.views)
+      ? { views: initial.views.map((v) => ({ ...v })) }
+      : {}),
   };
   const calls = [];
   const failures = new Map();
@@ -86,6 +89,26 @@ function makeFakeServer(initial = {}) {
     }
     if (method === "GET" && path === "/shell/api/grains") {
       return response(200, snapshot);
+    }
+    const viewMatch = path.match(/^\/shell\/api\/views\/([^/]+)\/([a-z-]+)$/);
+    if (method === "POST" && viewMatch) {
+      const viewId = decodeURIComponent(viewMatch[1]);
+      const action = viewMatch[2];
+      const views = Array.isArray(snapshot.views) ? snapshot.views : [];
+      const index = views.findIndex((v) => v.viewId === viewId);
+      if (index < 0) {
+        return response(404, { error: "no such view" });
+      }
+      if (action === "rename") {
+        const title = String((body && body.title) || "").trim();
+        views[index].title = title;
+        return response(200, { viewId, title });
+      }
+      if (action === "drop") {
+        snapshot.views = views.filter((v) => v.viewId !== viewId);
+        return response(200, { ok: true });
+      }
+      return response(404, { error: "unknown action" });
     }
     if (method === "POST" && path === "/shell/api/grains") {
       const created = grain("newgrain", "New Grain", {
@@ -508,4 +531,148 @@ test("bootstrap loads the first grain snapshot", async () => {
   assert.equal(state.grainListLoaded, true);
   assert.ok(state.grains.g1);
   assert.equal(server.calls[0].path, "/shell/api/grains");
+});
+
+function savedView(viewId, grainId, title, extra = {}) {
+  return {
+    viewId,
+    grainId,
+    title,
+    isRoot: false,
+    appId: "app1",
+    iconUrl: "/app-icon/app1/grain",
+    permissions: [true],
+    sharingScope: "grain",
+    sessionToken: "vtok-" + viewId,
+    ...extra,
+  };
+}
+
+test("view snapshot renders root and saved view rows with per-view actions", async () => {
+  const server = makeFakeServer({
+    grains: [
+      grain("g1", "Alpha", {
+        updateAvailable: true,
+        updateUpgradable: true,
+        appVersion: 1,
+        updateAppVersion: 2,
+      }),
+    ],
+    views: [
+      savedView("g1", "g1", "Alpha", {
+        isRoot: true,
+        sessionToken: "tok-g1",
+      }),
+      savedView("vA", "g1", "Doc A"),
+      savedView("vB", "g1", "Doc B"),
+    ],
+  });
+  const { window } = setup(server);
+  state.session = {
+    hasUser: true,
+    isAdmin: false,
+    isAnonymous: false,
+    locale: "en",
+  };
+  await loadGrains();
+  const list = renderRoute("grains");
+
+  const items = list.querySelectorAll(".grain-list-item");
+  assert.equal(items.length, 3);
+  assert.deepEqual(
+    items.map((item) => item.querySelector("a").textContent),
+    ["Alpha", "Doc A", "Doc B"]
+  );
+  assert.deepEqual(
+    items.map((item) => item.querySelector("a").getAttribute("href")),
+    ["#/grain/g1", "#/view/vA", "#/view/vB"]
+  );
+  for (const item of items) {
+    const img = item.querySelector("img.app-icon");
+    assert.ok(img, "each row has an app icon");
+    assert.equal(img.getAttribute("src"), "/app-icon/app1/grain");
+    assert.equal(img.getAttribute("alt"), "");
+  }
+
+  // Root row: grain link, update badge, no view rename/drop controls.
+  const rootItem = items[0];
+  assert.ok(rootItem.querySelector(".grain-update-badge"));
+  assert.equal(rootItem.querySelector(".view-action-rename"), null);
+  assert.equal(rootItem.querySelector(".view-action-drop"), null);
+
+  // Non-root row: open link, share link with ?view=, rename and drop controls.
+  const viewItem = items[1];
+  const share = viewItem.querySelector(".view-action-share");
+  assert.equal(share.getAttribute("href"), "#/share-grain/g1?view=vA");
+  assert.equal(share.getAttribute("aria-label"), "Share Doc A");
+  const renameButton = viewItem.querySelector(".view-action-rename");
+  assert.equal(renameButton.textContent, "Rename view");
+  assert.equal(renameButton.getAttribute("aria-label"), "Rename view Doc A");
+  const dropButton = viewItem.querySelector(".view-action-drop");
+  assert.equal(dropButton.textContent, "Drop view");
+  assert.equal(dropButton.getAttribute("aria-label"), "Drop view Doc A");
+
+  // Rename: inline form posts /rename and updates the row/status in place
+  // without refetching the snapshot.
+  const getsBefore = server.calls.filter((c) => c.method === "GET").length;
+  renameButton.click();
+  const form = viewItem.querySelector(".view-rename-form");
+  assert.equal(form.hasAttribute("hidden"), false);
+  const input = form.querySelector("input");
+  input.value = "New Doc A";
+  input.dispatchEvent({ type: "input" });
+  form.dispatchEvent({ type: "submit" });
+  await settle();
+
+  const renameCall = server.calls.find(
+    (c) => c.method === "POST" && c.path === "/shell/api/views/vA/rename"
+  );
+  assert.ok(renameCall);
+  assert.deepEqual(renameCall.body, { title: "New Doc A" });
+  assert.equal(state.views.vA.title, "New Doc A");
+  assert.equal(state.views.vA.renameInput, "");
+  assert.equal(
+    server.calls.filter((c) => c.method === "GET").length,
+    getsBefore,
+    "rename must not refetch the snapshot"
+  );
+  const afterRename = renderRoute("grains");
+  assert.equal(afterRename, list, "page node identity is stable");
+  assert.deepEqual(
+    afterRename
+      .querySelectorAll(".grain-list-item")
+      .map((item) => item.querySelector("a").textContent),
+    ["Alpha", "Doc B", "New Doc A"]
+  );
+  assert.equal(
+    afterRename.querySelector(".grain-list-status").textContent,
+    "Renamed view to New Doc A."
+  );
+
+  // Drop: confirm, POST /drop, remove the row and refetch the snapshot.
+  const confirmations = [];
+  window.confirm = (msg) => {
+    confirmations.push(msg);
+    return true;
+  };
+  const dropItem = afterRename.querySelectorAll(".grain-list-item")[1];
+  dropItem.querySelector(".view-action-drop").click();
+  await settle();
+  assert.deepEqual(confirmations, [
+    "Drop the saved view Doc B? The grain and its data stay.",
+  ]);
+  assert.ok(
+    server.calls.find(
+      (c) => c.method === "POST" && c.path === "/shell/api/views/vB/drop"
+    )
+  );
+  assert.ok(
+    server.calls.filter((c) => c.method === "GET").length > getsBefore,
+    "drop refreshes the snapshot"
+  );
+  assert.equal(state.views.vB, undefined);
+  assert.equal(state.views.vA.title, "New Doc A");
+  const finalList = renderRoute("grains");
+  assert.equal(finalList.querySelectorAll(".grain-list-item").length, 2);
+  assert.equal(state.viewStatus, "Dropped view Doc B.");
 });

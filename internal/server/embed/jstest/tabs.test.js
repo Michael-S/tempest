@@ -76,6 +76,8 @@ test("validGrainID accepts only 22-character base64url ids", () => {
   const good = grainID(1);
   assert.equal(good.length, 22);
   assert.equal(validGrainID(good), true);
+  // Saved-view ids use the same 22-character base64url shape (M17-18).
+  assert.equal(validGrainID("AAAAAAAAAAAAAAAAAAAAAB"), true);
   for (const bad of [
     "",
     "short",
@@ -86,6 +88,24 @@ test("validGrainID accepts only 22-character base64url ids", () => {
   ]) {
     assert.equal(validGrainID(bad), false, `id ${JSON.stringify(bad)}`);
   }
+});
+
+test("view-id tabs round-trip through the tab state document", () => {
+  const grain = grainID(1);
+  const view = "AAAAAAAAAAAAAAAAAAAAAB";
+  const encoded = encode(view, [
+    { id: grain, path: "grain/path" },
+    { id: view, path: "doc/path" },
+  ]);
+  const got = decode(encoded);
+  assert.equal(got.focused, view);
+  assert.deepEqual(got.tabs, [
+    { id: grain, path: "grain/path" },
+    { id: view, path: "doc/path" },
+  ]);
+  const filtered = filter(got, new Set([view]));
+  assert.deepEqual(filtered.tabs, [{ id: view, path: "doc/path" }]);
+  assert.equal(filtered.focused, view);
 });
 
 test("tab state round-trips and normalizes paths", () => {

@@ -93,6 +93,11 @@ https://web.archive.org/web/20230728221626/https://zenhack.net/
 
 ## Caveats
 
+- The grain list lists each saved view as its own row with view actions (open
+  as `#/view/<viewId>`, rename, drop; root rows keep `#/grain/<id>` and the
+  grain lifecycle actions). Sharing from a saved view still opens the grain's
+  share dialog and is labeled as grain-level; this is a functional limitation,
+  not a layout restructure, and the sidebar-only layout is unchanged.
 - No commit or blog post explicitly says "we will not visually match
   Sandstorm" or enumerates every visual difference. Only the top-bar removal
   has an explicit "this is a good idea" rationale; the rest is a consistent

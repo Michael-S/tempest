@@ -229,10 +229,12 @@ function createShareForm() {
   ]);
 
   const createButton = el("button", { type: "button", class: "share-create" });
+  const scopeNote = el("p", { class: "share-view-scope-note", role: "note" });
 
   const form = {
     node: root,
     grainId: "",
+    scopeText: "",
     ctx: null,
     update(st, dialog, grain, id, ctx) {
       form.grainId = String(id);
@@ -372,6 +374,10 @@ function createShareForm() {
       setAttr(createButton, "disabled", disabled ? true : false);
 
       const kids = [heading];
+      if (form.scopeText !== "") {
+        setText(scopeNote, form.scopeText);
+        kids.push(scopeNote);
+      }
       if (permissions.length === 0) {
         kids.push(noPermissions);
       } else {
@@ -459,6 +465,18 @@ export function createShareDialogView() {
       const grain = id && st.grains ? st.grains[id] : null;
       const title = grain && grain.title ? String(grain.title) : String(id);
       const dialog = st.share || {};
+      // A saved view's share dialog labels that sharing stays grain-level
+      // (M17-18 R3): the note appears only when the dialog's viewId is one
+      // of the caller's views of this grain.
+      let scopeText = "";
+      const requestedView = typeof dialog.viewId === "string" ? dialog.viewId : "";
+      if (requestedView !== "") {
+        const view = st.views && st.views[requestedView];
+        if (view && view.grainId === String(id)) {
+          const viewTitle = view.title ? String(view.title) : title;
+          scopeText = t("share.view_grain_scope", viewTitle);
+        }
+      }
 
       const modalTitle = t("share.title", title);
       setAttr(modal, "aria-label", modalTitle);
@@ -492,6 +510,7 @@ export function createShareDialogView() {
           t("share.copy_link"),
           t("share.single_show_warning"),
           note !== "" ? t("share.note_value", note) : "",
+          scopeText,
         ]);
         if (sig !== linkSig) {
           linkSig = sig;
@@ -521,6 +540,11 @@ export function createShareDialogView() {
           if (note !== "") {
             kids.push(el("p", null, t("share.note_value", note)));
           }
+          if (scopeText !== "") {
+            kids.push(
+              el("p", { class: "share-view-scope-note", role: "note" }, scopeText)
+            );
+          }
           linkNode = el("div", { class: "share-dialog" }, kids);
         }
         notRunSig = null;
@@ -530,18 +554,26 @@ export function createShareDialogView() {
           t("share.title", title),
           t("share.not_run"),
           t("share.not_run_help"),
+          scopeText,
         ]);
         if (sig !== notRunSig) {
           notRunSig = sig;
-          notRunNode = el("div", { class: "share-dialog" }, [
+          const kids = [
             el("h2", null, t("share.title", title)),
             el("p", null, t("share.not_run")),
             el("p", null, t("share.not_run_help")),
-          ]);
+          ];
+          if (scopeText !== "") {
+            kids.push(
+              el("p", { class: "share-view-scope-note", role: "note" }, scopeText)
+            );
+          }
+          notRunNode = el("div", { class: "share-dialog" }, kids);
         }
         linkSig = null;
         modeNode = notRunNode;
       } else {
+        form.scopeText = scopeText;
         form.update(st, dialog, grain, id, ctx);
         notRunSig = null;
         linkSig = null;

@@ -93,6 +93,16 @@ func authorizeGrainWrite(tx database.Tx, cred types.Credential, grainID types.Gr
 	return ErrNoAccess
 }
 
+// validateGrainTitle trims and validates a grain or saved-view title. It is
+// shared by renameGrain and the shell's per-view rename endpoint (M17-18).
+func validateGrainTitle(title string) (string, error) {
+	title = strings.TrimSpace(title)
+	if title == "" || len(title) > maxGrainTitleLen {
+		return "", ErrInvalidTitle
+	}
+	return title, nil
+}
+
 // renameGrain validates and stores a new title for the grain, after checking
 // that the caller may modify it. It does not touch the grain's cached
 // ViewInfo or its container: the title is not the app's business.
@@ -102,9 +112,9 @@ func renameGrain(
 	grainID types.GrainID,
 	title string,
 ) error {
-	title = strings.TrimSpace(title)
-	if title == "" || len(title) > maxGrainTitleLen {
-		return ErrInvalidTitle
+	title, err := validateGrainTitle(title)
+	if err != nil {
+		return err
 	}
 	if err := authorizeGrainWrite(tx, cred, grainID); err != nil {
 		return err

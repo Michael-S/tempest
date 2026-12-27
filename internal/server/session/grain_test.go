@@ -20,6 +20,12 @@ func TestGrainSealUnseal(t *testing.T) {
 			AccountID: "id_alice",
 			TabID:     "dGhpcy1pcy1hLXRlc3QtdGFi",
 		},
+		{
+			GrainID:   "RfLg3jgaJMXq4cqMpGonwL",
+			SessionID: []byte("1234"),
+			AccountID: "id_alice",
+			ViewID:    "c2F2ZWQtdmlldy1pZA",
+		},
 	}
 	for i, c := range cases {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {

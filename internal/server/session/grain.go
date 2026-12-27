@@ -23,6 +23,7 @@ type GrainSession struct {
 	AccountID string           `capnp:"accountId"`
 	TabID     string           `capnp:"tabId"`
 	Powerbox  *PowerboxSession `capnp:"powerbox"`
+	ViewID    string           `capnp:"viewId"`
 }
 
 func (sess *GrainSession) Unseal(store Store, payload Payload) error {

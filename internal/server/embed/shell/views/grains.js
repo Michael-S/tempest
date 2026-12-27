@@ -13,6 +13,7 @@ import {
   setAttr,
   setHidden,
   setText,
+  syncChildren,
 } from "../dom.js";
 import { versionText } from "./format.js";
 import {
@@ -25,6 +26,26 @@ import {
   restoreGrain,
   updateGrainApp,
 } from "../state.js";
+
+function compareViews(a, b) {
+  const ta = String(a.title ?? "");
+  const tb = String(b.title ?? "");
+  if (ta < tb) {
+    return -1;
+  }
+  if (ta > tb) {
+    return 1;
+  }
+  const ia = String(a.viewId ?? "");
+  const ib = String(b.viewId ?? "");
+  if (ia < ib) {
+    return -1;
+  }
+  if (ia > ib) {
+    return 1;
+  }
+  return 0;
+}
 
 function compareGrains(a, b) {
   const ta = String(a.title ?? "");
@@ -52,38 +73,99 @@ function sortedGrains(map) {
   return list;
 }
 
+// sortedViews returns the per-view rows (M17-18). When a snapshot has no
+// views array (old fixtures), synthesize one root view per grain.
+function sortedViews(st) {
+  let list = Object.values(st.views || {});
+  if (list.length === 0 && st.grains) {
+    list = Object.entries(st.grains).map(([id, grain]) => ({
+      viewId: id,
+      grainId: id,
+      title: grain.title ?? "",
+      isRoot: true,
+      appId: "",
+      iconUrl: "",
+      permissions: [],
+      sharingScope: "grain",
+      sessionToken: grain.sessionToken ?? "",
+      renameInput: "",
+    }));
+  }
+  list = list.slice();
+  list.sort(compareViews);
+  return list;
+}
 
-
-// makeGrainRow builds one <li><span class="grain-list-item"> row: a title
-// link and, when the grain has an available update, either the update button
-// or the unavailable explanation. Nodes are reused across renders.
+// makeGrainRow builds one <li><span class="grain-list-item"> row per view: an
+// icon, a title link, grain state and update badges, and (for saved views) the
+// Share/Rename/Drop actions plus an inline rename form. Nodes are reused
+// across renders so the rename input keeps focus and caret.
 function makeGrainRow() {
+  const iconSlot = el("span", { class: "view-icon" });
+  const iconImg = el("img", { class: "app-icon", alt: "" });
+  const iconFallback = el("span", { class: "app-icon app-icon--missing" });
+  iconImg.addEventListener("error", () => {
+    iconImg.classList.add("app-icon--missing");
+    setAttr(iconImg, "src", null);
+  });
   const link = el("a");
   const stateNode = el("span", { class: "grain-state" });
+  const shareLink = el("a", { class: "view-action view-action-share" });
+  const renameButton = el("button", {
+    type: "button",
+    class: "view-action view-action-rename",
+  });
+  const dropButton = el("button", {
+    type: "button",
+    class: "view-action view-action-drop",
+  });
+  const actions = el("span", { class: "view-actions" });
+  const renameInput = el("input", { name: "view-title" });
+  const renameSubmit = el("button", {
+    type: "submit",
+    class: "view-rename-submit",
+  });
+  const renameForm = el("form", { class: "view-rename-form" }, [
+    renameInput,
+    renameSubmit,
+  ]);
   const span = el("span", { class: "grain-list-item" });
-  span.appendChild(link);
-  span.appendChild(stateNode);
   const li = el("li", null, span);
   const row = {
     li,
     span,
     link,
     state: stateNode,
+    iconSlot,
+    iconImg,
+    iconFallback,
+    actions,
+    shareLink,
+    renameButton,
+    dropButton,
+    renameForm,
+    renameInput,
+    renameSubmit,
     current: null,
+    grain: null,
     ctx: null,
     badge: null,
     badgeKey: "",
+    iconMode: "",
+    renaming: false,
     removeBadge() {
-      if (row.badge && row.badge.parentNode) {
-        row.badge.parentNode.removeChild(row.badge);
-      }
       row.badge = null;
       row.badgeKey = "";
     },
     updateState() {
-      const grain = row.current;
+      const grain = row.grain;
       const ctx = row.ctx;
       const t = ctx.t;
+      if (!grain) {
+        setText(row.state, "");
+        setHidden(row.state, true);
+        return;
+      }
       if (grain.sleeping === true) {
         setText(row.state, t("grain.state_sleeping"));
         row.state.className = "grain-state grain-state--sleeping";
@@ -98,10 +180,10 @@ function makeGrainRow() {
       }
     },
     updateBadge() {
-      const grain = row.current;
+      const grain = row.grain;
       const ctx = row.ctx;
       const t = ctx.t;
-      if (!grain.updateAvailable) {
+      if (!grain || !grain.updateAvailable) {
         row.removeBadge();
         return;
       }
@@ -132,7 +214,7 @@ function makeGrainRow() {
           class: "grain-update-badge grain-update-badge--available",
         });
         button.addEventListener("click", () => {
-          const cur = row.current;
+          const cur = row.grain;
           const c = row.ctx;
           if (!cur || !c) {
             return;
@@ -167,17 +249,151 @@ function makeGrainRow() {
         row.badge = badge;
       }
       row.badgeKey = key;
-      span.appendChild(row.badge);
     },
-    update(grain, ctx) {
-      row.current = grain;
+    update(view, st, ctx) {
+      row.current = view;
+      row.grain =
+        st.grains && view.grainId && st.grains[view.grainId]
+          ? st.grains[view.grainId]
+          : null;
       row.ctx = ctx;
-      setAttr(row.link, "href", "#/grain/" + String(grain.id));
-      setText(row.link, grain.title ?? "");
+      const t = ctx.t;
+      const isRoot = !!view.isRoot;
+      const title =
+        view.title ?? (row.grain && row.grain.title) ?? view.viewId ?? "";
+
+      if (view.iconUrl) {
+        if (row.iconMode !== "img") {
+          row.iconMode = "img";
+          replaceChildren(row.iconSlot, [row.iconImg]);
+        }
+        if (row.iconImg.getAttribute("src") !== view.iconUrl) {
+          row.iconImg.classList.remove("app-icon--missing");
+          setAttr(row.iconImg, "src", view.iconUrl);
+        }
+      } else if (row.iconMode !== "fallback") {
+        row.iconMode = "fallback";
+        replaceChildren(row.iconSlot, [row.iconFallback]);
+      }
+
+      setAttr(
+        row.link,
+        "href",
+        isRoot ? "#/grain/" + String(view.grainId) : "#/view/" + String(view.viewId)
+      );
+      setText(row.link, title);
+
+      if (isRoot) {
+        replaceChildren(row.actions, []);
+        setHidden(row.actions, true);
+        setHidden(row.renameForm, true);
+      } else {
+        setHidden(row.actions, false);
+        setText(row.shareLink, t("grain.share_access"));
+        setAttr(
+          row.shareLink,
+          "href",
+          "#/share-grain/" +
+            String(view.grainId) +
+            "?view=" +
+            encodeURIComponent(String(view.viewId))
+        );
+        setAttr(row.shareLink, "aria-label", t("grain.share_view_for", title));
+        setText(row.renameButton, t("grain.rename_view"));
+        setAttr(
+          row.renameButton,
+          "aria-label",
+          t("grain.rename_view_for", title)
+        );
+        setText(row.dropButton, t("grain.drop_view"));
+        setAttr(row.dropButton, "aria-label", t("grain.drop_view_for", title));
+        const canShare = !!(st.session && st.session.hasUser);
+        const items = [];
+        if (canShare) {
+          items.push(row.shareLink);
+        }
+        items.push(row.renameButton, row.dropButton);
+        syncChildren(row.actions, items);
+
+        setHidden(row.renameForm, !row.renaming);
+        setAttr(row.renameInput, "placeholder", t("grain.rename_placeholder"));
+        setAttr(
+          row.renameInput,
+          "aria-label",
+          t("grain.rename_view_for", title)
+        );
+        const draft =
+          typeof view.renameInput === "string" ? view.renameInput : "";
+        if (row.renameInput.value !== draft) {
+          row.renameInput.value = draft;
+        }
+        setText(row.renameSubmit, t("grain.rename"));
+        setAttr(row.renameSubmit, "disabled", draft.trim() === "");
+      }
+
       row.updateState();
       row.updateBadge();
+      const children = [
+        row.iconSlot,
+        row.link,
+        row.state,
+        row.actions,
+        row.renameForm,
+      ];
+      if (row.badge) {
+        children.push(row.badge);
+      }
+      syncChildren(row.span, children);
     },
   };
+
+  renameButton.addEventListener("click", () => {
+    row.renaming = !row.renaming;
+    setHidden(row.renameForm, !row.renaming);
+  });
+  renameInput.addEventListener("input", () => {
+    const c = row.ctx;
+    if (c && typeof c.dispatch === "function" && row.current) {
+      c.dispatch({
+        type: "EditViewTitle",
+        viewId: row.current.viewId,
+        value: renameInput.value || "",
+      });
+    }
+  });
+  renameForm.addEventListener("submit", (event) => {
+    if (event && typeof event.preventDefault === "function") {
+      event.preventDefault();
+    }
+    const c = row.ctx;
+    const value = renameInput.value || "";
+    if (
+      c &&
+      typeof c.dispatch === "function" &&
+      row.current &&
+      value.trim() !== ""
+    ) {
+      c.dispatch({
+        type: "RenameView",
+        viewId: row.current.viewId,
+        title: value,
+      });
+      row.renaming = false;
+      setHidden(row.renameForm, true);
+    }
+  });
+  dropButton.addEventListener("click", () => {
+    const cur = row.current;
+    const c = row.ctx;
+    if (!cur || !c || typeof c.dispatch !== "function") {
+      return;
+    }
+    const message = c.t("grain.drop_view_confirm", cur.title || "");
+    if (confirmMessage(message)) {
+      c.dispatch({ type: "DropView", viewId: cur.viewId });
+    }
+  });
+
   return row;
 }
 
@@ -201,6 +417,12 @@ function createGrainListView() {
   root.appendChild(heading);
   root.appendChild(loading);
   root.appendChild(nav);
+  const statusLine = el("p", {
+    class: "grain-list-status",
+    role: "status",
+    "aria-live": "polite",
+  });
+  root.appendChild(statusLine);
   const rows = new Map();
   let currentCtx = null;
 
@@ -221,6 +443,10 @@ function createGrainListView() {
     setText(heading, t("nav.grains"));
     setAttr(nav, "aria-label", t("nav.grains"));
     setText(restoreLabel, t("grains.restore_placeholder"));
+    setText(
+      statusLine,
+      typeof st.viewStatus === "string" ? st.viewStatus : ""
+    );
     const hasUser = !!(st.session && st.session.hasUser);
     if (hasUser && restoreForm.parentNode !== root) {
       root.appendChild(restoreForm);
@@ -239,17 +465,18 @@ function createGrainListView() {
     setHidden(loading, true);
     setHidden(nav, false);
 
-    const grains = sortedGrains(st.grains);
+    const views = sortedViews(st);
     const seen = new Set();
     const nodes = [];
-    for (const grain of grains) {
-      seen.add(grain.id);
-      let row = rows.get(grain.id);
+    for (const view of views) {
+      const id = view.viewId;
+      seen.add(id);
+      let row = rows.get(id);
       if (!row) {
         row = makeGrainRow();
-        rows.set(grain.id, row);
+        rows.set(id, row);
       }
-      row.update(grain, ctx);
+      row.update(view, st, ctx);
       nodes.push(row.li);
     }
     for (const id of Array.from(rows.keys())) {

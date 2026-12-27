@@ -64,6 +64,10 @@ function makeOpenGrainRow(id, options, closeLabel) {
     type: "button",
     class: "open-grain-menu-item open-grain-menu-trash-item",
   });
+  const dropViewButton = el("button", {
+    type: "button",
+    class: "open-grain-menu-item open-grain-menu-drop-view-item",
+  });
 
   const menuList = el("ul", { class: "nav-links" });
   const menuNav = el("nav", null, menuList);
@@ -98,11 +102,16 @@ function makeOpenGrainRow(id, options, closeLabel) {
     restartButton,
     debugButton,
     trashButton,
+    dropViewButton,
     renameForm,
     renameInput,
     renameButton,
     usagePanel,
     debugLogPanel,
+    view: null,
+    grain: null,
+    grainId: "",
+    isRoot: true,
     current: null,
     ctx: null,
   };
@@ -115,10 +124,19 @@ function makeOpenGrainRow(id, options, closeLabel) {
   });
   renameInput.addEventListener("input", () => {
     const dispatch = (row.ctx && row.ctx.dispatch) || options.dispatch;
-    if (dispatch) {
+    if (!dispatch) {
+      return;
+    }
+    if (row.isRoot) {
       dispatch({
         type: "EditGrainTitle",
-        id: row.id,
+        id: row.grainId || row.id,
+        value: renameInput.value || "",
+      });
+    } else {
+      dispatch({
+        type: "EditViewTitle",
+        viewId: row.id,
         value: renameInput.value || "",
       });
     }
@@ -127,7 +145,24 @@ function makeOpenGrainRow(id, options, closeLabel) {
     const dispatch = (row.ctx && row.ctx.dispatch) || options.dispatch;
     const value = renameInput.value || "";
     if (dispatch && value.trim() !== "") {
-      dispatch({ type: "RenameGrain", id: row.id, title: value });
+      if (row.isRoot) {
+        dispatch({ type: "RenameGrain", id: row.grainId || row.id, title: value });
+      } else {
+        dispatch({ type: "RenameView", viewId: row.id, title: value });
+      }
+    }
+  });
+  dropViewButton.addEventListener("click", () => {
+    const cur = row.view;
+    const ctx = row.ctx;
+    const dispatch = (ctx && ctx.dispatch) || options.dispatch;
+    if (!cur || !ctx || !dispatch) {
+      return;
+    }
+    const title = cur.title || (row.grain && row.grain.title) || "";
+    const message = ctx.t("grain.drop_view_confirm", title);
+    if (confirmMessage(message)) {
+      dispatch({ type: "DropView", viewId: row.id });
     }
   });
   restartButton.addEventListener("click", () => {
@@ -167,15 +202,27 @@ function makeOpenGrainRow(id, options, closeLabel) {
   return row;
 }
 
-function updateOpenGrainRow(row, grain, st, ctx, options) {
+function updateOpenGrainRow(row, view, grain, st, ctx, options) {
   const t = ctx.t;
   const id = row.id;
-  row.current = grain;
+  const isRoot = !view || view.isRoot !== false;
+  const grainId = view && view.grainId ? String(view.grainId) : id;
+  row.view = view || null;
+  row.grain = grain || null;
+  row.grainId = grainId;
+  row.isRoot = isRoot;
+  row.current = grain || null;
   row.ctx = ctx;
 
-  const title = grain && grain.title ? grain.title : "";
+  const title =
+    (view && view.title ? view.title : "") ||
+    (grain && grain.title ? grain.title : "");
   setText(row.link, title);
-  setAttr(row.link, "href", "#/grain/" + id);
+  setAttr(
+    row.link,
+    "href",
+    isRoot ? "#/grain/" + grainId : "#/view/" + id
+  );
   if (grain && grain.sleeping === true) {
     setText(row.state, t("grain.state_sleeping"));
     row.state.className = "open-grain-tab__state open-grain-tab__state--sleeping";
@@ -196,7 +243,7 @@ function updateOpenGrainRow(row, grain, st, ctx, options) {
   setText(row.closeButton, t("grain.close"));
   setAttr(row.closeButton, "aria-label", t("grain.close"));
 
-  const focused = st.focusedGrain === id;
+  const focused = (st.focusedView || st.focusedGrain) === id;
   const className =
     "open-grain-tab" + (focused ? " open-grain-tab--focused" : " open-grain-tab--unfocused");
   if (row.li.className !== className) {
@@ -209,78 +256,115 @@ function updateOpenGrainRow(row, grain, st, ctx, options) {
   }
 
   const canShare = !!(st.session && st.session.hasUser);
-  setText(row.shareLink, t("grain.share_access"));
-  setAttr(row.shareLink, "href", "#/share-grain/" + id);
-  setText(row.settingsLink, t("grain.settings"));
-  setAttr(row.settingsLink, "href", "#/grain-settings/" + id);
-  setText(row.downloadButton, t("grain.download_backup"));
-  setAttr(row.downloadButton, "title", t("grain.download_title"));
-  setText(row.restartButton, t("grain.restart"));
-  setText(row.debugButton, t("grain.debug_log"));
-  setText(row.trashButton, t("common.trash"));
-
   const items = [];
-  if (grain && grain.updateAvailable) {
-    const appVersion = versionText(grain.appVersion);
-    const updateVersion = versionText(grain.updateAppVersion);
-    let updateNode;
-    if (!grain.updateUpgradable) {
-      updateNode = el(
-        "span",
-        { class: "open-grain-menu-item update-unavailable" },
-        t("grain.update_unavailable", appVersion, updateVersion)
-      );
-    } else {
-      updateNode = el("button", {
-        type: "button",
-        class: "open-grain-menu-item open-grain-menu-update-item",
-      });
-      setText(updateNode, t("grain.update_to", updateVersion));
-      updateNode.addEventListener("click", () => {
-        const cur = row.current;
-        const c = row.ctx;
-        const dispatch = (c && c.dispatch) || options.dispatch;
-        if (!cur || !c || !dispatch) {
-          return;
-        }
-        const message = c.t(
-          "grain.update_confirm",
-          cur.title || "",
-          versionText(cur.appVersion),
-          versionText(cur.updateAppVersion)
+  if (isRoot) {
+    setText(row.shareLink, t("grain.share_access"));
+    setAttr(row.shareLink, "href", "#/share-grain/" + grainId);
+    setText(row.settingsLink, t("grain.settings"));
+    setAttr(row.settingsLink, "href", "#/grain-settings/" + grainId);
+    setText(row.downloadButton, t("grain.download_backup"));
+    setAttr(row.downloadButton, "title", t("grain.download_title"));
+    setText(row.restartButton, t("grain.restart"));
+    setText(row.debugButton, t("grain.debug_log"));
+    setText(row.trashButton, t("common.trash"));
+
+    if (grain && grain.updateAvailable) {
+      const appVersion = versionText(grain.appVersion);
+      const updateVersion = versionText(grain.updateAppVersion);
+      let updateNode;
+      if (!grain.updateUpgradable) {
+        updateNode = el(
+          "span",
+          { class: "open-grain-menu-item update-unavailable" },
+          t("grain.update_unavailable", appVersion, updateVersion)
         );
-        if (confirmMessage(message)) {
-          dispatch({ type: "UpdateGrainApp", id: row.id });
-        }
-      });
+      } else {
+        updateNode = el("button", {
+          type: "button",
+          class: "open-grain-menu-item open-grain-menu-update-item",
+        });
+        setText(updateNode, t("grain.update_to", updateVersion));
+        updateNode.addEventListener("click", () => {
+          const cur = row.grain;
+          const c = row.ctx;
+          const dispatch = (c && c.dispatch) || options.dispatch;
+          if (!cur || !c || !dispatch) {
+            return;
+          }
+          const message = c.t(
+            "grain.update_confirm",
+            cur.title || "",
+            versionText(cur.appVersion),
+            versionText(cur.updateAppVersion)
+          );
+          if (confirmMessage(message)) {
+            dispatch({ type: "UpdateGrainApp", id: row.grainId });
+          }
+        });
+      }
+      items.push(el("li", null, updateNode));
     }
-    items.push(el("li", null, updateNode));
+    if (canShare) {
+      items.push(el("li", null, row.shareLink));
+    }
+    items.push(
+      el("li", null, row.settingsLink),
+      el("li", null, row.downloadButton),
+      el("li", null, row.restartButton),
+      el("li", null, row.debugButton),
+      el("li", null, row.trashButton)
+    );
+  } else {
+    // A saved view's menu keeps only actions that make sense per view:
+    // Share (grain-level, labeled in the dialog), Settings and Debug log for
+    // the parent grain, plus Drop view (M17-18 R2). Root-only lifecycle
+    // actions (download, restart, trash, update) are not offered here.
+    setText(row.shareLink, t("grain.share_access"));
+    setAttr(
+      row.shareLink,
+      "href",
+      "#/share-grain/" + grainId + "?view=" + encodeURIComponent(id)
+    );
+    setAttr(row.shareLink, "aria-label", t("grain.share_view_for", title));
+    setText(row.settingsLink, t("grain.settings"));
+    setAttr(row.settingsLink, "href", "#/grain-settings/" + grainId);
+    setText(row.debugButton, t("grain.debug_log"));
+    setText(row.dropViewButton, t("grain.drop_view"));
+    setAttr(row.dropViewButton, "aria-label", t("grain.drop_view_for", title));
+    if (canShare) {
+      items.push(el("li", null, row.shareLink));
+    }
+    items.push(
+      el("li", null, row.settingsLink),
+      el("li", null, row.debugButton),
+      el("li", null, row.dropViewButton)
+    );
   }
-  if (canShare) {
-    items.push(el("li", null, row.shareLink));
-  }
-  items.push(
-    el("li", null, row.settingsLink),
-    el("li", null, row.downloadButton),
-    el("li", null, row.restartButton),
-    el("li", null, row.debugButton),
-    el("li", null, row.trashButton)
-  );
   replaceChildren(row.menuList, items);
 
   const renamePlaceholder = t("grain.rename_placeholder");
   setAttr(row.renameInput, "placeholder", renamePlaceholder);
-  setAttr(
-    row.renameInput,
-    "aria-label",
-    t("grain.rename_for", title !== "" ? title : id)
-  );
-  const draft =
-    grain && typeof grain.renameInput === "string" ? grain.renameInput : "";
+  const draft = isRoot
+    ? grain && typeof grain.renameInput === "string"
+      ? grain.renameInput
+      : ""
+    : view && typeof view.renameInput === "string"
+      ? view.renameInput
+      : "";
+  if (isRoot) {
+    setAttr(
+      row.renameInput,
+      "aria-label",
+      t("grain.rename_for", title !== "" ? title : id)
+    );
+    setText(row.renameButton, t("grain.rename"));
+  } else {
+    setAttr(row.renameInput, "aria-label", t("grain.rename_view_for", title));
+    setText(row.renameButton, t("grain.rename_view"));
+  }
   if (row.renameInput.value !== draft) {
     row.renameInput.value = draft;
   }
-  setText(row.renameButton, t("grain.rename"));
   setAttr(row.renameButton, "disabled", draft.trim() === "");
 
   const children = [row.titleRow, row.menuNav, row.renameForm];
@@ -306,10 +390,16 @@ export function createOpenGrainSidebar(listNode, options = {}) {
 
   function update(st, ctx) {
     const open = st.openGrains || {};
+    const views = st.views || {};
     const grains = st.grains || {};
-    const focused = st.focusedGrain || "";
-    const titleKey = (id) =>
-      String((grains[id] && grains[id].title) || "").toLowerCase();
+    const focused = st.focusedView || st.focusedGrain || "";
+    const titleKey = (id) => {
+      const view = views[id];
+      const grain = grains[(view && view.grainId) || id];
+      const title =
+        (view && view.title) || (grain && grain.title) || "";
+      return String(title).toLowerCase();
+    };
     const ids = Object.keys(open).sort((a, b) => {
       if (a === focused) return -1;
       if (b === focused) return 1;
@@ -330,7 +420,16 @@ export function createOpenGrainSidebar(listNode, options = {}) {
         row = makeOpenGrainRow(id, options, ctx.t("grain.close"));
         rows.set(id, row);
       }
-      updateOpenGrainRow(row, grains[id] || { id }, st, ctx, options);
+      const view = views[id] || null;
+      const grainId = (view && view.grainId) || id;
+      updateOpenGrainRow(
+        row,
+        view,
+        grains[grainId] || { id: grainId },
+        st,
+        ctx,
+        options
+      );
       desired.push(row.li);
     }
     for (const id of Array.from(rows.keys())) {
@@ -358,7 +457,7 @@ function dummyNode() {
 // location.protocol, host ui-<subdomain>.<host>, path /_sandstorm-init and
 // query parameters sorted like Go's url.Values.Encode (path,
 // sandstorm-reload when >0, sandstorm-sid, sandstorm-tab).
-function grainIframeURL(grain, og, tabId) {
+function grainIframeURL(grain, view, og, tabId) {
   const loc = currentLocation();
   const scheme = loc && loc.protocol === "https:" ? "https" : "http";
   const baseHost = loc && typeof loc.host === "string" ? loc.host : "";
@@ -374,25 +473,32 @@ function grainIframeURL(grain, og, tabId) {
   if (reload > 0) {
     params.set("sandstorm-reload", String(reload));
   }
-  params.set("sandstorm-sid", grain.sessionToken || "");
+  // A saved view carries its own sealed grain session token (M17-18); root
+  // views use the grain's token as before.
+  const token =
+    (view && view.sessionToken) || grain.sessionToken || "";
+  params.set("sandstorm-sid", token);
   params.set("sandstorm-tab", tabId);
   return scheme + "://" + host + "/_sandstorm-init?" + params.toString();
 }
 
-function updateIframe(node, grain, id, og, st, ctx, tabId) {
-  const src = grainIframeURL(grain, og, tabId);
+function updateIframe(node, grain, view, id, og, st, ctx, tabId) {
+  const src = grainIframeURL(grain, view, og, tabId);
   if (node.getAttribute("src") !== src) {
     setAttr(node, "src", src);
   }
-  const titleName = grain.title ? grain.title : id;
+  const titleName =
+    (view && view.title) || (grain.title ? grain.title : id);
   const title = ctx.t("grain.iframe_title", titleName);
   if (node.getAttribute("title") !== title) {
     setAttr(node, "title", title);
   }
   const focusName = st.focus && st.focus.name;
   const active =
-    (focusName === "grain" || focusName === "share-grain") &&
-    st.focusedGrain === id;
+    (focusName === "grain" ||
+      focusName === "view" ||
+      focusName === "share-grain") &&
+    (st.focusedView || st.focusedGrain) === id;
   const className = active
     ? "grain-iframe"
     : "grain-iframe grain-iframe--inactive";
@@ -450,24 +556,26 @@ export function createGrainFrames(container, options = {}) {
     for (let i = 0; i < slots.length; i++) {
       const raw = slots[i];
       const id = typeof raw === "string" ? raw : "";
-      const grain = id && st.grains ? st.grains[id] : null;
+      const view = id && st.views ? st.views[id] : null;
+      const grainId = (view && view.grainId) || id;
+      const grain = grainId && st.grains ? st.grains[grainId] : null;
       let entry = entries[i];
 
       if (!id || !grain) {
         if (entry && entry.iframe) {
           const replacement = {
-            grainId: id,
+            tabId: id,
             node: dummyNode(),
             iframe: null,
           };
           entries[i] = replacement;
           placeAt(container, base + i, replacement.node);
         } else if (!entry) {
-          const created = { grainId: id, node: dummyNode(), iframe: null };
+          const created = { tabId: id, node: dummyNode(), iframe: null };
           entries[i] = created;
           placeAt(container, base + i, created.node);
         } else {
-          entry.grainId = id;
+          entry.tabId = id;
         }
         continue;
       }
@@ -481,13 +589,13 @@ export function createGrainFrames(container, options = {}) {
         }
       }
       const og = (st.openGrains && st.openGrains[id]) || {};
-      if (entry && entry.iframe && entry.grainId === id) {
-        updateIframe(entry.node, grain, id, og, st, ctx, tabId);
+      if (entry && entry.iframe && entry.tabId === id) {
+        updateIframe(entry.node, grain, view, id, og, st, ctx, tabId);
         continue;
       }
       const iframe = el("iframe", { class: "grain-iframe" });
-      updateIframe(iframe, grain, id, og, st, ctx, tabId);
-      const replacement = { grainId: id, node: iframe, iframe };
+      updateIframe(iframe, grain, view, id, og, st, ctx, tabId);
+      const replacement = { tabId: id, node: iframe, iframe };
       entries[i] = replacement;
       placeAt(container, base + i, iframe);
     }
