@@ -5,7 +5,7 @@ Plan item: M17.18
 Depends on: M17-17
 Blocks: nothing
 Size: 2-3 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -536,3 +536,88 @@ for those commands only.)
   non-i18n tokens) or `TestJSNoHardcodedStrings` fails.
 - Do not touch `doc/plan-steps/` in the code commit; plan/index updates belong
   in the separate doc commit.
+
+## Implementation notes
+
+Implemented. `internal/capnp/cookie.capnp` appends `GrainSession.viewId @5`
+(`internal/server/session/grain.go` gains `ViewID string` with the `capnp:"viewId"`
+tag; existing cookies unseal with an empty ViewID).
+
+`GET /shell/api/grains` now also returns `views []shellViewDTO`
+(`internal/server/main/shell_bridge_grains.go`): `shellViewDTOs` builds one root
+row per live grain plus saved views from `Keyring.ViewsForAccount`, with
+`appId`/`iconUrl` (`/app-icon/<appId-or-packageId>/grain`) from
+`tx.GrainAppInfo`, non-nil permissions, `sharingScope: "grain"`, and freshly
+sealed per-view `GrainSession` tokens (root token ViewID empty, saved token ViewID
+== keyring view id). Order is live grain order (title then grain id), root first,
+then saved views by title then view id.
+
+`internal/server/main/shell_bridge_views.go` adds `POST /shell/api/views/{id}/rename`
+and `POST /shell/api/views/{id}/drop` (routes in `shell_bridge.go`):
+`authorizeShellView` resolves the view in the caller's keyring and re-checks live
+grain access (unknown/foreign/dropped 404, root 400 with
+`ErrCannotRenameRootView`/`ErrCannotRemoveRootView`, lost grant 403). Rename uses
+the shared `validateGrainTitle` helper extracted in `viewcontroller.go` and
+answers `{"viewId","title"}` without touching the grain/container. Drop calls
+`Keyring.RemoveView` and `CountRefsToObject` in the same transaction, then
+revokes M17-16 tracked capabilities for the object id and, only when the count
+is zero, calls `notifyDroppedObject` after commit (warning logged on failure, the
+delete stays committed). `shellErrorStatus` maps the three new view sentinel
+errors.
+
+`internal/server/main/server.go` adds `grainSessionKey.viewID`, the
+`viewForWebSession` lookup (before the session cache, so a dropped view/grant
+fails closed on the next request), the view cache-key suffix
+`view:<viewId>:<stored-perms-or-live>:<grant digest>`, effective-permission
+intersection (empty stored set = live grant), a powerbox-plus-ViewID refusal, and
+a restore branch inside the web-session thunk: `MainView.restore(objectId)` is
+called and `newSession()` runs on the restored `UiView` instead of `MainView`
+(permission failures / missing capability map to `ErrNoAccess` 403 and log a
+warning).
+
+JS shell: `router.js` parses `#/view/<viewId>[/path]` and
+`#/share-grain/<grainId>?view=<viewId>`; `state.js` adds `views`,
+`focusedView`, `viewStatus`, view-keyed tabs (`openGrainTabOn` stores `viewId` and
+`grainId`), `renameView`/`dropView`, `EditViewTitle`/`ViewRenamed`/`ViewDropped`/
+`RenameView`/`DropView`, share dialog `viewId` validation, and grain-id-resolved
+API calls (`tabGrainId`). `grains.js` renders one row per view (icon, title link,
+state/update badge, Share/Rename/Drop actions for non-root, inline rename form,
+`role="status"` live line); `open_grains.js` uses per-view session tokens in the
+iframe, view-keyed focus/menu (root menu unchanged, non-root shows Share,
+Settings, Debug log, Drop view and a rename form); `shell.js` handles `view` like
+`grain`; `sharing.js` shows the `share.view_grain_scope` note when
+`dialog.viewId` belongs to the grain; `style.css` adds the row/action/form/status
+and note styles. New `en.json` keys were added and `go generate
+./internal/browser/intl/...` run; `jstest/string-allowlist.txt` has the M17-18
+non-UI literals.
+
+Deviations (all deliberate):
+1. A synthetic root view is emitted whenever a live grain has no root keyring
+   row (not only when it has no keyring rows at all), so a grain visible through
+   a grant plus saved-view rows still has a root row.
+2. `restore` failures and missing restored capabilities are reported as
+   `ErrNoAccess` (403) with a logged warning; a restored capability is
+   `AddRef`'d before the RPC results message is released.
+3. `GrainsLoaded` synthesizes a root view for any live grain missing from a
+   payload without `views` (kept old fixtures/sessions working), and tab
+   persistence/filtering uses `st.views` with a legacy `st.grains` fallback.
+4. The non-root open-tab menu shows Share, Settings, Debug log, Drop view and the
+   rename form (root-only download/restart/trash/update are omitted); its
+   rename form is always visible rather than hidden behind a toggle.
+5. `validateGrainTitle` was extracted in `viewcontroller.go` and shared by
+   `renameGrain` and the view rename handler.
+
+Tests: Go (`internal/server/main`) `TestShellAPIViewsIncludesRootAndNonRoot`,
+`TestShellDropViewKeepsGrainAndRefreshes`, `TestShellCannotOpenUnsharedView`,
+`TestShellOpenSavedViewRestoresCapability`,
+`TestShellShareLabelForViewLimitation`,
+`TestShellRenameViewUpdatesTitleOwnOnly`; session round-trip covers `ViewID`.
+JS: new view-row/rename/drop test in `grains.test.js`, saved-view share scope
+test in `sharing.test.js`, router view/share-query cases, tab restore with
+view-id and grain-id tabs in `open_grains.test.js`, view-id tab round-trip in
+`tabs.test.js`. RED proven by three mutations (drop revocation, views payload,
+restored-view NewSession); removing the `IsRoot` check in `viewForWebSession` is
+masked by the invalid-ObjectID check (root rows have no object id). No database
+schema change, so no importer mapping; next free migration version stays **26**.
+`make build`, `./scripts/run-tests.sh`, `./scripts/run-js-tests.sh`,
+`go generate ./internal/browser/intl/...` and `./scripts/doc-check.sh` pass.

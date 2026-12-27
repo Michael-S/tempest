@@ -200,4 +200,4 @@ limitation). `doc/develop/api-compat.md`, `doc/sharing.md` and
 (`00-index.md`, this file and the M17-15/M3-01/M4-03b/M8-02 notes) are in the
 separate docs commit. `make build`, `./scripts/run-tests.sh` and
 `./scripts/doc-check.sh` pass. **`M17-17` followed it (implemented); `M17-18`
-is next in plan order.**
+has since been implemented; `M17-19` is next in plan order.**

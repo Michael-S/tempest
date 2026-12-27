@@ -209,7 +209,7 @@ name; look the table up in the migration that creates it.
 | `M17-15` | implemented |
 | `M17-16` | implemented |
 | `M17-17` | implemented |
-| `M17-18` | planned |
+| `M17-18` | implemented |
 | `M17-19` | planned |
 | `M17-20` | planned |
 | `M17-21` | planned |
@@ -3655,8 +3655,8 @@ Ordering notes:
   suite passes under `-race`); RED proven by seven mutations. No schema
   change, so no importer mapping. `doc/develop/api-compat.md`,
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
-  **`M17-17` followed it (below); `M17-18` is next in plan order.** See
-  `M17-16`'s Implementation notes.
+  **`M17-17` followed it (below); `M17-18` followed it (implemented below);
+  `M17-19` is next in plan order.** See `M17-16`'s Implementation notes.
 - `M17-17` (multi-view keyring model) is implemented and was next in plan order
   once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
   `isRoot`, `createdAt` and `updatedAt` to `keyringEntries`, backfills them
@@ -3677,7 +3677,33 @@ Ordering notes:
   five named in the step (plus column, rename and trash assertions); RED proven by
   four mutations. `make build`, `./scripts/run-tests.sh` and
   `./scripts/doc-check.sh` pass; see `M17-17`'s Implementation notes.
-  Next free migration version is **26**; `M17-18` is next in plan order.
+  Next free migration version is **26**; `M17-18` followed it (implemented
+  below); `M17-19` is next in plan order.
+- `M17-18` (multi-view shell list and sharing UI) is implemented and was next in
+  plan order once `M17-17` merged. `cookie.GrainSession.viewId @5` carries a
+  saved view id; `GET /shell/api/grains` keeps `grains`/`trashed` and adds
+  `views` (root + saved views with `viewId`, `grainId`, `title`, `isRoot`,
+  `appId`, `iconUrl`, non-nil `permissions`, `sharingScope: "grain"` and a
+  freshly sealed per-view session token), built from `ViewsForAccount` plus
+  synthetic roots for grant-only grains. `POST /shell/api/views/{id}/rename`
+  and `/drop` manage the caller's keyring row only (root 400, foreign/unknown
+  404, lost grant 403; drop revokes M17-16 capabilities and notifies
+  `MainView.drop` only at zero refs). `getWebSessionWithOptions` resolves the
+  live keyring view before the session cache, intersects its stored permissions
+  with the live grant, and restores the saved `UiView` for `newSession`;
+  root/powerbox sessions keep their path, mixed powerbox+ViewID fails closed.
+  The shell keys tabs/focus/dom slots by view id (`#/view/<viewId>[/path]`,
+  root `#/grain/<id>` unchanged), renders one list row per view with per-view
+  Share/Rename/Drop actions and a live status line, and shows a grain-scope note
+  in the share dialog opened via `#/share-grain/<grainId>?view=<viewId>` while
+  sharing stays on the grain-id endpoints. Docs updated in the code commit
+  (`doc/sharing.md`, `doc/ui-layout-vs-sandstorm.md`,
+  `doc/develop/api-compat.md`, `doc/develop/shell-bridge.md`). Tests are the
+  six named Go tests plus `TestShellOpenSavedViewRestoresCapability`, JS tests
+  in `grains.test.js`/`sharing.test.js`/`router.test.js`/`open_grains.test.js`/
+  `tabs.test.js`, and the session `ViewID` round-trip; RED proven by three
+  mutations. No database schema change, so no importer mapping; next free
+  migration version stays **26**. See `M17-18`'s Implementation notes.
 - `M17-18` resolved choices (formerly in `design_choices.md`, now folded into
   `M17-18-multiview-shell-and-sharing-ui.md`; the handoff was applied and
   deleted): opening a saved view restores that saved `UiView` capability through
