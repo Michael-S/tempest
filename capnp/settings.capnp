@@ -591,4 +591,14 @@ const adminSettings: List(Setting) = [
     type = (text = void),
     default = (text = "30m"),
   ),
+
+  ( # Accept legacy WebKey API token delivery forms on token hosts (M17-19):
+    # HTTP Basic with the token as the password, and the
+    # /.sandstorm-token/<token>/<path> path prefix. Off by default. The root
+    # host never accepts them and no query-string token is accepted. Read
+    # live on every token-host request.
+    name = "API_TOKEN_LEGACY_AUTH",
+    type = (bool = void),
+    default = (bool = false),
+  ),
 ];

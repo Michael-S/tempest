@@ -122,6 +122,7 @@ start.
 | `TRANSFERS_ALLOWED_HOSTS` | text | empty | no | Optional comma-separated allowlist of transfer peer hosts (`host` or `host:port`, case-insensitive) for incoming sources and outgoing destinations. Empty allows any host the transfer SSRF policy permits. Read live. |
 | `GRAIN_STANDBY_ENABLED` | bool | `true` | no | Suspend idle grains after `GRAIN_STANDBY_TIMEOUT` and release their container, waking them transparently on the next request. Grains with a `stayAwake` lease, an in-flight request or a running scheduled job stay running. Set to `false` to disable grain standby. Read live by the standby sweep. |
 | `GRAIN_STANDBY_TIMEOUT` | text | `30m` | no | Idle duration before a grain is suspended, as a Go duration string (for example `30m`, `2h`). Bounded to `1m`..`24h`; an empty or invalid value uses the default with a warning. A per-grain override on the grain settings page (or `/admin/grains`) wins. Read live by the standby sweep. |
+| `API_TOKEN_LEGACY_AUTH` | bool | `false` | no | Accept legacy Sandstorm WebKey token delivery on token hosts (`<token>.<root>`): HTTP `Basic` with the token as the password and the `/.sandstorm-token/<token>/<path>` path prefix (stripped before the app sees the request). Off by default. The token must match the host label, must be a host-delivery token, and the root host never accepts these forms; query-string tokens are not supported. Denied attempts are audited as `apitoken.denied` without the raw token. Read live. |
 
 ## Grain transfers
 

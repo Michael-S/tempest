@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,7 +37,14 @@ type apiTokenTestWebSession struct {
 
 	mu         sync.Mutex
 	gotCookies []string
+	gotPath    string
+
+	// shutdown is set when the server drops the session capability, so
+	// teardown tests can assert the WebSession is released.
+	shutdown atomic.Bool
 }
+
+func (w *apiTokenTestWebSession) Shutdown() { w.shutdown.Store(true) }
 
 func (w *apiTokenTestWebSession) Get(ctx context.Context, p websession.WebSession_get) error {
 	wsCtx, err := p.Args().Context()
@@ -47,8 +55,10 @@ func (w *apiTokenTestWebSession) Get(ctx context.Context, p websession.WebSessio
 	if err != nil {
 		return err
 	}
+	path, _ := p.Args().Path()
 	w.mu.Lock()
 	w.gotCookies = w.gotCookies[:0]
+	w.gotPath = path
 	for i := 0; i < cookies.Len(); i++ {
 		key, err := cookies.At(i).Key()
 		if err != nil {

@@ -11,6 +11,7 @@ import (
 	"capnproto.org/go/capnp/v3/exc"
 	websession "zenhack.net/go/tempest/capnp/web-session"
 	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/server/tokenutil"
 )
 
 // PowerboxApi provider-side ApiSession (M17-12).
@@ -38,6 +39,22 @@ type apiSessionImpl struct {
 	revoked  atomic.Bool
 	mu       sync.Mutex
 	released bool
+
+	// savedNonce is the stable platform object id nonce for this capability
+	// once an app saves it with SandstormApi.save (M17-19), guarded by mu.
+	savedNonce string
+}
+
+// platformNonce returns the stable id used when an app saves this capability
+// through SandstormApi.save (M17-19). Repeated saves reuse it so the
+// sturdyRefs row dedupes like an app object.
+func (a *apiSessionImpl) platformNonce() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.savedNonce == "" {
+		a.savedNonce = tokenutil.Gen128Base64()
+	}
+	return a.savedNonce
 }
 
 // revoke releases the underlying WebSession exactly once and marks the wrapper

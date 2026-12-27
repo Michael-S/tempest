@@ -104,7 +104,20 @@ it is not a claim that the third-party package was run end to end here.
   `/var/www` at `<publicId>.<root>` (`M6-02`); API tokens are managed on the
   shell's API tokens page (`#/api-tokens`) and served on a token host or by
   bearer header (`M6-03a`/`M6-03b`), with a grain or account-wide scope,
-  permission set, optional expiry and one delivery form.
+  permission set, optional expiry and one delivery form. Token sessions ask the
+  app for the `ApiSession` session type with `ApiSession.Params` (including
+  `remoteAddress` on `X-Sandstorm-Passthrough: address`) and fall back to
+  `WebSession` with base path `https://sandbox` when the app answers
+  `Unimplemented`; a package's `BridgeConfig.apiPath` is used as the session
+  base path. The legacy Sandstorm WebKey transports — HTTP `Basic` with the
+  token as the password and the `/.sandstorm-token/<token>/<path>` prefix — are
+  accepted on the token's own host only when `API_TOKEN_LEGACY_AUTH` is on
+  (off by default); the root host never accepts them and no query-string token
+  is supported. Denied token attempts are audited as `apitoken.denied` without
+  the raw token. A claimed powerbox `ApiSession` can be saved with
+  `SandstormApi.save` and restored with `SandstormApi.restore`, so the sandbox
+  `sandstorm-http-bridge` proxy's `Authorization: Bearer` flow reaches the
+  provider API.
 - **Market:** signed app-index backend plus the opt-in
   `APP_INDEX_FORMAT=sandstorm-market` legacy Sandstorm App Market index
   (derived package/icon URLs, SVG/PNG icons), the shell's Market tab with
@@ -141,7 +154,7 @@ it is not a claim that the third-party package was run end to end here.
 | Gap | Status | What it means for an app or operator |
 |---|---|---|
 | `SessionContext.request` (generic powerbox request) | not implemented | The method remains `Unimplemented` by design (as upstream); postMessage + `claimRequest`/`fulfillRequest` is the contract. |
-| Powerbox create-new / publish sources | implemented | Provider grains (`newRequestSession`/`newOfferSession`), create-new actions (`input.none`/`input.capability`), manifest `powerboxApis` and the network source are implemented (M17-12). Identity, email and web-publishing sources are deliberately omitted. Provider metadata comes from stored/imported manifests and on-disk `sandstorm-http-bridge-config`; provider sessions and provider-side `ApiSession` are live-only. Consumer-side HTTP exposure of `ApiSession` waits for M17-19. |
+| Powerbox create-new / publish sources | implemented | Provider grains (`newRequestSession`/`newOfferSession`), create-new actions (`input.none`/`input.capability`), manifest `powerboxApis` and the network source are implemented (M17-12). Identity, email and web-publishing sources are deliberately omitted. Provider metadata comes from stored/imported manifests and on-disk `sandstorm-http-bridge-config`; provider sessions and provider-side `ApiSession` are live-only. Consumer-side HTTP exposure of `ApiSession` is implemented (M17-19): a claimed `ApiSession` saved with `SandstormApi.save` restores by bearer token through the sandbox bridge proxy; the saved entry is live-only (not persistent across a server restart). |
 | Powerbox claim attenuation | implemented | A non-zero `claimRequest` `requiredPermissions` mask returns a UiView membrane whose `newSession`/`newRequestSession`/`newOfferSession` forward `UserInfo.permissions` as live grant ∩ mask ∩ session cap, re-read on every call; over-broad masks are refused at claim time. Non-UiView capabilities get the tie gate with the mask intersected in. Empty/all-false masks keep the old behavior and mint no `SturdyRef`; apps persist with `SandstormApi.save`. |
 | Cross-grain powerbox offers | implemented | `ExternalApi.acceptOfferInto @9` / the shell `targetGrainId` field attach an offered `UiView` to another grain the caller owns (grain-owned `sturdyRefs` row, live grant stored as the permission cap); `SandstormApi.listAttachedCapabilities @12` and cross-grain `restore` deliver it through an attenuation membrane (Tempest-only extension, no Sandstorm equivalent). |
 | Per-view keyring rows | implemented | The shell grain list shows each saved view as its own row (`GET /shell/api/grains` `views` array, `#/view/<viewId>`), opens it from the saved `UiView` capability (`cookie.GrainSession.viewId @5`, restored with `MainView.restore`), and offers rename/drop through `POST /shell/api/views/{id}/rename` and `/drop` (dropping removes only the caller's keyring entry). Per-view sharing is not implemented: sharing stays grain-level and the share dialog opened from a saved view labels that scope. |
@@ -151,7 +164,7 @@ it is not a claim that the third-party package was run end to end here.
 | Inbound email (`M6-04`) | not implemented | Conditional plan item skipped; outbound email from apps and digests work. |
 | LDAP login (`M17-02`) | implemented | `/login/ldap` form login over `ldaps://`/StartTLS with `/admin/ldap` group-to-role mappings (admin mappings need confirmation; roles refresh each login). |
 | SAML login (`M3-06`, `M17-03`) | implemented | SP-initiated SAML 2.0 at `/login/saml` with SP metadata at `/saml/metadata`, signed AuthnRequests, mandatory assertion signatures and one-time request IDs; groups share `/admin/ldap` role mappings (no auto-admin). |
-| `ApiSession` capability | provider-side only | Implemented as provider-side dispatch over a grain's `WebSession` (M17-12): per-call permission intersection and `X-Sandstorm-Api`/`X-Sandstorm-Permissions` headers; consumer-side HTTP routing of app requests to an `ApiSession` waits for M17-19. API tokens are managed over the shell's HTTP JSON routes instead. |
+| `ApiSession` capability | implemented | Provider-side dispatch over a grain's `WebSession` (M17-12): per-call permission intersection and `X-Sandstorm-Api`/`X-Sandstorm-Permissions` headers. Consumer-side HTTP exposure (M17-19): `SandstormApi.save` recognises a claimed `ApiSession`, records a `system.PlatformObjectId` sturdyRef and keeps the live capability in a per-server registry; `SandstormApi.restore` returns it through a revocable membrane so the sandbox `sandstorm-http-bridge` proxy's `Authorization: Bearer <token>` flow works, and `drop`/revocation/grain teardown releases it. The saved capability is live-only and does not survive a server restart. Token sessions open the app with the `ApiSession` session type and fall back to `WebSession` (`basePath` `https://sandbox`) when the app answers `Unimplemented`. Legacy WebKey delivery (`Basic`, `/.sandstorm-token/<token>/<path>`) is gated behind `API_TOKEN_LEGACY_AUTH` (off by default) on token hosts only; legacy share-link WebKeys and query-string tokens are unsupported. There is no capnp token-authenticated grain-list or session-creation RPC (upstream has none either); API tokens are managed over the shell's HTTP JSON routes. |
 | `getUdpPort` on `IpNetwork` | not implemented | Reports `Unimplemented`; TCP only. |
 | Guest identity conversion | not implemented | `M2-05` R5 (`convertAnonymous`/`mergeAccounts`) was skipped; an anonymous visitor can redeem a link but cannot become a named account. |
 | Payments / hosted market / Oasis (`M6-07`) | out of scope | Apps are installed from `.spk` files or an app index (signed, or the opt-in legacy Sandstorm market index); no purchase step, and Tempest does not host a market service. |

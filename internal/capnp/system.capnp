@@ -10,6 +10,16 @@ $Go.import("zenhack.net/go/tempest/internal/capnp/system");
 
 using Identity = import "/identity.capnp";
 
+struct PlatformObjectId {
+  # A capability the platform saved on a grain's behalf with
+  # SandstormApi.save (M17-19), stored in sturdyRefs.objectId. It is not an
+  # app's AppObjectId: restore resolves it from the platform's live capability
+  # registry instead of calling the app's MainView.restore. `magic` is a fixed
+  # constant so an app object id with another shape is never mistaken for one.
+  magic @0 :UInt64;
+  nonce @1 :Data;
+}
+
 struct SystemObjectId {
   # A SystemObjectId describes a capability that is implemented by the
   # platform; this contains information necessary to restored it to a

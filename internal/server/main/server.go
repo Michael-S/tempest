@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/gobwas/ws"
 	"github.com/gorilla/mux"
 	"log/slog"
+	apisession "zenhack.net/go/tempest/capnp/api-session"
 	"zenhack.net/go/tempest/capnp/external"
 	"zenhack.net/go/tempest/capnp/grain"
 	hacksession "zenhack.net/go/tempest/capnp/hack-session"
@@ -179,6 +181,14 @@ type server struct {
 	// revoke them on an already-open connection (M17-16, capregistry.go).
 	capMu         sync.Mutex
 	revocableCaps *capRegistry
+
+	// platformSaved holds the live capabilities saved through
+	// SandstormApi.save for platform-owned objects (M17-19): a claimed
+	// powerbox ApiSession is not an app object, so restore resolves it here
+	// instead of asking the app's MainView. Keyed by the nonce in
+	// system.PlatformObjectId; platformSavedMu guards the map.
+	platformSavedMu sync.Mutex
+	platformSaved   map[string]platformSavedCap
 
 	// powerbox holds outstanding powerbox offer and request tokens
 	// (M4-04a). It is always non-nil for a server built by newServer; the
@@ -505,6 +515,12 @@ type grainSessionKey struct {
 	basePath            string
 	userAgent           string
 	acceptableLanguages string
+
+	// apiSession and remoteAddress identify an API token session (M17-19) so
+	// it never shares a cached WebSession with a cookie session, and an
+	// address-passthrough session never shares one with another client's.
+	apiSession    bool
+	remoteAddress string
 }
 
 type grainSession struct {
@@ -1189,6 +1205,17 @@ type webSessionOptions struct {
 	// permission list when the session is created.
 	fixed       bool
 	permissions []bool
+
+	// apiSession, when true, asks the app for the ApiSession session type
+	// (M17-19) with ApiSession.Params instead of WebSession. When the app
+	// answers Unimplemented the session falls back to WebSession with
+	// basePath "https://sandbox", like Sandstorm's gateway.
+	apiSession bool
+
+	// remoteAddress, when valid, is passed in ApiSession.Params.remoteAddress.
+	// It is only set when the request opted into address passthrough with
+	// X-Sandstorm-Passthrough: address, and is always the real peer address.
+	remoteAddress netip.Addr
 }
 
 func (s *server) getWebSessionWithOptions(
@@ -1347,6 +1374,8 @@ func (s *server) getWebSessionWithOptions(
 		basePath:            wsp.BasePath,
 		userAgent:           wsp.UserAgent,
 		acceptableLanguages: strings.Join(wsp.AcceptableLanguages, ","),
+		apiSession:          opts.apiSession,
+		remoteAddress:       opts.remoteAddress.String(),
 	}
 	if sess.Powerbox != nil {
 		key.powerboxKey = sess.Powerbox.Kind + ":" + sess.Powerbox.SessionID
@@ -1642,38 +1671,113 @@ func (s *server) getWebSessionWithOptions(
 				if sess.ViewID != "" {
 					sessionView = restoredView
 				}
-				newSessionFut, rel := sessionView.NewSession(
-					ctx,
-					func(p grain.UiView_newSession_Params) error {
-						userInfo, err := p.NewUserInfo()
-						if err != nil {
-							return err
+				// Snapshot the session context so the ApiSession attempt and
+				// its WebSession fallback each get their own reference: a
+				// failed first attempt releases the context it was handed
+				// (M17-19).
+				ctxSnap := capnp.Client(sessionCtx).Snapshot()
+				capnp.Client(sessionCtx).Release()
+				defer ctxSnap.Release()
+				newSession := func(
+					sessionType uint64,
+					setParams func(p grain.UiView_newSession_Params) error,
+				) (websession.WebSession, error) {
+					clientSnap := ctxSnap.AddRef()
+					ctxClient := hacksession.HackSessionContext(clientSnap.Client())
+					clientSnap.Release()
+					handed := false
+					defer func() {
+						if !handed {
+							capnp.Client(ctxClient).Release()
 						}
-						if err := fillUserInfo(userInfo); err != nil {
-							return err
-						}
-						p.SetSessionType(websession.WebSession_TypeID)
-						if err := p.SetContext(grain.SessionContext(sessionCtx)); err != nil {
-							return err
-						}
-						if err := p.SetTabId([]byte(sess.TabID)); err != nil {
-							return err
-						}
-						params, err := websession.NewParams(p.Segment())
-						if err != nil {
-							return err
-						}
-						if err := wsp.Insert(params); err != nil {
-							return err
-						}
-						return p.SetSessionParams(params.ToPtr())
-					})
-				defer rel()
-				newSessionRes, err := newSessionFut.Struct()
-				if err != nil {
-					return orerr.New(websession.WebSession{}, err)
+					}()
+					newSessionFut, rel := sessionView.NewSession(
+						ctx,
+						func(p grain.UiView_newSession_Params) error {
+							userInfo, err := p.NewUserInfo()
+							if err != nil {
+								return err
+							}
+							if err := fillUserInfo(userInfo); err != nil {
+								return err
+							}
+							p.SetSessionType(sessionType)
+							if err := p.SetContext(grain.SessionContext(ctxClient)); err != nil {
+								return err
+							}
+							handed = true
+							if err := p.SetTabId([]byte(sess.TabID)); err != nil {
+								return err
+							}
+							return setParams(p)
+						})
+					defer rel()
+					newSessionRes, err := newSessionFut.Struct()
+					if err != nil {
+						return websession.WebSession{}, err
+					}
+					return websession.WebSession(newSessionRes.Session().AddRef()), nil
 				}
-				webSession = websession.WebSession(newSessionRes.Session().AddRef())
+				if opts.apiSession {
+					// M17-19: API token sessions ask for the ApiSession
+					// session type and pass ApiSession.Params. Like
+					// Sandstorm's gateway, any refusal falls back to
+					// WebSession with the fake https://sandbox base path
+					// (a real sandstorm-http-bridge refuses ApiSession when
+					// its config has no apiPath).
+					ws, err := newSession(
+						apisession.ApiSession_TypeID,
+						func(p grain.UiView_newSession_Params) error {
+							apiParams, err := apisession.NewApiSession_Params(p.Segment())
+							if err != nil {
+								return err
+							}
+							if opts.remoteAddress.IsValid() {
+								addr, err := apiParams.NewRemoteAddress()
+								if err != nil {
+									return err
+								}
+								encodeIPAddress(addr, opts.remoteAddress)
+							}
+							return p.SetSessionParams(apiParams.ToPtr())
+						})
+					if err != nil {
+						sandboxParams := webSessionParams{BasePath: "https://sandbox"}
+						ws, err = newSession(
+							websession.WebSession_TypeID,
+							func(p grain.UiView_newSession_Params) error {
+								params, perr := websession.NewParams(p.Segment())
+								if perr != nil {
+									return perr
+								}
+								if werr := sandboxParams.Insert(params); werr != nil {
+									return werr
+								}
+								return p.SetSessionParams(params.ToPtr())
+							})
+					}
+					if err != nil {
+						return orerr.New(websession.WebSession{}, err)
+					}
+					webSession = ws
+				} else {
+					ws, err := newSession(
+						websession.WebSession_TypeID,
+						func(p grain.UiView_newSession_Params) error {
+							params, perr := websession.NewParams(p.Segment())
+							if perr != nil {
+								return perr
+							}
+							if werr := wsp.Insert(params); werr != nil {
+								return werr
+							}
+							return p.SetSessionParams(params.ToPtr())
+						})
+					if err != nil {
+						return orerr.New(websession.WebSession{}, err)
+					}
+					webSession = ws
+				}
 			}
 			_ = requestInfo
 			return orerr.New(webSession, nil)

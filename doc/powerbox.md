@@ -564,8 +564,15 @@ user selects it.
   lost. Forwarded calls get `X-Sandstorm-Api` and
   `X-Sandstorm-Permissions` in the request context's additional headers; the
   request path is forwarded unchanged. **Consumer-side HTTP exposure** (an
-  app's bridge routing outbound HTTP to an `ApiSession`) is M17-19's and is
-  still missing; `ApiSession` is provider-side dispatch only today.
+  app's bridge routing outbound HTTP to an `ApiSession`) is implemented by
+  M17-19: the app's `sandstorm-http-bridge` proxy takes `Authorization: Bearer
+  <token>`, calls `SandstormApi.restore(token)`, and gets back the claimed
+  `ApiSession`; `SandstormApi.save` recognises the platform capability (also
+  through the claim's tie membrane), stores a `system.PlatformObjectId` row and
+  keeps the live capability in a per-server registry. The saved capability is
+  live-only: after a server restart `restore` fails and the app must request
+  the API again. Dropping the token, revocation of the session or grain
+  teardown releases it.
 - **Network (`network`).** The existing platform `IpNetwork` source, unchanged.
 - **The existing direct keyring → `claimRequest` path** stays supported through
   `POST /shell/api/powerbox/requests/begin`.

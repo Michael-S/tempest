@@ -16,6 +16,7 @@ import (
 	"capnproto.org/go/capnp/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apisession "zenhack.net/go/tempest/capnp/api-session"
 	"zenhack.net/go/tempest/capnp/email"
 	"zenhack.net/go/tempest/capnp/grain"
 	hacksession "zenhack.net/go/tempest/capnp/hack-session"
@@ -72,6 +73,15 @@ type fakeMainView struct {
 	hackSessionErr  error
 	gotSessionType  uint64
 	newSessionCalls int
+	// gotBasePath is the WebSession.Params basePath of the most recent
+	// WebSession newSession call (M17-19 fallback tests).
+	gotBasePath string
+	// gotRemoteAddr is the ApiSession.Params.remoteAddress of the most recent
+	// ApiSession newSession call, as text; empty when absent (M17-19).
+	gotRemoteAddr string
+	// apiSessionErr, when set, makes newSession fail for the ApiSession
+	// session type with that error (M17-19 fallback tests).
+	apiSessionErr error
 	// dropMu guards gotDroppedIDs, which records the object ids
 	// MainView.drop was called with (in call order).
 	dropMu        sync.Mutex
@@ -206,6 +216,28 @@ func (v *fakeMainView) NewSession(ctx context.Context, p grain.UiView_newSession
 	}
 	v.newSessionCalls++
 	v.gotSessionType = p.Args().SessionType()
+	if ptr, err := p.Args().SessionParams(); err == nil && ptr.IsValid() {
+		switch v.gotSessionType {
+		case apisession.ApiSession_TypeID:
+			apiParams := apisession.ApiSession_Params(ptr.Struct())
+			v.gotRemoteAddr = ""
+			if apiParams.HasRemoteAddress() {
+				if ipAddr, err := apiParams.RemoteAddress(); err == nil {
+					if addr, ok := ipAddressToAddr(ipAddr); ok {
+						v.gotRemoteAddr = addr.String()
+					}
+				}
+			}
+		case websession.WebSession_TypeID:
+			webParams := websession.Params(ptr.Struct())
+			if bp, err := webParams.BasePath(); err == nil {
+				v.gotBasePath = bp
+			}
+		}
+	}
+	if v.apiSessionErr != nil && v.gotSessionType == apisession.ApiSession_TypeID {
+		return v.apiSessionErr
+	}
 	perms, err := userInfo.Permissions()
 	if err != nil {
 		return err

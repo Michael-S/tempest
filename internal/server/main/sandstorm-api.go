@@ -66,18 +66,41 @@ func (api sandstormApiImpl) Save(ctx context.Context, p grain.SandstormApi_save)
 	if !capArg.IsValid() {
 		return exc.New(exc.Failed, "SandstormApi.save", "no capability to save")
 	}
-	_, token, err := api.savePersistentCap(ctx, capArg.AddRef())
+	label := ""
+	if lt, err := p.Args().Label(); err == nil {
+		label, _ = lt.DefaultText()
+	}
+	_, token, err := api.savePersistentCap(ctx, capArg.AddRef(), label)
 	if err != nil {
 		return err
 	}
 	return setSaveToken(p, token)
 }
 
-// savePersistentCap is the shared body of save() and schedule(): it asks the
-// capability's AppPersistent.save for an object id, records a grain-owned
-// sturdyRef for it, and returns the object id and the token that restores it.
-// It takes ownership of capArg.
-func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.Client) (capnp.Struct, []byte, error) {
+// savePersistentCap is the shared body of save() and schedule(): it resolves
+// the capability's object id, records a grain-owned sturdyRef for it, and
+// returns the object id and the token that restores it. A platform capability
+// (a claimed powerbox ApiSession, M17-19) is saved through the server's
+// platform registry instead of the app's AppPersistent.save. It takes
+// ownership of capArg.
+func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.Client, requestedLabel string) (capnp.Struct, []byte, error) {
+	if impl, ok := platformApiSessionImpl(capArg); ok {
+		return api.savePlatformCap(ctx, capArg, impl, requestedLabel)
+	}
+	objectID, label, err := api.appSavedObjectID(ctx, capArg)
+	if err != nil {
+		return capnp.Struct{}, nil, err
+	}
+	token, err := api.storeSavedObject(ctx, objectID, label)
+	if err != nil {
+		return capnp.Struct{}, nil, err
+	}
+	return objectID, token, nil
+}
+
+// appSavedObjectID asks the capability's AppPersistent.save for its object id
+// and label. It takes ownership of capArg.
+func (api sandstormApiImpl) appSavedObjectID(ctx context.Context, capArg capnp.Client) (capnp.Struct, string, error) {
 	persist := grain.AppPersistent(capArg)
 	defer persist.Release()
 
@@ -85,11 +108,11 @@ func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.
 	defer rel()
 	res, err := fut.Struct()
 	if err != nil {
-		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
+		return capnp.Struct{}, "", exc.WrapError("SandstormApi.save", err)
 	}
 	oidPtr, err := res.ObjectId()
 	if err != nil {
-		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
+		return capnp.Struct{}, "", exc.WrapError("SandstormApi.save", err)
 	}
 	// AppObjectId is an AnyPointer. The sturdyRefs table stores a capnp
 	// struct, and canonicalisation is defined for structs; an app that
@@ -97,21 +120,71 @@ func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.
 	// silently colliding id.
 	objectID := oidPtr.Struct()
 	if !objectID.IsValid() {
-		return capnp.Struct{}, nil, exc.New(exc.Failed, "SandstormApi.save",
+		return capnp.Struct{}, "", exc.New(exc.Failed, "SandstormApi.save",
 			"the app returned an object id that is not a struct; Tempest can only persist struct object ids")
 	}
 	// The struct points into the save() results, which are recycled when this
 	// call returns; callers (schedule) keep the object id afterwards.
 	objectID, err = copyCapnpStruct(objectID)
 	if err != nil {
-		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
+		return capnp.Struct{}, "", exc.WrapError("SandstormApi.save", err)
 	}
 	labelText, err := res.Label()
 	if err != nil {
-		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
+		return capnp.Struct{}, "", exc.WrapError("SandstormApi.save", err)
 	}
 	label, _ := labelText.DefaultText()
+	return objectID, label, nil
+}
 
+// savePlatformCap saves a platform-owned capability (a claimed powerbox
+// ApiSession, M17-19). It records a system.PlatformObjectId row and keeps the
+// live capability in the server's registry so restore hands it back without
+// asking the app's MainView (the sandbox bridge proxy's bearer-token flow). It
+// takes ownership of capArg.
+func (api sandstormApiImpl) savePlatformCap(
+	ctx context.Context,
+	capArg capnp.Client,
+	impl *apiSessionImpl,
+	requestedLabel string,
+) (capnp.Struct, []byte, error) {
+	defer capArg.Release()
+	if impl.revoked.Load() {
+		return capnp.Struct{}, nil, exc.New(exc.Failed, "SandstormApi.save",
+			"this API session has been revoked")
+	}
+	if api.server == nil {
+		return capnp.Struct{}, nil, exc.New(exc.Failed, "SandstormApi.save",
+			"no server registry for a platform capability")
+	}
+	nonce := impl.platformNonce()
+	objectID, err := platformObjectID(nonce)
+	if err != nil {
+		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
+	}
+	objectKey := objectIDKey(objectID)
+	if objectKey == "" {
+		return capnp.Struct{}, nil, exc.New(exc.Failed, "SandstormApi.save",
+			"could not encode the platform object id")
+	}
+	// A repeated save of the same capability keeps one registry entry: the
+	// duplicate reference is released and the existing sturdyRef row is
+	// returned below.
+	api.server.registerPlatformSaved(api.grainID, nonce, objectKey, capArg.AddRef())
+	label := requestedLabel
+	if label == "" {
+		label = "API session"
+	}
+	token, err := api.storeSavedObject(ctx, objectID, label)
+	if err != nil {
+		return capnp.Struct{}, nil, err
+	}
+	return objectID, token, nil
+}
+
+// storeSavedObject returns the token for objectID, reusing an existing
+// grain-owned sturdyRef row when one exists and inserting a new one otherwise.
+func (api sandstormApiImpl) storeSavedObject(ctx context.Context, objectID capnp.Struct, label string) ([]byte, error) {
 	key := database.SturdyRefKey{
 		OwnerType: "grain",
 		Owner:     types.AccountID(api.grainID),
@@ -125,26 +198,26 @@ func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.
 	// INSERT waits on the write lock properly instead.
 	readTx, err := api.db.BeginTx(ctx)
 	if err != nil {
-		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
+		return nil, exc.WrapError("SandstormApi.save", err)
 	}
 	existing, found, err := readTx.FindGrainObjectRef(api.grainID, api.grainID, objectID)
 	readTx.Rollback()
 	if err != nil {
-		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
+		return nil, exc.WrapError("SandstormApi.save", err)
 	}
 	if found {
 		token, err := api.sessions.UnsealToken(existing.SealedToken)
 		if err != nil {
-			return capnp.Struct{}, nil, exc.New(exc.Failed, "SandstormApi.save",
+			return nil, exc.New(exc.Failed, "SandstormApi.save",
 				"a previously saved capability's token could not be decrypted")
 		}
-		return objectID, token, nil
+		return token, nil
 	}
 
 	token := tokenutil.Gen128Base64()
 	sealed, err := api.sessions.SealToken([]byte(token))
 	if err != nil {
-		return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
+		return nil, exc.WrapError("SandstormApi.save", err)
 	}
 	key.Token = []byte(token)
 
@@ -153,7 +226,7 @@ func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.
 	for attempt := 0; attempt < saveAttempts; attempt++ {
 		tx, err := api.db.BeginTx(ctx)
 		if err != nil {
-			return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", err)
+			return nil, exc.WrapError("SandstormApi.save", err)
 		}
 		_, err = tx.SaveSturdyRef(key, database.SturdyRefValue{
 			// Grain-held capabilities never expire; drop() removes them.
@@ -166,7 +239,7 @@ func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.
 		if err == nil {
 			cerr := tx.Commit()
 			if cerr == nil {
-				return objectID, []byte(token), nil
+				return []byte(token), nil
 			}
 			lastErr = cerr
 			tx.Rollback()
@@ -178,18 +251,18 @@ func (api sandstormApiImpl) savePersistentCap(ctx context.Context, capArg capnp.
 		// index (or committed after our lock race). Hand back its token
 		// instead; our row was never committed.
 		if winner, ok := api.findExistingGrainObject(objectID); ok {
-			return objectID, winner, nil
+			return winner, nil
 		}
 		if !isSQLiteBusy(lastErr) {
 			break
 		}
 		select {
 		case <-ctx.Done():
-			return capnp.Struct{}, nil, exc.WrapError("SandstormApi.save", ctx.Err())
+			return nil, exc.WrapError("SandstormApi.save", ctx.Err())
 		case <-time.After(time.Duration(attempt+1) * 10 * time.Millisecond):
 		}
 	}
-	return capnp.Struct{}, nil, exc.New(exc.Failed, "SandstormApi.save", "storing the capability: "+lastErr.Error())
+	return nil, exc.New(exc.Failed, "SandstormApi.save", "storing the capability: "+lastErr.Error())
 }
 
 // isSQLiteBusy reports whether err is SQLite's transient lock contention
@@ -270,6 +343,12 @@ func (api sandstormApiImpl) Restore(ctx context.Context, p grain.SandstormApi_re
 		return exc.New(exc.Failed, "SandstormApi.restore",
 			"this capability was not saved by this grain, or it has been dropped")
 	}
+	// M17-19: a platform-owned saved capability (a claimed powerbox
+	// ApiSession) resolves from the server's platform registry, not from the
+	// app's MainView.
+	if nonce, ok := platformObjectIDNonce(ref.ObjectID); ok {
+		return api.restorePlatformCap(p, ref.ObjectID, nonce)
+	}
 	if ref.GrainID != "" && ref.GrainID != api.grainID {
 		return api.restoreCrossGrainAttachment(ctx, p, ref, token)
 	}
@@ -322,6 +401,55 @@ func (api sandstormApiImpl) Restore(ctx context.Context, p grain.SandstormApi_re
 		}
 	}
 	return out.SetCap(restored.AddRef())
+}
+
+// restorePlatformCap hands back a platform-owned saved capability (M17-19).
+// The live capability lives in the server's registry; a missing entry means it
+// was dropped, revoked or the server restarted since it was saved, and the app
+// must request the capability again. The returned reference is wrapped in a
+// revocable membrane keyed by the object id so dropping the saved token
+// invalidates already-open references.
+func (api sandstormApiImpl) restorePlatformCap(
+	p grain.SandstormApi_restore,
+	objectID capnp.Struct,
+	nonce string,
+) error {
+	if api.server == nil {
+		return exc.New(exc.Failed, "SandstormApi.restore",
+			"this platform capability is no longer available; request it again")
+	}
+	client, ok := api.server.platformSavedClient(nonce)
+	if !ok {
+		return exc.New(exc.Failed, "SandstormApi.restore",
+			"this platform capability is no longer available; request it again")
+	}
+	key := objectIDKey(objectID)
+	if key == "" {
+		out, err := p.AllocResults()
+		if err != nil {
+			client.Release()
+			return err
+		}
+		return out.SetCap(client)
+	}
+	snap := client.Snapshot()
+	client.Release()
+	hook := &revocableHook{inner: &snap}
+	hook.lifecycle = api.server.trackCapability(capKeys{
+		grainID:  api.grainID,
+		objectID: key,
+	}, "saved-api-session", hook.teardown)
+	wrapped := capnp.NewClient(hook)
+	out, err := p.AllocResults()
+	if err != nil {
+		wrapped.Release()
+		return err
+	}
+	if err := out.SetCap(wrapped); err != nil {
+		wrapped.Release()
+		return err
+	}
+	return nil
 }
 
 // restoreCrossGrainAttachment resolves an attachment row owned by this target

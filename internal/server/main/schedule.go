@@ -60,7 +60,7 @@ func (api sandstormApiImpl) Schedule(ctx context.Context, p grain.SandstormApi_s
 		return exc.WrapError("SandstormApi.schedule", err)
 	}
 
-	objectID, _, err := api.savePersistentCap(ctx, capnp.Client(cb.AddRef()))
+	objectID, _, err := api.savePersistentCap(ctx, capnp.Client(cb.AddRef()), name)
 	if err != nil {
 		return exc.WrapError("SandstormApi.schedule", err)
 	}

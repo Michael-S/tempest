@@ -77,6 +77,12 @@ const (
 	// request per token, R6). The target is the token's full hash hex and the
 	// detail is the request method and path, never the token or a header.
 	auditActionAPITokenUse = "apitoken.use"
+	// auditActionAPITokenDenied is M17-19's audit for a refused token request
+	// (unknown/revoked/expired/out-of-scope token, disabled account, malformed
+	// or disabled legacy form). Target is the token's full hash hex when the
+	// presented token resolves and empty otherwise; detail is the folded
+	// reason, method and path, never the token or a header.
+	auditActionAPITokenDenied = "apitoken.denied"
 
 	// M17-02: LDAP group-to-role mappings and directory-driven role changes.
 	// The mapping actions carry the group in the target and the role in the

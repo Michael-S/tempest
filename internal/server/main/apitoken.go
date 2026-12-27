@@ -2,17 +2,23 @@ package servermain
 
 import (
 	"bufio"
+	"context"
+	"crypto/subtle"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/gorilla/mux"
+	"zenhack.net/go/tempest/capnp/ip"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/session"
@@ -85,6 +91,12 @@ const (
 	apiTokenCORSMaxAge  = "600"
 	apiTokenCORSMethods = "GET, HEAD, POST, PUT, PATCH, DELETE, PROPFIND, " +
 		"PROPPATCH, MKCOL, COPY, MOVE, REPORT, LOCK, UNLOCK, ACL, OPTIONS"
+
+	// Legacy WebKey token delivery (M17-19). API_TOKEN_LEGACY_AUTH gates the
+	// HTTP Basic and path-prefix forms; the prefix is Sandstorm's own legacy
+	// form and is stripped before the app sees the request.
+	apiTokenLegacyAuthSetting = "API_TOKEN_LEGACY_AUTH"
+	apiTokenLegacyPathPrefix  = "/.sandstorm-token/"
 )
 
 // bearerTokenFromRequest extracts the token from an `Authorization: Bearer`
@@ -113,16 +125,17 @@ type authenticatedAPIToken struct {
 // authenticateAPIToken resolves the presented token and the grain it may
 // serve. It fails closed: a missing, revoked, expired, wrong-delivery,
 // disabled-account or unknown-grain token all yield ok == false with no
-// distinction, so the caller answers a bare 403 (Pitfall). A grain-scoped
-// token serves its own grain; an account-wide token requires the
-// X-Tempest-Grain header (R3). A token in the wrong delivery form is refused
-// here, never retried in the other form (R2).
+// distinction to the client, so the caller answers a bare 403 (Pitfall). The
+// reason is for the denied audit row only. A grain-scoped token serves its
+// own grain; an account-wide token requires the X-Tempest-Grain header (R3). A
+// token in the wrong delivery form is refused here, never retried in the other
+// form (R2).
 func (s *server) authenticateAPIToken(
 	req *http.Request,
 	tokenPlain, delivery string,
-) (authenticatedAPIToken, bool) {
+) (authenticatedAPIToken, bool, string) {
 	if tokenPlain == "" {
-		return authenticatedAPIToken{}, false
+		return authenticatedAPIToken{}, false, "empty-token"
 	}
 	hash := tokenutil.HashToken(tokenPlain)
 	now := time.Now()
@@ -130,7 +143,7 @@ func (s *server) authenticateAPIToken(
 	if err != nil {
 		s.log.Error("authenticating API token: begin", "error", err,
 			"hashPrefix", apiTokenIDPrefix(hash))
-		return authenticatedAPIToken{}, false
+		return authenticatedAPIToken{}, false, "token-lookup-error"
 	}
 	defer tx.Rollback()
 
@@ -139,19 +152,27 @@ func (s *server) authenticateAPIToken(
 		if !errors.Is(err, database.ErrNoSuchAPIToken) {
 			s.log.Error("authenticating API token", "error", err,
 				"hashPrefix", apiTokenIDPrefix(hash))
+			return authenticatedAPIToken{}, false, "token-lookup-error"
 		}
-		return authenticatedAPIToken{}, false
+		return authenticatedAPIToken{}, false, "unknown-token"
 	}
-	if tok.Delivery != delivery || tok.Revoked() || tok.Expired(now) {
-		return authenticatedAPIToken{}, false
+	if tok.Delivery != delivery {
+		return authenticatedAPIToken{}, false, "wrong-delivery"
+	}
+	if tok.Revoked() {
+		return authenticatedAPIToken{}, false, "revoked-token"
+	}
+	if tok.Expired(now) {
+		return authenticatedAPIToken{}, false, "expired-token"
 	}
 	disabled, err := tx.AccountDisabled(tok.AccountID)
 	if err != nil || disabled {
 		if err != nil && !errors.Is(err, database.ErrNoSuchAccount) {
 			s.log.Error("authenticating API token: account", "error", err,
 				"hashPrefix", apiTokenIDPrefix(hash))
+			return authenticatedAPIToken{}, false, "account-lookup-error"
 		}
-		return authenticatedAPIToken{}, false
+		return authenticatedAPIToken{}, false, "disabled-account"
 	}
 
 	grainID := tok.GrainID
@@ -159,11 +180,11 @@ func (s *server) authenticateAPIToken(
 	switch {
 	case grainID == "":
 		if requestedGrain == "" {
-			return authenticatedAPIToken{}, false
+			return authenticatedAPIToken{}, false, "missing-grain"
 		}
 		grainID = requestedGrain
 	case requestedGrain != "" && requestedGrain != grainID:
-		return authenticatedAPIToken{}, false
+		return authenticatedAPIToken{}, false, "scope-mismatch"
 	}
 	trashed, err := tx.GrainTrashed(grainID)
 	if err != nil || trashed {
@@ -171,14 +192,208 @@ func (s *server) authenticateAPIToken(
 			s.log.Error("authenticating API token: grain", "error", err,
 				"hashPrefix", apiTokenIDPrefix(hash))
 		}
-		return authenticatedAPIToken{}, false
+		return authenticatedAPIToken{}, false, "grain-unavailable"
 	}
-	return authenticatedAPIToken{token: tok, grainID: grainID, hashHex: apiTokenID(hash)}, true
+	return authenticatedAPIToken{token: tok, grainID: grainID, hashHex: apiTokenID(hash)}, true, ""
+}
+
+// basicTokenFromRequest extracts the token password from an HTTP Basic
+// Authorization header (M17-19 legacy WebKey delivery). present is true for a
+// Basic scheme even when the value is malformed or the password is empty;
+// malformed reports a value that cannot be decoded into user:password.
+func basicTokenFromRequest(req *http.Request) (password string, present, malformed bool) {
+	auth := strings.TrimSpace(req.Header.Get("Authorization"))
+	if auth == "" {
+		return "", false, false
+	}
+	scheme, rest, _ := strings.Cut(auth, " ")
+	if !strings.EqualFold(scheme, "Basic") {
+		return "", false, false
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(rest))
+	if err != nil {
+		return "", true, true
+	}
+	_, pass, ok := strings.Cut(string(raw), ":")
+	if !ok {
+		return "", true, true
+	}
+	return strings.TrimSpace(pass), true, false
+}
+
+// legacyPathToken extracts the token and the stripped path from a legacy
+// /.sandstorm-token/<token>/<path> URL (M17-19). The query string is not part
+// of u.Path and is preserved by the caller.
+func legacyPathToken(u *url.URL) (token, strippedPath string, ok bool) {
+	if u == nil || !strings.HasPrefix(u.Path, apiTokenLegacyPathPrefix) {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(u.Path, apiTokenLegacyPathPrefix)
+	tok, tail, found := strings.Cut(rest, "/")
+	if !found {
+		return tok, "/", true
+	}
+	return tok, "/" + tail, true
+}
+
+// applyLegacyTokenAuth handles the legacy WebKey token delivery forms on a
+// token host (M17-19 R4): HTTP Basic with the token as the password and the
+// /.sandstorm-token/<token>/ prefix. Both are gated by API_TOKEN_LEGACY_AUTH
+// (off by default) and only accepted on the token's own host, where the
+// presented token must equal the host label and be a host-delivery token. It
+// returns the request to serve (path prefix stripped when used), the token the
+// client presented (for the denied audit), a refusal reason, and ok.
+func (s *server) applyLegacyTokenAuth(
+	req *http.Request,
+	hostToken string,
+	enabled bool,
+) (*http.Request, string, string, bool) {
+	pass, basicPresent, basicMalformed := basicTokenFromRequest(req)
+	pathTok, strippedPath, pathPresent := legacyPathToken(req.URL)
+	if !basicPresent && !pathPresent {
+		return req, hostToken, "", true
+	}
+	if !enabled {
+		presented := hostToken
+		if basicPresent && pass != "" {
+			presented = pass
+		} else if pathPresent && pathTok != "" {
+			presented = pathTok
+		}
+		return req, presented, "legacy-auth-disabled", false
+	}
+	if basicMalformed {
+		return req, "", "legacy-form-malformed", false
+	}
+	presented := pathTok
+	if basicPresent {
+		if pass == "" {
+			// Upstream returns 401 so interactive clients prompt again; the
+			// bare 403 keeps Tempest's fail-closed answers uniform.
+			return req, "", "legacy-form-malformed", false
+		}
+		presented = pass
+	}
+	if subtle.ConstantTimeCompare([]byte(presented), []byte(hostToken)) != 1 {
+		return req, presented, "legacy-token-mismatch", false
+	}
+	if pathPresent && !basicPresent {
+		r2 := req.Clone(req.Context())
+		r2.URL.Path = strippedPath
+		r2.URL.RawPath = ""
+		r2.RequestURI = r2.URL.RequestURI()
+		return r2, presented, "", true
+	}
+	return req, presented, "", true
+}
+
+// recordAPITokenDenied writes one apitoken.denied audit row for a refused
+// token attempt (M17-19 R4). The row never contains the raw token or the
+// Authorization header: the target is the presented token's full sha256 hex
+// when it resolves to an apiTokens row and empty otherwise, and the detail is
+// the folded reason, method and path.
+func (s *server) recordAPITokenDenied(ctx context.Context, presented, reason string, req *http.Request) {
+	var (
+		actor  types.AccountID
+		target string
+	)
+	if presented != "" {
+		hash := tokenutil.HashToken(presented)
+		if tx, err := s.db.BeginTx(ctx); err == nil {
+			if tok, terr := tx.APITokenByHash(hash); terr == nil {
+				actor = tok.AccountID
+				target = apiTokenID(hash)
+			}
+			tx.Rollback()
+		}
+	}
+	detail := truncateString(foldLine(reason+" "+req.Method+" "+req.URL.Path), 200)
+	tx, err := s.db.BeginTx(ctx)
+	if err != nil {
+		s.log.Error("auditing denied API token use: begin", "error", err,
+			"hashPrefix", target)
+		return
+	}
+	defer tx.Rollback()
+	if err := s.writeAudit(tx, actor, auditActionAPITokenDenied, target, detail); err != nil {
+		s.log.Error("auditing denied API token use", "error", err,
+			"hashPrefix", target)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		s.log.Error("auditing denied API token use: commit", "error", err,
+			"hashPrefix", target)
+	}
+}
+
+// apiTokenRemoteAddress returns the client's peer address when the request
+// opts into address passthrough with `X-Sandstorm-Passthrough: address`
+// (M17-19). The value is always the real connection peer, never a
+// client-supplied header. An invalid address yields the zero Addr.
+func apiTokenRemoteAddress(req *http.Request) netip.Addr {
+	passthrough := false
+	for _, part := range strings.Split(req.Header.Get("X-Sandstorm-Passthrough"), ",") {
+		if strings.TrimSpace(part) == "address" {
+			passthrough = true
+			break
+		}
+	}
+	if !passthrough {
+		return netip.Addr{}
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(req.RemoteAddr))
+	if err != nil {
+		host = strings.TrimSpace(req.RemoteAddr)
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}
+	}
+	return addr.Unmap()
+}
+
+// encodeIPAddress writes addr into the schema IpAddress layout: big-endian IPv6
+// halves with IPv4 in the IPv4-mapped form, matching ipAddressToAddr
+// (ipnetwork.go) and Sandstorm's gateway.
+func encodeIPAddress(out ip.IpAddress, addr netip.Addr) {
+	if !addr.IsValid() {
+		return
+	}
+	raw := addr.Unmap().As16()
+	out.SetUpper64(binary.BigEndian.Uint64(raw[0:8]))
+	out.SetLower64(binary.BigEndian.Uint64(raw[8:16]))
+}
+
+// grainAPIPath returns the package bridge config's apiPath for grainID, or ""
+// when the package has none. apiPath is optional metadata: any error reading
+// the package row, config file or field is treated as absent and never fails
+// a token request.
+func (s *server) grainAPIPath(grainID types.GrainID) string {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ""
+	}
+	pkgID, err := tx.GrainPackageID(grainID)
+	tx.Rollback()
+	if err != nil || pkgID == "" {
+		return ""
+	}
+	cfg := s.readBridgeConfigOnDemand(types.ID[database.Package](pkgID))
+	if !cfg.IsValid() {
+		return ""
+	}
+	path, err := cfg.ApiPath()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(path)
 }
 
 // serveAPITokenHost is the handler for <token>.<root> (R1). Token hosts are
 // bearer-credential origins: no cookie is read or written, CORS is open for
-// browser callers (R4), and only the grain's WebSession is reachable.
+// browser callers (R4), and only the grain's WebSession is reachable. When
+// API_TOKEN_LEGACY_AUTH is on, the legacy WebKey delivery forms (HTTP Basic
+// and the /.sandstorm-token/ path prefix) are also accepted here (M17-19).
 func (s *server) serveAPITokenHost(w http.ResponseWriter, req *http.Request, tokenLabel string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	if req.Method == http.MethodOptions {
@@ -188,14 +403,23 @@ func (s *server) serveAPITokenHost(w http.ResponseWriter, req *http.Request, tok
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	s.serveAPIToken(w, req, tokenLabel, database.APITokenDeliveryHost)
+	legacyEnabled := s.settings != nil && s.settings.GetBool(apiTokenLegacyAuthSetting)
+	req2, presented, reason, ok := s.applyLegacyTokenAuth(req, tokenLabel, legacyEnabled)
+	if !ok {
+		s.recordAPITokenDenied(req.Context(), presented, reason, req)
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	s.serveAPIToken(w, req2, tokenLabel, database.APITokenDeliveryHost)
 }
 
 // serveAPIToken validates the token, applies the rate limit, audit sample and
-// last-used throttle, and serves the request through the grain's WebSession
-// with the token's permissions (M6-03b R1-R8). Both delivery forms end here;
-// the root-host capnp API and the shell routes are never reachable through a
-// token.
+// last-used throttle, and serves the request through the grain's ApiSession
+// with the token's permissions (M6-03b R1-R8, M17-19). Both delivery forms end
+// here; the root-host capnp API and the shell routes are never reachable
+// through a token. Token sessions ask the app for the ApiSession session type
+// (with ApiSession.Params.remoteAddress when the client opted into address
+// passthrough) and fall back to WebSession when the app does not support it.
 func (s *server) serveAPIToken(
 	w http.ResponseWriter,
 	req *http.Request,
@@ -205,8 +429,9 @@ func (s *server) serveAPIToken(
 		http.NotFound(w, req)
 		return
 	}
-	auth, ok := s.authenticateAPIToken(req, tokenPlain, delivery)
+	auth, ok, reason := s.authenticateAPIToken(req, tokenPlain, delivery)
 	if !ok {
+		s.recordAPITokenDenied(req.Context(), tokenPlain, reason, req)
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -235,13 +460,23 @@ func (s *server) serveAPIToken(
 
 	var wsp webSessionParams
 	wsp.FromRequest(s.cfg.HTTP, req)
+	// M17-19: the app's bridge config may declare an apiPath for its token
+	// API; when present it is the session's base path (the bridge itself
+	// applies it to ApiSession requests). The request host remains the base
+	// path for apps that do not configure one.
+	if apiPath := s.grainAPIPath(auth.grainID); apiPath != "" {
+		wsp.BasePath = apiPath
+	}
 	sess := session.GrainSession{
 		GrainID:   auth.grainID,
 		SessionID: []byte("apitoken:" + auth.hashHex),
 		AccountID: string(auth.token.AccountID),
 		TabID:     "apitoken-" + apiTokenIDPrefix(auth.token.TokenHash),
 	}
-	opts := webSessionOptions{}
+	opts := webSessionOptions{
+		apiSession:    true,
+		remoteAddress: apiTokenRemoteAddress(req),
+	}
 	if auth.token.GrainID != "" {
 		// A grain-scoped token's stored set is the authority (R1); an
 		// account-wide token has no fixed set and uses the live grant (R3).
