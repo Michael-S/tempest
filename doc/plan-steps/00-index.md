@@ -210,7 +210,7 @@ name; look the table up in the migration that creates it.
 | `M17-16` | implemented |
 | `M17-17` | implemented |
 | `M17-18` | implemented |
-| `M17-19` | planned |
+| `M17-19` | implemented |
 | `M17-20` | planned |
 | `M17-21` | planned |
 | `M17-22` | planned |
@@ -3656,7 +3656,8 @@ Ordering notes:
   change, so no importer mapping. `doc/develop/api-compat.md`,
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
   **`M17-17` followed it (below); `M17-18` followed it (implemented below);
-  `M17-19` is next in plan order.** See `M17-16`'s Implementation notes.
+  `M17-19` followed it (implemented below); `M17-20` is next in plan order.**
+  See `M17-16`'s Implementation notes.
 - `M17-17` (multi-view keyring model) is implemented and was next in plan order
   once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
   `isRoot`, `createdAt` and `updatedAt` to `keyringEntries`, backfills them
@@ -3678,7 +3679,8 @@ Ordering notes:
   four mutations. `make build`, `./scripts/run-tests.sh` and
   `./scripts/doc-check.sh` pass; see `M17-17`'s Implementation notes.
   Next free migration version is **26**; `M17-18` followed it (implemented
-  below); `M17-19` is next in plan order.
+  below); `M17-19` followed it (implemented below); `M17-20` is next in plan
+  order.
 - `M17-18` (multi-view shell list and sharing UI) is implemented and was next in
   plan order once `M17-17` merged. `cookie.GrainSession.viewId @5` carries a
   saved view id; `GET /shell/api/grains` keeps `grains`/`trashed` and adds
@@ -3724,6 +3726,50 @@ Ordering notes:
   caller's keyring entry/sturdyRef, revokes M17-16 capabilities and notifies
   `MainView.drop` only at zero remaining refs; root rename/drop refused). No
   database migration; next free migration version stays **26**.
+- `M17-19` (ApiSession and legacy WebKey compatibility) is implemented and was
+  next in plan order once `M17-18` merged. API token sessions now ask
+  `UiView.newSession` for the `ApiSession` session type with `ApiSession.Params`
+  (`remoteAddress` from the real peer only under `X-Sandstorm-Passthrough:
+  address`), use the package's `BridgeConfig.apiPath` as the session base path,
+  and retry as `WebSession` with `basePath = "https://sandbox"` when the app
+  refuses (matching Sandstorm's gateway). `API_TOKEN_LEGACY_AUTH` (new bool
+  setting, default false, live) gates HTTP `Basic` (token as password) and the
+  legacy `/.sandstorm-token/<token>/<path>` prefix on token hosts only; the
+  presented token must match the host label and be host delivery, the prefix is
+  stripped with the query preserved, the root host accepts neither form and no
+  query-string token exists. Refused token calls write one `apitoken.denied`
+  audit row (target = token's full sha256 hex when resolved, else empty; detail
+  = reason + method + path; never the raw token). Consumer-side powerbox
+  `ApiSession` exposure is implemented through `SandstormApi.save`/`restore`:
+  `save` recognises a claimed `apiSessionImpl` by brand (including through the
+  claim's `tiedHook`), records a `system.PlatformObjectId` struct (`magic` +
+  per-capability nonce, appended in `internal/capnp/system.capnp`) in
+  `sturdyRefs.objectId` and keeps the live client in a per-server registry keyed
+  by nonce; `restore` returns it through a revocable membrane without calling
+  `MainView.restore`; drop, grain revocation/teardown and server shutdown
+  release it. Saved platform capabilities are live-only (not persistent across a
+  restart). Deviations: no capnp token/grain-list/session endpoint was invented
+  (upstream has none; token requests to `/_capnp-api` stay 404, now also after a
+  stripped legacy prefix); the legacy form is Basic + path prefix rather than a
+  query parameter; the WebSession fallback triggers on any app refusal (upstream
+  catch-all) not only `Unimplemented`, so a real bridge without `apiPath` keeps
+  working. Tests are the ten named in the step (`apitoken_apisession_test.go`)
+  plus four platform save/restore tests (`platform_saved_test.go`); existing
+  revoked/expired/disabled/permission-cap token tests cover the rest. No
+  database migration. `doc/develop/api-compat.md`, `doc/powerbox.md`,
+  `doc/configure.md` and `env.sh.example` were updated in the code commit.
+  Next free migration version is **26**; `M17-20` is next in plan order.
+- M17-19 resolved choices (formerly in `design_choices.md`, now folded into
+  `M17-19-api-session-and-webkey-compatibility.md`; the handoff was applied and
+  deleted), all using the recorded recommendations: (1) implement Sandstorm's
+  legacy HTTP WebKey transports plus the `ApiSession` session type rather than
+  inventing a Tempest-only token-authenticated capnp endpoint; (2) make claimed
+  powerbox `ApiSession` capabilities saveable/restorable through
+  `SandstormApi.save`/`restore` so the real `sandstorm-http-bridge` bearer proxy
+  flow works unchanged; (3) one live bool setting `API_TOKEN_LEGACY_AUTH`
+  (default false) gating Basic + `/.sandstorm-token/` on token hosts only, with
+  one `apitoken.denied` audit row per refusal and no query-string token; (4) the
+  conditional capnp `ApiSessionService` schema question did not apply.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol

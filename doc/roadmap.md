@@ -21,8 +21,11 @@ timeout controls and status), `M17-12` (full powerbox provider parity:
 provider sessions, create-new/offer/manifest-API sources, quality/specificity
 matching), `M17-13` (cross-grain powerbox offers and claim attenuation),
 `M17-14` (`SandstormApi.shareCap` membrane), `M17-15` (Identity capability
-handoff to app sessions) and `M17-16` (prompt revocation of capabilities on
-already-open app connections) are implemented and the rest is
+handoff to app sessions), `M17-16` (prompt revocation of capabilities on
+already-open app connections), `M17-17`/`M17-18` (per-view keyring rows and the
+multi-view shell list/sharing UI) and `M17-19` (legacy ApiSession session type,
+legacy WebKey delivery and consumer-side powerbox ApiSession exposure) are
+implemented and the rest is
 not implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
@@ -103,8 +106,11 @@ Implemented app-facing platform features (see `doc/develop/api-compat.md`):
 Known app-facing gaps (tracked in `doc/develop/api-compat.md`):
 
 - Generic `SessionContext.request` (unimplemented by design) and cross-grain
-  powerbox offers; consumer-side HTTP exposure of `ApiSession` (provider-side
-  dispatch is implemented in M17-12).
+  powerbox offers are unsupported; consumer-side HTTP exposure of `ApiSession`
+  is implemented (provider-side dispatch in M17-12, save/restore bridge flow in
+  M17-19), while legacy WebKey delivery (`Basic`, `/.sandstorm-token/`) stays
+  behind the default-off `API_TOKEN_LEGACY_AUTH` setting and legacy share-link
+  WebKeys and query-string tokens are unsupported.
 - Powerbox claim attenuation is partial and mints no SturdyRef; apps persist
   with `SandstormApi.save`.
 - `IpNetwork.getUdpPort` (UDP).

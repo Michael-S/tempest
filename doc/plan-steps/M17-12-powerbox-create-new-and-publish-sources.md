@@ -74,7 +74,8 @@ file; all use the recorded recommendations):
    (Design A below).
 2. Manifest `PowerboxApi` dispatch is provider-side only in this step: an
    in-process `ApiSession` capability wrapping the provider grain's
-   `WebSession`; consumer-side HTTP exposure stays with M17-19.
+   `WebSession`; consumer-side HTTP exposure was left to M17-19 and is now
+   implemented (see `M17-19`'s Implementation notes).
 3. Provider metadata is read on demand from stored manifests and cached
    `GrainViewInfo` (no new table, no startup registry, no refresh hooks).
 4. The shell-bridge JSON candidates carry choice labels/actions/quality, and
@@ -292,7 +293,8 @@ R6. Implement create-new and offer-provider flows, and manifest `PowerboxApi`
        proxy so all methods share it), and keeps the API path as declared by
        the manifest (no rewrites);
      - the consumer-side HTTP exposure of that capability (an app's bridge
-       routing outbound HTTP requests to an `ApiSession`) stays with M17-19;
+       routing outbound HTTP requests to an `ApiSession`) was left to M17-19
+       and is now implemented (see `M17-19`'s Implementation notes);
        record this limitation in `doc/powerbox.md` and
        `doc/develop/api-compat.md`;
    - failures return a sanitized error without leaking capability ids or
@@ -308,7 +310,8 @@ R8. Add tests for lookup/matching, provider selection, fulfillRequest,
    cancel cleanup, and capability release on expiry/shutdown. Update
    `doc/powerbox.md`, `doc/develop/api-compat.md` and developer packaging
    notes as needed (including the explicit omitted identity/email/
-   web-publishing sources and the M17-19 consumer-side API limitation); no
+   web-publishing sources and the consumer-side API exposure that M17-19 has
+   since implemented); no
    capability or display info is logged raw.
 
 ## Design
@@ -514,8 +517,8 @@ Extend `internal/common/powerbox/match.go` (keep existing bool helpers):
   `claimRequest` flow. The existing container web-session proxy gains one
   additive option (`extraHeaders map[string]string`, or equivalent) so the
   wrapper's headers reach the app bridge; no parallel HTTP path is added.
-  Consumer-side HTTP transport of `ApiSession` stays with M17-19 and is
-  documented as the remaining gap.
+  Consumer-side HTTP transport of `ApiSession` was left to M17-19 and is now
+  implemented (see `M17-19`'s Implementation notes).
 
 ### Shell dialog (resolved choices 4, 8)
 
@@ -625,8 +628,8 @@ migration: provider metadata is read on demand from the imported manifest, so
 no new `M7-05a` mapping row and no new fixture assertion are needed. Update
 the `doc/develop/api-compat.md` capability table row for powerbox sources to
 state that provider metadata comes from imported manifests while provider
-sessions and provider-side ApiSession are live-only and consumer HTTP exposure
-waits for M17-19.
+sessions and provider-side ApiSession are live-only; consumer HTTP exposure
+was implemented in M17-19.
 
 ## Definition of done
 
@@ -741,8 +744,8 @@ Deviations (numbered):
    `X-Sandstorm-Permissions` through `WebSession.Context.additionalHeaders`;
    there was no pre-existing container web-session proxy, so the wrapper's
    methods build a forwarded call per method (copy params into the new call's
-   message, add headers, relay results). Consumer-side HTTP exposure stays
-   M17-19 as planned.
+   message, add headers, relay results). Consumer-side HTTP exposure was left
+   to M17-19 and is now implemented.
 8. **Offer provider `fulfillRequest`** accepts the capability via
    `resolveShellOffer` `"add"` (adds no new action parameter), consumes the
    original offer and closes the provider session.
