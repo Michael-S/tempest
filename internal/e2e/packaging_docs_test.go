@@ -79,9 +79,38 @@ func goEnv(name string) string {
 // verifies the signed package, installs it through the shell API, creates a
 // grain and opens it.
 func TestDocsPackagingWalkthrough(t *testing.T) {
-	for _, tool := range []string{"spk", "go"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("%s is not on PATH: install the Sandstorm spk tool (and capnp) to run the packaging doc test; `make test-app` uses the same tool (see doc/develop/testing.md)", tool)
+	// Prefer the Tempest spk CLI built by `make build` (`_build/spk`); fall
+	// back to a Sandstorm spk on PATH for older checkouts.
+	spkDir := ""
+	if abs, err := filepath.Abs("../../_build/spk"); err == nil {
+		if _, err := os.Stat(abs); err == nil {
+			spkDir = filepath.Dir(abs)
+		}
+	}
+	if spkDir == "" {
+		if _, err := exec.LookPath("spk"); err != nil {
+			t.Skipf("neither _build/spk nor a spk on PATH is available: run `make build` (or install the Sandstorm spk tool) to run the packaging doc test; see doc/develop/testing.md")
+		}
+	} else {
+		for _, tool := range []string{"capnp", "go"} {
+			if _, err := exec.LookPath(tool); err != nil {
+				t.Skipf("%s is not on PATH: Tempest's spk needs capnp and go for the packaging doc test; see doc/develop/testing.md", tool)
+			}
+		}
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skipf("go is not on PATH: the packaging doc test builds the documented hello app")
+	}
+	sandstormInclude := os.Getenv("SANDSTORM_INCLUDE")
+	if sandstormInclude == "" && spkDir != "" {
+		for _, candidate := range []string{"/opt/sandstorm/latest/usr/include"} {
+			if _, err := os.Stat(filepath.Join(candidate, "sandstorm", "package.capnp")); err == nil {
+				sandstormInclude = candidate
+				break
+			}
+		}
+		if sandstormInclude == "" {
+			t.Skipf("no Sandstorm schema include directory found for Tempest's spk; set SANDSTORM_INCLUDE to a directory containing sandstorm/package.capnp")
 		}
 	}
 
@@ -104,9 +133,17 @@ func TestDocsPackagingWalkthrough(t *testing.T) {
 	home := filepath.Join(root, "home")
 	require.NoError(t, os.MkdirAll(home, 0o700))
 	env := make([]string, 0, len(os.Environ())+3)
+	pathValue := os.Getenv("PATH")
+	setInclude := sandstormInclude != "" && os.Getenv("SANDSTORM_INCLUDE") == ""
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		if name == "HOME" || name == "GOCACHE" {
+			continue
+		}
+		if name == "PATH" && spkDir != "" {
+			continue
+		}
+		if name == "SANDSTORM_INCLUDE" && setInclude {
 			continue
 		}
 		env = append(env, kv)
@@ -114,6 +151,14 @@ func TestDocsPackagingWalkthrough(t *testing.T) {
 	env = append(env, "HOME="+home)
 	if cache := goEnv("GOCACHE"); cache != "" {
 		env = append(env, "GOCACHE="+cache)
+	}
+	if spkDir != "" {
+		// Put Tempest's built spk first on PATH so the script's literal
+		// `spk` commands exercise it rather than a Sandstorm install.
+		env = append(env, "PATH="+spkDir+":"+pathValue)
+	}
+	if setInclude {
+		env = append(env, "SANDSTORM_INCLUDE="+sandstormInclude)
 	}
 
 	cmd := exec.Command("bash", "-euo", "pipefail", "-c", script)

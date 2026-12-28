@@ -300,7 +300,11 @@ func tempestVersionFromJSON(data []byte) (string, error) {
 // tempestBinLinkTarget returns the relative target for the stable
 // <bindir>/tempest symlink: ../latest/tempest for the default prefix.
 func tempestBinLinkTarget(c Config) (string, error) {
-	return filepath.Rel(c.Bindir, c.latestLink()+"/tempest")
+	return binLinkTarget(c, "tempest")
+}
+
+func binLinkTarget(c Config, name string) (string, error) {
+	return filepath.Rel(c.Bindir, c.latestLink()+"/"+name)
 }
 
 // installSymlink atomically points path at target, creating parent

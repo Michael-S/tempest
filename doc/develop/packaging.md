@@ -5,13 +5,28 @@ package archive wrapped in the Sandstorm magic number and xz compression. The
 format and signing are Sandstorm's; `capnp/package.capnp` in this repository
 (same schema as Sandstorm's `package.capnp`) defines every field.
 
-The `spk` command is **not shipped by Tempest**. Build or package apps with the
-Sandstorm `spk` tool from a Sandstorm installation or source tree (the reference
-checkout ships it at `bundle/bin/spk`). Tempest uses the format through
-`pkg/exp/spk`, a Go library (`PackInto`, `GenerateKey`, `LoadKeyring`,
-`VerifySignature`, `Unpack`, `ReadPackageDefinition`) rather than a CLI; the
-server verifies every uploaded `.spk` with it. Do not expect the `spk`
-subcommands below to exist in a Tempest binary.
+Tempest ships its own `spk` CLI for the local keyring and package-authoring
+workflow. `make build` builds it as `_build/spk` and `make install` installs it
+as `<bindir>/spk` beside `tempest`. It implements `init`, `keygen`, `listkeys`,
+`getkey`, `pack`, `verify` and `unpack`, using the same `pkg/exp/spk` library
+as the server, which verifies every uploaded `.spk`. The development and
+publish authoring commands are deferred to a later parity step and are not part
+of this CLI. There is no **spk sign** command and none will be added: `pack`
+signs as it packs, as in Sandstorm's tool.
+
+Tempest's `spk` signs packages with your local keyring and produces standard
+Sandstorm `.spk` files that Tempest (and Sandstorm's verifier) accept. It
+cannot sign apps for the legacy Sandstorm market: publishing there requires
+Sandstorm's own submission and signing process/key.
+
+`pack` needs the `capnp` compiler on `PATH` to evaluate
+`sandstorm-pkgdef.capnp`. The package definition imports
+`/sandstorm/package.capnp`, so it also needs a Sandstorm schema include
+directory: pass `-I DIR`, set `SANDSTORM_INCLUDE=DIR`, or have a Sandstorm
+install at `/opt/sandstorm`. Copying a package that lists
+`sandstorm-http-bridge` also needs the bridge binary; set
+`SANDSTORM_HTTP_BRIDGE=/path/to/sandstorm-http-bridge` when it is not found
+next to the include directory, on `PATH`, or in the standard Sandstorm install.
 
 ## Layout, keys, and signing
 
@@ -99,6 +114,13 @@ spk verify hello.spk
 spk unpack hello.spk /tmp/hello-unpacked
 ```
 
+`spk verify` prints a JSON document with the app id (`appId`), package id
+(`packageId`, the first 128 bits of the package file's SHA-256) and the
+manifest metadata (`title`, `version`, `marketingVersion`, `metadata`). It
+checks the signature without extracting the package; `spk unpack` checks the
+same signature, extracts the archive to the output directory (derived by
+stripping `.spk` when omitted), and prints the app id.
+
 The server repeats signature and API-range verification at install time:
 an edited archive, a signature by a different key, or a manifest
 `minApiVersion`/`maxApiVersion` range that does not include 0 is refused.
@@ -159,13 +181,13 @@ Build and pack it with:
 make test-app
 ```
 
-This builds the Go binaries (including `_build/test-app`), then runs `spk pack`
-in `cmd/test-app` and writes `_build/test-app.spk`; it also writes
-`_build/test-app-v2.spk`, the same app with `appVersion = 1` signed by the same
-keyring, for the update test journey. `make test-app` prints the app id (the
-base32 public key) and requires `spk` on `PATH`. If `spk` cannot resolve the
-absolute import `/sandstorm/package.capnp`, point it at a Sandstorm source
-tree's schema include directory:
+This builds the Go binaries (including `_build/test-app` and `_build/spk`),
+then runs Tempest's `spk pack` in `cmd/test-app` and writes
+`_build/test-app.spk`; it also writes `_build/test-app-v2.spk`, the same app
+with `appVersion = 1` signed by the same keyring, for the update test journey.
+`make test-app` prints the app id (the base32 public key). It needs `capnp`,
+`SANDSTORM_HTTP_BRIDGE` (or a Sandstorm install at `/opt/sandstorm`), and a
+schema include directory for the absolute import `/sandstorm/package.capnp`:
 
 ```sh
 SANDSTORM_INCLUDE=$HOME/src/sandstorm_code/bundle/usr/include make test-app
@@ -175,10 +197,11 @@ SANDSTORM_INCLUDE=$HOME/src/sandstorm_code/bundle/usr/include make test-app
 
 This walkthrough is executed by `TestDocsPackagingWalkthrough` in `internal/e2e`
 (see [Testing](testing.md)); it writes the program below, builds and packs it
-with the real Sandstorm `spk`, verifies the signature, installs the `.spk`
-through the shell's `installPackage` API, and opens a grain. Run it on a host
-with `spk` and `capnp` on `PATH` (and `SANDSTORM_INCLUDE` set when `spk` has no
-Sandstorm install to find `package.capnp` in).
+with Tempest's `spk` (`_build/spk`, falling back to a `spk` on `PATH`),
+verifies the signature, installs the `.spk` through the shell's `installPackage`
+API, and opens a grain. Run it on a host with `capnp` on `PATH`, a
+`sandstorm-http-bridge` binary, and a Sandstorm schema include directory
+(`SANDSTORM_INCLUDE`; see the note above).
 
 Save this program as `hello/main.go`:
 
@@ -216,9 +239,9 @@ and writes `sandstorm-pkgdef.capnp` whose start command is
 `["/sandstorm-http-bridge", "8000", "--", "/hello"]`. `spk pack` resolves the
 `hello` binary and the bridge from the source map and signs the archive. Every
 entry in `sandstorm-files.list` that is not in the source tree (`proc/cpuinfo`,
-`sandstorm-http-bridge-config`, `sandstorm-manifest`) is synthesized by the
-packer. `spk verify` prints the app id, which is also the `id` in the generated
-`pkgdef`.
+`sandstorm-http-bridge`, `sandstorm-http-bridge-config`, `sandstorm-manifest`)
+is synthesized by the packer. `spk verify` prints a JSON report whose `appId`
+is also the `id` in the generated `pkgdef`.
 
 Install the result on a running server from the shell's Apps page (create a
 grain with the **instance** action and open it; it should answer

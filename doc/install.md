@@ -42,8 +42,14 @@ The download is about 130 MiB. Any recent kernel source tree works; 6.3.1 is
 the version CI pins. The `sha256sum -c` step checks the tarball before
 unpacking it.
 
-`spk` (from a Sandstorm install or source tree) is only needed for
-`make test-app`, not for building or installing the server.
+Tempest builds its own `spk` CLI as part of `make build` and installs it beside
+`tempest`. `make test-app` uses it; packing the test app also needs a Sandstorm
+schema include directory (`SANDSTORM_INCLUDE`, or a Sandstorm install at
+`/opt/sandstorm`) and a `sandstorm-http-bridge` binary (from a Sandstorm
+install or source tree; point `SANDSTORM_HTTP_BRIDGE` at it when it is not
+found automatically). None of these are needed to build or install the server
+itself, only to build the test packages. See
+[Packaging apps](develop/packaging.md).
 
 The generated systemd unit uses `Delegate=yes` and `DelegateSubgroup=supervisor`
 so systemd can delegate the service's own cgroup to the `sandstorm` user; that

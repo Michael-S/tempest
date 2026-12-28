@@ -419,6 +419,7 @@ func buildGo(r *BuildRecord) error {
 		{"tempest-grain-agent", true},
 		{"test-app", true},
 		{"tempest-release-key", false},
+		{"spk", false},
 	}
 	for _, exe := range exes {
 		err := compileGoExe(exe.name, exe.static)
@@ -500,7 +501,18 @@ func testAppSpkArgs() []string {
 }
 
 func buildTestSpk() error {
-	return runInDir("cmd/test-app", "spk", testAppSpkArgs()...)
+	return runInDir("cmd/test-app", testAppSpkBinary(), testAppSpkArgs()...)
+}
+
+// testAppSpkBinary returns the built Tempest spk CLI used for make test-app.
+// It is resolved to an absolute path because the command runs with cmd/test-app
+// as its working directory.
+func testAppSpkBinary() string {
+	path, err := filepath.Abs("_build/spk")
+	if err != nil {
+		return "_build/spk"
+	}
+	return path
 }
 
 // testAppV2SpkArgs is the spk argument list for the staged v2 test app
@@ -565,7 +577,7 @@ func buildTestSpkV2() error {
 			return err
 		}
 	}
-	return runInDir(stage, "spk", testAppV2SpkArgs()...)
+	return runInDir(stage, testAppSpkBinary(), testAppV2SpkArgs()...)
 }
 
 // Run configure if its outputs aren't already present.
@@ -648,10 +660,14 @@ func run(args ...string) {
 		installExe(c, "tempest-sandbox-launcher", versionDir,
 			"cap_sys_admin,cap_net_admin,cap_mknod+ep")
 		installExe(c, "tempest-grain-agent", versionDir, "")
+		installExe(c, "spk", versionDir, "")
 		chkfatal(installSymlink(stagedPath(c.latestLink()), releaseName(version)))
 		binTarget, err := tempestBinLinkTarget(c)
 		chkfatal(err)
 		chkfatal(installSymlink(stagedPath(c.Bindir+"/tempest"), binTarget))
+		spkTarget, err := binLinkTarget(c, "spk")
+		chkfatal(err)
+		chkfatal(installSymlink(stagedPath(c.Bindir+"/spk"), spkTarget))
 		uid := getUid(c.User)
 		gid := getGid(c.Group)
 		chkfatal(installStateDirs(c, uid, gid))

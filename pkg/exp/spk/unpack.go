@@ -52,14 +52,24 @@ type ExtractedPackageMetadata struct {
 // This may create other temporary files under tmpDir, which are deleted before the
 // function returns.
 func Unpack(tmpDir string, r io.Reader) (ExtractedPackageMetadata, error) {
+	return readAndVerify(tmpDir, r, true)
+}
+
+// Verify checks the signature and reads the manifest of an spk from r without
+// unpacking its files. ExtractedPackageMetadata.Dir is empty on success.
+func Verify(tmpDir string, r io.Reader) (ExtractedPackageMetadata, error) {
+	return readAndVerify(tmpDir, r, false)
+}
+
+func readAndVerify(tmpDir string, r io.Reader, extract bool) (ExtractedPackageMetadata, error) {
 	return exn.Try(func(throw exn.Thrower) ExtractedPackageMetadata {
 		dir, err := os.MkdirTemp(tmpDir, "unpack-spk-*")
 		throw(err)
 		// On failure remove everything we created; on success the caller takes
-		// ownership of dest (meta.Dir) and we only remove the scratch files.
-		success := false
+		// ownership of dest (meta.Dir) for Unpack, and we only remove scratch files.
+		keepDir := false
 		defer func() {
-			if success {
+			if keepDir {
 				_ = os.RemoveAll(filepath.Join(dir, "tmp"))
 				return
 			}
@@ -126,7 +136,9 @@ func Unpack(tmpDir string, r io.Reader) (ExtractedPackageMetadata, error) {
 
 		archive, err := spk.ReadRootArchive(archiveMsg)
 		throw(err)
-		throw(unpackArchive(dest, archive))
+		if extract {
+			throw(unpackArchive(dest, archive))
+		}
 		pkgHash := ([sha256.Size]byte)(hr.Hash.Sum(nil))
 
 		// Get the manifest:
@@ -163,13 +175,16 @@ func Unpack(tmpDir string, r io.Reader) (ExtractedPackageMetadata, error) {
 			manifest, err := spk.ReadRootManifest(msg)
 			throw(err)
 
-			success = true
-			return ExtractedPackageMetadata{
-				Dir:      dest,
+			meta := ExtractedPackageMetadata{
 				AppID:    appID,
 				Hash:     pkgHash,
 				Manifest: manifest,
 			}
+			if extract {
+				keepDir = true
+				meta.Dir = dest
+			}
+			return meta
 		}
 		throw(errors.New("package is missing manifest"))
 		panic("unreachable")

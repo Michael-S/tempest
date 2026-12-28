@@ -1,6 +1,7 @@
 package spk
 
 import (
+	"io"
 	"os"
 	"os/exec"
 
@@ -27,6 +28,14 @@ const (
 //
 // ReadPackageDefinition("sandstorm-pkgdef.capnp", "pkgdef", []string{SandstormCapnpPath})
 func ReadPackageDefinition(file, variable string, extraPaths []string) (spk.PackageDefinition, error) {
+	return ReadPackageDefinitionWithStderr(file, variable, extraPaths, os.Stderr)
+}
+
+// ReadPackageDefinitionWithStderr is ReadPackageDefinition with an explicit
+// stderr sink for the capnp compiler's diagnostics.
+func ReadPackageDefinitionWithStderr(
+	file, variable string, extraPaths []string, stderr io.Writer,
+) (spk.PackageDefinition, error) {
 	empty := spk.PackageDefinition{} // return on errors
 
 	args := []string{"eval", "--binary"}
@@ -35,7 +44,7 @@ func ReadPackageDefinition(file, variable string, extraPaths []string) (spk.Pack
 	}
 	args = append(args, file, variable)
 	cmd := exec.Command("capnp", args...)
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = stderr
 	pkgDefBytes, err := cmd.Output()
 	if err != nil {
 		return empty, err

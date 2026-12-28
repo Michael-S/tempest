@@ -17,4 +17,5 @@ go test "$@" \
 	./cmd/tempest/... \
 	./cmd/tempest-make-invite/... \
 	./cmd/tempest-dev-login/... \
-	./cmd/tempest-release-key/...
+	./cmd/tempest-release-key/... \
+	./cmd/spk/...

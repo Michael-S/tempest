@@ -34,8 +34,8 @@ workflow deliberately has no `pull_request` trigger.
 ### `unit`
 
 Installs the build toolchain with `scripts/ci-install-tools.sh` (Go 1.27.5,
-`capnpc-go` matching `go.mod`, `spk` from a pinned Sandstorm
-bundle, and `bpf_asm` built from the Linux 6.3.1 source tree), then runs:
+`capnpc-go` matching `go.mod`, the Sandstorm bridge/schema bundle, and
+`bpf_asm` built from the Linux 6.3.1 source tree), then runs:
 
 ```sh
 make build
@@ -60,11 +60,13 @@ The toolchain is cached: Go modules and the user-local toolchain
 `~/.local/share/tempest-ci`) under a key hashed from
 `scripts/ci-install-tools.sh` and `go.mod`. `bpf_asm` is cached in its own
 entry keyed by the runner's kernel release (`uname -r`), not by commit, because
-it is the slow part and only changes when the kernel changes. `spk` comes from
-Sandstorm bundle build 308 (`https://dl.sandstorm.io/sandstorm-308.tar.xz`):
-only the `sandstorm` binary (installed as `spk`), `bin/sandstorm-http-bridge`,
-and `usr/include` are unpacked; `spk` needs the bridge binary beside its own
-path and `SANDSTORM_INCLUDE` points at the unpacked package schemas.
+it is the slow part and only changes when the kernel changes. The Sandstorm
+schema include directory and `sandstorm-http-bridge` come from Sandstorm bundle
+build 308 (`https://dl.sandstorm.io/sandstorm-308.tar.xz`): the bundle's
+`sandstorm` binary is installed as `spk` for compatibility, `bin/sandstorm-http-bridge`
+is installed beside it, and `usr/include` holds the package schemas;
+`SANDSTORM_INCLUDE` points at the unpacked schemas. Tempest's own `spk` built by
+`make build` is what `make test-app` and the packaging docs test run.
 
 ### `lint`
 
@@ -335,8 +337,8 @@ cd /opt/tempest-src
 sudo TEMPEST_CI_PREFIX=/usr/local ./scripts/ci-install-tools.sh
 ```
 
-This installs Go into `/usr/local/go`, `capnpc-go`, `spk`,
-`sandstorm-http-bridge` into `/usr/local/bin`,
+This installs Go into `/usr/local/go`, `capnpc-go`, the Sandstorm bundle's
+`spk` and `sandstorm-http-bridge` into `/usr/local/bin`,
 `bpf_asm` into `/usr/local/ci-bpf/bpf_asm`, and the Sandstorm schemas into
 `/usr/local/share/tempest-ci/sandstorm-308/usr/include` (the workflow sets
 `SANDSTORM_INCLUDE` to that path).

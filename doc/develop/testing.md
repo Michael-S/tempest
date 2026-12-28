@@ -10,8 +10,8 @@ developer loop stays fast.
 ```
 
 `run-tests.sh` runs `go test` over `internal/server`, `internal/common`,
-`internal/make`, `internal/browser/intl`, `pkg`, `cmd/tempest`, and the CLI
-helpers. The JavaScript shell's tests run under Node via
+`internal/make`, `internal/browser/intl`, `pkg`, `cmd/tempest`, `cmd/spk`, and
+the CLI helpers. The JavaScript shell's tests run under Node via
 `scripts/run-js-tests.sh` (below); `make build` no longer needs a Go/WASM
 toolchain.
 
@@ -197,13 +197,16 @@ the real-app tests, and they skip with the reason.
 
 `doc/develop/packaging.md` has a from-scratch walkthrough that is executed by
 `TestDocsPackagingWalkthrough` in `internal/e2e`: it extracts the walkthrough's
-Go program and shell block from the page, runs the real `spk init`/`spk pack`/
+Go program and shell block from the page, runs Tempest's built `_build/spk` (or
+a `spk` on `PATH` if the built binary is absent) for the `spk init`/`spk pack`/
 `spk verify` commands in a temporary app directory (with an isolated `HOME` so
 the developer keyring is not touched), installs the resulting `.spk` through the
 shell's `installPackage` API, creates a grain and opens it. The test runs in
-`scripts/run-e2e.sh`; it skips with remediation when `spk`, `capnp` or `go` is
-not on `PATH` (on a host without a Sandstorm install, set `SANDSTORM_INCLUDE` as
-described in [Packaging apps](packaging.md)). The app execution is the
+`scripts/run-e2e.sh`; it skips with remediation when the tools it needs are not
+available: `go`, and for Tempest's `spk`, `capnp` plus a Sandstorm schema
+include directory and `sandstorm-http-bridge` (set `SANDSTORM_INCLUDE` and
+`SANDSTORM_HTTP_BRIDGE` as described in [Packaging apps](packaging.md)). The
+app execution is the
 in-process double shared by the core journeys; the real sandbox stays in the
 privileged suite.
 
