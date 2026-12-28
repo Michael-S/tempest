@@ -24,6 +24,7 @@ import (
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/config"
 	"zenhack.net/go/tempest/internal/server/database"
+	"zenhack.net/go/tempest/internal/server/session"
 	"zenhack.net/go/tempest/internal/server/tokenutil"
 )
 
@@ -55,8 +56,125 @@ const (
 	auditActionOrgUpdate       = "org.update"
 	auditActionOrgDelete       = "org.delete"
 	auditActionOrgMemberRemove = "org.member.remove"
+	auditActionOrgMemberReadd  = "org.member.readd"
 	auditActionOrgBranding     = "org.branding"
+	// M17-25: server-admin designation and removal of organization admins.
+	auditActionOrgAdminAdd    = "org.admin.add"
+	auditActionOrgAdminRemove = "org.admin.remove"
 )
+
+// writeOrgAudit appends an organization-scoped audit row inside the caller's
+// transaction. The organization id goes in auditLog.orgId as well as the
+// detail, so an org admin's audit view can be filtered to their orgs and the
+// row still records the scope in its actor/org/action triple.
+func (s *server) writeOrgAudit(tx database.Tx, actor types.AccountID, orgID, action, target, detail string) error {
+	return tx.WriteAudit(database.AuditEntry{
+		At:     time.Now(),
+		Actor:  actor,
+		OrgID:  orgID,
+		Action: action,
+		Target: target,
+		Detail: detail,
+	})
+}
+
+// canAdminOrg reports whether accountID may administer orgID: either a server
+// admin or a designated organization admin of that organization (M17-25). It
+// is the shared predicate every org route uses; it reads both facts from the
+// database on the caller's transaction, never from a client flag.
+func canAdminOrg(tx database.Tx, accountID types.AccountID, orgID string) (bool, error) {
+	err := authorizeAdmin(tx, accountID)
+	if err == nil {
+		return true, nil
+	}
+	if !errors.Is(err, ErrAdminRequired) {
+		return false, err
+	}
+	return tx.IsOrgAdmin(orgID, accountID)
+}
+
+// callerIsServerAdmin reports whether accountID currently has the server-admin
+// role, without failing for ordinary users.
+func callerIsServerAdmin(tx database.Tx, accountID types.AccountID) (bool, error) {
+	err := authorizeAdmin(tx, accountID)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, ErrAdminRequired) {
+		return false, nil
+	}
+	return false, err
+}
+
+// orgAdminScope is the resolved organization-administration scope of a
+// request: a server admin sees every org, an org admin sees only the orgs they
+// administer.
+type orgAdminScope struct {
+	isServerAdmin bool
+	orgIDs        map[string]bool
+	orgs          []database.Org
+}
+
+// requireOrgAdmin resolves the caller's session and allows either a server
+// admin or an org admin of at least one organization (M17-25). Server-admin
+// pages keep using requireAdmin; this guard is only for organization-scoped
+// routes and the audit view.
+func (s *server) requireOrgAdmin(w http.ResponseWriter, req *http.Request) (session.UserSession, types.AccountID, orgAdminScope, bool) {
+	sess, accountID, ok := s.requireSession(w, req)
+	if !ok {
+		return sess, "", orgAdminScope{}, false
+	}
+	var scope orgAdminScope
+	tx, err := s.db.BeginTx(req.Context())
+	if err != nil {
+		s.log.Error("org admin check: beginning transaction", "error", err)
+		http.Error(w, "could not verify organization admin access", http.StatusInternalServerError)
+		return sess, "", orgAdminScope{}, false
+	}
+	defer tx.Rollback()
+	isServerAdmin, err := callerIsServerAdmin(tx, accountID)
+	if err != nil {
+		s.log.Error("org admin check: reading role", "error", err)
+		http.Error(w, "could not verify organization admin access", http.StatusInternalServerError)
+		return sess, "", orgAdminScope{}, false
+	}
+	if isServerAdmin {
+		scope.isServerAdmin = true
+		return sess, accountID, scope, true
+	}
+	orgs, err := tx.OrgsAdministeredBy(accountID)
+	if err != nil {
+		s.log.Error("org admin check: listing organizations", "error", err)
+		http.Error(w, "could not verify organization admin access", http.StatusInternalServerError)
+		return sess, "", orgAdminScope{}, false
+	}
+	if len(orgs) == 0 {
+		http.Error(w, "admin or organization admin access required", http.StatusForbidden)
+		return sess, "", orgAdminScope{}, false
+	}
+	scope.orgs = orgs
+	scope.orgIDs = make(map[string]bool, len(orgs))
+	for _, o := range orgs {
+		scope.orgIDs[o.ID] = true
+	}
+	return sess, accountID, scope, true
+}
+
+// authorizeOrgRoute checks that actor may administer orgID inside the given
+// transaction and writes 403 when not. Handlers call it after resolving the
+// org row, so every mutation re-checks the scope at write time.
+func authorizeOrgRoute(tx database.Tx, actor types.AccountID, orgID string, w http.ResponseWriter) bool {
+	allowed, err := canAdminOrg(tx, actor, orgID)
+	if err != nil {
+		http.Error(w, "could not verify organization admin access", http.StatusInternalServerError)
+		return false
+	}
+	if !allowed {
+		http.Error(w, "not an administrator of this organization", http.StatusForbidden)
+		return false
+	}
+	return true
+}
 
 // validOrgID reports whether id is safe to use as one path component. Org ids
 // are generated base64url, but the check keeps a crafted id from turning an
@@ -273,12 +391,16 @@ type adminOrgRow struct {
 
 type adminOrgsData struct {
 	CSRFToken string
+	CanCreate bool
+	Scoped    bool
 	Orgs      []adminOrgRow
 }
 
-// handleAdminOrgs implements GET /admin/orgs.
+// handleAdminOrgs implements GET /admin/orgs. A server admin sees every
+// organization and can create or delete them; an org admin sees only the
+// organizations they administer (M17-25 R3).
 func (s *server) handleAdminOrgs(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireAdmin(w, req)
+	sess, _, scope, ok := s.requireOrgAdmin(w, req)
 	if !ok {
 		return
 	}
@@ -297,13 +419,22 @@ func (s *server) handleAdminOrgs(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	orgs, err := tx.Orgs()
+	var orgs []database.Org
+	if scope.isServerAdmin {
+		orgs, err = tx.Orgs()
+	} else {
+		orgs = scope.orgs
+	}
 	if err != nil {
 		s.log.Error("admin orgs: listing", "error", err)
 		http.Error(w, "could not load the organizations page", http.StatusInternalServerError)
 		return
 	}
-	data := adminOrgsData{CSRFToken: csrfToken}
+	data := adminOrgsData{
+		CSRFToken: csrfToken,
+		CanCreate: scope.isServerAdmin,
+		Scoped:    !scope.isServerAdmin,
+	}
 	for _, org := range orgs {
 		members, err := tx.OrgMembers(org.ID)
 		if err != nil {
@@ -375,8 +506,8 @@ func (s *server) handleAdminCreateOrg(w http.ResponseWriter, req *http.Request) 
 		http.Error(w, "could not create the organization", http.StatusInternalServerError)
 		return
 	}
-	if err := s.writeAudit(tx, actor, auditActionOrgCreate, org.ID,
-		"domain="+domain); err != nil {
+	if err := s.writeOrgAudit(tx, actor, org.ID, auditActionOrgCreate, org.ID,
+		"org="+org.ID+" domain="+domain); err != nil {
 		s.log.Error("create org: audit", "error", err)
 		http.Error(w, "could not create the organization", http.StatusInternalServerError)
 		return
@@ -400,19 +531,31 @@ type adminOrgMemberRow struct {
 	Removed     bool
 }
 
-type adminOrgData struct {
-	CSRFToken   string
-	Org         database.Org
-	LogoURL     string
-	SplashURL   string
-	Members     []adminOrgMemberRow
-	PolicyOn    bool
-	MemberCount int
+type adminOrgAdminRow struct {
+	ID          string
+	DisplayName string
+	Handle      string
+	Email       string
 }
 
-// handleAdminOrg implements GET /admin/orgs/{id}.
+type adminOrgData struct {
+	CSRFToken       string
+	Org             database.Org
+	LogoURL         string
+	SplashURL       string
+	Members         []adminOrgMemberRow
+	OrgAdmins       []adminOrgAdminRow
+	PolicyOn        bool
+	MemberCount     int
+	CanEditIdentity bool
+	IsServerAdmin   bool
+}
+
+// handleAdminOrg implements GET /admin/orgs/{id}. Server admins and org admins
+// of this organization may load it; an org admin gets no identity/delete or
+// org-admin-designation controls (M17-25 R2/R3).
 func (s *server) handleAdminOrg(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireAdmin(w, req)
+	sess, actor, _, ok := s.requireOrgAdmin(w, req)
 	if !ok {
 		return
 	}
@@ -440,6 +583,15 @@ func (s *server) handleAdminOrg(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "could not load the organization", http.StatusInternalServerError)
 		return
 	}
+	if !authorizeOrgRoute(tx, actor, org.ID, w) {
+		return
+	}
+	isServerAdmin, err := callerIsServerAdmin(tx, actor)
+	if err != nil {
+		s.log.Error("admin org: reading role", "error", err)
+		http.Error(w, "could not load the organization", http.StatusInternalServerError)
+		return
+	}
 	members, err := tx.OrgMembers(org.ID)
 	if err != nil {
 		s.log.Error("admin org: listing members", "error", err)
@@ -447,9 +599,11 @@ func (s *server) handleAdminOrg(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	data := adminOrgData{
-		CSRFToken: csrfToken,
-		Org:       org,
-		PolicyOn:  org.DisallowOutsideCollaboration,
+		CSRFToken:       csrfToken,
+		Org:             org,
+		PolicyOn:        org.DisallowOutsideCollaboration,
+		CanEditIdentity: isServerAdmin,
+		IsServerAdmin:   isServerAdmin,
 	}
 	if org.LogoPath != "" {
 		data.LogoURL = s.cfg.HTTP.BaseURL() + "/org/logo?org=" + url.QueryEscape(org.ID)
@@ -478,12 +632,38 @@ func (s *server) handleAdminOrg(w http.ResponseWriter, req *http.Request) {
 			Removed:     m.Removed,
 		})
 	}
+	if isServerAdmin {
+		admins, err := tx.OrgAdmins(org.ID)
+		if err != nil {
+			s.log.Error("admin org: listing admins", "error", err)
+			http.Error(w, "could not load the organization", http.StatusInternalServerError)
+			return
+		}
+		for _, a := range admins {
+			handle := a.Account.Handle
+			if handle == "" {
+				handle = "—"
+			}
+			email := a.Account.Email
+			if email == "" {
+				email = "—"
+			}
+			data.OrgAdmins = append(data.OrgAdmins, adminOrgAdminRow{
+				ID:          string(a.Account.ID),
+				DisplayName: a.Account.DisplayName,
+				Handle:      handle,
+				Email:       email,
+			})
+		}
+	}
 	s.renderHTML(req, w, http.StatusOK, adminOrgTmpl, data)
 }
 
-// handleAdminUpdateOrg implements POST /admin/orgs/{id}.
+// handleAdminUpdateOrg implements POST /admin/orgs/{id}. An org admin may edit
+// the organization's terms/privacy links and outside-collaboration policy;
+// name and domain changes remain server-admin only (M17-25 R2/R3).
 func (s *server) handleAdminUpdateOrg(w http.ResponseWriter, req *http.Request) {
-	sess, actor, ok := s.requireAdmin(w, req)
+	sess, actor, _, ok := s.requireOrgAdmin(w, req)
 	if !ok {
 		return
 	}
@@ -491,17 +671,6 @@ func (s *server) handleAdminUpdateOrg(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 	id := mux.Vars(req)["id"]
-	name := strings.TrimSpace(req.FormValue("name"))
-	if name == "" || len(name) > orgMaxNameLen {
-		http.Error(w, "organization name is required and must be at most 128 characters",
-			http.StatusBadRequest)
-		return
-	}
-	domain, err := normalizeOrgDomain(req.FormValue("domain"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
 	tosURL, err := validOrgURL(req.FormValue("tosUrl"))
 	if err != nil {
 		http.Error(w, "terms of service: "+err.Error(), http.StatusBadRequest)
@@ -521,6 +690,39 @@ func (s *server) handleAdminUpdateOrg(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 	defer tx.Rollback()
+	existing, err := tx.OrgByID(id)
+	if errors.Is(err, database.ErrNoSuchOrg) {
+		http.Error(w, "no such organization", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		s.log.Error("update org: reading", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	if !authorizeOrgRoute(tx, actor, existing.ID, w) {
+		return
+	}
+	isServerAdmin, err := callerIsServerAdmin(tx, actor)
+	if err != nil {
+		s.log.Error("update org: reading role", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	name, domain := existing.Name, existing.Domain
+	if isServerAdmin {
+		name = strings.TrimSpace(req.FormValue("name"))
+		if name == "" || len(name) > orgMaxNameLen {
+			http.Error(w, "organization name is required and must be at most 128 characters",
+				http.StatusBadRequest)
+			return
+		}
+		domain, err = normalizeOrgDomain(req.FormValue("domain"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	if err := tx.UpdateOrg(database.Org{
 		ID:                           id,
 		Name:                         name,
@@ -539,8 +741,8 @@ func (s *server) handleAdminUpdateOrg(w http.ResponseWriter, req *http.Request) 
 		http.Error(w, "could not update the organization", http.StatusInternalServerError)
 		return
 	}
-	detail := fmt.Sprintf("domain=%s policy=%t", domain, policy)
-	if err := s.writeAudit(tx, actor, auditActionOrgUpdate, id, detail); err != nil {
+	detail := fmt.Sprintf("org=%s domain=%s policy=%t", id, domain, policy)
+	if err := s.writeOrgAudit(tx, actor, id, auditActionOrgUpdate, id, detail); err != nil {
 		s.log.Error("update org: audit", "error", err)
 		http.Error(w, "could not update the organization", http.StatusInternalServerError)
 		return
@@ -558,7 +760,7 @@ func (s *server) handleAdminUpdateOrg(w http.ResponseWriter, req *http.Request) 
 // field; the image is re-encoded as PNG and stored under orgsDir.
 func (s *server) handleAdminOrgBranding(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		sess, actor, ok := s.requireAdmin(w, req)
+		sess, actor, _, ok := s.requireOrgAdmin(w, req)
 		if !ok {
 			return
 		}
@@ -626,6 +828,9 @@ func (s *server) handleAdminOrgBranding(kind string) http.HandlerFunc {
 			http.Error(w, "could not save the image", http.StatusInternalServerError)
 			return
 		}
+		if !authorizeOrgRoute(tx, actor, id, w) {
+			return
+		}
 
 		rel := filepath.Join(id, kind+".png")
 		if err := s.writeOrgImage(rel, fitImage(img, maxW, maxH)); err != nil {
@@ -643,7 +848,7 @@ func (s *server) handleAdminOrgBranding(kind string) http.HandlerFunc {
 			http.Error(w, "could not save the image", http.StatusInternalServerError)
 			return
 		}
-		if err := s.writeAudit(tx, actor, auditActionOrgBranding, id, "kind="+kind); err != nil {
+		if err := s.writeOrgAudit(tx, actor, id, auditActionOrgBranding, id, "org="+id+" kind="+kind); err != nil {
 			s.log.Error("org branding: audit", "error", err)
 			http.Error(w, "could not save the image", http.StatusInternalServerError)
 			return
@@ -660,7 +865,7 @@ func (s *server) handleAdminOrgBranding(kind string) http.HandlerFunc {
 // handleAdminRemoveOrgMember implements
 // POST /admin/orgs/{id}/members/{accountId}/remove.
 func (s *server) handleAdminRemoveOrgMember(w http.ResponseWriter, req *http.Request) {
-	sess, actor, ok := s.requireAdmin(w, req)
+	sess, actor, _, ok := s.requireOrgAdmin(w, req)
 	if !ok {
 		return
 	}
@@ -689,6 +894,9 @@ func (s *server) handleAdminRemoveOrgMember(w http.ResponseWriter, req *http.Req
 		http.Error(w, "could not update the organization", http.StatusInternalServerError)
 		return
 	}
+	if !authorizeOrgRoute(tx, actor, orgID, w) {
+		return
+	}
 	removed, err := tx.RemoveOrgMember(orgID, accountID, time.Now())
 	if err != nil {
 		s.log.Error("remove org member: writing", "error", err)
@@ -699,14 +907,193 @@ func (s *server) handleAdminRemoveOrgMember(w http.ResponseWriter, req *http.Req
 		http.Error(w, "not a current member of this organization", http.StatusNotFound)
 		return
 	}
-	if err := s.writeAudit(tx, actor, auditActionOrgMemberRemove, string(accountID),
-		"org="+orgID); err != nil {
+	if err := s.writeOrgAudit(tx, actor, orgID, auditActionOrgMemberRemove,
+		string(accountID), "org="+orgID); err != nil {
 		s.log.Error("remove org member: audit", "error", err)
 		http.Error(w, "could not update the organization", http.StatusInternalServerError)
 		return
 	}
 	if err := tx.Commit(); err != nil {
 		s.log.Error("remove org member: commit", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, req, "/admin/orgs/"+url.PathEscape(orgID), http.StatusSeeOther)
+}
+
+// handleAdminReaddOrgMember implements
+// POST /admin/orgs/{id}/members/{accountId}/readd (M17-25 R3/R4). It clears
+// the removed marker only while the account still has a verified login email
+// at the organization's domain, so membership stays derived from verified
+// email and an org admin cannot manually add an unverified address.
+func (s *server) handleAdminReaddOrgMember(w http.ResponseWriter, req *http.Request) {
+	sess, actor, _, ok := s.requireOrgAdmin(w, req)
+	if !ok {
+		return
+	}
+	if !s.checkCSRF(w, req, sess) {
+		return
+	}
+	orgID := mux.Vars(req)["id"]
+	accountID := types.AccountID(mux.Vars(req)["accountId"])
+	if accountID == "" {
+		http.Error(w, "missing account id", http.StatusBadRequest)
+		return
+	}
+	tx, err := s.db.BeginTx(req.Context())
+	if err != nil {
+		s.log.Error("readd org member: beginning transaction", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.OrgByID(orgID); errors.Is(err, database.ErrNoSuchOrg) {
+		http.Error(w, "no such organization", http.StatusNotFound)
+		return
+	} else if err != nil {
+		s.log.Error("readd org member: reading org", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	if !authorizeOrgRoute(tx, actor, orgID, w) {
+		return
+	}
+	readded, err := tx.ReaddOrgMember(orgID, accountID)
+	if errors.Is(err, database.ErrOrgMemberNotVerified) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		s.log.Error("readd org member: writing", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	if !readded {
+		http.Error(w, "not a removed member of this organization", http.StatusNotFound)
+		return
+	}
+	if err := s.writeOrgAudit(tx, actor, orgID, auditActionOrgMemberReadd,
+		string(accountID), "org="+orgID); err != nil {
+		s.log.Error("readd org member: audit", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		s.log.Error("readd org member: commit", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, req, "/admin/orgs/"+url.PathEscape(orgID), http.StatusSeeOther)
+}
+
+// handleAdminAddOrgAdmin implements POST /admin/orgs/{id}/admins. Only a
+// server admin may designate an organization admin (M17-25 R3).
+func (s *server) handleAdminAddOrgAdmin(w http.ResponseWriter, req *http.Request) {
+	sess, actor, ok := s.requireAdmin(w, req)
+	if !ok {
+		return
+	}
+	if !s.checkCSRF(w, req, sess) {
+		return
+	}
+	orgID := mux.Vars(req)["id"]
+	accountID := types.AccountID(strings.TrimSpace(req.FormValue("accountId")))
+	if accountID == "" {
+		http.Error(w, "account id is required", http.StatusBadRequest)
+		return
+	}
+	tx, err := s.db.BeginTx(req.Context())
+	if err != nil {
+		s.log.Error("add org admin: beginning transaction", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.OrgByID(orgID); errors.Is(err, database.ErrNoSuchOrg) {
+		http.Error(w, "no such organization", http.StatusNotFound)
+		return
+	} else if err != nil {
+		s.log.Error("add org admin: reading org", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	if _, err := tx.AccountByID(accountID); errors.Is(err, database.ErrNoSuchAccount) {
+		http.Error(w, "no such account", http.StatusNotFound)
+		return
+	} else if err != nil {
+		s.log.Error("add org admin: reading account", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	if err := tx.AddOrgAdmin(orgID, accountID, time.Now()); err != nil {
+		s.log.Error("add org admin: writing", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	if err := s.writeOrgAudit(tx, actor, orgID, auditActionOrgAdminAdd,
+		string(accountID), "org="+orgID); err != nil {
+		s.log.Error("add org admin: audit", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		s.log.Error("add org admin: commit", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, req, "/admin/orgs/"+url.PathEscape(orgID), http.StatusSeeOther)
+}
+
+// handleAdminRemoveOrgAdmin implements
+// POST /admin/orgs/{id}/admins/{accountId}/remove. It removes only the
+// designation; the account and its grains are untouched (M17-25 R4).
+func (s *server) handleAdminRemoveOrgAdmin(w http.ResponseWriter, req *http.Request) {
+	sess, actor, ok := s.requireAdmin(w, req)
+	if !ok {
+		return
+	}
+	if !s.checkCSRF(w, req, sess) {
+		return
+	}
+	orgID := mux.Vars(req)["id"]
+	accountID := types.AccountID(mux.Vars(req)["accountId"])
+	if accountID == "" {
+		http.Error(w, "missing account id", http.StatusBadRequest)
+		return
+	}
+	tx, err := s.db.BeginTx(req.Context())
+	if err != nil {
+		s.log.Error("remove org admin: beginning transaction", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.OrgByID(orgID); errors.Is(err, database.ErrNoSuchOrg) {
+		http.Error(w, "no such organization", http.StatusNotFound)
+		return
+	} else if err != nil {
+		s.log.Error("remove org admin: reading org", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	removed, err := tx.RemoveOrgAdmin(orgID, accountID)
+	if err != nil {
+		s.log.Error("remove org admin: writing", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	if !removed {
+		http.Error(w, "not an organization admin of this organization", http.StatusNotFound)
+		return
+	}
+	if err := s.writeOrgAudit(tx, actor, orgID, auditActionOrgAdminRemove,
+		string(accountID), "org="+orgID); err != nil {
+		s.log.Error("remove org admin: audit", "error", err)
+		http.Error(w, "could not update the organization", http.StatusInternalServerError)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		s.log.Error("remove org admin: commit", "error", err)
 		http.Error(w, "could not update the organization", http.StatusInternalServerError)
 		return
 	}
@@ -744,7 +1131,7 @@ func (s *server) handleAdminDeleteOrg(w http.ResponseWriter, req *http.Request) 
 		http.Error(w, "could not delete the organization", http.StatusInternalServerError)
 		return
 	}
-	if err := s.writeAudit(tx, actor, auditActionOrgDelete, id, ""); err != nil {
+	if err := s.writeOrgAudit(tx, actor, id, auditActionOrgDelete, id, "org="+id); err != nil {
 		s.log.Error("delete org: audit", "error", err)
 		http.Error(w, "could not delete the organization", http.StatusInternalServerError)
 		return

@@ -1163,6 +1163,14 @@ func (s *server) Handler() http.Handler {
 		HandlerFunc(s.handleAdminOrgBranding("splash"))
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs/{id}/members/{accountId}/remove").Methods("POST").
 		HandlerFunc(s.handleAdminRemoveOrgMember)
+	// M17-25: re-add a removed member (verified-email check) and server-admin
+	// designation/removal of organization admins.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs/{id}/members/{accountId}/readd").Methods("POST").
+		HandlerFunc(s.handleAdminReaddOrgMember)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs/{id}/admins").Methods("POST").
+		HandlerFunc(s.handleAdminAddOrgAdmin)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs/{id}/admins/{accountId}/remove").Methods("POST").
+		HandlerFunc(s.handleAdminRemoveOrgAdmin)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/orgs/{id}/delete").Methods("POST").
 		HandlerFunc(s.handleAdminDeleteOrg)
 

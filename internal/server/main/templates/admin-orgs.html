@@ -10,9 +10,11 @@
 <a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
 <main id="main">
 <h1>{{T "nav.organizations"}}</h1>
-<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin">{{T "nav.administration"}}</a></p></nav>
+<nav aria-label="{{T "nav.administration"}}"><p>{{if .CanCreate}}<a href="/admin">{{T "nav.administration"}}</a>{{else}}<a href="/">{{T "common.back_to_tempest"}}</a>{{end}}</p></nav>
 <p>{{T "admin.orgs.explain"}}</p>
+{{if .Scoped}}<p>{{T "admin.orgs.org_admin_scope"}}</p>{{end}}
 
+{{if .CanCreate}}
 <h2>{{T "admin.orgs.create_title"}}</h2>
 <form action="/admin/orgs" method="post">
   <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
@@ -20,6 +22,7 @@
   <p><label for="domain">{{T "admin.org.field.domain"}}</label> <input id="domain" name="domain" placeholder="{{T "admin.org.domain_placeholder"}}" required /></p>
   <p><button type="submit">{{T "admin.orgs.create_button"}}</button></p>
 </form>
+{{end}}
 
 <h2>{{T "admin.orgs.existing"}}</h2>
 <table>

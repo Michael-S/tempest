@@ -3,6 +3,7 @@ package servermain
 import (
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -527,9 +528,11 @@ func (s *server) handleAdminDelete(w http.ResponseWriter, req *http.Request) {
 	s.redirectAdminUsers(w, req)
 }
 
-// handleAdminAudit implements GET /admin/audit?limit=100.
+// handleAdminAudit implements GET /admin/audit?limit=100. A server admin sees
+// every row; an org admin sees only rows scoped to one of their organizations
+// (M17-25 R2), so entries outside their org scope never appear.
 func (s *server) handleAdminAudit(w http.ResponseWriter, req *http.Request) {
-	sess, _, ok := s.requireAdmin(w, req)
+	sess, _, scope, ok := s.requireOrgAdmin(w, req)
 	if !ok {
 		return
 	}
@@ -552,6 +555,11 @@ func (s *server) handleAdminAudit(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "could not load the audit log", http.StatusInternalServerError)
 		return
 	}
+	var orgIDs []string
+	for id := range scope.orgIDs {
+		orgIDs = append(orgIDs, id)
+	}
+	sort.Strings(orgIDs)
 	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
 		s.log.Error("admin audit: beginning transaction", "error", err)
@@ -559,7 +567,12 @@ func (s *server) handleAdminAudit(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	entries, err := tx.ListAudit(limit)
+	var entries []database.AuditEntry
+	if scope.isServerAdmin {
+		entries, err = tx.ListAudit(limit)
+	} else {
+		entries, err = tx.ListAuditForOrgs(orgIDs, limit)
+	}
 	if err != nil {
 		s.log.Error("admin audit: listing", "error", err)
 		http.Error(w, "could not load the audit log", http.StatusInternalServerError)
@@ -580,16 +593,18 @@ func (s *server) handleAdminAudit(w http.ResponseWriter, req *http.Request) {
 		})
 	}
 	s.renderHTML(req, w, http.StatusOK, adminAuditTmpl, adminAuditData{
-		CSRFToken: csrfToken,
-		Limit:     limit,
-		Rows:      rows,
+		CSRFToken:     csrfToken,
+		Limit:         limit,
+		Rows:          rows,
+		IsServerAdmin: scope.isServerAdmin,
 	})
 }
 
 type adminAuditData struct {
-	CSRFToken string
-	Limit     int
-	Rows      []adminAuditRow
+	CSRFToken     string
+	Limit         int
+	Rows          []adminAuditRow
+	IsServerAdmin bool
 }
 
 type adminAuditRow struct {

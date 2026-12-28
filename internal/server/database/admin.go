@@ -342,6 +342,9 @@ func (tx Tx) DeleteAccount(accountID types.AccountID) error {
 		// M3-08: drop every membership row for the account (both current and
 		// removed markers). The org itself stays.
 		{`DELETE FROM orgMembers WHERE accountId = ?`, []any{accountID}},
+		// M17-25: organization-admin designations go with the account; the
+		// organizations stay (a remaining server admin can re-designate).
+		{`DELETE FROM orgAdmins WHERE accountId = ?`, []any{accountID}},
 		{`DELETE FROM keyringEntries WHERE accountId = ?`, []any{accountID}},
 		// M4-06a: the feed is per recipient, so the account's copies go with
 		// it. Activity rows never outlive the account (titles would otherwise
@@ -420,9 +423,14 @@ func (tx Tx) ServerStats() (ServerStats, error) {
 
 // AuditEntry is one row of the admin audit trail.
 type AuditEntry struct {
-	ID     int64
-	At     time.Time
-	Actor  types.AccountID // empty for headless actions (CLI, import)
+	ID    int64
+	At    time.Time
+	Actor types.AccountID // empty for headless actions (CLI, import)
+	// OrgID scopes an organization mutation to its organization (M17-25).
+	// Empty for actions that are not organization-scoped. It is a plain id,
+	// not a foreign key, so the row keeps its history after the org is
+	// deleted.
+	OrgID  string
 	Action string
 	Target string
 	Detail string
@@ -432,9 +440,9 @@ type AuditEntry struct {
 // target/detail, never request bodies or secrets.
 func (tx Tx) WriteAudit(e AuditEntry) error {
 	_, err := tx.sqlTx.Exec(
-		`INSERT INTO auditLog (at, actorId, action, target, detail)
-		VALUES (?, ?, ?, ?, ?)`,
-		e.At.Unix(), nullAccountID(e.Actor), e.Action, e.Target, e.Detail,
+		`INSERT INTO auditLog (at, actorId, action, target, detail, orgId)
+		VALUES (?, ?, ?, ?, ?, ?)`,
+		e.At.Unix(), nullAccountID(e.Actor), e.Action, e.Target, e.Detail, e.OrgID,
 	)
 	return exc.WrapError("WriteAudit", err)
 }
@@ -446,15 +454,16 @@ func (tx Tx) LatestAuditForAction(action string) (AuditEntry, bool, error) {
 		id     int64
 		at     int64
 		actor  sql.NullString
+		orgID  string
 		target string
 		detail string
 		found  string
 	)
 	err := tx.sqlTx.QueryRow(
-		`SELECT id, at, actorId, action, target, detail
+		`SELECT id, at, actorId, action, target, detail, orgId
 		FROM auditLog WHERE action = ? ORDER BY at DESC, id DESC LIMIT 1`,
 		action,
-	).Scan(&id, &at, &actor, &found, &target, &detail)
+	).Scan(&id, &at, &actor, &found, &target, &detail, &orgID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AuditEntry{}, false, nil
 	}
@@ -465,6 +474,7 @@ func (tx Tx) LatestAuditForAction(action string) (AuditEntry, bool, error) {
 		ID:     id,
 		At:     time.Unix(at, 0),
 		Actor:  types.AccountID(actor.String),
+		OrgID:  orgID,
 		Action: found,
 		Target: target,
 		Detail: detail,
@@ -477,11 +487,41 @@ func (tx Tx) ListAudit(limit int) ([]AuditEntry, error) {
 		limit = 100
 	}
 	rows, err := tx.sqlTx.Query(
-		`SELECT id, at, actorId, action, target, detail
+		`SELECT id, at, actorId, action, target, detail, orgId
 		FROM auditLog ORDER BY at DESC, id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, exc.WrapError("ListAudit", err)
 	}
+	return scanAuditRows(rows, "ListAudit")
+}
+
+// ListAuditForOrgs returns the newest limit audit rows scoped to one of
+// orgIDs (M17-25). An org admin's audit view uses it so entries outside their
+// organizations never appear.
+func (tx Tx) ListAuditForOrgs(orgIDs []string, limit int) ([]AuditEntry, error) {
+	if len(orgIDs) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(orgIDs)), ", ")
+	args := make([]any, 0, len(orgIDs)+1)
+	for _, id := range orgIDs {
+		args = append(args, id)
+	}
+	args = append(args, limit)
+	rows, err := tx.sqlTx.Query(
+		`SELECT id, at, actorId, action, target, detail, orgId
+		FROM auditLog WHERE orgId IN (`+placeholders+`)
+		ORDER BY at DESC, id DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, exc.WrapError("ListAuditForOrgs", err)
+	}
+	return scanAuditRows(rows, "ListAuditForOrgs")
+}
+
+func scanAuditRows(rows *sql.Rows, label string) ([]AuditEntry, error) {
 	defer func() { _ = rows.Close() }()
 	var ret []AuditEntry
 	for rows.Next() {
@@ -492,18 +532,20 @@ func (tx Tx) ListAudit(limit int) ([]AuditEntry, error) {
 			action string
 			target string
 			detail string
+			orgID  string
 		)
-		if err := rows.Scan(&id, &at, &actor, &action, &target, &detail); err != nil {
-			return nil, exc.WrapError("ListAudit", err)
+		if err := rows.Scan(&id, &at, &actor, &action, &target, &detail, &orgID); err != nil {
+			return nil, exc.WrapError(label, err)
 		}
 		ret = append(ret, AuditEntry{
 			ID:     id,
 			At:     time.Unix(at, 0),
 			Actor:  types.AccountID(actor.String),
+			OrgID:  orgID,
 			Action: action,
 			Target: target,
 			Detail: detail,
 		})
 	}
-	return ret, exc.WrapError("ListAudit", rows.Err())
+	return ret, exc.WrapError(label, rows.Err())
 }

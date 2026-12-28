@@ -10,7 +10,7 @@
 <a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
 <main id="main">
 <h1>{{T "admin.audit.title"}}</h1>
-<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin">{{T "nav.administration"}}</a> — {{T "admin.audit.newest" .Limit}}</p></nav>
+<nav aria-label="{{T "nav.administration"}}"><p>{{if .IsServerAdmin}}<a href="/admin">{{T "nav.administration"}}</a>{{else}}<a href="/admin/orgs">{{T "nav.organizations"}}</a>{{end}} — {{T "admin.audit.newest" .Limit}}</p></nav>
 <table>
 <thead><tr><th scope="col">{{T "admin.col.time"}}</th><th scope="col">{{T "admin.col.actor"}}</th><th scope="col">{{T "admin.col.action"}}</th><th scope="col">{{T "admin.col.target"}}</th><th scope="col">{{T "admin.col.detail"}}</th></tr></thead>
 <tbody>

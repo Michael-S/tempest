@@ -74,6 +74,7 @@ type ImportCounts struct {
 	Invites         int
 	APITokens       int
 	Orgs            int
+	OrgAdmins       int
 	PublishedSites  int
 }
 
@@ -141,6 +142,7 @@ func (tx Tx) ImportCounts() (ImportCounts, error) {
 		{"invites", &c.Invites},
 		{"apiTokens", &c.APITokens},
 		{"orgs", &c.Orgs},
+		{"orgAdmins", &c.OrgAdmins},
 		{"publishedSites", &c.PublishedSites},
 	} {
 		if err := tx.sqlTx.QueryRow(`SELECT COUNT(*) FROM "` + tc.table + `"`).Scan(tc.dst); err != nil {

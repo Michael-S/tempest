@@ -16,8 +16,14 @@
 <h2>{{T "admin.org.settings"}}</h2>
 <form action="/admin/orgs/{{.Org.ID}}" method="post">
   <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  {{if .CanEditIdentity}}
   <p><label for="name">{{T "common.name"}}</label> <input id="name" name="name" value="{{.Org.Name}}" required /></p>
   <p><label for="domain">{{T "admin.org.field.domain"}}</label> <input id="domain" name="domain" value="{{.Org.Domain}}" required /></p>
+  {{else}}
+  <p>{{T "common.name"}}: <strong>{{.Org.Name}}</strong></p>
+  <p>{{T "admin.org.field.domain"}}: <code>{{.Org.Domain}}</code></p>
+  <p>{{T "admin.org.identity_readonly"}}</p>
+  {{end}}
   <p><label for="tosUrl">{{T "admin.org.field.tos"}}</label> <input id="tosUrl" name="tosUrl" value="{{.Org.TOSURL}}" /></p>
   <p><label for="privacyUrl">{{T "admin.org.field.privacy"}}</label> <input id="privacyUrl" name="privacyUrl" value="{{.Org.PrivacyURL}}" /></p>
   <p>
@@ -26,7 +32,7 @@
   </p>
   <p><button type="submit">{{T "admin.org.save"}}</button></p>
 </form>
-<p>{{T "admin.org.domain_note"}}</p>
+{{if .CanEditIdentity}}<p>{{T "admin.org.domain_note"}}</p>{{end}}
 
 <h2>{{T "admin.org.branding"}}</h2>
 <p>{{if .LogoURL}}<img src="{{.LogoURL}}" alt="{{T "admin.org.logo_alt"}}" style="height:48px" />{{else}}{{T "admin.org.no_logo"}}{{end}}</p>
@@ -59,6 +65,11 @@
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
       <button type="submit">{{T "common.remove"}}<span class="visually-hidden"> {{.DisplayName}}</span></button>
     </form>
+  {{else}}
+    <form action="/admin/orgs/{{$.Org.ID}}/members/{{.ID}}/readd" method="post">
+      <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
+      <button type="submit">{{T "admin.org.readd"}}<span class="visually-hidden"> {{.DisplayName}}</span></button>
+    </form>
   {{end}}</td>
 </tr>
 {{else}}
@@ -67,12 +78,43 @@
 </tbody>
 </table>
 
+{{if .IsServerAdmin}}
+<h2>{{T "admin.org.admins"}}</h2>
+<p>{{T "admin.org.admins_help"}}</p>
+<table>
+<thead><tr><th scope="col">{{T "admin.col.id"}}</th><th scope="col">{{T "common.name"}}</th><th scope="col">{{T "profile.handle"}}</th><th scope="col">{{T "admin.col.email"}}</th><th scope="col"></th></tr></thead>
+<tbody>
+{{range .OrgAdmins}}
+<tr>
+  <td><code>{{.ID}}</code></td>
+  <td>{{.DisplayName}}</td>
+  <td>{{.Handle}}</td>
+  <td>{{.Email}}</td>
+  <td>
+    <form action="/admin/orgs/{{$.Org.ID}}/admins/{{.ID}}/remove" method="post">
+      <input type="hidden" name="csrf" value="{{$.CSRFToken}}" />
+      <button type="submit">{{T "admin.org.admin_remove"}}<span class="visually-hidden"> {{.DisplayName}}</span></button>
+    </form>
+  </td>
+</tr>
+{{else}}
+<tr><td colspan="5">{{T "admin.org.admins_empty"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+<form action="/admin/orgs/{{.Org.ID}}/admins" method="post">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  <p><label for="accountId">{{T "admin.org.admin_add_label"}}</label> <input id="accountId" name="accountId" required /></p>
+  <p><button type="submit">{{T "admin.org.admin_add_button"}}</button></p>
+</form>
+
 <h2>{{T "admin.org.delete_title"}}</h2>
 <p>{{T "admin.org.delete_help"}}</p>
 <form action="/admin/orgs/{{.Org.ID}}/delete" method="post">
   <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
   <p><button type="submit">{{T "admin.org.delete_button"}}</button></p>
 </form>
+{{end}}
 </main>
 </body>
 </html>

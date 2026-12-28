@@ -892,6 +892,10 @@ func TestImportOrganization(t *testing.T) {
 	members, err := tx.OrgMembers("oasisOrg")
 	require.NoError(t, err)
 	assert.Empty(t, members, "membership is recomputed by the startup backfill")
+
+	admins, err := tx.OrgAdmins("oasisOrg")
+	require.NoError(t, err)
+	assert.Empty(t, admins, "Sandstorm exports no org admins; imported orgs stay server-admin-only")
 }
 
 // TestImportWithoutOrganization covers the self-hosted shape: there is no

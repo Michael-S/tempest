@@ -232,8 +232,19 @@ An organization groups accounts by a single verified email domain (for release
   dev-login pages show them when the invitee's email domain or an `?org=` hint
   identifies the organization. Branding files live under
   `<localstatedir>/sandstorm/orgs/`.
-- **Org admins:** in release 1, organization administration is performed by
-  server admins; there is no separate org-scoped admin role.
+- **Org admins:** a server admin can designate an account as an organization
+  admin on that organization's `/admin/orgs/{id}` page. An org admin manages
+  that organization's members (remove, or re-add a removed member whose
+  verified email still matches the domain), logo/splash, terms/privacy links,
+  and outside-collaboration policy, and sees only their organizations at
+  `/admin/orgs` and only their organizations' audit entries at `/admin/audit`.
+  They gain no server-admin powers: changing an organization's name or domain,
+  creating or deleting organizations, designating org admins, changing server
+  roles, managing apps or settings, and viewing other organizations remain
+  server-admin only. Removing an org admin designation never deletes the
+  account or its grains, and membership stays derived from verified email
+  domains (there is no manual add of an unverified member). Server admins
+  retain full access to every organization.
 
 Existing accounts are matched on the next login/startup backfill; changing an
 organization's domain does not retroactively remove existing members, and only

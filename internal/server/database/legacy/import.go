@@ -58,6 +58,7 @@ type Summary struct {
 	Invites         int
 	APITokens       int
 	Orgs            int
+	OrgAdmins       int
 	PublishedSites  int
 	Warnings        []string
 }
@@ -174,6 +175,7 @@ func summaryFromRowCounts(c database.ImportCounts) Summary {
 		Invites:         c.Invites,
 		APITokens:       c.APITokens,
 		Orgs:            c.Orgs,
+		OrgAdmins:       c.OrgAdmins,
 		PublishedSites:  c.PublishedSites,
 	}
 }
@@ -572,8 +574,10 @@ func decodeOrganization(raw bson.Raw) (organizationDoc, error) {
 // importOrgs maps Sandstorm's optional organization document. Membership is
 // deliberately not imported: it is derived from verified email domains, and
 // the startup backfill (M3-08 R2) recreates it from the imported email
-// credentials. Branding assets live in Sandstorm's StaticAssets/GridFS and stay
-// an accepted gap.
+// credentials. Organization admins (M17-25) are not imported either: Sandstorm
+// has no org-scoped admin role in this export, so imported organizations
+// start with no orgAdmins rows and remain server-admin-only. Branding assets
+// live in Sandstorm's StaticAssets/GridFS and stay an accepted gap.
 func importOrgs(snapshotDir string, tx database.Tx, summary *Summary) error {
 	return exn.Try0(func(throw exn.Thrower) {
 		if _, err := os.Stat(filepath.Join(snapshotDir, "organization")); err != nil {

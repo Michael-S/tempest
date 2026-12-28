@@ -281,6 +281,121 @@ func TestDeleteAccountRemovesOrgMembers(t *testing.T) {
 	assert.Zero(t, count)
 }
 
+// TestOrgAdminsAndReaddition covers M17-25's new queries: an account may
+// administer multiple organizations, designations can be added and removed
+// without touching the account, DeleteOrg removes orgAdmins, and ReaddOrgMember
+// only restores membership while a verified email matches the org domain.
+func TestOrgAdminsAndReaddition(t *testing.T) {
+	db := openTestDB(t)
+	tx := orgTestTx(t, db)
+
+	require.NoError(t, tx.AddAccount(NewAccount{
+		ID: "id_alice", Role: types.RoleUser, Profile: testProfile(t, "Alice", "alice"),
+	}))
+	require.NoError(t, tx.AddAccount(NewAccount{
+		ID: "id_bob", Role: types.RoleUser, Profile: testProfile(t, "Bob", "bob"),
+	}))
+	addTestEmailCredential(t, tx, "id_alice", "alice@example.com")
+	require.NoError(t, tx.CreateOrg(testOrg()))
+	require.NoError(t, tx.CreateOrg(Org{
+		ID: "org2", Name: "Second Org", Domain: "second.example", CreatedAt: time.Now(),
+	}))
+
+	now := time.Now()
+	require.NoError(t, tx.AddOrgAdmin("org1", "id_alice", now))
+	require.NoError(t, tx.AddOrgAdmin("org2", "id_alice", now))
+	require.NoError(t, tx.AddOrgAdmin("org1", "id_alice", now), "idempotent")
+
+	ok, err := tx.IsOrgAdmin("org1", "id_alice")
+	require.NoError(t, err)
+	assert.True(t, ok)
+	ok, err = tx.IsOrgAdmin("org2", "id_alice")
+	require.NoError(t, err)
+	assert.True(t, ok, "one account may administer multiple organizations")
+	ok, err = tx.IsOrgAdmin("org1", "id_bob")
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	orgs, err := tx.OrgsAdministeredBy("id_alice")
+	require.NoError(t, err)
+	require.Len(t, orgs, 2)
+
+	admins, err := tx.OrgAdmins("org1")
+	require.NoError(t, err)
+	require.Len(t, admins, 1)
+	assert.Equal(t, types.AccountID("id_alice"), admins[0].Account.ID)
+
+	removed, err := tx.RemoveOrgAdmin("org1", "id_alice")
+	require.NoError(t, err)
+	assert.True(t, removed)
+	_, err = tx.AccountByID("id_alice")
+	require.NoError(t, err, "removing an org admin must not delete the account")
+
+	// Re-add a removed member: verified email succeeds; an account with no
+	// verified email at the domain is refused (R4).
+	_, err = tx.SyncOrgMembership("id_alice", "alice@example.com", now)
+	require.NoError(t, err)
+	_, err = tx.RemoveOrgMember("org1", "id_alice", now)
+	require.NoError(t, err)
+	readded, err := tx.ReaddOrgMember("org1", "id_alice")
+	require.NoError(t, err)
+	assert.True(t, readded)
+	member, err := tx.IsOrgMember("org1", "id_alice")
+	require.NoError(t, err)
+	assert.True(t, member)
+
+	_, err = tx.SyncOrgMembership("id_bob", "bob@example.com", now)
+	require.NoError(t, err)
+	_, err = tx.RemoveOrgMember("org1", "id_bob", now)
+	require.NoError(t, err)
+	_, err = tx.ReaddOrgMember("org1", "id_bob")
+	assert.ErrorIs(t, err, ErrOrgMemberNotVerified,
+		"membership stays derived from a verified email credential")
+
+	require.NoError(t, tx.DeleteOrg("org2"))
+	var n int
+	require.NoError(t, tx.sqlTx.QueryRow(
+		`SELECT COUNT(*) FROM orgAdmins WHERE orgId = 'org2'`).Scan(&n))
+	assert.Zero(t, n, "deleting an organization removes its org-admin rows")
+}
+
+// TestMigrationExistingOrgsHaveNoOrgAdmins covers M17-25's legacy-parity
+// fixture: migrating an existing database adds orgAdmins with no rows for
+// pre-existing organizations and an empty auditLog.orgId on old audit rows.
+func TestMigrationExistingOrgsHaveNoOrgAdmins(t *testing.T) {
+	sqlDB, _ := openMigrateTestDB(t)
+	require.NoError(t, migrateList(sqlDB, quietLog(), migrations[:25]))
+
+	_, err := sqlDB.Exec(`INSERT INTO accounts (id, role, profile) VALUES ('id_a', 'user', X'')`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(`INSERT INTO orgs (id, name, domain, createdAt) VALUES ('org1', 'Example Inc', 'example.com', 1)`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(`INSERT INTO orgMembers (orgId, accountId, joinedAt) VALUES ('org1', 'id_a', 1)`)
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(`INSERT INTO auditLog (at, action, target, detail) VALUES (1, 'test', '', 'old row')`)
+	require.NoError(t, err)
+
+	require.NoError(t, Migrate(sqlDB, quietLog())) // applies migration 26
+
+	var version int
+	require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schemaVersion`).Scan(&version))
+	assert.Equal(t, LatestVersion(), version)
+
+	var admins int
+	require.NoError(t, sqlDB.QueryRow(`SELECT COUNT(*) FROM orgAdmins`).Scan(&admins))
+	assert.Zero(t, admins, "existing organizations start with no org admins")
+
+	var orgID string
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT orgId FROM auditLog WHERE action = 'test'`).Scan(&orgID))
+	assert.Equal(t, "", orgID, "old audit rows default to no org scope")
+
+	// The table accepts a new designation once the account and org exist.
+	_, err = sqlDB.Exec(
+		`INSERT INTO orgAdmins (orgId, accountId, createdAt) VALUES ('org1', 'id_a', 2)`)
+	require.NoError(t, err)
+}
+
 // TestEmailDomainParsing pins the address parsing used by membership sync.
 func TestEmailDomainParsing(t *testing.T) {
 	for _, tc := range []struct {

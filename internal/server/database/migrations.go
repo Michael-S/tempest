@@ -61,6 +61,33 @@ var migrations = []Migration{
 	{Version: 23, Description: "grains.standbyTimeout/standbyDisabled", Up: upgradeGrainStandby},
 	{Version: 24, Description: "sturdyRefs.attenuatedPermissions", Up: upgradeSturdyRefPermissions},
 	{Version: 25, Description: "keyringEntries per-view columns and root backfill", Up: upgradeKeyringViews},
+	{Version: 26, Description: "orgAdmins and auditLog.orgId", Up: upgradeOrgAdmins},
+}
+
+// upgradeOrgAdmins adds organization-scoped administration (M17-25): the
+// orgAdmins table designates accounts that may administer one organization
+// without gaining server-admin powers, and auditLog.orgId records which
+// organization an admin mutation belongs to so an org admin's audit view can
+// be filtered to their own organizations.
+func upgradeOrgAdmins(tx *sql.Tx) error {
+	for _, stmt := range []string{
+		`CREATE TABLE IF NOT EXISTS orgAdmins (
+			orgId TEXT NOT NULL REFERENCES orgs(id),
+			accountId TEXT NOT NULL REFERENCES accounts(id),
+			createdAt INTEGER NOT NULL,
+			PRIMARY KEY (orgId, accountId)
+		)`,
+		`CREATE INDEX IF NOT EXISTS orgAdmins_account ON orgAdmins(accountId)`,
+	} {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	if err := addColumnIfMissing(tx, "auditLog", "orgId", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`CREATE INDEX IF NOT EXISTS auditLog_org ON auditLog(orgId)`)
+	return err
 }
 
 // upgradeKeyringViews makes each keyring entry a first-class view row (M17-17):

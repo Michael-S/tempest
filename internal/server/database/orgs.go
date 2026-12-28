@@ -19,6 +19,12 @@ var ErrNoSuchOrg = errors.New("no such organization")
 // organization (the UNIQUE constraint in schema.go).
 var ErrOrgDomainTaken = errors.New("an organization with this domain already exists")
 
+// ErrOrgMemberNotVerified is returned by ReaddOrgMember when the account no
+// longer has a verified login email at the organization's domain. Membership
+// stays derived from verified email: an org admin cannot manually re-add an
+// unverified address.
+var ErrOrgMemberNotVerified = errors.New("account has no verified email at this organization's domain")
+
 // Org is one organization (M3-08): a name, exactly one email domain, optional
 // branding and terms links, and the "disallow outside collaboration" policy.
 //
@@ -337,8 +343,13 @@ func (tx Tx) setOrgBrandingPath(column, orgID, path string) error {
 	return nil
 }
 
-// DeleteOrg removes an organization and its membership rows. It is idempotent.
+// DeleteOrg removes an organization and its membership and org-admin rows. It
+// is idempotent.
 func (tx Tx) DeleteOrg(orgID string) error {
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM orgAdmins WHERE orgId = ?`, orgID); err != nil {
+		return exc.WrapError("DeleteOrg: orgAdmins", err)
+	}
 	if _, err := tx.sqlTx.Exec(
 		`DELETE FROM orgMembers WHERE orgId = ?`, orgID); err != nil {
 		return exc.WrapError("DeleteOrg: orgMembers", err)
@@ -448,6 +459,179 @@ func (tx Tx) RemoveOrgMember(orgID string, accountID types.AccountID, now time.T
 		return false, exc.WrapError("RemoveOrgMember", err)
 	}
 	return n > 0, nil
+}
+
+// ReaddOrgMember clears a removed member's removedAt marker, restoring their
+// membership, but only while the account still has a verified login email at
+// the organization's domain. That keeps membership derived from verified
+// email: an org admin cannot manually add an unverified address. It returns
+// (false, nil) when the account was not a removed member of this org and
+// ErrOrgMemberNotVerified when the verified-email check fails.
+func (tx Tx) ReaddOrgMember(orgID string, accountID types.AccountID) (bool, error) {
+	org, err := tx.OrgByID(orgID)
+	if err != nil {
+		return false, err
+	}
+	emails, err := tx.AccountLoginEmails(accountID)
+	if err != nil {
+		return false, err
+	}
+	verified := false
+	for _, addr := range emails {
+		if domain, ok := emailDomain(addr); ok && domain == org.Domain {
+			verified = true
+			break
+		}
+	}
+	if !verified {
+		return false, ErrOrgMemberNotVerified
+	}
+	res, err := tx.sqlTx.Exec(
+		`UPDATE orgMembers SET removedAt = NULL
+		WHERE orgId = ? AND accountId = ? AND removedAt IS NOT NULL`,
+		orgID, accountID)
+	if err != nil {
+		return false, exc.WrapError("ReaddOrgMember", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, exc.WrapError("ReaddOrgMember", err)
+	}
+	return n > 0, nil
+}
+
+// AddOrgAdmin designates accountID as an administrator of orgID (M17-25). It
+// is idempotent. The caller must already have checked that the account and
+// organization exist (foreign keys also enforce this when enabled).
+func (tx Tx) AddOrgAdmin(orgID string, accountID types.AccountID, now time.Time) error {
+	_, err := tx.sqlTx.Exec(
+		`INSERT INTO orgAdmins (orgId, accountId, createdAt)
+		VALUES (?, ?, ?)
+		ON CONFLICT(orgId, accountId) DO NOTHING`,
+		orgID, accountID, now.Unix())
+	return exc.WrapError("AddOrgAdmin", err)
+}
+
+// RemoveOrgAdmin removes one organization-admin designation. It reports
+// whether a designation existed. It never deletes the account or its grains.
+func (tx Tx) RemoveOrgAdmin(orgID string, accountID types.AccountID) (bool, error) {
+	res, err := tx.sqlTx.Exec(
+		`DELETE FROM orgAdmins WHERE orgId = ? AND accountId = ?`,
+		orgID, accountID)
+	if err != nil {
+		return false, exc.WrapError("RemoveOrgAdmin", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, exc.WrapError("RemoveOrgAdmin", err)
+	}
+	return n > 0, nil
+}
+
+// IsOrgAdmin reports whether accountID is an organization administrator of
+// orgID.
+func (tx Tx) IsOrgAdmin(orgID string, accountID types.AccountID) (bool, error) {
+	var n int
+	err := tx.sqlTx.QueryRow(
+		`SELECT COUNT(*) FROM orgAdmins WHERE orgId = ? AND accountId = ?`,
+		orgID, accountID).Scan(&n)
+	if err != nil {
+		return false, exc.WrapError("IsOrgAdmin", err)
+	}
+	return n > 0, nil
+}
+
+// OrgsAdministeredBy returns the organizations accountID administers, ordered
+// like Orgs. A server admin has no rows here and keeps full access through
+// the role check instead.
+func (tx Tx) OrgsAdministeredBy(accountID types.AccountID) ([]Org, error) {
+	rows, err := tx.sqlTx.Query(
+		`SELECT o.id, o.name, o.domain, o.logoPath, o.splashPath,
+			o.tosUrl, o.privacyUrl, o.disallowOutsideCollaboration, o.createdAt
+		FROM orgs o
+		JOIN orgAdmins a ON a.orgId = o.id
+		WHERE a.accountId = ?
+		ORDER BY lower(o.name), o.id`, accountID)
+	if err != nil {
+		return nil, exc.WrapError("OrgsAdministeredBy", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ret []Org
+	for rows.Next() {
+		org, err := scanOrg(rows)
+		if err != nil {
+			return nil, err
+		}
+		ret = append(ret, org)
+	}
+	return ret, exc.WrapError("OrgsAdministeredBy", rows.Err())
+}
+
+// OrgAdmin is one organization-administrator designation with account details.
+type OrgAdmin struct {
+	Account AccountSummary
+	AddedAt time.Time
+}
+
+// OrgAdmins returns the organization's administrators with account details,
+// ordered by display name, handle and id.
+func (tx Tx) OrgAdmins(orgID string) ([]OrgAdmin, error) {
+	type rowState struct {
+		accountID types.AccountID
+		createdAt int64
+	}
+	rows, err := tx.sqlTx.Query(
+		`SELECT accountId, createdAt FROM orgAdmins WHERE orgId = ? ORDER BY accountId`,
+		orgID)
+	if err != nil {
+		return nil, exc.WrapError("OrgAdmins", err)
+	}
+	var states []rowState
+	for rows.Next() {
+		var s rowState
+		if err := rows.Scan(&s.accountID, &s.createdAt); err != nil {
+			_ = rows.Close()
+			return nil, exc.WrapError("OrgAdmins", err)
+		}
+		states = append(states, s)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, exc.WrapError("OrgAdmins", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, exc.WrapError("OrgAdmins", err)
+	}
+	accounts, err := tx.accountSummaries()
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[types.AccountID]AccountSummary, len(accounts))
+	for _, a := range accounts {
+		byID[a.ID] = a
+	}
+	var ret []OrgAdmin
+	for _, s := range states {
+		acct, ok := byID[s.accountID]
+		if !ok {
+			continue
+		}
+		ret = append(ret, OrgAdmin{
+			Account: acct,
+			AddedAt: time.Unix(s.createdAt, 0),
+		})
+	}
+	sort.SliceStable(ret, func(i, j int) bool {
+		a, b := ret[i].Account, ret[j].Account
+		if !strings.EqualFold(a.DisplayName, b.DisplayName) {
+			return strings.ToLower(a.DisplayName) < strings.ToLower(b.DisplayName)
+		}
+		if !strings.EqualFold(a.Handle, b.Handle) {
+			return strings.ToLower(a.Handle) < strings.ToLower(b.Handle)
+		}
+		return a.ID < b.ID
+	})
+	return ret, nil
 }
 
 // scanOrg reads one org row from a QueryRow or Rows. The nullable columns are

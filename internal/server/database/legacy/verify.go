@@ -115,6 +115,7 @@ func verifyCounts(expected, actual Summary) error {
 	check("invites", expected.Invites, actual.Invites)
 	check("apiTokens", expected.APITokens, actual.APITokens)
 	check("orgs", expected.Orgs, actual.Orgs)
+	check("orgAdmins", expected.OrgAdmins, actual.OrgAdmins)
 	check("publishedSites", expected.PublishedSites, actual.PublishedSites)
 	if len(mismatches) != 0 {
 		return fmt.Errorf("%w: %s", ErrVerificationMismatch, strings.Join(mismatches, "; "))
