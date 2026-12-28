@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="/style.css" />
+<title>{{T "admin.logs.title"}}</title>
+</head>
+<body class="admin-page">
+<a class="skip-link" href="#main">{{T "nav.skip_to_main"}}</a>
+<main id="main">
+<h1>{{T "admin.logs.title"}}</h1>
+<nav aria-label="{{T "nav.administration"}}"><p><a href="/admin">{{T "nav.administration"}}</a></p></nav>
+<p>{{T "admin.logs.explain"}}</p>
+<p><strong>{{T "admin.logs.warning"}}</strong></p>
+<form action="/admin/logs/token" method="post">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}" />
+  <p><button type="submit">{{T "admin.logs.download"}}</button></p>
+</form>
+</main>
+</body>
+</html>

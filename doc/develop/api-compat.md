@@ -145,8 +145,8 @@ it is not a claim that the third-party package was run end to end here.
   indexes without them leave `upToDate` false and rely on the post-unpack
   guard.
 - **Organizations/admin:** `/admin` users, invites, apps, settings, SMTP test,
-  organizations/branding, audit log; `AdminSession` capability with role
-  re-checked per call.
+  organizations/branding, audit log, and single-use system-log download
+  (`/admin/logs`); `AdminSession` capability with role re-checked per call.
 - **Sandbox resources:** cgroup v2 memory/CPU/PID limits with per-grain
   overrides (`M6-05a`), per-grain disk quotas with a project-quota helper and a
   5-minute size-check fallback (`M6-05b`), and 16 MiB/64 MiB Cap'n Proto

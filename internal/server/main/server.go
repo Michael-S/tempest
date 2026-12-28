@@ -148,6 +148,15 @@ type server struct {
 	apiTokenUseMu        sync.Mutex
 	apiTokenUses         map[string]uint64
 
+	// M17-24: admin system-log download. logTokens holds the in-memory
+	// single-use download tokens, logMintLimiter bounds minting per admin,
+	// logDownloadSlots caps concurrent streams, and logSource reads the
+	// bounded system log (journald preferred, stdout ring fallback).
+	logTokens        *systemLogTokenRegistry
+	logMintLimiter   *rateLimiter
+	logDownloadSlots chan struct{}
+	logSource        systemLogSource
+
 	// smtpSend is the seam for the SMTP test and for app-sent email (M4-07).
 	// nil means use the real SMTPConfig.SendMail; tests inject a fake so they
 	// do not need a relay.
@@ -440,6 +449,15 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	s.emailHourlyLimiter = newRateLimiter(emailPerHourLimit, emailHourWindow)
 	s.publicSiteLimiter = newRateLimiter(publicSitePerMinuteLimit, publicSiteRateWindow)
 	s.publicIPLimiter = newRateLimiter(publicIPPerMinuteLimit, publicSiteRateWindow)
+	// M17-24: system-log download tokens, mint rate limit, concurrency cap and
+	// log source (journald with the stdout-ring fallback).
+	s.logTokens = newSystemLogTokenRegistry()
+	s.logMintLimiter = newRateLimiter(systemLogMintLimit, systemLogMintWindow)
+	s.logDownloadSlots = make(chan struct{}, maxConcurrentSystemLogDownloads)
+	s.logSource = &systemLogReader{
+		journal:  runJournalTempestLog,
+		fallback: ringLogSource{ring: cfg.SystemLogRing},
+	}
 	s.apiTokenLimiter = newRateLimiter(apiTokenPerMinuteLimit, apiTokenRateWindow)
 	s.apiTokenTouchLimiter = newRateLimiter(1, apiTokenLastUsedInterval)
 	s.apiTokenUses = make(map[string]uint64)
@@ -1104,6 +1122,15 @@ func (s *server) Handler() http.Handler {
 		HandlerFunc(s.handleAdminTransfers)
 	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/transfers").Methods("POST").
 		HandlerFunc(s.handleAdminTransfersSave)
+	// Admin system-log download (M17-24): the GET pages a warning and the
+	// form, POST mints a short-lived single-use token and redirects to the
+	// download, GET download consumes the token and streams the bounded log.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/logs").Methods("GET").
+		HandlerFunc(s.handleAdminLogs)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/logs/token").Methods("POST").
+		HandlerFunc(s.handleAdminLogToken)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/admin/logs/download/{token}").Methods("GET").
+		HandlerFunc(s.handleAdminLogDownload)
 
 	// Per-grain cgroup overrides (M6-05a R4). Like /admin/apps, one page plus
 	// one POST per grain; failures are rendered, mutations are audited.

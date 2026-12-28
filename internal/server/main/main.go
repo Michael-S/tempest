@@ -3,6 +3,7 @@ package servermain
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -18,7 +19,11 @@ import (
 
 func Main() {
 	initStorage()
-	lg := logging.NewLogger()
+	// The server's own log output also goes into a bounded in-memory ring
+	// (M17-24), so the admin system-log download has a fallback when journald
+	// is not available.
+	systemLogRing := logging.NewRing(maxSystemLogLines)
+	lg := logging.NewLoggerTo(io.MultiWriter(os.Stdout, systemLogRing.WriterFor("stdout")))
 	// Under the systemd unit Delegate=yes/DelegateSubgroup=supervisor makes
 	// the unit cgroup writable by the service user; pick it up and enable the
 	// controllers the sandbox launcher needs for per-grain cgroups. Outside
@@ -42,6 +47,7 @@ func Main() {
 	certMgr, tlsConf, acmeEnabled, err := configureTLS(lg, settingsSource, cfg.HTTP)
 	util.Chkfatal(err)
 	cfg.HTTP.TLS = tlsConf != nil
+	cfg.SystemLogRing = systemLogRing
 	// Opt-in HTTP/3 (M15-01): warn once and skip UDP listeners when there is
 	// no HTTPS listener for them to share a TLS configuration with.
 	warnHTTP3WithoutTLS(lg, cfg.HTTP)

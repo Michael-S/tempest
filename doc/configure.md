@@ -262,6 +262,19 @@ the enable flag or storage caps, on `/admin/mail`. Disabling inbound mail there
 stops the listener immediately; changing the domain, bind address or TLS files
 still requires a restart.
 
+## Admin system-log download
+
+The admin panel has a **System log** page at `/admin/logs` (no setting is
+required). It offers a **Download system log** button that mints a short-lived
+single-use token and downloads a bounded plain-text copy of the server log: at
+most the last 1000 lines or 256 KiB from `journalctl -u tempest`, falling back
+to the server's own in-memory stdout buffer when journald is not available
+(for example under sysvinit). The token is valid for five minutes, bound to the
+administrator's session, consumed on first use (even if streaming fails), and
+never logged or audited. Minting is rate-limited per admin, simultaneous
+downloads are capped, and both minting and downloading write `log.token` and
+`log.download` audit rows. See [Troubleshooting](troubleshoot.md#logs).
+
 ## Environment file format
 
 `/opt/tempest/tempest.conf` is a systemd `EnvironmentFile`, not a shell script. Use one

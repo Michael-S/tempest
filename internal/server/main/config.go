@@ -25,6 +25,12 @@ type Config struct {
 	// the e2e harness sets every field to its temporary tree so parallel tests
 	// never mutate package globals.
 	Dirs Dirs
+
+	// SystemLogRing is the server's bounded in-memory copy of its own log
+	// output (M17-24). Main wires the logger through it; the admin system-log
+	// download falls back to it when journald is unavailable. Nil disables the
+	// fallback.
+	SystemLogRing *logging.Ring
 }
 
 // Dirs is a set of per-server data directory overrides. An empty field means

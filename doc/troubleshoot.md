@@ -13,6 +13,19 @@ journalctl -u tempest --since "30 min ago"
 The logger runs at debug level; secrets whose setting names end in `_SECRET`,
 `_PASSWORD`, or `_KEY` are redacted as `[REDACTED]`.
 
+Administrators can also download a bounded copy of the server log in a browser
+from `/admin/logs` (linked from `/admin`). The page warns that the log may
+contain sensitive operational data. Clicking **Download system log** requests a
+short-lived single-use link: the token is valid for five minutes, works once,
+is bound to the admin account and session that requested it, and is never
+written to the audit log or the server log. The download itself is a plain-text
+attachment (`tempest.log`) capped at the last 1000 lines / 256 KiB; it reads
+recent `journalctl -u tempest` output and falls back to the server's in-memory
+stdout buffer when journald is unavailable (non-systemd deployments). Token
+minting is rate-limited per admin and simultaneous downloads are capped. Both
+the mint and the download are recorded in the audit log (`log.token`,
+`log.download`) with the admin as actor and without the token value.
+
 Each grain also has a bounded in-memory **debug log** of its stdout/stderr
 (including sandbox-launcher startup failures), shown in the shell's **Debug
 log** panel for the grain's owner or an admin. It keeps the last 1000 lines /
