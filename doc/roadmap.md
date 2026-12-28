@@ -28,14 +28,16 @@ legacy WebKey delivery and consumer-side powerbox ApiSession exposure) and
 `M17-20` (UDP relay support in the IpNetwork capability), `M17-21` (guest
 account conversion and explicit merge) and `M17-22` (Tempest's local `spk` CLI:
 init, keygen, listkeys, getkey, pack, verify and unpack), `M17-23` (`spk` dev
-proxy, publish and app-index query workflow) and `M17-24` (admin system-log
-download with single-use tokens at `/admin/logs`) are implemented and
+proxy, publish and app-index query workflow), `M17-24` (admin system-log
+download with single-use tokens at `/admin/logs`) and `M17-25`
+(organization-scoped administration with org admins, scoped `/admin/orgs` and
+`/admin/audit`, member re-add and org-admin designation) are implemented and
 the rest is not implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
 multi-view keyrings, legacy ApiSession,
 guest account conversion, admin
-system-log download, organization administration, bundle installation/default
+system-log download, bundle installation/default
 channels, alternative init support, and ARM64 sandbox support. See "M17 Sandstorm parity
 completion" in the plan index; the design choices recorded in
 `design_choices.md` are already applied to the step files.
@@ -146,7 +148,7 @@ organizations, profile editing.
 
 Implemented: HTTPS setup (self-signed, explicit certs, ACME DNS-01 with lego),
 user management, invites, admin apps/settings/SMTP test, organizations and
-branding, audit log.
+branding, organization-scoped org admins (M17-25), audit log.
 
 # Remaining and deferred
 

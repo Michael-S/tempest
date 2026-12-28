@@ -5,7 +5,7 @@ Plan item: M17.25
 Depends on: M3-08
 Blocks: nothing
 Size: 2-3 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -83,3 +83,68 @@ asserting imported orgs have no org admins. Update the import parity table.
 - Organization membership must remain derived from verified email; a manual
   add is a security hole.
 - Deleting an org admin designation must not delete the account.
+
+## Implementation notes
+
+- Migration 26 creates `orgAdmins(orgId, accountId, createdAt)` (PK
+  `(orgId, accountId)`, index on `accountId`) and appends
+  `auditLog.orgId` (`TEXT NOT NULL DEFAULT ''`, index `auditLog_org`). Old
+  audit rows default to no org scope. Next free migration version is now
+  **27**.
+- Database (`internal/server/database/orgs.go`): `AddOrgAdmin`,
+  `RemoveOrgAdmin`, `IsOrgAdmin`, `OrgsAdministeredBy`, `OrgAdmins`, plus
+  `ReaddOrgMember` and `ErrOrgMemberNotVerified`. `DeleteOrg` deletes the
+  org's `orgAdmins` rows first; `DeleteAccount` deletes the account's
+  `orgAdmins` rows. `AuditEntry.OrgID` and `ListAuditForOrgs` support the
+  org-scoped audit view; `LatestAuditForAction`/`ListAudit` read the new
+  column.
+- Server (`internal/server/main/orgs.go`): shared `canAdminOrg(tx, account,
+  orgID)` (server admin or org admin of that org) and `requireOrgAdmin` guard
+  for `/admin/orgs`, `/admin/orgs/{id}` and `/admin/audit`. Every org
+  mutation re-checks `canAdminOrg` inside its write transaction through
+  `authorizeOrgRoute`. Org mutations audit through `writeOrgAudit`, which
+  sets `auditLog.orgId` and includes `org=<id>` in the detail. Server-admin
+  designation/removal is `POST /admin/orgs/{id}/admins` and
+  `POST /admin/orgs/{id}/admins/{accountId}/remove`; re-add is
+  `POST /admin/orgs/{id}/members/{accountId}/readd`.
+- Authorization boundaries taken from R2/R3: an org admin may edit ToS/privacy
+  links, outside-collaboration policy and branding, list/remove/readd members
+  of their org(s), and view only their orgs at `/admin/orgs` and only their
+  orgs' audit rows at `/admin/audit`. Name and domain edits stay server-admin
+  only (the org-admin page renders them read-only and `handleAdminUpdateOrg`
+  ignores those form fields for an org admin). Create/delete org, org-admin
+  designation, `/admin` dashboard, users/roles, apps, settings and all other
+  admin pages stay `requireAdmin` (403 for an org admin). Removing an org
+  admin deletes only the designation.
+- Membership stays derived from verified email: readd clears `removedAt` only
+  while the account has a `type='email'`, `login=TRUE` credential whose
+  domain equals the org domain, else 400 `ErrOrgMemberNotVerified`.
+- Legacy import parity: Sandstorm's `organization` export has no org-admin
+  rows, so no mapping exists. `Summary`/`ImportCounts` gained `OrgAdmins`
+  (verified as 0), the comment on `importOrgs` documents the "server admins
+  only after import" outcome, `TestImportOrganization` asserts imported orgs
+  have no org admins, `TestMigrationExistingOrgsHaveNoOrgAdmins` covers the
+  migration, and the `organizations` row in `M7-05a`/`doc/migrate-from-sandstorm.md`
+  records the gap.
+- Templates/i18n: `admin-orgs.html` scopes the list and hides create for an
+  org admin; `admin-org.html` renders read-only name/domain, remove vs re-add
+  member buttons, and server-admin-only org-admin and delete sections;
+  `admin-audit.html` returns an org admin to `/admin/orgs`. New `admin.org.*`/
+  `admin.orgs.org_admin_scope` keys added to `en.json`.
+- Tests: the six named tests are
+  `TestOrgAdminCanEditOnlyOwnOrgBrandingAndPolicy`,
+  `TestOrgAdminCannotChangeServerRoleOrOtherOrg`,
+  `TestOrgAdminMembershipRemovalAndReaddition`,
+  `TestServerAdminRetainsFullOrgAccess`,
+  `TestOrgAdminMutationsAuditedWithScope` (all in
+  `internal/server/main/org_admin_test.go`) and
+  `TestMigrationExistingOrgsHaveNoOrgAdmins` (in
+  `internal/server/database/orgs_test.go`), plus database CRUD readd coverage
+  in `TestOrgAdminsAndReaddition` and the import assertion. RED proven by
+  four mutations (allow-any org, skip verified-email check, drop audit orgId,
+  allow org admin identity edits).
+- No design_choices.md questions arose; no new capnp ordinals. Manual/local
+  DoD commands `make build`, `./scripts/run-tests.sh` and
+  `./scripts/doc-check.sh` passed. The full run-tests run had one pre-existing
+  TempDir-cleanup flake in `TestShellNotifications` (unrelated to this step;
+  passes standalone). Operator doc update: `doc/users.md`.

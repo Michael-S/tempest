@@ -216,7 +216,7 @@ name; look the table up in the migration that creates it.
 | `M17-22` | implemented |
 | `M17-23` | implemented |
 | `M17-24` | implemented |
-| `M17-25` | planned |
+| `M17-25` | implemented |
 | `M17-26` | planned |
 | `M17-27` | planned |
 | `M17-28` | planned |
@@ -3508,7 +3508,7 @@ Ordering notes:
   status, including sleeping grains without samples; no Wake action (R4
   fallback); `doc/configure.md` and `doc/troubleshoot.md` updated).
   `M17-12` is implemented (below). `M17-13` is implemented (below); the next
-  free migration version is **26** (25 is `M17-17`'s keyring view columns).
+  free migration version is **27** (25 is `M17-17`'s keyring view columns, 26 is `M17-25`'s orgAdmins/auditLog.orgId).
   `M17-12` resolved choices (now in its
   step file; the
   `design_choices.md` handoff was applied and deleted): provider UI sessions
@@ -3657,8 +3657,7 @@ Ordering notes:
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
   **`M17-17` followed it (below); `M17-18` followed it (implemented below);
   `M17-19` followed it (implemented below); `M17-20` followed it (implemented
-  below); `M17-24` followed and is implemented (below); `M17-25` is next in
-  plan order.**
+  below); `M17-24` followed and is implemented (below); `M17-25` followed and is implemented (below); `M17-26` is next in plan order.**
   See `M17-16`'s Implementation notes.
 - `M17-17` (multi-view keyring model) is implemented and was next in plan order
   once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
@@ -3680,10 +3679,10 @@ Ordering notes:
   five named in the step (plus column, rename and trash assertions); RED proven by
   four mutations. `make build`, `./scripts/run-tests.sh` and
   `./scripts/doc-check.sh` pass; see `M17-17`'s Implementation notes.
-  Next free migration version is **26**; `M17-18` followed it (implemented
+  Next free migration version is **27**; `M17-18` followed it (implemented
   below); `M17-19` followed it (implemented below); `M17-20` followed it
   (implemented below); `M17-24` followed and is implemented (below);
-  `M17-25` is next in plan order.
+  `M17-25` followed and is implemented (below); `M17-26` is next in plan order.
 - `M17-18` (multi-view shell list and sharing UI) is implemented and was next in
   plan order once `M17-17` merged. `cookie.GrainSession.viewId @5` carries a
   saved view id; `GET /shell/api/grains` keeps `grains`/`trashed` and adds
@@ -3708,7 +3707,7 @@ Ordering notes:
   in `grains.test.js`/`sharing.test.js`/`router.test.js`/`open_grains.test.js`/
   `tabs.test.js`, and the session `ViewID` round-trip; RED proven by three
   mutations. No database schema change, so no importer mapping; next free
-  migration version stays **26**. See `M17-18`'s Implementation notes.
+  migration version stays **27**. See `M17-18`'s Implementation notes.
 - `M17-18` resolved choices (formerly in `design_choices.md`, now folded into
   `M17-18-multiview-shell-and-sharing-ui.md`; the handoff was applied and
   deleted): opening a saved view restores that saved `UiView` capability through
@@ -3728,7 +3727,7 @@ Ordering notes:
   `POST /shell/api/views/{id}/rename` and `/drop` (drop removes only the
   caller's keyring entry/sturdyRef, revokes M17-16 capabilities and notifies
   `MainView.drop` only at zero remaining refs; root rename/drop refused). No
-  database migration; next free migration version stays **26**.
+  database migration; next free migration version stays **27**.
 - `M17-19` (ApiSession and legacy WebKey compatibility) is implemented and was
   next in plan order once `M17-18` merged. API token sessions now ask
   `UiView.newSession` for the `ApiSession` session type with `ApiSession.Params`
@@ -3761,9 +3760,9 @@ Ordering notes:
   revoked/expired/disabled/permission-cap token tests cover the rest. No
   database migration. `doc/develop/api-compat.md`, `doc/powerbox.md`,
   `doc/configure.md` and `env.sh.example` were updated in the code commit.
-  Next free migration version is **26**; `M17-20` followed it (implemented
+  Next free migration version is **27**; `M17-20` followed it (implemented
   below); `M17-23` followed it (implemented below); `M17-24` followed and is
-  implemented (below); `M17-25` is next in plan order.
+  implemented (below); `M17-25` followed and is implemented (below); `M17-26` is next in plan order.
 - M17-19 resolved choices (formerly in `design_choices.md`, now folded into
   `M17-19-api-session-and-webkey-compatibility.md`; the handoff was applied and
   deleted), all using the recorded recommendations: (1) implement Sandstorm's
@@ -3801,7 +3800,7 @@ Ordering notes:
   `fakeUDPDialer` test seam for loopback sockets. Tests are the six named in
   `ipnetwork_udp_test.go` (plus the updated `TestInvalidPortRejected`); RED
   proven by seven mutations. No database migration, so the importer and
-  `M7-05a` table are unchanged; next free migration version stays **26**.
+  `M7-05a` table are unchanged; next free migration version stays **27**.
   `doc/develop/api-compat.md`, `doc/develop/sandbox.md`, `doc/hardening.md`,
   `doc/powerbox.md` and `doc/roadmap.md` were updated in the code commit.
   `M17-21` (guest account conversion and explicit merge) is implemented and
@@ -3833,7 +3832,7 @@ Ordering notes:
   and `internal/server/main/conversion_test.go` plus JS tests in
   `shell_view.test.js`/`account_pages.test.js`; RED proven by seven mutations.
   No database schema change, so the importer and `M7-05a` table are unchanged;
-  next free migration version stays **26**. `doc/sharing.md`, `doc/users.md`,
+  next free migration version stays **27**. `doc/sharing.md`, `doc/users.md`,
   `doc/develop/shell-bridge.md` and `doc/roadmap.md` were updated in the docs
   commit. `M17-22` (spk CLI core) is implemented and was next in plan order
   once `M17-21` merged. `cmd/spk` ships the reference's local authoring
@@ -3859,11 +3858,10 @@ Ordering notes:
   `doc/develop/packaging.md`. Tests are the six named in the step plus the
   extra CLI/round-trip assertions; RED proven by two mutations. No database
   schema change, so the importer and `M7-05a` table are unchanged; next free
-  migration version stays **26**. `doc/develop/packaging.md`, `doc/install.md`,
+  migration version stays **27**. `doc/develop/packaging.md`, `doc/install.md`,
   `doc/develop/testing.md`, `doc/develop/ci.md` and `doc/roadmap.md` were
   updated. **`M17-23` followed it (implemented below); `M17-24` followed and
-  is implemented (below); `M17-25` is next in plan order** (`Depends on:
-  M3-08`; implemented).
+  is implemented (below); `M17-25` followed and is implemented (below); `M17-26` is next in plan order** (`Depends on: M5-02, M5-05a, M5-05b`; all merged).
 - `M17-23` (spk dev, publish, and app-index query) is implemented.
   `pkg/exp/spk/dev.go` adds the local dev runner behind `spk dev`: it resolves the manifest
   command's sandstorm-http-bridge wrapper, refuses executable paths outside the
@@ -3909,8 +3907,36 @@ Ordering notes:
   `/admin/logs` page was added, binding is account + session, and the 32-entry
   cap is extra. All five named tests plus a concurrency test pass; RED proven
   by eight mutations. No schema change, so `import.go`/`M7-05a` are untouched;
-  next free migration version stays **26**. **`M17-25` is next in plan order**
-  (`Depends on: M3-08`; implemented).
+  next free migration version stays **27**. **`M17-25` followed and is
+  implemented (below); `M17-26` is next in plan order** (`Depends on: M5-02,
+  M5-05a, M5-05b`; all merged).
+- `M17-25` (organization-scoped administration) is implemented and was next in
+  plan order once `M17-24` merged. Migration 26 adds the `orgAdmins(orgId,
+  accountId, createdAt)` designation table and `auditLog.orgId` (plain id, no
+  FK, default `''`); an account may administer several orgs and a server admin
+  keeps full access. `internal/server/database/orgs.go` adds `AddOrgAdmin`,
+  `RemoveOrgAdmin`, `IsOrgAdmin`, `OrgsAdministeredBy`, `OrgAdmins` and
+  `ReaddOrgMember` (`ErrOrgMemberNotVerified`); `DeleteOrg` and `DeleteAccount`
+  clean up `orgAdmins`; `ListAuditForOrgs` filters the audit view.
+  `canAdminOrg(tx, account, orgID)` and `requireOrgAdmin` guard
+  `/admin/orgs`, `/admin/orgs/{id}` and `/admin/audit`, with every mutation
+  re-checking `canAdminOrg` through `authorizeOrgRoute`. Org admins can edit
+  ToS/privacy, outside-collaboration policy and branding, list/remove/readd
+  members (readd requires a verified login email at the org domain), see only
+  their orgs and their orgs' audit rows; name/domain changes, create/delete,
+  org-admin designation (`POST /admin/orgs/{id}/admins` and
+  `.../admins/{accountId}/remove`), server roles, apps and settings remain
+  server-admin only. All org mutations audit through `writeOrgAudit` with
+  `auditLog.orgId` plus `org=<id>` in the detail. Removing an org admin deletes
+  only the designation. No Sandstorm org-admin source exists, so the importer
+  maps none (Counts gained `OrgAdmins=0`, `TestImportOrganization` asserts it)
+  and the `organizations` row in `M7-05a`/`doc/migrate-from-sandstorm.md`
+  records "server admins only after import". Next free migration version is
+  **27**. All six named tests plus database/import coverage pass; RED proven
+  by four mutations. `doc/users.md` updated in the code commit; `make build`,
+  `./scripts/run-tests.sh` (one pre-existing TempDir-cleanup flake in
+  `TestShellNotifications`, passes standalone) and `./scripts/doc-check.sh`
+  pass. See `M17-25`'s Implementation notes.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
@@ -3975,7 +4001,7 @@ Ordering notes:
   (`account.convert` when the login created the target, `account.merge`
   otherwise; actor=target, target=guest id, counts detail) is written in the
   transaction. No database schema change (next free migration version stays
-  **26**) and no legacy-import mapping.
+  **27**) and no legacy-import mapping.
 
 ## Step file template
 
