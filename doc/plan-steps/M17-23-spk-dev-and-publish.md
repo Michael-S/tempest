@@ -9,11 +9,18 @@ Status: planned
 
 ## Context
 
-M17-22 implements the local `spk` workflow. Sandstorm's development workflow
-includes `spk dev` (run an app behind the HTTP bridge for fast iteration) and
-`spk publish` (upload to the configured app index); Tempest has app-index
-installation and a signed index, but no authoring CLI. Line numbers are as of
-commit `9e1fb85`.
+M17-22 is implemented and provides the local `spk` workflow: `cmd/spk` with
+`init`, `keygen`, `listkeys`, `getkey`, `pack`, `verify` and `unpack`
+(reference help text and exit codes), backed by `pkg/exp/spk`
+(`BuildPackage`/`Pack`, `Verify`/`Unpack`, `InitOptions`/`RenderPkgDef`,
+keyring helpers, and `FindHTTPBridge`). `make test-app` and the packaging docs
+test use `_build/spk`. Sandstorm's development workflow includes `spk dev`
+(run an app behind the HTTP bridge for fast iteration) and `spk publish`
+(upload to the configured app index); Tempest has app-index installation and a
+signed index, but no authoring CLI for those two commands yet. The M17-22
+packer resolves `sandstorm-http-bridge` from `SANDSTORM_HTTP_BRIDGE`, adjacent
+paths, `PATH`, or `/opt/sandstorm/latest/bin`; reuse `pkg/exp/spk` rather than
+duplicating packing. Line numbers are as of commit `9e1fb85`.
 
 ## Goal
 

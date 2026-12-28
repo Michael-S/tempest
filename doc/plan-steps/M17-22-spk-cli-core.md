@@ -5,7 +5,7 @@ Plan item: M17.22
 Depends on: M3-04, M1-06
 Blocks: M17-23
 Size: 2-3 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -83,3 +83,101 @@ Build `spk` and run the `doc/develop/packaging.md` walkthrough in a temp dir.
 - A random byte flip in a `.spk` may fail xz decoding instead of signature
   verification; tests must mutate the archive segment correctly.
 - Do not add commands the reference tool does not have.
+
+## Implementation notes
+
+Implemented on `step/M17-22-spk-cli-core`.
+
+What landed:
+
+- `cmd/spk` is the thin CLI/dispatch layer. `main.go` only calls
+  `run(args, stdout, stderr) int`; `cli.go` parses the reference option forms
+  (`-Xvalue`, `-X value`, `--long=value`, `--long value`), resolves
+  `~/.sandstorm-keyring`/`-k`, prints the reference keyring warning (suppressed
+  by `-q`), and maps exit codes: 0 for success/help and the reference's
+  missing-`fileList` info exit, 1 for usage/invalid-arg/missing-manifest/bad
+  signature/runtime errors. `help.go` carries the exact reference help text for
+  the seven supported commands and a root help whose Commands block lists only
+  `getkey init keygen listkeys pack unpack verify` (no `dev`, `publish`,
+  `query` or `sign`). `verifyjson.go` renders the `verify` report.
+- `pkg/exp/spk/init.go` and `init-pkgdef.template` implement `spk init`: app
+  id/key generation into the keyring (`-i` reuses an id without adding a key),
+  `-o`/`-o -`, `-p` (1024-65535, bridge wrapper argv), `-r`, repeatable `-I`
+  source paths, and `-A` (`alwaysInclude = [ "." ]`). The generated file is
+  byte-identical to the reference tool's default `spk init` output apart from
+  the random schema id (`@0x...`) and app id (compared with `diff`).
+- `pkg/exp/spk/packer.go` implements the reference packing algorithm:
+  `capnp eval --binary` parses the pkgdef (`ReadPackageDefinitionWithStderr`,
+  with `DefaultImportPaths` choosing `SANDSTORM_INCLUDE`,
+  `/opt/sandstorm/latest/usr/include`, `/usr/local/include`, `/usr/include`),
+  the manifest is validated like the reference (`appTitle`,
+  `appMarketingVersion`, API version range against 0, 8 MiB metadata limit),
+  the archive tree includes `dev`/`tmp`/`var` and `proc/cpuinfo`, synthesizes
+  `sandstorm-manifest`/`sandstorm-http-bridge-config`, resolves the file list
+  (comments/blank lines/trim) and `alwaysInclude` recursive directory merges
+  through the source map's `searchPath`/`hidePaths`, preserves modes/symlinks/
+  mtimes, signs with the keyring key matching `pkgdef.id` through the existing
+  `PackInto`, and outputs a standard `.spk` that Sandstorm's `spk verify`/
+  `unpack` accept.
+- `pkg/exp/spk/keyring.go` adds `Keyring.AppIDs` and `Key.WriteMessage`;
+  `unpack.go` factors `Verify` and `Unpack` through one `readAndVerify` path so
+  `spk verify` checks the signature and reads the manifest without extracting
+  files.
+- `internal/make/make.go` builds `_build/spk`, installs it in the version
+  directory and links `<bindir>/spk` like `<bindir>/tempest`; `scripts/run-tests.sh`
+  runs `./cmd/spk/...`. `make test-app` now invokes `_build/spk` instead of an
+  external `spk` on `PATH`. `internal/e2e/packaging_docs_test.go` prefers the
+  built `_build/spk` (falling back to a `spk` on `PATH`) so the documented
+  walkthrough exercises Tempest's CLI.
+- Docs: `doc/develop/packaging.md` now describes the shipped CLI, the
+  `capnp`/schema-include/`sandstorm-http-bridge` requirements, the JSON
+  `verify` output, the local-keyring signing limitation for the legacy
+  Sandstorm market, and states that there is no `spk sign` command;
+  `doc/install.md`, `doc/develop/testing.md`, `doc/develop/ci.md` and
+  `doc/roadmap.md` were updated to match.
+
+Deviations and decisions:
+
+1. `spk verify` prints the current Sandstorm JSON report by default
+   (`appId`, `packageId` = first 128 bits of the file SHA-256, `title`,
+   `version`, `marketingVersion`, `metadata`) instead of an app-id-only line;
+   `-d`/`--details` is accepted as the reference's default-on compatibility
+   flag. The reference's JSON is matched field-by-field for the common
+   manifest fields; pretty-print layout differs. `spk unpack` still prints only
+   the app id.
+2. Packing still shells out to the external `capnp` compiler for
+   `sandstorm-pkgdef.capnp` evaluation (the existing `ReadPackageDefinition`
+   mechanism), so the CLI is self-contained for keyring/packing/signing but
+   `pack` needs `capnp` plus a Sandstorm schema include directory; this is
+   documented in `doc/develop/packaging.md`.
+3. Sandstorm's `spk` finds `sandstorm-http-bridge` relative to its own install
+   home; Tempest's binary has no such home. `FindHTTPBridge` resolves it from
+   `SANDSTORM_HTTP_BRIDGE`, the executable's directory/`../bin`, the directory
+   above an include path ending in `/usr/include`, `PATH`, then the standard
+   `/opt/sandstorm/latest/bin`. The environment variable is documented.
+4. `-k PATH` must name an existing keyring file, matching the reference's
+   option validation; the default `~/.sandstorm-keyring` is created (0600) on
+   `keygen`/`init`. Tests isolate `HOME` and set `SANDSTORM_HTTP_BRIDGE` to a
+   fake bridge, so they never touch a real home or Sandstorm install.
+5. `make test-app` no longer requires an external `spk` on `PATH` (it uses
+   `_build/spk`); the Sandstorm bundle is still needed for `capnp` schemas and
+   the bridge binary. The packaging doc test falls back to a `spk` on `PATH`
+   when `_build/spk` is absent.
+
+Tests: the six named tests are in `cmd/spk/main_test.go`
+(`TestSpkKeyGeneratorAndListGetKey`, `TestSpkInitWritesPkgdefAndKeyring`,
+`TestSpkPackSignsAndVerifyAccepts`, `TestSpkVerifyRejectsTamperedArchive`,
+`TestSpkUnpackRoundTrip`, `TestSpkHelpListsOnlySupportedCommands`) with
+additional assertions for `-k`, missing args/files, `-i`/`-A`, the bridge/
+manifest synthesis, tampered xz archive segment (mutated through `capnp`
+decode/encode so xz still decodes), bad magic, default unpack directory and
+existing output directory. RED proven by two mutations: disabling the archive
+hash/signature comparison fails `TestSpkVerifyRejectsTamperedArchive`;
+disabling the `-p` bridge wrapper fails `TestSpkInitWritesPkgdefAndKeyring`.
+`make build`, `./scripts/run-tests.sh -count=1 -timeout 30m`,
+`./scripts/doc-check.sh`, and the packaging documentation walkthrough
+(`TestDocsPackagingWalkthrough` with `_build/spk`) pass.
+
+No database schema change, so `import.go` and the `M7-05a` parity table were
+not touched. Next step in plan order is `M17-23` (`Depends on: M17-22,
+M6-01a`).

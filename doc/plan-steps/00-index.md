@@ -213,7 +213,7 @@ name; look the table up in the migration that creates it.
 | `M17-19` | implemented |
 | `M17-20` | implemented |
 | `M17-21` | implemented |
-| `M17-22` | planned |
+| `M17-22` | implemented |
 | `M17-23` | planned |
 | `M17-24` | planned |
 | `M17-25` | planned |
@@ -3657,7 +3657,7 @@ Ordering notes:
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
   **`M17-17` followed it (below); `M17-18` followed it (implemented below);
   `M17-19` followed it (implemented below); `M17-20` followed it (implemented
-  below); `M17-22` is next in plan order.**
+  below); `M17-23` is next in plan order.**
   See `M17-16`'s Implementation notes.
 - `M17-17` (multi-view keyring model) is implemented and was next in plan order
   once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
@@ -3681,7 +3681,7 @@ Ordering notes:
   `./scripts/doc-check.sh` pass; see `M17-17`'s Implementation notes.
   Next free migration version is **26**; `M17-18` followed it (implemented
   below); `M17-19` followed it (implemented below); `M17-20` followed it
-  (implemented below); `M17-22` is next in plan order.
+  (implemented below); `M17-23` is next in plan order.
 - `M17-18` (multi-view shell list and sharing UI) is implemented and was next in
   plan order once `M17-17` merged. `cookie.GrainSession.viewId @5` carries a
   saved view id; `GET /shell/api/grains` keeps `grains`/`trashed` and adds
@@ -3760,7 +3760,7 @@ Ordering notes:
   database migration. `doc/develop/api-compat.md`, `doc/powerbox.md`,
   `doc/configure.md` and `env.sh.example` were updated in the code commit.
   Next free migration version is **26**; `M17-20` followed it (implemented
-  below); `M17-22` is next in plan order.
+  below); `M17-23` is next in plan order.
 - M17-19 resolved choices (formerly in `design_choices.md`, now folded into
   `M17-19-api-session-and-webkey-compatibility.md`; the handoff was applied and
   deleted), all using the recorded recommendations: (1) implement Sandstorm's
@@ -3832,7 +3832,34 @@ Ordering notes:
   No database schema change, so the importer and `M7-05a` table are unchanged;
   next free migration version stays **26**. `doc/sharing.md`, `doc/users.md`,
   `doc/develop/shell-bridge.md` and `doc/roadmap.md` were updated in the docs
-  commit. **`M17-22` is next in plan order.**
+  commit. `M17-22` (spk CLI core) is implemented and was next in plan order
+  once `M17-21` merged. `cmd/spk` ships the reference's local authoring
+  commands (`init`, `keygen`, `listkeys`, `getkey`, `pack`, `verify`,
+  `unpack`) with the reference help text and exit codes; the reusable logic
+  lives in `pkg/exp/spk` (`InitOptions`/`RenderPkgDef`/`GenerateSchemaID`,
+  `PackOptions`/`BuildPackage`/`Pack`/`FindHTTPBridge`, `Keyring.AppIDs`,
+  `Key.WriteMessage`, and a shared `Verify`/`Unpack` `readAndVerify` path).
+  `pack` builds the archive tree like Sandstorm's spk (special `dev`/`tmp`/
+  `var`/`proc/cpuinfo`, synthesized manifest/bridge config/bridge binary,
+  fileList + alwaysInclude recursive source-map merge) and signs via
+  `PackInto`; `make build` builds `_build/spk`, `make install` links
+  `<bindir>/spk`, and `make test-app` plus `TestDocsPackagingWalkthrough`
+  prefer `_build/spk` over an external `spk` on `PATH`. Deviations (in the
+  step's Implementation notes): `verify` prints the current Sandstorm JSON
+  details by default rather than an app-id-only line; pkgdef evaluation still
+  shells out to the external `capnp` compiler with `SANDSTORM_INCLUDE`/`-I`
+  include dirs; packing resolves `sandstorm-http-bridge` from
+  `SANDSTORM_HTTP_BRIDGE`, adjacent paths, `PATH`, or
+  `/opt/sandstorm/latest/bin` instead of an install-home lookup; `-k` must
+  name an existing keyring file; and `spk sign` is documented as nonexistent,
+  with the legacy Sandstorm market signing limitation stated in
+  `doc/develop/packaging.md`. Tests are the six named in the step plus the
+  extra CLI/round-trip assertions; RED proven by two mutations. No database
+  schema change, so the importer and `M7-05a` table are unchanged; next free
+  migration version stays **26**. `doc/develop/packaging.md`, `doc/install.md`,
+  `doc/develop/testing.md`, `doc/develop/ci.md` and `doc/roadmap.md` were
+  updated. **`M17-23` is next in plan order** (`Depends on: M17-22, M6-01a`;
+  both merged).
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
