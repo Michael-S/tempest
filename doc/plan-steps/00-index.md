@@ -215,7 +215,7 @@ name; look the table up in the migration that creates it.
 | `M17-21` | implemented |
 | `M17-22` | implemented |
 | `M17-23` | implemented |
-| `M17-24` | planned |
+| `M17-24` | implemented |
 | `M17-25` | planned |
 | `M17-26` | planned |
 | `M17-27` | planned |
@@ -3657,7 +3657,8 @@ Ordering notes:
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
   **`M17-17` followed it (below); `M17-18` followed it (implemented below);
   `M17-19` followed it (implemented below); `M17-20` followed it (implemented
-  below); `M17-24` is next in plan order.**
+  below); `M17-24` followed and is implemented (below); `M17-25` is next in
+  plan order.**
   See `M17-16`'s Implementation notes.
 - `M17-17` (multi-view keyring model) is implemented and was next in plan order
   once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
@@ -3681,7 +3682,8 @@ Ordering notes:
   `./scripts/doc-check.sh` pass; see `M17-17`'s Implementation notes.
   Next free migration version is **26**; `M17-18` followed it (implemented
   below); `M17-19` followed it (implemented below); `M17-20` followed it
-  (implemented below); `M17-24` is next in plan order.
+  (implemented below); `M17-24` followed and is implemented (below);
+  `M17-25` is next in plan order.
 - `M17-18` (multi-view shell list and sharing UI) is implemented and was next in
   plan order once `M17-17` merged. `cookie.GrainSession.viewId @5` carries a
   saved view id; `GET /shell/api/grains` keeps `grains`/`trashed` and adds
@@ -3760,8 +3762,8 @@ Ordering notes:
   database migration. `doc/develop/api-compat.md`, `doc/powerbox.md`,
   `doc/configure.md` and `env.sh.example` were updated in the code commit.
   Next free migration version is **26**; `M17-20` followed it (implemented
-  below); `M17-23` followed it (implemented below); `M17-24` is next in plan
-  order.
+  below); `M17-23` followed it (implemented below); `M17-24` followed and is
+  implemented (below); `M17-25` is next in plan order.
 - M17-19 resolved choices (formerly in `design_choices.md`, now folded into
   `M17-19-api-session-and-webkey-compatibility.md`; the handoff was applied and
   deleted), all using the recorded recommendations: (1) implement Sandstorm's
@@ -3859,8 +3861,9 @@ Ordering notes:
   schema change, so the importer and `M7-05a` table are unchanged; next free
   migration version stays **26**. `doc/develop/packaging.md`, `doc/install.md`,
   `doc/develop/testing.md`, `doc/develop/ci.md` and `doc/roadmap.md` were
-  updated. **`M17-23` followed it (implemented below); `M17-24` is next in
-  plan order** (`Depends on: M3-07b, M5-02`; both implemented).
+  updated. **`M17-23` followed it (implemented below); `M17-24` followed and
+  is implemented (below); `M17-25` is next in plan order** (`Depends on:
+  M3-08`; implemented).
 - `M17-23` (spk dev, publish, and app-index query) is implemented.
   `pkg/exp/spk/dev.go` adds the local dev runner behind `spk dev`: it resolves the manifest
   command's sandstorm-http-bridge wrapper, refuses executable paths outside the
@@ -3888,6 +3891,26 @@ Ordering notes:
   legacy/mirror/policy, publish redirect and CLI dev tests; RED proven by seven
   mutations. No database schema change, so `import.go`/`M7-05a` untouched;
   `doc/develop/packaging.md` updated in the code commit.
+- `M17-24` (admin system-log download with single-use tokens) is implemented.
+  `internal/server/main/systemlog.go` serves `GET /admin/logs` (warning and a
+  CSRF form), `POST /admin/logs/token` (admin + CSRF, 10/minute per admin,
+  audited `log.token`, 303 to the download URL) and
+  `GET /admin/logs/download/{token}` (requireAdmin, single-use sha256-hashed
+  128-bit token bound to account + session, 5-minute TTL, max 32 entries,
+  concurrency cap 4, audited `log.download`, 404 for any invalid/expired/
+  foreign token, token consumed before reading). The log source prefers
+  `journalctl -u tempest -n 1000 --no-pager --output=short-iso` (10 s timeout,
+  tail buffer) and falls back to a new in-memory stdout ring (`Main` wires the
+  logger through `io.MultiWriter`; `Config.SystemLogRing`), bounded to 1000
+  lines / 256 KiB by `boundSystemLog` (the tail, starting on a line boundary).
+  `doc/troubleshoot.md`, `doc/configure.md` and `doc/develop/api-compat.md`
+  were updated in the code commit. Deviations (in its Implementation notes):
+  the step's "existing service/log helper" did not exist, a dedicated
+  `/admin/logs` page was added, binding is account + session, and the 32-entry
+  cap is extra. All five named tests plus a concurrency test pass; RED proven
+  by eight mutations. No schema change, so `import.go`/`M7-05a` are untouched;
+  next free migration version stays **26**. **`M17-25` is next in plan order**
+  (`Depends on: M3-08`; implemented).
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol

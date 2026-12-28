@@ -27,8 +27,9 @@ multi-view shell list/sharing UI), `M17-19` (legacy ApiSession session type,
 legacy WebKey delivery and consumer-side powerbox ApiSession exposure) and
 `M17-20` (UDP relay support in the IpNetwork capability), `M17-21` (guest
 account conversion and explicit merge) and `M17-22` (Tempest's local `spk` CLI:
-init, keygen, listkeys, getkey, pack, verify and unpack) and `M17-23` (`spk` dev
-proxy, publish and app-index query workflow) are implemented and
+init, keygen, listkeys, getkey, pack, verify and unpack), `M17-23` (`spk` dev
+proxy, publish and app-index query workflow) and `M17-24` (admin system-log
+download with single-use tokens at `/admin/logs`) are implemented and
 the rest is not implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
