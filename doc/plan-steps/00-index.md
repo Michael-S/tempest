@@ -214,7 +214,7 @@ name; look the table up in the migration that creates it.
 | `M17-20` | implemented |
 | `M17-21` | implemented |
 | `M17-22` | implemented |
-| `M17-23` | planned |
+| `M17-23` | implemented |
 | `M17-24` | planned |
 | `M17-25` | planned |
 | `M17-26` | planned |
@@ -3657,7 +3657,7 @@ Ordering notes:
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
   **`M17-17` followed it (below); `M17-18` followed it (implemented below);
   `M17-19` followed it (implemented below); `M17-20` followed it (implemented
-  below); `M17-23` is next in plan order.**
+  below); `M17-24` is next in plan order.**
   See `M17-16`'s Implementation notes.
 - `M17-17` (multi-view keyring model) is implemented and was next in plan order
   once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
@@ -3681,7 +3681,7 @@ Ordering notes:
   `./scripts/doc-check.sh` pass; see `M17-17`'s Implementation notes.
   Next free migration version is **26**; `M17-18` followed it (implemented
   below); `M17-19` followed it (implemented below); `M17-20` followed it
-  (implemented below); `M17-23` is next in plan order.
+  (implemented below); `M17-24` is next in plan order.
 - `M17-18` (multi-view shell list and sharing UI) is implemented and was next in
   plan order once `M17-17` merged. `cookie.GrainSession.viewId @5` carries a
   saved view id; `GET /shell/api/grains` keeps `grains`/`trashed` and adds
@@ -3760,7 +3760,8 @@ Ordering notes:
   database migration. `doc/develop/api-compat.md`, `doc/powerbox.md`,
   `doc/configure.md` and `env.sh.example` were updated in the code commit.
   Next free migration version is **26**; `M17-20` followed it (implemented
-  below); `M17-23` is next in plan order.
+  below); `M17-23` followed it (implemented below); `M17-24` is next in plan
+  order.
 - M17-19 resolved choices (formerly in `design_choices.md`, now folded into
   `M17-19-api-session-and-webkey-compatibility.md`; the handoff was applied and
   deleted), all using the recorded recommendations: (1) implement Sandstorm's
@@ -3858,8 +3859,35 @@ Ordering notes:
   schema change, so the importer and `M7-05a` table are unchanged; next free
   migration version stays **26**. `doc/develop/packaging.md`, `doc/install.md`,
   `doc/develop/testing.md`, `doc/develop/ci.md` and `doc/roadmap.md` were
-  updated. **`M17-23` is next in plan order** (`Depends on: M17-22, M6-01a`;
-  both merged).
+  updated. **`M17-23` followed it (implemented below); `M17-24` is next in
+  plan order** (`Depends on: M3-07b, M5-02`; both implemented).
+- `M17-23` (spk dev, publish, and app-index query) is implemented.
+  `pkg/exp/spk/dev.go` adds the local dev runner behind `spk dev`: it resolves the manifest
+  command's sandstorm-http-bridge wrapper, refuses executable paths outside the
+  package definition's directory (lexical and symlink), starts the app with the
+  manifest's exact environment, and serves a loopback-only proxy that injects
+  mock identity/permission headers and filters `X-Sandstorm-*` headers through
+  the existing `web-session.capnp` context/response whitelists.
+  `pkg/exp/spk/index.go` adds `spk publish` (packs via `BuildPackage`, dry-run by default,
+  uploads with `--yes` or an explicit token via `POST <base>/upload` +
+  `Authorization: Bearer`, token from env or a 0600 file, HTTPS with same-host
+  redirects only, 64 KiB response cap, token redaction, SSRF policy with
+  `--allow-private-network` opt-in and pinned resolved-address dialing) and
+  `spk query` (Tempest signed index or legacy `sandstorm-market` index from
+  HTTPS or `--mirror-dir`, Ed25519 key verification, 10 MiB cap, 30 s timeout,
+  same policy). `internal/server/market` exports `ParseSignedIndex` and
+  `ParseSandstormMarketIndex`; `cmd/spk` gets `dev`/`publish`/`query` commands,
+  help text and signal-aware `runContext`; `scripts/doc-check.sh` prefers
+  Tempest's `_build/spk` and knows `query`. Deviations (in its Implementation
+  notes): dev mode emulates the bridge headers without running the real bridge
+  or sandbox APIs, source-map paths outside the pkgdef directory are not
+  followed, publish implements only the documented `/upload` step and no
+  status protocol, query reads index JSON (not the submission service), the
+  CLI carries its own SSRF guard, and the command is named `query` (no
+  `list`). Tests: the six named tests plus dev path/refusal, query signed/
+  legacy/mirror/policy, publish redirect and CLI dev tests; RED proven by seven
+  mutations. No database schema change, so `import.go`/`M7-05a` untouched;
+  `doc/develop/packaging.md` updated in the code commit.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
