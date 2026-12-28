@@ -129,5 +129,5 @@ commit; the plan-doc updates (`00-index.md` and the M3-03/M4-01/M4-06a notes)
 are in the separate docs commit. No database schema change, so no importer
 mapping. `make build`, `./scripts/run-tests.sh` and `./scripts/doc-check.sh`
 pass. `M17-16` followed it (implemented); `M17-17` followed it (implemented);
-`M17-18` and `M17-19` have since been implemented; `M17-20` is next in plan
-order.
+`M17-18`, `M17-19` and `M17-20` have since been implemented; `M17-21` is next
+in plan order.

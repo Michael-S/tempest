@@ -199,5 +199,6 @@ limitation). `doc/develop/api-compat.md`, `doc/sharing.md` and
 `doc/roadmap.md` were updated in the code commit; the plan-doc updates
 (`00-index.md`, this file and the M17-15/M3-01/M4-03b/M8-02 notes) are in the
 separate docs commit. `make build`, `./scripts/run-tests.sh` and
-`./scripts/doc-check.sh` pass. **`M17-17` followed it (implemented); `M17-18` and `M17-19` have since been
-implemented; `M17-20` is next in plan order.**
+`./scripts/doc-check.sh` pass. **`M17-17` followed it (implemented); `M17-18`,
+`M17-19` and `M17-20` have since been
+implemented; `M17-21` is next in plan order.**

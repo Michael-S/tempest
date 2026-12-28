@@ -211,7 +211,7 @@ name; look the table up in the migration that creates it.
 | `M17-17` | implemented |
 | `M17-18` | implemented |
 | `M17-19` | implemented |
-| `M17-20` | planned |
+| `M17-20` | implemented |
 | `M17-21` | planned |
 | `M17-22` | planned |
 | `M17-23` | planned |
@@ -1003,8 +1003,8 @@ Notes on ordering that differ from the plan's numbering:
   approved, `TcpPort.connect` enforces R4's 100/minute and 20-concurrent limits
   per grain, and every attempt writes one `network.connect` audit row (the
   error on failure; resolved address plus up/down bytes on close, including at
-  shutdown). `IpInterface` is inbound-only in the schema and is not served;
-  `getUdpPort` reports `Unimplemented`. Granting needed new public surface:
+  shutdown). `IpInterface` is inbound-only in the schema and is not served
+  (`getUdpPort` was unimplemented until `M17-20` added UDP support). Granting needed new public surface:
   `beginPowerboxRequest` carries the picked capability, and the shell never
   holds a host-implemented `IpNetwork`, so
   `ExternalApi.beginNetworkCapabilityRequest @8` takes the requesting grain id
@@ -3656,7 +3656,8 @@ Ordering notes:
   change, so no importer mapping. `doc/develop/api-compat.md`,
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
   **`M17-17` followed it (below); `M17-18` followed it (implemented below);
-  `M17-19` followed it (implemented below); `M17-20` is next in plan order.**
+  `M17-19` followed it (implemented below); `M17-20` followed it (implemented
+  below); `M17-21` is next in plan order.**
   See `M17-16`'s Implementation notes.
 - `M17-17` (multi-view keyring model) is implemented and was next in plan order
   once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
@@ -3679,8 +3680,8 @@ Ordering notes:
   four mutations. `make build`, `./scripts/run-tests.sh` and
   `./scripts/doc-check.sh` pass; see `M17-17`'s Implementation notes.
   Next free migration version is **26**; `M17-18` followed it (implemented
-  below); `M17-19` followed it (implemented below); `M17-20` is next in plan
-  order.
+  below); `M17-19` followed it (implemented below); `M17-20` followed it
+  (implemented below); `M17-21` is next in plan order.
 - `M17-18` (multi-view shell list and sharing UI) is implemented and was next in
   plan order once `M17-17` merged. `cookie.GrainSession.viewId @5` carries a
   saved view id; `GET /shell/api/grains` keeps `grains`/`trashed` and adds
@@ -3758,7 +3759,8 @@ Ordering notes:
   revoked/expired/disabled/permission-cap token tests cover the rest. No
   database migration. `doc/develop/api-compat.md`, `doc/powerbox.md`,
   `doc/configure.md` and `env.sh.example` were updated in the code commit.
-  Next free migration version is **26**; `M17-20` is next in plan order.
+  Next free migration version is **26**; `M17-20` followed it (implemented
+  below); `M17-21` is next in plan order.
 - M17-19 resolved choices (formerly in `design_choices.md`, now folded into
   `M17-19-api-session-and-webkey-compatibility.md`; the handoff was applied and
   deleted), all using the recorded recommendations: (1) implement Sandstorm's
@@ -3770,6 +3772,36 @@ Ordering notes:
   (default false) gating Basic + `/.sandstorm-token/` on token hosts only, with
   one `apitoken.denied` audit row per refusal and no query-string token; (4) the
   conditional capnp `ApiSessionService` schema question did not apply.
+- `M17-20` (UDP support in the IpNetwork capability) is implemented and was
+  next in plan order once `M17-19` merged. No capnp append was needed:
+  `capnp/ip.capnp` already defines `IpRemoteHost.getUdpPort(portNum)` and
+  `UdpPort.send(message, returnPort)`. `internal/server/main/ipnetwork_udp.go`
+  adds the UDP relay: a `udpDialer` seam (`policyUDPDialer` resolves and
+  policy-checks through M4-09a and binds an ephemeral wildcard socket of the
+  pinned address's family), per grain/session limits (600 packets/min, 1 MiB/
+  min, 20 open sockets), a server-managed socket registry keyed by
+  grain/session/destination with a 64-datagram bounded receive queue, 60 s idle
+  timeout and 65507-byte datagram cap, reply delivery to the app-supplied
+  `returnPort` callback (10 s per callback), and userspace source filtering
+  (`udpSourceMatches` drops anything not from the pinned destination). UDP
+  writes `network.udp` audit rows (one per socket lifetime plus failure rows,
+  same detail shape as `network.connect`, payloads never logged).
+  `ipNetworkImpl` gained `sessionID` so each `UdpPort` registers with M17-16's
+  revocation registry keyed by grain/account/session: grant removal, session
+  revocation, account changes and shutdown close the socket and refuse the
+  next send. `getUdpPort` validates port 0, the allowlist and the policy at
+  creation. `server.Release` closes UDP sockets before the database closes.
+  Deviations (in the step's Implementation notes): no capnp append; replies
+  via `returnPort.send`; `network.udp` audit action; limit values are
+  constants rather than settings; DNS pinned per socket with policy re-checked
+  per datagram; `getUdpPort` validates at creation unlike `getTcpPort`;
+  `fakeUDPDialer` test seam for loopback sockets. Tests are the six named in
+  `ipnetwork_udp_test.go` (plus the updated `TestInvalidPortRejected`); RED
+  proven by seven mutations. No database migration, so the importer and
+  `M7-05a` table are unchanged; next free migration version stays **26**.
+  `doc/develop/api-compat.md`, `doc/develop/sandbox.md`, `doc/hardening.md`,
+  `doc/powerbox.md` and `doc/roadmap.md` were updated in the code commit.
+  **`M17-21` is next in plan order.**
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol

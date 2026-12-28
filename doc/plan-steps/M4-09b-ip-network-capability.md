@@ -46,7 +46,8 @@ R1. `ipNetworkImpl{server, grainID, accountID, hosts}` implementing
    - `getRemoteHostByName(address :Text)` -> an `IpRemoteHost`, after the
      allowlist check and `M4-09a`'s resolution/policy check
    - `IpRemoteHost.getTcpPort(portNum :UInt16)` -> a `TcpPort`; reject port 0,
-     and report `getUdpPort` as `Unimplemented`
+     and report `getUdpPort` as `Unimplemented` (closed by `M17-20`, which
+     implements UDP; see its Implementation notes)
    - `TcpPort.connect(downstream :Util.ByteStream) -> (upstream :Util.ByteStream)`
      dials through `M4-09a`'s dialer and records the resolved address.
 R2. `IpInterface` is inbound-only in the schema (`listenTcp`/`listenUdp`, no
@@ -182,9 +183,12 @@ and `make build` pass (both also passed on the pre-step tree).
 2. **`IpInterface` is not served (R2's Unimplemented case).** It is inbound-only
    (`listenTcp`/`listenUdp`) and has no `getNetwork`; there is no listener code
    and nothing grants one.
-3. **UDP is not proxied.** `IpRemoteHost.getUdpPort` reports `Unimplemented`.
-   R1 named only `connect`, the compatibility matrix needs TCP, and a datagram
-   proxy has no per-connection audit row, which is what R5 defines.
+3. **UDP is not proxied (closed by `M17-20`).** `IpRemoteHost.getUdpPort`
+   reported `Unimplemented` in this step. R1 named only `connect`, the
+   compatibility matrix needs TCP, and a datagram proxy has no per-connection
+   audit row, which is what R5 defines. `M17-20` has since implemented
+   `getUdpPort` and `UdpPort.send` with its own `network.udp` audit rows and
+   the M17-16 revocation registry; see its Implementation notes.
 4. **The grant path needed a new public method.** `beginPowerboxRequest` carries
    the picked capability from the caller, and the shell never holds a
    host-implemented `IpNetwork`, so `pkg/exp/ip`-style capabilities could not be
