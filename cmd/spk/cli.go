@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,10 @@ import (
 const spkVersion = "Tempest spk"
 
 func run(args []string, stdout, stderr io.Writer) int {
+	return runContext(context.Background(), args, stdout, stderr)
+}
+
+func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var prefix []string
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-" {
 		switch {
@@ -72,6 +77,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return initCommand(rest, stdout, stderr)
 	case "pack":
 		return packCommand(rest, stdout, stderr)
+	case "publish":
+		return publishCommand(ctx, rest, stdout, stderr)
+	case "query":
+		return queryCommand(ctx, rest, stdout, stderr)
+	case "dev":
+		return devCommand(ctx, rest, stdout, stderr)
 	case "verify":
 		return verifyCommand(rest, stdout, stderr)
 	case "unpack":

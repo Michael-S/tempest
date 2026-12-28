@@ -8,16 +8,16 @@ format and signing are Sandstorm's; `capnp/package.capnp` in this repository
 Tempest ships its own `spk` CLI for the local keyring and package-authoring
 workflow. `make build` builds it as `_build/spk` and `make install` installs it
 as `<bindir>/spk` beside `tempest`. It implements `init`, `keygen`, `listkeys`,
-`getkey`, `pack`, `verify` and `unpack`, using the same `pkg/exp/spk` library
-as the server, which verifies every uploaded `.spk`. The development and
-publish authoring commands are deferred to a later parity step and are not part
-of this CLI. There is no **spk sign** command and none will be added: `pack`
-signs as it packs, as in Sandstorm's tool.
+`getkey`, `pack`, `verify`, `unpack`, `dev`, `publish` and `query`, using the
+same `pkg/exp/spk` library as the server, which verifies every uploaded `.spk`.
+There is no **spk sign** command and none will be added: `pack` signs as it
+packs, as in Sandstorm's tool.
 
 Tempest's `spk` signs packages with your local keyring and produces standard
 Sandstorm `.spk` files that Tempest (and Sandstorm's verifier) accept. It
 cannot sign apps for the legacy Sandstorm market: publishing there requires
-Sandstorm's own submission and signing process/key.
+Sandstorm's own submission and signing process/key. `spk publish` only uploads
+a locally signed package to an index endpoint you configure explicitly.
 
 `pack` needs the `capnp` compiler on `PATH` to evaluate
 `sandstorm-pkgdef.capnp`. The package definition imports
@@ -124,6 +124,111 @@ stripping `.spk` when omitted), and prints the app id.
 The server repeats signature and API-range verification at install time:
 an edited archive, a signature by a different key, or a manifest
 `minApiVersion`/`maxApiVersion` range that does not include 0 is refused.
+
+## Development mode (`spk dev`)
+
+`spk dev` runs the app defined by `./sandstorm-pkgdef.capnp` directly on the
+developer's machine, without a sandbox and without root:
+
+```sh
+spk dev
+spk dev --port 8080 --identity "Alice Dev"
+```
+
+It evaluates the package definition (so, like `pack`, it needs `capnp` and a
+Sandstorm schema include directory), selects the manifest's `continueCommand`
+(or the numbered action with `--action=<index>`, falling back to action 0),
+and starts that command with the manifest's `environ` in the package
+definition's directory. The command must be wrapped in
+`sandstorm-http-bridge`; its bridge port is the app's listening port. Tempest
+does not run the real `sandstorm-http-bridge` binary in dev mode: it serves a
+loopback-only HTTP proxy on `--port` (0, the default, picks an ephemeral port)
+that prints its URL and forwards requests to the app while emulating the
+bridge's headers.
+
+The proxy injects a mock identity and context: `X-Sandstorm-Username` (from
+`--identity`, default `Dev User`), a stable 32-hex-character
+`X-Sandstorm-User-Id`, `X-Sandstorm-Permissions` containing the manifest's
+permission names (the mock user owns the grain, so all are granted),
+`X-Sandstorm-Session-Type: normal`, session/tab ids, `X-Sandstorm-Base-Path`
+and `X-Real-IP`. It strips client-supplied `X-Sandstorm-*` headers unless they
+match `web-session.capnp`'s context header whitelist (`X-Sandstorm-App-*`, for
+example), and strips app response `X-Sandstorm-*` headers outside the response
+whitelist, matching the platform bridge protocol. The listener binds
+`127.0.0.1` only. Ctrl+C or SIGTERM stops the app cleanly.
+
+Dev mode refuses paths outside the app directory: the executable is resolved
+inside the package definition's directory (a sandbox-absolute `/hello` maps to
+`<app-dir>/hello`), and `..` or symlink escapes are rejected. It is not a
+sandbox. It does not provide the Sandstorm API, Powerbox, cookies or grain
+sessions, does not emulate the sandbox filesystem layout, and does not
+generate `sandstorm-files.list` the way Sandstorm's dev mode does. Run only
+code you trust.
+
+## Publishing and querying an app index
+
+`spk publish` packs and signs the app with the same packer as `pack` and
+uploads the `.spk` to an app-index endpoint you configure:
+
+```sh
+SPK_APP_INDEX_URL=https://index.example.com \
+SPK_APP_INDEX_TOKEN=... \
+spk publish --yes
+```
+
+Without `--yes` and without a configured token (or with `--dry-run`) it is a
+dry run: it packs, optionally writes the `.spk` to an output path, prints the
+app id, size and target, and contacts no network. `--yes` requires a token, and
+an explicitly configured token is itself enough to allow the upload; the
+token is always required. The token comes from
+`SPK_APP_INDEX_TOKEN` or `--token-file=<path>` (the file must be mode 0600;
+it is never accepted on argv and is redacted from errors and logs). The base
+URL comes from `--index-url=<url>` or `SPK_APP_INDEX_URL`; there is no default
+host and an unconfigured host is refused. The upload uses the
+Sandstorm-compatible app-index submission HTTP protocol: `POST <base>/upload`
+with the raw signed `.spk` body and `Authorization: Bearer <token>`. Only the
+upload step is implemented; the submission review/status protocol is not
+exposed by this CLI.
+
+The endpoint must be HTTPS with no credentials in the URL. Redirects are
+limited to three, must stay on HTTPS, and for publish must stay on the same
+host as the configured endpoint so the bearer token is never forwarded to an
+untrusted host. Server errors are shown with their status and response text,
+folded to one line, capped at 64 KiB for the response body and with the token
+redacted. The request has a two-minute timeout. URL options pass through an
+SSRF guard: loopback, RFC 1918/ULA private addresses and other non-routable
+targets are refused unless `--allow-private-network` is passed (useful for a
+local index during development); link-local addresses such as cloud metadata
+endpoints are always refused, proxy environment variables are ignored, and
+connections are made only to policy-checked resolved addresses.
+
+`spk query` reads index metadata without modifying anything or sending
+credentials:
+
+```sh
+spk query --index-url https://index.example.com/apps/index.json \
+  --public-key "$APP_INDEX_PUBLIC_KEY"
+spk query --mirror-dir /srv/mirror --public-key-file index-pub.key --json
+spk query --format sandstorm-market \
+  --index-url https://apps.sandstorm.org/apps/index.json
+```
+
+The default `--format=signed` is Tempest's signed app-index JSON document:
+a JSON object with an `apps` array whose entries carry `appId`, `name`,
+`tagline`, `description`, `categories`, `version`, `packageUrl`, `iconUrl`
+and optional `packageId` and numeric `appVersion`, followed by a last inline
+`"signature"` member (base64 Ed25519 over the document up to that member).
+It is verified with the Ed25519 public key given by `--public-key`,
+`--public-key-file` or `SPK_APP_INDEX_PUBLIC_KEY` (hex or base64).
+`--format=sandstorm-market` reads the legacy unsigned Sandstorm App Market
+index and derives package and icon URLs from the index origin. The index URL
+comes from `--index-url` or `SPK_APP_INDEX_URL`; network fetches require HTTPS,
+use a 30-second timeout and a 10 MiB body cap, and apply the same SSRF policy
+and `--allow-private-network` opt-in as `publish`. `--mirror-dir` reads
+`<dir>/index.json` from disk instead of the network (the layout matches the
+server's `APP_INDEX_MIRROR_DIR`). Passing an app id filters to that exact
+entry; `--json` prints the normalized `{"apps": [...]}` document. Index
+reads are unauthenticated; publish authentication is the bearer token above.
 
 ## Manifest fields that matter
 

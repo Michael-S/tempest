@@ -548,7 +548,7 @@ func mustReadFile(t *testing.T, path string) string {
 	return string(data)
 }
 
-func TestSpkHelpListsOnlySupportedCommands(t *testing.T) {
+func TestSpkHelpNoInventedCommands(t *testing.T) {
 	out, errOut, code := runCLI("--help")
 	if code != 0 || errOut != "" {
 		t.Fatalf("--help: code=%d stderr=%q", code, errOut)
@@ -575,12 +575,12 @@ func TestSpkHelpListsOnlySupportedCommands(t *testing.T) {
 		got = append(got, name)
 	}
 	sort.Strings(got)
-	want := []string{"getkey", "init", "keygen", "listkeys", "pack", "unpack", "verify"}
+	want := []string{"dev", "getkey", "init", "keygen", "listkeys", "pack", "publish", "query", "unpack", "verify"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("--help commands = %v, want %v", got, want)
 	}
 
-	for _, unsupported := range []string{"dev", "publish", "query", "sign"} {
+	for _, unsupported := range []string{"sign", "submit", "list"} {
 		if _, _, code := runCLI(unsupported); code != 1 {
 			t.Errorf("spk %s: code=%d, want 1 (unsupported command)", unsupported, code)
 		}

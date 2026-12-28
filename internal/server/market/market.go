@@ -588,6 +588,22 @@ func verifyIndex(body []byte, key ed25519.PublicKey) error {
 	return nil
 }
 
+// ParseSignedIndex verifies the inline Ed25519 signature of a signed app-index
+// document with key and parses its entries. It is the exported form of the
+// signed path used by Service.Refresh, also used by the spk query CLI.
+func ParseSignedIndex(body []byte, key ed25519.PublicKey) ([]IndexApp, error) {
+	if err := verifyIndex(body, key); err != nil {
+		return nil, fmt.Errorf("verifying app index: %w", err)
+	}
+	return parseIndex(body)
+}
+
+// ParseSandstormMarketIndex parses the legacy unsigned Sandstorm App Market
+// index document and derives package and icon URLs from origin.
+func ParseSandstormMarketIndex(body []byte, origin string) ([]IndexApp, error) {
+	return parseSandstormIndex(body, origin)
+}
+
 // signedIndexEntry is one app entry of the signed index document. It embeds
 // IndexApp so every existing field decodes exactly as before, but keeps
 // appVersion raw (M11-02c) so a malformed value can be rejected with an error

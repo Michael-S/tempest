@@ -6,8 +6,9 @@
 #   3. Every `tempest <subcommand>` invocation in the docs uses a subcommand
 #      that `tempest --help` advertises (and for `tempest cert`, a known cert
 #      subcommand).
-#   4. Every `spk <subcommand>` in the docs exists (`spk --help` when spk is on
-#      PATH, otherwise a built-in list of the Sandstorm spk subcommands).
+#   4. Every `spk <subcommand>` in the docs exists (`spk --help` from Tempest's
+#      built/installed spk when available, otherwise a spk on PATH, otherwise
+#      the built-in list of Tempest spk subcommands).
 #   5. Every `make <target>` in the docs names a target in this repository's
 #      Makefile (plus bpf_asm, which doc/install.md builds in the Linux kernel
 #      source tree).
@@ -210,12 +211,24 @@ if [ -n "$extracted" ]; then
     done <<< "$extracted"
 fi
 
-# 4. spk subcommands. Prefer the real sandbox tool's own help list when spk is
-# on PATH; otherwise fall back to the list of subcommands Sandstorm's spk
-# ships, so the check still runs on a host without it (and a typo still fails).
-spk_valid_commands="dev getkey init keygen listkeys pack publish unpack verify"
-if command -v spk >/dev/null 2>&1; then
-    spk_help_output=$(spk --help 2>/dev/null) || spk_help_output=""
+# 4. spk subcommands. Prefer Tempest's own spk (built beside tempest or in
+# _build), then a spk on PATH, otherwise fall back to the list of subcommands
+# Tempest's spk ships, so the check still runs on a host without it (and a typo
+# still fails). Putting Tempest's spk first keeps a Sandstorm spk on PATH from
+# hiding a command Tempest added (such as query).
+spk_valid_commands="dev getkey init keygen listkeys pack publish query unpack verify"
+spk_bin=""
+if [ -n "${SPK_BIN:-}" ]; then
+    spk_bin=$SPK_BIN
+elif [ -x _build/spk ]; then
+    spk_bin=./_build/spk
+elif [ -x "$(dirname "$tempest_bin")/spk" ]; then
+    spk_bin="$(dirname "$tempest_bin")/spk"
+elif command -v spk >/dev/null 2>&1; then
+    spk_bin=$(command -v spk)
+fi
+if [ -n "$spk_bin" ] && [ -x "$spk_bin" ]; then
+    spk_help_output=$("$spk_bin" --help 2>/dev/null) || spk_help_output=""
     if [ -n "$spk_help_output" ]; then
         parsed_spk=$(printf '%s\n' "$spk_help_output" | awk '
             /^Commands:/ { in_cmds = 1; next }
