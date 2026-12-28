@@ -3407,7 +3407,7 @@ server work must pass `make build`, `./scripts/run-tests.sh`, and
 | `M17-18` | `M17-18-multiview-shell-and-sharing-ui.md` | Shell per-view grain list/tabs/rename/drop and labeled grain-level sharing from saved views | P1 | M17-17 |
 | `M17-19` | `M17-19-api-session-and-webkey-compatibility.md` | Legacy ApiSession/WebKey capability compatibility over API tokens | P1 | M6-03a, M6-03b |
 | `M17-20` | `M17-20-udp-ip-network.md` | UDP IpNetwork port capability with policy/audit/limits | P1 | M4-09a, M4-09b |
-| `M17-21` | `M17-21-guest-account-conversion.md` | Guest conversion and explicit merge preserving grains/shares | P1 | M2-03, M3-01, M3-02 |
+| `M17-21` | `M17-21-guest-account-conversion.md` | Guest conversion and explicit merge preserving grains/shares: CTA + sealed intent/pending cookies, guest id in provider auth state, `#/account/convert` + `/account/conversion*` JSON, DB merge helpers with target-wins permission-union conflicts | P1 | M2-03, M3-01, M3-02 |
 | `M17-22` | `M17-22-spk-cli-core.md` | Self-contained spk CLI: init/keygen/listkeys/getkey/pack/verify/unpack | P1 | M3-04, M1-06 |
 | `M17-23` | `M17-23-spk-dev-and-publish.md` | spk dev proxy, publish/query app-index workflow | P2 | M17-22, M6-01a |
 | `M17-24` | `M17-24-admin-system-log-download.md` | Admin log download with single-use hashed tokens | P2 | M3-07b, M5-02 |
@@ -3829,6 +3829,44 @@ Ordering notes:
   fields on the list/detail responses, `GET /transfers/outgoing/grains`, a
   `/admin/transfers` page mirroring `/admin/mail`, and expiry shown as
   `expiresAt` with cancel only.
+- `M17-21` resolved choices (formerly in `design_choices.md`, now folded into
+  `M17-21-guest-account-conversion.md`; the handoff was applied and deleted),
+  all using the recorded recommendations: an explicit "Save your progress" CTA
+  in the shell guest banner and guest account notice sets a sealed 15-minute
+  `tempest-convert-intent` cookie via `POST /account/convert-intent`; same-site
+  logins (dev, email-token POST, LDAP form, invite signup checkbox) read that
+  cookie plus the live guest session cookie, while redirect providers copy the
+  server-read guest account id into the sealed `cookie.AuthState.guestAccountId
+  @6` field at `beginAuth`/`beginFormAuth`. After any successful login with
+  guest intent the server writes a sealed 15-minute
+  `tempest-conversion-pending` cookie (`guestAccountId`, `targetAccountId`,
+  `targetCreated`, `issuedAt`) and redirects to `/#/account/convert`. The
+  confirmation is the shell route `#/account/convert` backed by
+  `GET /account/conversion` (mode, move counts, per-grain conflicts) and
+  `POST /account/conversion/confirm|/cancel`, with the POSTs requiring
+  `X-Tempest-CSRF`; Cancel keeps the target login, leaves the guest untouched,
+  and clears the pending cookie. Merge policy: target wins; duplicate keyring
+  entries/grants union their `t`/`f` permission strings and drop the guest
+  duplicate (and its userkeyring sturdyRef); a guest grant whose grantee is the
+  target is dropped; duplicate org membership keeps the target row including
+  `removedAt`; guest private packages move to the target; published-site and
+  notification-id collisions keep the target row and report a conflict. Every
+  account-scoped row moves (grains, keyring entries + userkeyring sturdyRefs,
+  grants both directions, org members, packages, API tokens, activity, ongoing
+  notifications, published sites, transfers) and attribution columns
+  (`auditLog.actorId`, `settings.updatedBy`, `groupRoleMap.confirmedBy`,
+  `invites.createdBy`/`usedBy`) are re-attributed, all in one transaction via
+  `database.PreviewAccountMerge`/`MergeAccountResources`/`ConvertAnonymousAccount`.
+  Explicit merge is allowed into any live enabled named target including
+  admins (target role never changes; new accounts get the existing login
+  flow's role); disabled accounts are refused. After moving rows the same
+  transaction deletes the guest via the existing `DeleteAccount` conventions (no
+  tombstone), guest session ids are collected first and then `MarkRevoked` and
+  passed to `revokeCapabilities` after commit, and one audit row
+  (`account.convert` when the login created the target, `account.merge`
+  otherwise; actor=target, target=guest id, counts detail) is written in the
+  transaction. No database schema change (next free migration version stays
+  **26**) and no legacy-import mapping.
 
 ## Step file template
 
