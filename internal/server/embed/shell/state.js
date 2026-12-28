@@ -100,6 +100,28 @@ function initialGrainSettings() {
   };
 }
 
+// initialAccountConversion is the guest conversion confirmation page state
+// (M17-21).
+function initialAccountConversion() {
+  return {
+    loaded: false,
+    mode: "",
+    counts: {
+      grains: 0,
+      keyringEntries: 0,
+      grants: 0,
+      orgMembers: 0,
+      packages: 0,
+      apiTokens: 0,
+      activity: 0,
+      ongoingNotifications: 0,
+      publishedSites: 0,
+      transfers: 0,
+    },
+    conflicts: [],
+  };
+}
+
 function initialState() {
   return {
     session: null,
@@ -154,6 +176,9 @@ function initialState() {
     accountProfileError: "",
     accountProfileSaved: false,
     avatarVersion: 0,
+    // Guest conversion confirmation page (M17-21).
+    accountConversion: initialAccountConversion(),
+    accountConversionError: "",
     // Published sites and API tokens pages (M12-19b).
     publishedSites: [],
     publishedOwnedGrains: [],
@@ -3506,6 +3531,176 @@ export async function uploadAvatar(file) {
   dispatch({ type: "AvatarUploaded" });
   return true;
 }
+
+// --- Guest conversion and merge (M17-21) -----------------------------------
+//
+// The guest CTA records a conversion intent before opening the login form.
+// After a login carries the guest through, #/account/convert previews the
+// move with GET /account/conversion and confirms or cancels with the matching
+// POSTs. Confirm reloads the shell into the target account; cancel and a
+// missing/expired preview navigate home.
+
+export function resetAccountConversion(st = state) {
+  st.accountConversion = initialAccountConversion();
+  st.accountConversionError = "";
+}
+
+function normalizeConversionCounts(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const count = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+  };
+  return {
+    grains: count(src.grains),
+    keyringEntries: count(src.keyringEntries),
+    grants: count(src.grants),
+    orgMembers: count(src.orgMembers),
+    packages: count(src.packages),
+    apiTokens: count(src.apiTokens),
+    activity: count(src.activity),
+    ongoingNotifications: count(src.ongoingNotifications),
+    publishedSites: count(src.publishedSites),
+    transfers: count(src.transfers),
+  };
+}
+
+function normalizeConversionConflict(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const kinds = Array.isArray(src.kinds)
+    ? src.kinds.map((kind) => String(kind ?? "")).filter((kind) => kind !== "")
+    : [];
+  return {
+    grainId: String(src.grainId ?? ""),
+    title: String(src.title ?? ""),
+    kinds,
+  };
+}
+
+function reloadToRoot() {
+  const loc =
+    globalThis.location ||
+    (globalThis.window && globalThis.window.location) ||
+    null;
+  if (loc && typeof loc.assign === "function") {
+    loc.assign("/");
+  }
+}
+
+function navigateHome() {
+  navigate("#/");
+  if (typeof globalThis.location === "undefined") {
+    // Node tests have no location to update; navigate directly.
+    dispatch({ type: "Navigate", hash: "#/" });
+  }
+}
+
+export async function startGuestConversion() {
+  try {
+    await apiFetch("/account/convert-intent", { method: "POST" });
+    dispatch({ type: "ShowLogin" });
+    return true;
+  } catch (err) {
+    dispatch({
+      type: "GuestConversionFailed",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+}
+
+export async function loadAccountConversion() {
+  try {
+    const data = await apiFetch("/account/conversion");
+    const src = data && typeof data === "object" ? data : {};
+    dispatch({
+      type: "ConversionPreviewLoaded",
+      mode: src.mode === "merge" ? "merge" : "convert",
+      counts: normalizeConversionCounts(src.counts),
+      conflicts: Array.isArray(src.conflicts)
+        ? src.conflicts.map(normalizeConversionConflict)
+        : [],
+    });
+    return true;
+  } catch (err) {
+    const notFound = !!(err && err.status === 404);
+    dispatch({
+      type: "ConversionPreviewFailed",
+      notFound,
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+}
+
+export async function confirmGuestConversion() {
+  try {
+    await apiFetch("/account/conversion/confirm", { method: "POST" });
+    dispatch({ type: "ConversionConfirmed" });
+    return true;
+  } catch (err) {
+    dispatch({
+      type: "ConversionFailed",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+}
+
+export async function cancelGuestConversion() {
+  try {
+    await apiFetch("/account/conversion/cancel", { method: "POST" });
+  } catch (err) {
+    dispatch({
+      type: "ConversionFailed",
+      error: accountRequestErrorText(err),
+    });
+    return false;
+  }
+  resetAccountConversion();
+  navigateHome();
+  return true;
+}
+
+registerMessage("StartGuestConversion", () => {
+  void startGuestConversion();
+});
+
+registerMessage("GuestConversionFailed", (st, msg) => {
+  if (msg.error) {
+    appendError(msg.error);
+  }
+});
+
+registerMessage("ConversionPreviewLoaded", (st, msg) => {
+  st.accountConversion = {
+    loaded: true,
+    mode: msg.mode === "merge" ? "merge" : "convert",
+    counts: normalizeConversionCounts(msg.counts),
+    conflicts: Array.isArray(msg.conflicts) ? msg.conflicts : [],
+  };
+  st.accountConversionError = "";
+});
+
+registerMessage("ConversionPreviewFailed", (st, msg) => {
+  resetAccountConversion(st);
+  if (msg.notFound) {
+    navigateHome();
+    return;
+  }
+  st.accountConversionError = String(msg.error ?? "");
+});
+
+registerMessage("ConversionConfirmed", (st) => {
+  resetAccountConversion(st);
+  reloadToRoot();
+});
+
+registerMessage("ConversionFailed", (st, msg) => {
+  if (msg.error) {
+    appendError(msg.error);
+  }
+});
 
 registerMessage("AccountSessionsLoaded", (st, msg) => {
   st.accountSessions = Array.isArray(msg.sessions) ? msg.sessions : [];

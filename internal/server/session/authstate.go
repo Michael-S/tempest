@@ -12,12 +12,13 @@ import (
 // The cookie name is per provider: two login attempts in different tabs (or
 // against different providers) must not overwrite each other's state.
 type AuthState struct {
-	ProviderType string `capnp:"providerType"`
-	State        string `capnp:"state"`
-	PKCEVerifier string `capnp:"pkceVerifier"`
-	InviteToken  string `capnp:"inviteToken"`
-	Nonce        string `capnp:"nonce"`
-	IssuedAt     int64  `capnp:"issuedAt"`
+	ProviderType   string `capnp:"providerType"`
+	State          string `capnp:"state"`
+	PKCEVerifier   string `capnp:"pkceVerifier"`
+	InviteToken    string `capnp:"inviteToken"`
+	Nonce          string `capnp:"nonce"`
+	GuestAccountID string `capnp:"guestAccountId"`
+	IssuedAt       int64  `capnp:"issuedAt"`
 }
 
 func (s *AuthState) Unseal(store Store, payload Payload) error {

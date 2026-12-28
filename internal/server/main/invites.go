@@ -107,9 +107,11 @@ func lookupInvite(l10n intl.L10N, tx database.Tx, tokenHash []byte, now time.Tim
 func (s *server) handleSignupForm(w http.ResponseWriter, req *http.Request) {
 	token := mux.Vars(req)["token"]
 	tokenHash := inviteTokenHash(token)
-	// Read settings before the transaction: the layered source queries the
-	// database on its own connection (M5-07).
+	// Read settings and the guest session before the transaction: the layered
+	// settings source queries the database on its own connection (M5-07), and
+	// the guest check opens its own read transaction.
 	demoBanner, demoNotice := s.demoPageBanner()
+	guestAccountID := s.guestSessionAccountID(req)
 
 	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
@@ -125,13 +127,14 @@ func (s *server) handleSignupForm(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	s.renderSignup(req, w, status, signupPageData{
-		Token:      token,
-		Role:       string(inv.Role),
-		Email:      inv.Email,
-		Providers:  s.signupProviders(),
-		Branding:   s.signupBranding(tx, req, inv.Email),
-		DemoBanner: demoBanner,
-		DemoNotice: demoNotice,
+		Token:        token,
+		Role:         string(inv.Role),
+		Email:        inv.Email,
+		Providers:    s.signupProviders(),
+		Branding:     s.signupBranding(tx, req, inv.Email),
+		DemoBanner:   demoBanner,
+		DemoNotice:   demoNotice,
+		ConvertGuest: guestAccountID != "",
 	})
 }
 
@@ -186,8 +189,9 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 	// to any token path, so the body must not be allowed to reach Go's
 	// multi-megabyte form limits.
 	req.Body = http.MaxBytesReader(w, req.Body, signupFormBodyLimit)
-	// Read settings before the transaction (M5-07).
+	// Read settings and the guest session before the transaction (M5-07).
 	demoBanner, demoNotice := s.demoPageBanner()
+	guestAccountID := s.guestSessionAccountID(req)
 
 	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
@@ -206,29 +210,32 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 	// valid, so an invalid or expired token never shapes the response by
 	// how much form data it sent.
 	name := strings.TrimSpace(req.FormValue("name"))
+	convertGuest := req.FormValue("convert") == "1" && guestAccountID != ""
 	branding := s.signupBranding(tx, req, inv.Email)
 
 	if name == "" {
 		s.renderSignup(req, w, http.StatusBadRequest, signupPageData{
-			Token:      token,
-			Role:       string(inv.Role),
-			Email:      inv.Email,
-			Error:      "choose a name for your account",
-			Branding:   branding,
-			DemoBanner: demoBanner,
-			DemoNotice: demoNotice,
+			Token:        token,
+			Role:         string(inv.Role),
+			Email:        inv.Email,
+			Error:        "choose a name for your account",
+			Branding:     branding,
+			DemoBanner:   demoBanner,
+			DemoNotice:   demoNotice,
+			ConvertGuest: guestAccountID != "",
 		})
 		return
 	}
 	if len(name) > 128 {
 		s.renderSignup(req, w, http.StatusBadRequest, signupPageData{
-			Token:      token,
-			Role:       string(inv.Role),
-			Email:      inv.Email,
-			Error:      "that name is too long",
-			Branding:   branding,
-			DemoBanner: demoBanner,
-			DemoNotice: demoNotice,
+			Token:        token,
+			Role:         string(inv.Role),
+			Email:        inv.Email,
+			Error:        "that name is too long",
+			Branding:     branding,
+			DemoBanner:   demoBanner,
+			DemoNotice:   demoNotice,
+			ConvertGuest: guestAccountID != "",
 		})
 		return
 	}
@@ -242,13 +249,14 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 	}
 	if existing != "" {
 		s.renderSignup(req, w, http.StatusBadRequest, signupPageData{
-			Token:      token,
-			Role:       string(inv.Role),
-			Email:      inv.Email,
-			Error:      "you already have an account; log in instead",
-			Branding:   branding,
-			DemoBanner: demoBanner,
-			DemoNotice: demoNotice,
+			Token:        token,
+			Role:         string(inv.Role),
+			Email:        inv.Email,
+			Error:        "you already have an account; log in instead",
+			Branding:     branding,
+			DemoBanner:   demoBanner,
+			DemoNotice:   demoNotice,
+			ConvertGuest: guestAccountID != "",
 		})
 		return
 	}
@@ -273,13 +281,14 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 		// Any other failure is a real database error.
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			s.renderSignup(req, w, http.StatusBadRequest, signupPageData{
-				Token:      token,
-				Role:       string(inv.Role),
-				Email:      inv.Email,
-				Error:      "you already have an account; log in instead",
-				Branding:   branding,
-				DemoBanner: demoBanner,
-				DemoNotice: demoNotice,
+				Token:        token,
+				Role:         string(inv.Role),
+				Email:        inv.Email,
+				Error:        "you already have an account; log in instead",
+				Branding:     branding,
+				DemoBanner:   demoBanner,
+				DemoNotice:   demoNotice,
+				ConvertGuest: guestAccountID != "",
 			})
 			return
 		}
@@ -308,7 +317,7 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 	// The signup transaction is committed; only now can startSession find
 	// the credential's account. Doing it earlier would create a second,
 	// visitor account with the same (type, scopedId).
-	sess, err := s.startSession(req, cred)
+	sess, targetAccountID, err := s.startSession(req, cred)
 	if err != nil {
 		s.log.Error("signup: recording session", "error", err)
 		http.Error(w, "your account was created, but logging you in failed; try /login/dev",
@@ -320,7 +329,11 @@ func (s *server) handleSignupSubmit(w http.ResponseWriter, req *http.Request) {
 		// the redirect lands unauthenticated, so log the failure with context.
 		s.log.Error("signup: writing session cookie", "error", err)
 	}
-	http.Redirect(w, req, "/", http.StatusSeeOther)
+	guestID := ""
+	if convertGuest {
+		guestID = guestAccountID
+	}
+	s.finishLoginRedirect(w, req, targetAccountID, true, guestID)
 }
 
 // profileWithName returns a minimal profile carrying only a display name.
@@ -372,14 +385,15 @@ type inviteCreatedData struct {
 }
 
 type signupPageData struct {
-	Token      string
-	Role       string
-	Email      string
-	Error      string
-	Providers  []signupProvider
-	Branding   *orgBranding
-	DemoBanner string
-	DemoNotice string
+	Token        string
+	Role         string
+	Email        string
+	Error        string
+	Providers    []signupProvider
+	Branding     *orgBranding
+	DemoBanner   string
+	DemoNotice   string
+	ConvertGuest bool
 }
 
 // renderSignup renders the signup page. The demo banner fields are filled by

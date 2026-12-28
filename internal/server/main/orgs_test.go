@@ -142,7 +142,7 @@ func TestDomainAutoMembershipOnLogin(t *testing.T) {
 	assert.False(t, isMember(t, db, "org1", "id_alice"))
 
 	req := httptest.NewRequest("POST", "http://example.com/login/email", nil)
-	_, err := srv.startSession(req, cred)
+	_, _, err := srv.startSession(req, cred)
 	require.NoError(t, err)
 
 	assert.True(t, isMember(t, db, "org1", "id_alice"),
@@ -156,7 +156,7 @@ func TestDomainAutoMembershipOnLogin(t *testing.T) {
 		require.NoError(t, tx.Commit())
 	})
 
-	_, err = srv.startSession(req, cred)
+	_, _, err = srv.startSession(req, cred)
 	require.NoError(t, err)
 	assert.False(t, isMember(t, db, "org1", "id_alice"),
 		"the next login must not undo an admin's removal")

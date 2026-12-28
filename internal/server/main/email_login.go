@@ -185,13 +185,14 @@ func (s *server) handleEmailLoginPost(w http.ResponseWriter, req *http.Request) 
 	if !ok {
 		return
 	}
-	if !s.loginWithCredential(w, req, types.Credential{
+	accountID, created, ok := s.loginWithCredential(w, req, types.Credential{
 		Type:     types.EmailCredential,
 		ScopedID: addr,
-	}) {
+	})
+	if !ok {
 		return
 	}
-	http.Redirect(w, req, "/", http.StatusSeeOther)
+	s.finishLoginRedirect(w, req, accountID, created, s.guestConversionIntent(req))
 }
 
 // consumeEmailLoginToken deletes the single-use sturdy ref and returns the

@@ -92,6 +92,34 @@ function makeBridge() {
         avatarUrl: PROFILE.avatarUrl,
         sizes: [64, 256],
       }),
+    convertIntent: () => response(200, { ok: true }),
+    getConversion: () =>
+      response(200, {
+        mode: "convert",
+        counts: {
+          grains: 2,
+          keyringEntries: 1,
+          grants: 3,
+          orgMembers: 0,
+          packages: 0,
+          apiTokens: 0,
+          activity: 4,
+          ongoingNotifications: 0,
+          publishedSites: 1,
+          transfers: 0,
+        },
+        conflicts: [
+          {
+            grainId: "g1",
+            title: "Grain One",
+            kinds: ["keyring", "grant"],
+          },
+          { grainId: "", title: "Org One", kinds: ["org"] },
+        ],
+      }),
+    confirmConversion: () =>
+      response(200, { ok: true, mode: "convert", counts: {} }),
+    cancelConversion: () => response(200, { ok: true }),
   };
 
   async function fetchImpl(path, init = {}) {
@@ -132,6 +160,14 @@ function makeBridge() {
       call.name = "saveProfile";
     } else if (method === "POST" && path === "/account/avatar") {
       call.name = "uploadAvatar";
+    } else if (method === "POST" && path === "/account/convert-intent") {
+      call.name = "convertIntent";
+    } else if (method === "GET" && path === "/account/conversion") {
+      call.name = "getConversion";
+    } else if (method === "POST" && path === "/account/conversion/confirm") {
+      call.name = "confirmConversion";
+    } else if (method === "POST" && path === "/account/conversion/cancel") {
+      call.name = "cancelConversion";
     }
     if (call.name === "") {
       return response(404, { error: "not found" });
@@ -827,8 +863,12 @@ test("visitors get the notice with no request, stale rows/profile are cleared an
   view.update(state);
   const sessionsPage = root.querySelector(".shell-page .account-sessions");
   assert.equal(
-    sessionsPage.querySelector(".visitor-notice").textContent,
+    sessionsPage.querySelector(".visitor-notice span").textContent,
     tr("errors.visitor_role")
+  );
+  assert.equal(
+    sessionsPage.querySelector(".visitor-notice .guest-banner__keep").textContent,
+    tr("guest.keep_progress")
   );
   assert.equal(sessionsPage.querySelectorAll("li.account-session").length, 0);
   assert.ok(!sessionsPage.textContent.includes("secret-id-123"));
@@ -842,8 +882,12 @@ test("visitors get the notice with no request, stale rows/profile are cleared an
   view.update(state);
   const profilePage = root.querySelector(".shell-page .account-profile");
   assert.equal(
-    profilePage.querySelector(".visitor-notice").textContent,
+    profilePage.querySelector(".visitor-notice span").textContent,
     tr("errors.visitor_role")
+  );
+  assert.equal(
+    profilePage.querySelector(".visitor-notice .guest-banner__keep").textContent,
+    tr("guest.keep_progress")
   );
   assert.equal(profilePage.querySelector("#profile-display-name"), null);
   assert.ok(!profilePage.textContent.includes("Alice"));
@@ -916,4 +960,120 @@ test("account pages expose alert/status roles and named revoke actions", () => {
     page.querySelector(".account-profile__saved").getAttribute("role"),
     "status"
   );
+});
+
+
+test("conversion page loads preview, renders counts and conflicts, and confirm reloads", async () => {
+  const bridge = makeBridge();
+  const { root, view, window } = setup(bridge);
+  let assigned = "";
+  window.location.assign = (path) => {
+    assigned = path;
+  };
+
+  await enterRoute(bridge, "#/account/convert");
+  assert.equal(state.focus.name, "account/convert");
+  assert.equal(bridge.callsFor("getConversion").length, 1);
+  view.update(state);
+
+  const page = root.querySelector(".shell-page .account-conversion");
+  assert.ok(page);
+  assert.equal(page.querySelector("h2").textContent, tr("conversion.heading"));
+  assert.equal(
+    page.querySelector(".account-conversion__explain").textContent,
+    tr("conversion.explain_convert")
+  );
+  const counts = page.querySelectorAll(".account-conversion__counts li");
+  assert.equal(counts.length, 10);
+  assert.equal(counts[0].textContent, tr("conversion.count_grains", 2));
+  assert.equal(counts[2].textContent, tr("conversion.count_grants", 3));
+
+  const conflicts = page.querySelectorAll(".account-conversion__conflicts li");
+  assert.equal(conflicts.length, 2);
+  assert.equal(
+    conflicts[0].textContent,
+    tr("conversion.conflict_item", "Grain One", "keyring entry, grant")
+  );
+  assert.equal(
+    conflicts[1].textContent,
+    tr("conversion.conflict_item", "Org One", "organization membership")
+  );
+  const confirm = page.querySelector("button.account-conversion__confirm");
+  assert.equal(confirm.textContent, tr("conversion.convert_button"));
+
+  confirm.click();
+  await settle();
+  const confirmCall = bridge.callsFor("confirmConversion")[0];
+  assert.ok(confirmCall);
+  assert.equal(confirmCall.method, "POST");
+  assert.equal(confirmCall.headers["X-Tempest-CSRF"], "csrf-token");
+  assert.equal(assigned, "/");
+});
+
+test("conversion page renders merge mode and cancel navigates home", async () => {
+  const bridge = makeBridge();
+  bridge.setHandler("getConversion", () =>
+    response(200, {
+      mode: "merge",
+      counts: { grains: 1 },
+      conflicts: [],
+    })
+  );
+  const { root, view } = setup(bridge);
+  await enterRoute(bridge, "#/account/convert");
+  view.update(state);
+
+  const page = root.querySelector(".shell-page .account-conversion");
+  assert.equal(
+    page.querySelector(".account-conversion__explain").textContent,
+    tr("conversion.explain_merge")
+  );
+  assert.equal(
+    page.querySelector("button.account-conversion__confirm").textContent,
+    tr("conversion.merge_button")
+  );
+  assert.equal(page.querySelector(".account-conversion__conflicts"), null);
+
+  page.querySelector("button.account-conversion__cancel").click();
+  await settle();
+  const cancelCall = bridge.callsFor("cancelConversion")[0];
+  assert.ok(cancelCall);
+  assert.equal(cancelCall.method, "POST");
+  assert.equal(cancelCall.headers["X-Tempest-CSRF"], "csrf-token");
+  assert.equal(state.focus.name, "grains");
+});
+
+test("missing pending conversion navigates home without showing the page", async () => {
+  const bridge = makeBridge();
+  bridge.setHandler("getConversion", () =>
+    response(404, { error: "no pending conversion" })
+  );
+  const { root, view } = setup(bridge);
+  await enterRoute(bridge, "#/account/convert");
+  view.update(state);
+
+  assert.equal(state.focus.name, "grains");
+  assert.equal(root.querySelector(".account-conversion"), null);
+  assert.equal(state.accountConversion.loaded, false);
+});
+
+test("guest account notice Save your progress records intent then shows login", async () => {
+  const bridge = makeBridge();
+  const { root, view } = setup(bridge);
+  await enterRoute(bridge, "#/account/sessions", guestSession());
+  view.update(state);
+
+  const page = root.querySelector(".shell-page .account-sessions");
+  assert.ok(page);
+  const keep = page.querySelector(".visitor-notice .guest-banner__keep");
+  assert.ok(keep);
+  assert.equal(keep.hasAttribute("hidden"), false);
+  keep.click();
+  await settle();
+
+  const intentCall = bridge.callsFor("convertIntent")[0];
+  assert.ok(intentCall);
+  assert.equal(intentCall.method, "POST");
+  assert.equal(intentCall.headers["X-Tempest-CSRF"], "csrf-token");
+  assert.equal(state.showLogin, true);
 });

@@ -108,4 +108,41 @@ struct AuthState {
   # OpenID Connect nonce sent as ?nonce= by OIDC logins and checked against
   # the ID token's `nonce` claim. Cookies written before this field existed
   # unseal with an empty string; non-OIDC providers do not use it.
+
+  guestAccountId @6 :Text;
+  # Guest account id carried through a provider redirect when the login
+  # started with a guest-conversion intent (M17-21). Empty otherwise; cookies
+  # written before this field existed unseal with an empty string.
+}
+
+struct ConvertIntent {
+  # Sealed cookie recording a guest's request to convert to a named account
+  # (M17-21). Stored in "tempest-convert-intent" for 15 minutes.
+
+  guestAccountId @0 :Text;
+  # The live guest account the visitor asked to save.
+
+  issuedAt @1 :Int64;
+  # Unix seconds at which the cookie was written; the server enforces the
+  # 15-minute window itself.
+}
+
+struct PendingConversion {
+  # Sealed cookie written after a login completes with a guest conversion
+  # intent (M17-21). Stored in "tempest-conversion-pending" for 15 minutes and
+  # bound to the target account's session.
+
+  guestAccountId @0 :Text;
+  # The guest account still to be merged into the target.
+
+  targetAccountId @1 :Text;
+  # The named account the login resolved to; must match the live session.
+
+  targetCreated @2 :Bool;
+  # True when the login created the target account (audit action
+  # account.convert), false when the target pre-existed (account.merge).
+
+  issuedAt @3 :Int64;
+  # Unix seconds at which the cookie was written; the server enforces the
+  # 15-minute window itself.
 }

@@ -48,6 +48,8 @@ function pageTitle(st, t) {
       return t("title.active_sessions");
     case "account/profile":
       return t("title.account_profile");
+    case "account/convert":
+      return t("title.account_convert");
     case "activity":
       return t("title.activity");
     case "shared":
@@ -193,7 +195,13 @@ export function createShellView(root, options = {}) {
     class: "guest-banner__login",
     onclick: () => dispatch({ type: "ShowLogin" }),
   });
+  const guestBannerKeepButton = el("button", {
+    type: "button",
+    class: "guest-banner__keep",
+    onclick: () => dispatch({ type: "StartGuestConversion" }),
+  });
   guestBanner.appendChild(guestBannerText);
+  guestBanner.appendChild(guestBannerKeepButton);
   guestBanner.appendChild(guestBannerLoginButton);
   const pageArea = el("div", { class: "shell-page" });
   const notificationStrip = createNotificationStrip();
@@ -484,6 +492,8 @@ export function createShellView(root, options = {}) {
     );
     setHidden(guestBanner, !showGuest);
     setText(guestBannerText, showGuest ? t("guest.banner") : "");
+    setText(guestBannerKeepButton, t("guest.keep_progress"));
+    setHidden(guestBannerKeepButton, !showGuest);
     setText(guestBannerLoginButton, t("login.log_in"));
     setHidden(guestBannerLoginButton, !showGuest);
     setText(sidebarLoginButton, t("login.log_in"));

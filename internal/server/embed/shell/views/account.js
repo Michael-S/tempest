@@ -17,17 +17,22 @@ import {
   isChecked,
   replaceChildren,
   setAttr,
+  setHidden,
   setText,
   syncChildren,
 } from "../dom.js";
 import { formatLocalDateTime } from "./format.js";
 import {
+  cancelGuestConversion,
+  confirmGuestConversion,
   dispatch,
   hasUserSession,
+  loadAccountConversion,
   loadAccountProfile,
   loadAccountSessions,
   registerMessage,
   registerRoute,
+  resetAccountConversion,
   resetAccountProfile,
   resetAccountSessions,
   revokeAccountSession,
@@ -142,6 +147,14 @@ function createSessionsView() {
     role: "alert",
   });
   const visitorNotice = el("div", { class: "visitor-notice" });
+  const visitorText = el("span");
+  const visitorKeepButton = el("button", {
+    type: "button",
+    class: "guest-banner__keep",
+    onclick: () => dispatch({ type: "StartGuestConversion" }),
+  });
+  visitorNotice.appendChild(visitorText);
+  visitorNotice.appendChild(visitorKeepButton);
   const list = el("ul", { class: "account-sessions__list" });
   const revokeAllButton = el("button", {
     type: "button",
@@ -164,7 +177,12 @@ function createSessionsView() {
     currentT = t;
     setText(header, t("nav.active_sessions"));
     if (!hasUserSession(st)) {
-      setText(visitorNotice, t("errors.visitor_role"));
+      setText(visitorText, t("errors.visitor_role"));
+      setText(visitorKeepButton, t("guest.keep_progress"));
+      setHidden(
+        visitorKeepButton,
+        !(st.session && st.session.isAnonymous)
+      );
       syncChildren(root, [header, visitorNotice]);
       return;
     }
@@ -225,6 +243,14 @@ function createProfileView() {
   const headerRow = el("div", { class: "account-profile__header" });
   const loadingText = el("p", { role: "status" });
   const visitorNotice = el("div", { class: "visitor-notice" });
+  const visitorText = el("span");
+  const visitorKeepButton = el("button", {
+    type: "button",
+    class: "guest-banner__keep",
+    onclick: () => dispatch({ type: "StartGuestConversion" }),
+  });
+  visitorNotice.appendChild(visitorText);
+  visitorNotice.appendChild(visitorKeepButton);
   const errorNotice = el("div", {
     class: "error-notice account-profile__error",
     role: "alert",
@@ -363,7 +389,12 @@ function createProfileView() {
     const t = ctx.t;
     setText(header, t("nav.account_profile"));
     if (!hasUserSession(st)) {
-      setText(visitorNotice, t("errors.visitor_role"));
+      setText(visitorText, t("errors.visitor_role"));
+      setText(visitorKeepButton, t("guest.keep_progress"));
+      setHidden(
+        visitorKeepButton,
+        !(st.session && st.session.isAnonymous)
+      );
       syncChildren(headerRow, [header]);
       syncChildren(root, [headerRow, visitorNotice]);
       return;
@@ -441,10 +472,143 @@ function createProfileView() {
   return { node: root, update };
 }
 
+function conflictKindText(t, kind) {
+  switch (String(kind)) {
+    case "keyring":
+      return t("conversion.conflict_keyring");
+    case "grant":
+      return t("conversion.conflict_grant");
+    case "org":
+      return t("conversion.conflict_org");
+    case "published":
+      return t("conversion.conflict_published");
+    case "notification":
+      return t("conversion.conflict_notification");
+    default:
+      return String(kind);
+  }
+}
+
+function createConversionView() {
+  const root = el("div", { class: "account-conversion" });
+  const header = el("h2");
+  const loadingText = el("p", { role: "status" });
+  const errorNotice = el("div", {
+    class: "error-notice account-conversion__error",
+    role: "alert",
+  });
+  const explain = el("p", { class: "account-conversion__explain" });
+  const countsHeading = el("h3");
+  const countsList = el("ul", { class: "account-conversion__counts" });
+  const conflictsHeading = el("h3");
+  const conflictsList = el("ul", { class: "account-conversion__conflicts" });
+  const confirmButton = el("button", {
+    type: "button",
+    class: "account-conversion__confirm",
+  });
+  const cancelButton = el("button", {
+    type: "button",
+    class: "account-conversion__cancel",
+  });
+  confirmButton.addEventListener("click", () => {
+    void confirmGuestConversion();
+  });
+  cancelButton.addEventListener("click", () => {
+    void cancelGuestConversion();
+  });
+  const actions = el("div", { class: "account-conversion__actions" }, [
+    confirmButton,
+    cancelButton,
+  ]);
+
+  function update(st, ctx) {
+    const t = ctx.t;
+    setText(header, t("conversion.heading"));
+    const error = String(st.accountConversionError ?? "");
+    if (error !== "") {
+      setText(errorNotice, error);
+      syncChildren(root, [header, errorNotice]);
+      return;
+    }
+    const conv = st.accountConversion || {};
+    if (!conv.loaded) {
+      setText(loadingText, t("common.loading"));
+      syncChildren(root, [header, loadingText]);
+      return;
+    }
+    const mode = conv.mode === "merge" ? "merge" : "convert";
+    setText(
+      explain,
+      t(
+        mode === "merge"
+          ? "conversion.explain_merge"
+          : "conversion.explain_convert"
+      )
+    );
+    setText(countsHeading, t("conversion.counts_heading"));
+    const counts = conv.counts || {};
+    const countRows = [
+      t("conversion.count_grains", Number(counts.grains || 0)),
+      t("conversion.count_keyring", Number(counts.keyringEntries || 0)),
+      t("conversion.count_grants", Number(counts.grants || 0)),
+      t("conversion.count_orgs", Number(counts.orgMembers || 0)),
+      t("conversion.count_packages", Number(counts.packages || 0)),
+      t("conversion.count_api_tokens", Number(counts.apiTokens || 0)),
+      t("conversion.count_activity", Number(counts.activity || 0)),
+      t(
+        "conversion.count_notifications",
+        Number(counts.ongoingNotifications || 0)
+      ),
+      t("conversion.count_published", Number(counts.publishedSites || 0)),
+      t("conversion.count_transfers", Number(counts.transfers || 0)),
+    ];
+    replaceChildren(
+      countsList,
+      countRows.map((text) => el("li", null, text))
+    );
+
+    const conflicts = Array.isArray(conv.conflicts) ? conv.conflicts : [];
+    const children = [header, explain, countsHeading, countsList];
+    if (conflicts.length > 0) {
+      setText(conflictsHeading, t("conversion.conflicts_heading"));
+      replaceChildren(
+        conflictsList,
+        conflicts.map((conflict) => {
+          const c = conflict || {};
+          const kinds = Array.isArray(c.kinds)
+            ? c.kinds.map((kind) => conflictKindText(t, kind)).join(", ")
+            : "";
+          const title = String(c.title || c.grainId || "");
+          const text =
+            kinds === ""
+              ? title
+              : t("conversion.conflict_item", title, kinds);
+          return el("li", null, text);
+        })
+      );
+      children.push(conflictsHeading, conflictsList);
+    }
+    setText(
+      confirmButton,
+      t(
+        mode === "merge"
+          ? "conversion.merge_button"
+          : "conversion.convert_button"
+      )
+    );
+    setText(cancelButton, t("common.cancel"));
+    children.push(actions);
+    syncChildren(root, children);
+  }
+
+  return { node: root, update };
+}
+
 // Route views are cached per document so the page node stays identical across
 // renders while Node tests with a fresh stub document start clean.
 const sessionsViews = new WeakMap();
 const profileViews = new WeakMap();
+const conversionViews = new WeakMap();
 
 registerRoute("account/sessions", function renderAccountSessions(st, params, ctx) {
   const doc = globalThis.document;
@@ -472,6 +636,19 @@ registerRoute("account/profile", function renderAccountProfile(st, params, ctx) 
   return view.node;
 });
 
+registerRoute("account/convert", function renderAccountConvert(st, params, ctx) {
+  const doc = globalThis.document;
+  let view = doc ? conversionViews.get(doc) : null;
+  if (!view) {
+    view = createConversionView();
+    if (doc) {
+      conversionViews.set(doc, view);
+    }
+  }
+  view.update(st, ctx);
+  return view.node;
+});
+
 // Load on entering #/account/sessions or #/account/profile. A visitor gets the
 // notice and no request (the actions also refuse without a user session); both
 // messages are handled because a deep link can resolve the route before or
@@ -492,6 +669,12 @@ function maybeLoadAccountRoute(st) {
       void loadAccountProfile();
     } else {
       resetAccountProfile(st);
+    }
+  } else if (name === "account/convert") {
+    if (st.session.hasUser) {
+      void loadAccountConversion();
+    } else {
+      resetAccountConversion(st);
     }
   }
 }

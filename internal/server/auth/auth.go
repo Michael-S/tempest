@@ -51,6 +51,11 @@ type State struct {
 	// Nonce is the OpenID Connect nonce sent to the provider and compared
 	// with the ID token's `nonce` claim. It is unused by other providers.
 	Nonce string
+
+	// GuestAccountID is set when the login started with a guest-conversion
+	// intent (M17-21). It is the guest account id the server resolved from
+	// the live guest session, carried through the provider redirect.
+	GuestAccountID string
 }
 
 // A Result is what a provider returns after validating its callback. The

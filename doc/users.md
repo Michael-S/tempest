@@ -14,6 +14,30 @@ A new account created by a plain dev login or an unredeemed invite falls back to
 `visitor`; an invite carries the role it was created with. Anonymous guests are
 visitor accounts with no login credential (see [Sharing](sharing.md)).
 
+## Guest conversion and merge
+
+A guest identity can be converted into a named account (or explicitly merged
+into an existing one) without losing grains, shares, keyring entries or other
+account-scoped resources (M17-21):
+
+- Click **Save your progress** in the guest banner or on the guest account
+  page, then log in through any normal path (dev form, email link
+  confirmation, LDAP form, invite signup checkbox, or a provider redirect).
+  After login the shell shows `#/account/convert` with a preview of what will
+  move and any conflicts.
+- **Convert** commits every move and deletes the guest account in one
+  transaction, revokes the guest's sessions and app capabilities, and records
+  one audit row: `account.convert` when the login created the target account,
+  `account.merge` when the target pre-existed. **Cancel** keeps you signed in
+  to the target account and leaves the guest untouched.
+- The target's role never changes: an existing user or admin keeps its role,
+  a new invite account keeps the invite role, and a new provider account is a
+  visitor. Disabled guests and disabled targets are refused; plain logins
+  without the CTA or signup checkbox never merge implicitly.
+- Conflict policy is target-wins with permission unions for duplicate keyring
+  entries and grants; see [Sharing](sharing.md) for the full move list and
+  rules.
+
 ## Login methods
 
 - **Dev login** at `/login/dev`: enter a dev name. Useful for testing; the name

@@ -31,6 +31,11 @@
     <label for="name">{{T "common.name"}}</label>
     <input id="name" name="name" autocomplete="username" required />
   </p>
+  {{if .ConvertGuest}}
+  <p>
+    <label for="convert"><input id="convert" type="checkbox" name="convert" value="1" /> {{T "signup.convert_guest"}}</label>
+  </p>
+  {{end}}
   <p><button type="submit">{{T "signup.create_button"}}</button></p>
 </form>
 {{if .Providers}}

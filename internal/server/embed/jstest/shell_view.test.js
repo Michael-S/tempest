@@ -464,6 +464,59 @@ test("guest login buttons open the login form", () => {
   assert.ok(second.root.querySelector(".shell-login-form"));
 });
 
+test("guest banner Save your progress records intent before showing login", async () => {
+  const { root } = setup();
+  const calls = [];
+  configureAPI({
+    csrf: "csrf-token",
+    fetch: async (path, init) => {
+      calls.push({ path, init });
+      return { ok: true, status: 200, text: async () => "{}" };
+    },
+  });
+  const view = createShellView(root, { dispatch, actions: {} });
+  setRenderer((st) => view.update(st));
+  state.session = {
+    hasUser: false,
+    isAdmin: false,
+    isAnonymous: true,
+    locale: "en",
+  };
+  view.update(state);
+
+  const keep = root.querySelector(".guest-banner__keep");
+  assert.ok(keep);
+  assert.equal(keep.hasAttribute("hidden"), false);
+  assert.equal(keep.textContent, "Save your progress");
+  const login = root.querySelector(".guest-banner__login");
+  assert.equal(login.hasAttribute("hidden"), false);
+
+  keep.click();
+  for (let i = 0; i < 10 && !state.showLogin; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  flushRender();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, "/account/convert-intent");
+  assert.equal(String(calls[0].init.method).toUpperCase(), "POST");
+  assert.equal(calls[0].init.headers["X-Tempest-CSRF"], "csrf-token");
+  assert.ok(root.querySelector(".shell-login-form"));
+
+  // A signed-in user does not get the guest CTA.
+  state.session = {
+    hasUser: true,
+    isAdmin: false,
+    isAnonymous: false,
+    locale: "en",
+  };
+  view.update(state);
+  assert.equal(
+    root.querySelector(".guest-banner__keep").hasAttribute("hidden"),
+    true
+  );
+  resetAPI();
+});
+
 test("login form hides the dev form when DEV_LOGIN_ENABLED is off", () => {
   const { root } = setup();
   const view = createShellView(root, { dispatch, actions: {} });

@@ -501,3 +501,54 @@ stream and the shell posts it to the requesting iframe as the flat
   time (400 with the reason). The registered `IpNetwork` capability re-checks
   the policy on every call.
 - No database schema change, so no legacy-import parity mapping.
+
+## Guest conversion and merge (M17-21)
+
+These root-host JSON routes live in `internal/server/main/conversion.go` (all
+SQL is in `internal/server/database/convert.go`). They are session-gated with
+`requireShellSession`; every POST also verifies the per-session
+`X-Tempest-CSRF` header with `requireShellCSRF`.
+
+Sealed 15-minute cookies carry the flow (Path `/`, HttpOnly, SameSite=Strict,
+Secure on HTTPS; the server always checks `issuedAt`):
+
+- `tempest-convert-intent` (`session.ConvertIntent`: `guestAccountId`,
+  `issuedAt`) records a live guest's request. It never comes from a request
+  body or query parameter.
+- `tempest-conversion-pending` (`session.PendingConversion`: `guestAccountId`,
+  `targetAccountId`, `targetCreated`, `issuedAt`) is written after a login
+  completes with guest intent and is bound to the target account's session.
+- Redirect providers carry the guest id in the sealed provider state cookie's
+  `AuthState.guestAccountId @6` field (the Strict guest cookie is not sent on a
+  cross-site callback).
+
+| Endpoint | Session | Success response |
+|---|---|---|
+| `POST /account/convert-intent` | live anonymous guest only (others 403 `{"error":"only guest sessions can be converted"}`) | sets the intent cookie, `{"ok":true}` |
+| `GET /account/conversion` | live target session + matching pending cookie | `{"mode":"convert"\|"merge","counts":{...},"conflicts":[{"grainId","title","kinds":[...]}]}` |
+| `POST /account/conversion/confirm` | live target session + CSRF + matching pending cookie | `{"ok":true,"mode":"convert"\|"merge","counts":{...}}` |
+| `POST /account/conversion/cancel` | live target session + CSRF | clears the pending cookie, `{"ok":true}` |
+
+- `mode` is `convert` when the login created the target account and `merge`
+  otherwise. `counts` uses the `MergeSummary` JSON names: `grains`,
+  `keyringEntries`, `grants`, `orgMembers`, `packages`, `apiTokens`,
+  `activity`, `ongoingNotifications`, `publishedSites`, `transfers`.
+  `conflicts` carries the sorted conflict kinds (`keyring`, `grant`, `org`,
+  `published`, `notification`) per affected grain; an organization conflict
+  has an empty `grainId` and the organization name as `title`.
+- A missing, expired, mismatched (wrong target account) or already-converted
+  pending cookie is 404 `{"error":"no pending conversion"}` for GET and 404
+  for POST; a confirm whose guest ceased to be anonymous is 409
+  `{"error":"guest account can no longer be converted"}`. A disabled target is
+  403. A confirm database failure rolls the whole transaction back and returns
+  500 `{"error":"could not convert your guest account"}`.
+- Confirm commits the moves, the guest deletion and one audit row
+  (`account.convert` or `account.merge`, actor = target account, target = guest
+  account id, detail `grains=N keyring=N grants=N orgs=N packages=N
+  conflicts=N`) in one transaction, then revokes every guest session id in
+  `session.Validator` and the capability registry, clears the pending cookie
+  and keeps the target session cookie. Cancel clears the pending cookie only.
+- The shell adds the `guest-banner__keep` **Save your progress** button to the
+  guest banner and guest notices; it posts the intent and shows the login
+  form. `#/account/convert` renders the preview with Convert/Merge and Cancel,
+  reloads `/` on confirm, and navigates `#/` on cancel or a missing preview.

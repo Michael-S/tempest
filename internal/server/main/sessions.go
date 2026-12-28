@@ -109,7 +109,7 @@ func (s *server) requireSession(w http.ResponseWriter, req *http.Request) (sessi
 // (creating it on first login), writes a sessions row, and returns the cookie
 // payload. Every login path must go through it, or logout will not work for
 // that session.
-func (s *server) startSession(req *http.Request, cred types.Credential) (session.UserSession, error) {
+func (s *server) startSession(req *http.Request, cred types.Credential) (session.UserSession, types.AccountID, error) {
 	sess := session.UserSession{
 		SessionID:  session.GenSessionID(),
 		Credential: cred,
@@ -118,20 +118,20 @@ func (s *server) startSession(req *http.Request, cred types.Credential) (session
 
 	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
-		return session.UserSession{}, err
+		return session.UserSession{}, "", err
 	}
 	defer tx.Rollback()
 
 	accountID, err := tx.CredentialAccount(cred)
 	if err != nil {
-		return session.UserSession{}, fmt.Errorf("resolving credential: %w", err)
+		return session.UserSession{}, "", fmt.Errorf("resolving credential: %w", err)
 	}
 	disabled, err := tx.AccountDisabled(accountID)
 	if err != nil {
-		return session.UserSession{}, fmt.Errorf("checking whether the account is disabled: %w", err)
+		return session.UserSession{}, "", fmt.Errorf("checking whether the account is disabled: %w", err)
 	}
 	if disabled {
-		return session.UserSession{}, errAccountDisabled
+		return session.UserSession{}, "", errAccountDisabled
 	}
 	// M3-08 R2: a login derives organization membership from the account's
 	// verified email credentials. This covers the email magic-link path and
@@ -158,12 +158,12 @@ func (s *server) startSession(req *http.Request, cred types.Credential) (session
 		CSRFToken:  tokenutil.Gen128Base64(),
 	})
 	if err != nil {
-		return session.UserSession{}, err
+		return session.UserSession{}, "", err
 	}
 	if err := tx.Commit(); err != nil {
-		return session.UserSession{}, err
+		return session.UserSession{}, "", err
 	}
-	return sess, nil
+	return sess, accountID, nil
 }
 
 // revokeCurrentSession marks id revoked, resolving the owning account from the

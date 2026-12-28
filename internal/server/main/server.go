@@ -776,10 +776,11 @@ func (s *server) Handler() http.Handler {
 				Type:     "dev",
 				ScopedID: req.FormValue("name"),
 			}
-			if !s.loginWithCredential(w, req, cred) {
+			accountID, created, ok := s.loginWithCredential(w, req, cred)
+			if !ok {
 				return
 			}
-			http.Redirect(w, req, "/", http.StatusSeeOther)
+			s.finishLoginRedirect(w, req, accountID, created, s.guestConversionIntent(req))
 			// loginWithCredential -> startSession -> CredentialAccount already
 			// links an existing account or creates a fresh visitor account
 			// for a credential it has not seen (M0-05/M3-01).
@@ -899,6 +900,18 @@ func (s *server) Handler() http.Handler {
 
 	r.Host(s.cfg.HTTP.RootDomain).Path("/account/sessions/{id}/revoke").Methods("POST").
 		HandlerFunc(s.handleRevokeSession)
+
+	// Guest conversion and merge (M17-21). The intent POST records a live
+	// guest's request; the conversion routes are bound to the target session's
+	// pending cookie and the POSTs also require the shell CSRF header.
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/convert-intent").Methods("POST").
+		HandlerFunc(s.handleConvertIntent)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/conversion").Methods("GET").
+		HandlerFunc(s.handleConversionGet)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/conversion/confirm").Methods("POST").
+		HandlerFunc(s.handleConversionConfirm)
+	r.Host(s.cfg.HTTP.RootDomain).Path("/account/conversion/cancel").Methods("POST").
+		HandlerFunc(s.handleConversionCancel)
 
 	// Profile editing (M3-03). The profile routes are JSON for the shell;
 	// the avatar route is public because apps embed the URL in <img>.

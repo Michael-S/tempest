@@ -64,6 +64,7 @@ func (s *server) beginFormAuth(p auth.FormProvider) http.HandlerFunc {
 			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.start_failed"))
 			return
 		}
+		st.GuestAccountID = s.guestForAuthStart(req)
 		if err := auth.WriteStateCookie(
 			s.sessionStore, w, t, st, time.Now(), s.cfg.HTTP.isHTTPS(req),
 		); err != nil {
@@ -138,7 +139,7 @@ func (s *server) finishFormAuth(p auth.FormProvider) http.HandlerFunc {
 			return
 		}
 
-		sess, err := s.completeLogin(req, res, st.InviteToken)
+		sess, targetAccountID, targetCreated, err := s.completeLogin(req, res, st.InviteToken)
 		if err != nil {
 			var le *loginError
 			if errors.As(err, &le) {
@@ -160,7 +161,7 @@ func (s *server) finishFormAuth(p auth.FormProvider) http.HandlerFunc {
 			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.complete_failed"))
 			return
 		}
-		http.Redirect(w, req, "/", http.StatusSeeOther)
+		s.finishLoginRedirect(w, req, targetAccountID, targetCreated, st.GuestAccountID)
 	}
 }
 
@@ -188,6 +189,7 @@ func (s *server) beginAuth(p auth.Provider) http.HandlerFunc {
 			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.start_failed"))
 			return
 		}
+		st.GuestAccountID = s.guestForAuthStart(req)
 		target, err := p.LoginURL(st)
 		if err != nil {
 			s.log.Error("auth: building provider URL", "provider", p.Type(), "error", err)
@@ -256,7 +258,7 @@ func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 			return
 		}
 
-		sess, err := s.completeLogin(req, res, st.InviteToken)
+		sess, targetAccountID, targetCreated, err := s.completeLogin(req, res, st.InviteToken)
 		if err != nil {
 			var le *loginError
 			if errors.As(err, &le) {
@@ -278,7 +280,7 @@ func (s *server) finishAuth(p auth.Provider) http.HandlerFunc {
 			s.authErrorPage(req, w, http.StatusInternalServerError, l10n.T("login_error.complete_failed"))
 			return
 		}
-		http.Redirect(w, req, "/", http.StatusSeeOther)
+		s.finishLoginRedirect(w, req, targetAccountID, targetCreated, st.GuestAccountID)
 	}
 }
 
@@ -299,13 +301,24 @@ func (e *loginError) Error() string { return e.msg }
 //
 // Membership is derived state: a sync failure is logged and does not fail the
 // login, because the next login or the startup backfill recomputes it.
-func (s *server) finishLogin(req *http.Request, res auth.Result) (session.UserSession, error) {
+func (s *server) finishLogin(req *http.Request, res auth.Result) (session.UserSession, types.AccountID, error) {
 	if res.Email != "" {
 		if err := s.recordOrgMembership(res.Credential, res.Email); err != nil {
 			s.log.Warn("login: syncing organization membership", "error", err)
 		}
 	}
 	return s.startSession(req, res.Credential)
+}
+
+// finishLoginOutcome wraps finishLogin with the created flag completeLogin and
+// loginWithInvite report to the caller.
+func (s *server) finishLoginOutcome(
+	req *http.Request,
+	res auth.Result,
+	created bool,
+) (session.UserSession, types.AccountID, bool, error) {
+	sess, accountID, err := s.finishLogin(req, res)
+	return sess, accountID, created, err
 }
 
 // recordOrgMembership adds the account behind cred to every organization whose
@@ -326,7 +339,9 @@ func (s *server) recordOrgMembership(cred types.Credential, email string) error 
 	return tx.Commit()
 }
 
-// completeLogin resolves the account for a validated provider result:
+// completeLogin resolves the account for a validated provider result, reports
+// the target account id and whether this login created the account, and starts
+// its session:
 //
 //   - an existing (type, scopedId) credential logs in to its account;
 //   - an invite creates a new account with the invite's role and redeems it;
@@ -338,18 +353,22 @@ func (s *server) recordOrgMembership(cred types.Credential, email string) error 
 // bypass invites. The account-creating transaction commits before
 // startSession, because startSession's credential lookup cannot see an
 // uncommitted row and would create a second account.
-func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken string) (session.UserSession, error) {
+func (s *server) completeLogin(
+	req *http.Request,
+	res auth.Result,
+	inviteToken string,
+) (session.UserSession, types.AccountID, bool, error) {
 	now := time.Now()
 
 	tx, err := s.db.BeginTx(req.Context())
 	if err != nil {
-		return session.UserSession{}, err
+		return session.UserSession{}, "", false, err
 	}
 	defer tx.Rollback()
 
 	existing, err := tx.CredentialAccountID(res.Credential)
 	if err != nil {
-		return session.UserSession{}, err
+		return session.UserSession{}, "", false, err
 	}
 	if existing == "" && res.Credential.Type == types.SAMLCredential {
 		// Legacy import (M7-05a) stored Sandstorm's bare services.saml.id,
@@ -362,7 +381,7 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 				ScopedID: legacy,
 			})
 			if err != nil {
-				return session.UserSession{}, err
+				return session.UserSession{}, "", false, err
 			}
 		}
 	}
@@ -372,17 +391,17 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 			// opens, in this transaction so the audit row and the change
 			// commit together.
 			if err := s.applyMappedRole(tx, existing, res); err != nil {
-				return session.UserSession{}, err
+				return session.UserSession{}, "", false, err
 			}
 			if err := tx.Commit(); err != nil {
-				return session.UserSession{}, err
+				return session.UserSession{}, "", false, err
 			}
 		} else if err := tx.Rollback(); err != nil {
 			// Read-only so far; release the transaction before startSession
 			// writes.
-			return session.UserSession{}, err
+			return session.UserSession{}, "", false, err
 		}
-		return s.finishLogin(req, res)
+		return s.finishLoginOutcome(req, res, false)
 	}
 
 	if inviteToken != "" {
@@ -392,7 +411,7 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 	if res.Email != "" {
 		accountIDs, err := tx.AccountIDsForEmail(res.Email)
 		if err != nil {
-			return session.UserSession{}, err
+			return session.UserSession{}, "", false, err
 		}
 		switch len(accountIDs) {
 		case 0:
@@ -407,29 +426,29 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 				// A concurrent callback linked it first; log in to
 				// that account instead.
 				if err := tx.Rollback(); err != nil {
-					return session.UserSession{}, err
+					return session.UserSession{}, "", false, err
 				}
-				return s.finishLogin(req, res)
+				return s.finishLoginOutcome(req, res, false)
 			}
 			if err != nil {
-				return session.UserSession{}, err
+				return session.UserSession{}, "", false, err
 			}
 			// R6: linking never overwrites the existing profile; it only
 			// fills fields the account left empty.
 			if err := fillEmptyProfile(tx, accountIDs[0], res); err != nil {
-				return session.UserSession{}, err
+				return session.UserSession{}, "", false, err
 			}
 			if groupMappedCredentialType(res.Credential.Type) {
 				if err := s.applyMappedRole(tx, accountIDs[0], res); err != nil {
-					return session.UserSession{}, err
+					return session.UserSession{}, "", false, err
 				}
 			}
 			if err := tx.Commit(); err != nil {
-				return session.UserSession{}, err
+				return session.UserSession{}, "", false, err
 			}
-			return s.finishLogin(req, res)
+			return s.finishLoginOutcome(req, res, false)
 		default:
-			return session.UserSession{}, &loginError{
+			return session.UserSession{}, "", false, &loginError{
 				status: http.StatusConflict,
 				msg:    requestL10N(req).T("login_error.provider_exists"),
 			}
@@ -443,32 +462,32 @@ func (s *server) completeLogin(req *http.Request, res auth.Result, inviteToken s
 	// would create a second account.
 	profile, err := profileForLogin(res.DisplayName, res.Email)
 	if err != nil {
-		return session.UserSession{}, err
+		return session.UserSession{}, "", false, err
 	}
 	role, _, err := creationRole(tx, res, types.RoleVisitor)
 	if err != nil {
-		return session.UserSession{}, err
+		return session.UserSession{}, "", false, err
 	}
 	accountID, err := createAccount(tx, role, profile, res.Credential)
 	if errors.Is(err, errCredentialTaken) {
 		if err := tx.Rollback(); err != nil {
-			return session.UserSession{}, err
+			return session.UserSession{}, "", false, err
 		}
-		return s.finishLogin(req, res)
+		return s.finishLoginOutcome(req, res, false)
 	}
 	if err != nil {
-		return session.UserSession{}, err
+		return session.UserSession{}, "", false, err
 	}
 	if role != types.RoleVisitor {
 		if err := s.writeAudit(tx, "", roleAuditAction(res.Credential.Type), string(accountID),
 			"from=none to="+string(role)+" group-mapping"); err != nil {
-			return session.UserSession{}, err
+			return session.UserSession{}, "", false, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return session.UserSession{}, err
+		return session.UserSession{}, "", false, err
 	}
-	return s.finishLogin(req, res)
+	return s.finishLoginOutcome(req, res, true)
 }
 
 // loginWithInvite creates the account described by an invite, links the
@@ -480,59 +499,59 @@ func (s *server) loginWithInvite(
 	res auth.Result,
 	inviteToken string,
 	now time.Time,
-) (session.UserSession, error) {
+) (session.UserSession, types.AccountID, bool, error) {
 	tokenHash := inviteTokenHash(inviteToken)
 	inv, status, msg := lookupInvite(requestL10N(req), tx, tokenHash, now)
 	if status != http.StatusOK {
-		return session.UserSession{}, &loginError{status: status, msg: msg}
+		return session.UserSession{}, "", false, &loginError{status: status, msg: msg}
 	}
 
 	profile, err := profileForLogin(res.DisplayName, res.Email)
 	if err != nil {
-		return session.UserSession{}, err
+		return session.UserSession{}, "", false, err
 	}
 	role, _, err := creationRole(tx, res, inv.Role)
 	if err != nil {
-		return session.UserSession{}, err
+		return session.UserSession{}, "", false, err
 	}
 	accountID, err := createAccount(tx, role, profile, res.Credential)
 	if errors.Is(err, errCredentialTaken) {
 		// Another request linked this credential between our check and
 		// insert; its account wins and the invite stays unused.
 		if err := tx.Rollback(); err != nil {
-			return session.UserSession{}, err
+			return session.UserSession{}, "", false, err
 		}
-		return s.finishLogin(req, res)
+		return s.finishLoginOutcome(req, res, false)
 	}
 	if err != nil {
-		return session.UserSession{}, err
+		return session.UserSession{}, "", false, err
 	}
 	if role != inv.Role {
 		if err := s.writeAudit(tx, "", roleAuditAction(res.Credential.Type), string(accountID),
 			"from="+string(inv.Role)+" to="+string(role)+" group-mapping"); err != nil {
-			return session.UserSession{}, err
+			return session.UserSession{}, "", false, err
 		}
 	}
 	if _, err := tx.RedeemInvite(tokenHash, accountID, now); err != nil {
 		switch {
 		case errors.Is(err, database.ErrInviteUsed):
-			return session.UserSession{}, &loginError{
+			return session.UserSession{}, "", false, &loginError{
 				status: http.StatusGone,
 				msg:    requestL10N(req).T("invites.used_msg"),
 			}
 		case errors.Is(err, database.ErrInviteExpired):
-			return session.UserSession{}, &loginError{
+			return session.UserSession{}, "", false, &loginError{
 				status: http.StatusGone,
 				msg:    requestL10N(req).T("invites.expired_msg"),
 			}
 		default:
-			return session.UserSession{}, err
+			return session.UserSession{}, "", false, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return session.UserSession{}, err
+		return session.UserSession{}, "", false, err
 	}
-	return s.finishLogin(req, res)
+	return s.finishLoginOutcome(req, res, true)
 }
 
 // isUniqueCredentialError reports the race where a credential was inserted
@@ -576,22 +595,44 @@ func (s *server) devLoginEnabled() bool {
 
 // loginWithCredential records a session for cred and sets the cookie. It is
 // the shared tail of the dev and email login handlers, which have no provider
-// redirect but must still go through startSession (M3-01).
-func (s *server) loginWithCredential(w http.ResponseWriter, req *http.Request, cred types.Credential) bool {
-	sess, err := s.startSession(req, cred)
+// redirect but must still go through startSession (M3-01). It reports the
+// resolved account id and whether this login created the account (M17-21).
+func (s *server) loginWithCredential(
+	w http.ResponseWriter,
+	req *http.Request,
+	cred types.Credential,
+) (types.AccountID, bool, bool) {
+	created, err := func() (bool, error) {
+		tx, err := s.db.BeginTx(req.Context())
+		if err != nil {
+			return false, err
+		}
+		defer tx.Rollback()
+		existing, err := tx.CredentialAccountID(cred)
+		if err != nil {
+			return false, err
+		}
+		return existing == "", nil
+	}()
+	if err != nil {
+		s.log.Error("login: checking existing credential", "error", err, "type", cred.Type)
+		http.Error(w, "could not log you in", http.StatusInternalServerError)
+		return "", false, false
+	}
+	sess, accountID, err := s.startSession(req, cred)
 	if err != nil {
 		if errors.Is(err, errAccountDisabled) {
 			http.Error(w, err.Error(), http.StatusForbidden)
-			return false
+			return "", false, false
 		}
 		s.log.Error("login: recording session", "error", err, "type", cred.Type)
 		http.Error(w, "could not log you in", http.StatusInternalServerError)
-		return false
+		return "", false, false
 	}
 	if err := session.WriteCookie(s.sessionStore, w, sess, s.cfg.HTTP.isHTTPS(req)); err != nil {
 		s.log.Error("login: writing session cookie", "error", err, "type", cred.Type)
 		http.Error(w, "could not log you in", http.StatusInternalServerError)
-		return false
+		return "", false, false
 	}
-	return true
+	return accountID, created, true
 }

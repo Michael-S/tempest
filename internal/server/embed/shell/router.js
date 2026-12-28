@@ -16,6 +16,7 @@ const FIXED_ROUTES = {
   transfers: "transfers",
   "account/sessions": "account/sessions",
   "account/profile": "account/profile",
+  "account/convert": "account/convert",
   activity: "activity",
 };
 

@@ -195,7 +195,7 @@ func TestSAMLRoleMappingAndNoAutoAdmin(t *testing.T) {
 		Groups:      []string{"staff", "admins"},
 	}
 	req := httptest.NewRequest("POST", "http://example.com/login/saml/callback", nil)
-	_, err = srv.completeLogin(req, res, "")
+	_, _, _, err = srv.completeLogin(req, res, "")
 	require.NoError(t, err)
 
 	tx, err = db.Begin()
@@ -216,7 +216,7 @@ func TestSAMLRoleMappingAndNoAutoAdmin(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit())
 
-	_, err = srv.completeLogin(req, res, "")
+	_, _, _, err = srv.completeLogin(req, res, "")
 	require.NoError(t, err)
 
 	tx, err = db.Begin()
@@ -265,7 +265,7 @@ func TestSAMLLegacyBareCredentialLogin(t *testing.T) {
 		Groups:      []string{"staff"},
 	}
 	req := httptest.NewRequest("POST", "http://example.com/login/saml/callback", nil)
-	_, err = srv.completeLogin(req, res, "")
+	_, _, _, err = srv.completeLogin(req, res, "")
 	require.NoError(t, err)
 
 	tx, err = db.Begin()

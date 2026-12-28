@@ -143,11 +143,27 @@ account automatically:
 - A guest can open and use shared grains (subject to organization policy) but
   cannot create sharing links; the shell hides the account-only navigation and
   the "Share access" item for guests.
-- **Logging in later does not merge the guest's grains into the new account.**
-  Account conversion was not implemented for release 1. Grains opened as a
-  guest remain accessible to the guest identity (until its cookie is cleared),
-  not to the account you subsequently log in with; redeem the link while logged
-  in if you want the grain on your real account.
+- **A guest can save its progress into a named account (M17-21).** The guest
+  banner and account pages offer **Save your progress**, which records a
+  15-minute sealed intent. The next login (dev, email link confirmation, LDAP,
+  invite signup with the checkbox, or an OAuth/OIDC/SAML provider redirect via
+  the sealed auth-state cookie) carries the guest id through; after login the
+  shell opens `#/account/convert`, previewing what will move and any per-grain
+  conflicts. Confirming moves the guest's account-scoped rows (grains, keyring
+  entries and their sturdyRefs, grants in both directions, organization
+  memberships, packages, API tokens, activity, ongoing notifications, published
+  sites, transfers) and re-attributes audit/settings/group-role/invite rows to
+  the target, then deletes the guest account and revokes its sessions and
+  capabilities in one transaction. One audit row records `account.convert` (the
+  login created the target account) or `account.merge` (the target existed).
+  Cancel keeps the login to the target and leaves the guest untouched; plain
+  logins without the CTA or signup checkbox never merge automatically. The
+  target's role never changes, and merging is refused for a disabled guest or
+  a disabled target. Conflict policy: the target's existing row wins; duplicate
+  keyring entries and grants union their permission strings; a grant whose
+  grantee is the target is dropped; duplicate organization membership keeps the
+  target row including a removal marker; published-site and notification-id
+  collisions keep the target row.
 
 Anonymous sessions also go through the normal session table and revocation
 machinery, so logging out revokes the session and does not resurrect the guest

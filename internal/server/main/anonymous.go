@@ -111,7 +111,7 @@ func (s *server) mintAnonymousSession(
 		return session.UserSession{}, err
 	}
 
-	sess, err := s.startSession(req, cred)
+	sess, _, err := s.startSession(req, cred)
 	if err != nil {
 		return session.UserSession{}, fmt.Errorf("starting guest session: %w", err)
 	}

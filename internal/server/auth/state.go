@@ -54,12 +54,13 @@ func WriteStateCookie(
 	isHTTPS bool,
 ) error {
 	payload := session.AuthState{
-		ProviderType: providerType,
-		State:        st.Value,
-		PKCEVerifier: st.PKCEVerifier,
-		InviteToken:  st.InviteToken,
-		Nonce:        st.Nonce,
-		IssuedAt:     now.Unix(),
+		ProviderType:   providerType,
+		State:          st.Value,
+		PKCEVerifier:   st.PKCEVerifier,
+		InviteToken:    st.InviteToken,
+		Nonce:          st.Nonce,
+		GuestAccountID: st.GuestAccountID,
+		IssuedAt:       now.Unix(),
 	}
 	data, err := payload.Seal(store)
 	if err != nil {
@@ -94,10 +95,11 @@ func ReadStateCookie(
 		return State{}, time.Time{}, fmt.Errorf("%w: cookie is for provider %q", ErrStateExpired, payload.ProviderType)
 	}
 	return State{
-		Value:        payload.State,
-		PKCEVerifier: payload.PKCEVerifier,
-		InviteToken:  payload.InviteToken,
-		Nonce:        payload.Nonce,
+		Value:          payload.State,
+		PKCEVerifier:   payload.PKCEVerifier,
+		InviteToken:    payload.InviteToken,
+		Nonce:          payload.Nonce,
+		GuestAccountID: payload.GuestAccountID,
 	}, time.Unix(payload.IssuedAt, 0), nil
 }
 

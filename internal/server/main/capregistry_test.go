@@ -148,9 +148,9 @@ func TestSessionRevocationInvalidatesAllCapabilitiesForSession(t *testing.T) {
 
 	srv, store := newTestServer(t, db)
 	loginReq := httptest.NewRequest("POST", "http://example.com/login/dev", nil)
-	firstSess, err := srv.startSession(loginReq, bobCred)
+	firstSess, _, err := srv.startSession(loginReq, bobCred)
 	require.NoError(t, err)
-	secondSess, err := srv.startSession(loginReq, bobCred)
+	secondSess, _, err := srv.startSession(loginReq, bobCred)
 	require.NoError(t, err)
 
 	view := &fakeMainView{permissionCount: 2}
