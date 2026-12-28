@@ -235,6 +235,16 @@ type server struct {
 	ipLimits *ipLimits
 	ipConns  *ipConnSet
 
+	// udpDialer, udpLimits, udpSockets and udpIdleTimeout back UDP support in
+	// the IP network capability (M17-20, ipnetwork_udp.go). udpDialer opens a
+	// policy-checked relay socket; udpLimits holds R2's per-grain/session
+	// counters; udpSockets tracks open relay sockets so shutdown can finish
+	// them; udpIdleTimeout overrides the idle timeout (tests only).
+	udpDialer      udpDialer
+	udpLimits      *udpLimits
+	udpSockets     *udpSocketSet
+	udpIdleTimeout time.Duration
+
 	// Demo mode (M5-07). demoMu guards demoRunning and demoKeepAdmins;
 	// demoCancel stops the reset loop and demoDone is closed when it exits.
 	demoMu         sync.Mutex
@@ -416,6 +426,9 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	s.ipDialer = newPolicyDialer(s.ipNet)
 	s.ipLimits = newIPLimits()
 	s.ipConns = newIPConnSet()
+	s.udpDialer = newPolicyUDPDialer(s.ipNet)
+	s.udpLimits = newUDPLimits()
+	s.udpSockets = newUDPSocketSet()
 	s.sessionValidator = session.NewValidator(sessionValidationTTL, s.lookupSession)
 	s.anonLimiter = newRateLimiter(anonymousAccountLimit, anonymousAccountWindow)
 	s.smtpLimiter = newRateLimiter(adminSMTPTestLimit, adminSMTPTestWindow)
@@ -2060,6 +2073,9 @@ func (s *server) Release() {
 	// its "open" state forever).
 	if s.ipConns != nil {
 		s.ipConns.closeAll()
+	}
+	if s.udpSockets != nil {
+		s.udpSockets.closeAll()
 	}
 	_ = s.db.Close()
 	s.state.With(func(state *serverState) {

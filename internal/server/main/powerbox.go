@@ -1574,6 +1574,7 @@ func beginNetworkCapabilityRequestForGrain(
 		server:    srv,
 		grainID:   grainID,
 		accountID: accountID,
+		sessionID: sessionID,
 		hosts:     allowlist,
 	}
 	client := capnp.Client(ip.IpNetwork_ServerToClient(impl))

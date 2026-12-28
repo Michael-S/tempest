@@ -458,18 +458,31 @@ change between approval and use:
 - `getRemoteHost(IpAddress)` — the literal must itself be approved (an address
   cannot be mapped back to a name, so a name grant does not imply its
   addresses);
-- `IpRemoteHost.getTcpPort(port)` — port 0 is refused; `getUdpPort` answers
-  `Unimplemented` (release 1 proxies TCP only);
+- `IpRemoteHost.getTcpPort(port)` — port 0 is refused;
+- `IpRemoteHost.getUdpPort(port)` — port 0 is refused; the host and port are
+  policy-checked when the capability is created, and the capability is
+  registered with the M17-16 revocation registry;
 - `TcpPort.connect(downstream)` — dials one policy-checked address, never the
   hostname, and wires the socket to the app's byte-stream pair. 100 connections
   a minute and 20 open at once per grain; exceeding either returns `Failed`.
+- `UdpPort.send(message, returnPort)` — sends one datagram through a
+  server-managed relay socket bound to an ephemeral local port and keyed by
+  grain, user session and destination. The resolved destination is pinned when
+  the socket opens and re-checked against the policy on every datagram; replies
+  from that exact destination address and port are delivered by calling
+  `send` on the app-supplied `returnPort` capability, and anything from another
+  source is dropped. Limits per grain/session: 600 packets and 1 MiB a minute,
+  20 open sockets, 64 queued replies per socket, and a 60 s idle timeout.
+  Releasing the capability, revoking the grant/session, or shutting down the
+  server closes the socket and writes its audit row.
 
-Every attempt writes one `network.connect` audit row against the grain: the
+Every attempt writes one `network.connect` audit row against the grain (UDP
+sockets and refused UDP sends use `network.udp` with the same shape): the
 reason on failure (including a limit refusal, which never dials), and on close
-the resolved address, up/down byte counts and duration. A connection that never
-closes is finished at server shutdown so its row is written. The capability is
-not persistable (no `AppPersistent`), and `IpInterface` — inbound listeners — is
-not served at all.
+the resolved address, up/down byte counts, packet counts (for UDP) and duration.
+Payloads are never logged. A connection or socket that never closes is finished
+at server shutdown so its row is written. The capability is not persistable (no
+`AppPersistent`), and `IpInterface` — inbound listeners — is not served at all.
 
 ## Grain settings: offered and saved capabilities (M8-02)
 

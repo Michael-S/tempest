@@ -23,14 +23,15 @@ matching), `M17-13` (cross-grain powerbox offers and claim attenuation),
 `M17-14` (`SandstormApi.shareCap` membrane), `M17-15` (Identity capability
 handoff to app sessions), `M17-16` (prompt revocation of capabilities on
 already-open app connections), `M17-17`/`M17-18` (per-view keyring rows and the
-multi-view shell list/sharing UI) and `M17-19` (legacy ApiSession session type,
-legacy WebKey delivery and consumer-side powerbox ApiSession exposure) are
+multi-view shell list/sharing UI), `M17-19` (legacy ApiSession session type,
+legacy WebKey delivery and consumer-side powerbox ApiSession exposure) and
+`M17-20` (UDP relay support in the IpNetwork capability) are
 implemented and the rest is
 not implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
 multi-view keyrings, legacy ApiSession,
-UDP networking, guest account conversion, a full `spk` CLI, admin system-log
+guest account conversion, a full `spk` CLI, admin system-log
 download, organization administration, bundle installation/default channels,
 alternative init support, and ARM64 sandbox support. See "M17 Sandstorm parity
 completion" in the plan index; the design choices recorded in
@@ -94,8 +95,8 @@ Implemented app-facing platform features (see `doc/develop/api-compat.md`):
 - Scheduling, activity feed, notifications, email digests, email from apps.
 - WebDAV: all `web-session.capnp` HTTP methods, including `PROPFIND`,
   `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK`, and `ACL`.
-- Network: IP network capability over TCP with per-grain limits, policy checks,
-  and audit logging (UDP is not implemented).
+- Network: IP network capability over TCP and UDP with per-grain limits, policy
+  checks, and audit logging.
 - Publishing and tokens: static public sites from `/var/www`, API tokens
   (grain-scoped or account-wide, host or bearer delivery).
 - Market: signed app index and opt-in Sandstorm App Market index, install,
@@ -113,7 +114,6 @@ Known app-facing gaps (tracked in `doc/develop/api-compat.md`):
   WebKeys and query-string tokens are unsupported.
 - Powerbox claim attenuation is partial and mints no SturdyRef; apps persist
   with `SandstormApi.save`.
-- `IpNetwork.getUdpPort` (UDP).
 - No contact picker/powerbox Identity source: apps receive the acting user's
   `Identity` capability in `UserInfo.identity`, so they can mention identities
   they were handed but cannot enumerate other accounts.

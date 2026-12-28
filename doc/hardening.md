@@ -32,7 +32,8 @@ Inside the namespaces:
   package image and the read-only root are the only filesystem visible;
 - the new network namespace has only loopback (`127.0.0.1` and `::1`); there is
   no external network route unless the app is granted a network capability
-  (`M4-09b`);
+  (`M4-09b`), which relays approved TCP connections and UDP datagrams through
+  the server's policy-enforcing dialer/relay;
 - the app process is `tempest-grain-agent` (or the manifest command under it)
   started with only the manifest's environment plus the proxy variables added by
   `sandstorm-http-bridge`. Nothing from the server's own environment is

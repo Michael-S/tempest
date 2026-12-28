@@ -320,6 +320,10 @@ type ipNetworkImpl struct {
 	server    *server
 	grainID   types.GrainID
 	accountID types.AccountID
+	// sessionID is the user session that approved the grant. UDP relay
+	// sockets and limits are keyed by grain and session (M17-20), and the
+	// capability is registered under it with M17-16's revocation registry.
+	sessionID string
 	hosts     ipHostAllowlist
 }
 
@@ -432,12 +436,10 @@ func (h ipRemoteHostImpl) GetTcpPort(ctx context.Context, p ip.IpRemoteHost_getT
 	return results.SetPort(tcp)
 }
 
-// GetUdpPort implements IpRemoteHost.getUdpPort. UDP is not proxied: the
-// compatibility matrix needs TCP (HTTP, feeds), and a datagram proxy without a
-// per-datagram audit is a worse security surface than the step's R5 defines.
-func (h ipRemoteHostImpl) GetUdpPort(context.Context, ip.IpRemoteHost_getUdpPort) error {
-	return exc.New(exc.Unimplemented, "IpRemoteHost.getUdpPort",
-		"UDP is not proxied by this server; only TCP connections are available")
+// GetUdpPort implements IpRemoteHost.getUdpPort (M17-20). The UDP capability
+// server and its policy/limit/audit rules live in ipnetwork_udp.go.
+func (h ipRemoteHostImpl) GetUdpPort(ctx context.Context, p ip.IpRemoteHost_getUdpPort) error {
+	return h.getUDPPort(ctx, p)
 }
 
 // Connect implements TcpPort.connect: it applies R4's limits, dials one of the
@@ -682,10 +684,16 @@ func (s *server) writeIPFailure(grainID types.GrainID, accountID types.AccountID
 	s.writeIPAudit(grainID, accountID, detail)
 }
 
-// writeIPAudit appends one network.connect row. It runs on the connection's own
+// writeIPAudit appends one network.connect row.
+func (s *server) writeIPAudit(grainID types.GrainID, accountID types.AccountID, detail string) {
+	s.writeNetworkAudit(auditActionNetworkConnect, grainID, accountID, detail)
+}
+
+// writeNetworkAudit appends one IP-network audit row with the given action
+// (network.connect for TCP, network.udp for UDP). It runs on the socket's own
 // goroutine (or on the RPC goroutine for an early refusal), so it opens its own
 // transaction; a failure to log is reported but never changes the app's result.
-func (s *server) writeIPAudit(grainID types.GrainID, accountID types.AccountID, detail string) {
+func (s *server) writeNetworkAudit(action string, grainID types.GrainID, accountID types.AccountID, detail string) {
 	if s == nil {
 		return
 	}
@@ -695,7 +703,7 @@ func (s *server) writeIPAudit(grainID types.GrainID, accountID types.AccountID, 
 		return
 	}
 	defer tx.Rollback()
-	if err := s.writeAudit(tx, accountID, auditActionNetworkConnect, string(grainID), detail); err != nil {
+	if err := s.writeAudit(tx, accountID, action, string(grainID), detail); err != nil {
 		s.logAuditFailure(grainID, err)
 		return
 	}

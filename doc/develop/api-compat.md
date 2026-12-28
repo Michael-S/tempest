@@ -23,7 +23,7 @@ it is not a claim that the third-party package was run end to end here.
 | EtherCalc | Basic HTTP app UI over `WebSession`, sharing permissions, grains persisting to `/var`, `sandstorm-http-bridge` headers, restored grains | **Platform pieces implemented; opt-in smoke test exists, not run here.** HTTP proxying, WebSession methods, permission enforcement, grain storage, backup/restore and sharing are implemented. |
 | Davros | WebDAV: `GET`/`PUT`/`DELETE`, `PROPFIND`, `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `OPTIONS`, `LOCK`, `UNLOCK`, `ACL`, plus WebSession and basic auth/permissions; `sandstorm-http-bridge` | **Platform pieces implemented; opt-in smoke test exists, not run here.** All `web-session.capnp` HTTP methods are routed (`M4-08`); `OPTIONS` advertises `DAV` classes/extensions, `Allow`, and `MS-Author-Via: DAV`; `Lock-Token` is forwarded and whitelisted; `Depth` maps to `shallow`. |
 | Wekan | HTTP app UI over `WebSession`, `sandstorm-http-bridge` headers, many files/data under `/var`, sharing, background activity, saved capabilities / powerbox flows, scheduling, email | **Platform pieces implemented; opt-in smoke test exists, not run here.** HTTP, identity headers, sharing/grants, backup/restore, `save`/`restore`/`drop`/`deleted`, `shareView`, `shareCap`, `stayAwake`, `schedule`, activity and email-from-apps are implemented. Remaining gaps: generic powerbox requests (per-view sharing is a documented grain-level limitation). |
-| ttrss | HTTP app UI, `sandstorm-http-bridge` headers, outbound network access to fetch feeds, email sending from the app, sharing | **Platform pieces implemented; opt-in smoke test exists, not run here.** Email sending from apps is implemented (`EmailSendPort`), outbound network goes through the IP network capability and host allowlist (`M4-09a`/`M4-09b`), and sharing/identity are implemented. DNS answers are policy-checked; loopback/private targets are refused unless `ALLOW_PRIVATE_NETWORK` is enabled; UDP is not proxied. |
+| ttrss | HTTP app UI, `sandstorm-http-bridge` headers, outbound network access to fetch feeds, email sending from the app, sharing | **Platform pieces implemented; opt-in smoke test exists, not run here.** Email sending from apps is implemented (`EmailSendPort`), outbound network goes through the IP network capability and host allowlist (`M4-09a`/`M4-09b`), and sharing/identity are implemented. DNS answers are policy-checked; loopback/private targets are refused unless `ALLOW_PRIVATE_NETWORK` is enabled; TCP and UDP are proxied. |
 
 ## Platform APIs implemented
 
@@ -94,11 +94,15 @@ it is not a claim that the third-party package was run end to end here.
 - **WebDAV:** `LOCK`, `UNLOCK`, `ACL`, `OPTIONS` added to existing
   `PROPFIND`/`PROPPATCH`/`MKCOL`/`COPY`/`MOVE`/`GET`/`PUT`/`DELETE`; LOCK/UNLOCK
   state is owned by the app, not the platform.
-- **Network:** IP network capability (`IpNetwork`/`IpRemoteHost`/`TcpPort`)
-  with per-grain connection rate/concurrency limits, policy re-checked per
-  call, audit rows; denies loopback/link-local/multicast/unspecified/broadcast
-  and the server's own addresses; private ranges only with
-  `ALLOW_PRIVATE_NETWORK`; UDP (`getUdpPort`) is unimplemented.
+- **Network:** IP network capability (`IpNetwork`/`IpRemoteHost`/`TcpPort`/
+  `UdpPort`) with per-grain connection/socket rate and concurrency limits,
+  policy re-checked per call/datagram, audit rows; denies loopback/link-local/
+  multicast/unspecified/broadcast and the server's own addresses; private
+  ranges only with `ALLOW_PRIVATE_NETWORK`. UDP sends relay through a
+  server-managed socket keyed by grain/session/destination, deliver replies
+  only from the pinned approved destination to the app's `returnPort`
+  callback, and close on idle timeout, capability release, revocation or
+  shutdown.
 - **Publishing and tokens:** `HackSessionContext.getPublicId` plus the owner's
   Published sites page (`#/published`) serve static files from the grain's
   `/var/www` at `<publicId>.<root>` (`M6-02`); API tokens are managed on the
@@ -165,7 +169,7 @@ it is not a claim that the third-party package was run end to end here.
 | LDAP login (`M17-02`) | implemented | `/login/ldap` form login over `ldaps://`/StartTLS with `/admin/ldap` group-to-role mappings (admin mappings need confirmation; roles refresh each login). |
 | SAML login (`M3-06`, `M17-03`) | implemented | SP-initiated SAML 2.0 at `/login/saml` with SP metadata at `/saml/metadata`, signed AuthnRequests, mandatory assertion signatures and one-time request IDs; groups share `/admin/ldap` role mappings (no auto-admin). |
 | `ApiSession` capability | implemented | Provider-side dispatch over a grain's `WebSession` (M17-12): per-call permission intersection and `X-Sandstorm-Api`/`X-Sandstorm-Permissions` headers. Consumer-side HTTP exposure (M17-19): `SandstormApi.save` recognises a claimed `ApiSession`, records a `system.PlatformObjectId` sturdyRef and keeps the live capability in a per-server registry; `SandstormApi.restore` returns it through a revocable membrane so the sandbox `sandstorm-http-bridge` proxy's `Authorization: Bearer <token>` flow works, and `drop`/revocation/grain teardown releases it. The saved capability is live-only and does not survive a server restart. Token sessions open the app with the `ApiSession` session type and fall back to `WebSession` (`basePath` `https://sandbox`) when the app answers `Unimplemented`. Legacy WebKey delivery (`Basic`, `/.sandstorm-token/<token>/<path>`) is gated behind `API_TOKEN_LEGACY_AUTH` (off by default) on token hosts only; legacy share-link WebKeys and query-string tokens are unsupported. There is no capnp token-authenticated grain-list or session-creation RPC (upstream has none either); API tokens are managed over the shell's HTTP JSON routes. |
-| `getUdpPort` on `IpNetwork` | not implemented | Reports `Unimplemented`; TCP only. |
+| `getUdpPort` on `IpNetwork` | implemented | A `UdpPort` relays datagrams through a server-managed socket keyed by grain/session/destination with per-grain packet/byte/socket limits and `network.udp` audit rows; replies are delivered only from the pinned approved destination, and the socket closes on release, revocation, idle timeout or shutdown. |
 | Guest identity conversion | not implemented | `M2-05` R5 (`convertAnonymous`/`mergeAccounts`) was skipped; an anonymous visitor can redeem a link but cannot become a named account. |
 | Payments / hosted market / Oasis (`M6-07`) | out of scope | Apps are installed from `.spk` files or an app index (signed, or the opt-in legacy Sandstorm market index); no purchase step, and Tempest does not host a market service. |
 

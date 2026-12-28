@@ -98,8 +98,9 @@ The new network namespace has only loopback, with both addresses assigned:
 `127.0.0.1` (IPv4, for apps and `sandstorm-http-bridge` that hardcode it) and
 `::1` (IPv6, for runtimes that expect it). There is no default route and no DNS;
 outbound connections are only possible through the platform's IP network
-capability (`M4-09b`), which dials approved hosts on the server side and enforces
-the policy from `M4-09a`.
+capability (`M4-09b`), which relays approved destinations on the server side
+(TCP byte streams and UDP datagrams, `M17-20`) and enforces the policy from
+`M4-09a`.
 
 ### Process and authority state
 
@@ -175,10 +176,11 @@ the policy from `M4-09a`.
   inspect its own capabilities, seccomp mode or namespace ids). The privileged
   tests read those facts from `/proc/<host-pid>/status` on the host side.
 - **No general network access.** Loopback only; no DNS, no default route, no
-  host services. Apps needing outbound TCP must use the network capability and
-  the user's approved host list; UDP is not proxied. Loopback, link-local,
-  multicast, unspecified, broadcast and the server's own addresses are always
-  refused; RFC 1918 and IPv6 unique-local targets only with
+  host services. Apps needing outbound TCP or UDP must use the network
+  capability and the user's approved host list (TCP streams and UDP datagram
+  relay with reply delivery to the app's `returnPort` callback). Loopback,
+  link-local, multicast, unspecified, broadcast and the server's own addresses
+  are always refused; RFC 1918 and IPv6 unique-local targets only with
   `ALLOW_PRIVATE_NETWORK`.
 - **No host binaries or libraries.** Everything the app runs and links against
   must be in the `.spk`; the package image has no `/usr` or `/bin` from the

@@ -321,15 +321,12 @@ func TestInvalidPortRejected(t *testing.T) {
 	assert.Equal(t, exc.Failed, exc.TypeOf(err))
 	assert.Contains(t, err.Error(), "port 0")
 
-	// UDP is not proxied; the call reports that rather than failing silently.
-	fut, rel := hostClient.GetUdpPort(context.Background(), func(p ip.IpRemoteHost_getUdpPort_Params) error {
-		p.SetPortNum(53)
-		return nil
-	})
-	defer rel()
-	_, err = fut.Struct()
+	// Port 0 is also refused for UDP (M17-20; the pre-M17-20 assertion that
+	// getUdpPort reported Unimplemented is gone now that UDP is proxied).
+	_, err = udpPortCap(t, hostClient, 0)
 	require.Error(t, err)
-	assert.Equal(t, exc.Unimplemented, exc.TypeOf(err))
+	assert.Equal(t, exc.Failed, exc.TypeOf(err))
+	assert.Contains(t, err.Error(), "port 0")
 }
 
 // TestIPNetworkRateLimit is R4's per-minute limit. It is not named TestRateLimit
