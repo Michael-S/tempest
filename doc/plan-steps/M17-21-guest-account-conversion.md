@@ -5,7 +5,7 @@ Plan item: M17.21
 Depends on: M2-03, M3-01, M3-02
 Blocks: nothing
 Size: 2-3 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -649,3 +649,101 @@ accounts.
   string allowlist entry or `TestJSNoHardcodedStrings` fails. In `dom_stub.js`
   `button.click()` does not submit a form; tests for the signup checkbox must
   dispatch the form submit event.
+
+## Implementation notes
+
+Implemented on branch `step/M17-21-guest-account-conversion` (merged into
+`main`).
+
+- `internal/capnp/cookie.capnp` appends `AuthState.guestAccountId @6` and adds
+  `ConvertIntent` / `PendingConversion`; the generated `cookie.capnp.go` is
+  gitignored and regenerated. `internal/server/session/conversion.go` holds the
+  sealed wrappers and `ConversionIntentTTL`/`PendingConversionTTL` (15 minutes).
+  `auth.State`, `session.AuthState`, `WriteStateCookie` and `ReadStateCookie`
+  carry `GuestAccountID`.
+- `internal/server/database/convert.go` adds the sentinel errors,
+  `AccountIsAnonymous`, `MergeConflict`, `MergeSummary`,
+  `PreviewAccountMerge`, `MergeAccountResources` and
+  `ConvertAnonymousAccount`, sharing one R5 move implementation. Preview runs
+  that logic inside a SQLite savepoint and rolls it back, so the preview counts
+  and conflicts equal what confirm commits and no observable row changes.
+- `internal/server/main/conversion.go` adds `guestSessionAccountID`,
+  `guestConversionIntent`, `guestForAuthStart`, `finishLoginRedirect`, pending
+  cookie validation and the four `/account/*` handlers. `completeLogin` and
+  `loginWithInvite` return `(session, accountID, created, error)`,
+  `startSession` returns `(session, accountID, error)`, `loginWithCredential`
+  returns `(accountID, created, ok)`; dev, email, LDAP, provider/SAML callbacks
+  and signup all finish through `finishLoginRedirect`. `handleSignupSubmit`
+  resolves the live guest before its transaction and keeps `ConvertGuest`
+  accurate on every error re-render.
+- Shell: `guest-banner__keep` "Save your progress" in the guest banner and both
+  guest account notices, `#/account/convert` route/view, `state.js` actions and
+  message handlers (`startGuestConversion`, `loadAccountConversion`,
+  `confirmGuestConversion`, `cancelGuestConversion`), `router.js` route,
+  `en.json` keys and JS allowlist entries; `templates/signup.html` renders the
+  `convert` checkbox when `.ConvertGuest`.
+- Docs updated: `doc/sharing.md`, `doc/users.md`, `doc/develop/shell-bridge.md`,
+  `doc/roadmap.md`. No database schema change (no migration; next free version
+  stays **26**), so `internal/server/database/legacy/import.go` and the
+  `M7-05a` parity table are unchanged.
+
+### Deviations
+
+1. **Organization-membership conflicts have no grain.** R4/R5 describe
+   conflicts per grain, but an org membership has no grain; the implementation
+   reports it as `MergeConflict{GrainID: "", Title: <org name, or org id when
+   unreadable>, Kinds: ["org"]}` while grain conflicts stay aggregated per
+   grain with sorted kinds and the grain title (fallback to grain id).
+2. **Guest-as-grantee from the target is also dropped as a self-grant.** R5
+   specifies dropping the guest-as-grantor row whose grantee is the target;
+   symmetrically, a guest-as-grantee row whose grantor is the target is dropped
+   too, so a merge never creates a new target->target grant row.
+3. **Published-site and notification-id collision branches are defensive.**
+   `publishedSites_grain_path` is globally UNIQUE on `(grainId, path)` and
+   `ongoingNotifications.id` is the primary key, so two accounts cannot hold
+   the same published site and two rows cannot share a notification id. The
+   merge code keeps the target row and reports the conflict if either
+   invariant is ever relaxed; `TestPublishedSiteCollisionConflict` drops the
+   unique index inside its test transaction to exercise the published branch,
+   while the notification branch cannot be exercised without a schema change.
+4. **`?convert=1` is only a hint.** At `beginAuth`/`beginFormAuth` the guest id
+   always comes from the sealed intent cookie or the live guest session, never
+   the query. `finishLoginRedirect` clears the intent cookie on every complete
+   login, including normal logins with no guest.
+5. **Provider/SAML callbacks read the guest id only from the sealed state.**
+   `finishAuth`/`finishFormAuth` pass `st.GuestAccountID` to
+   `finishLoginRedirect` (the Strict guest cookie is not sent cross-site);
+   same-site handlers resolve it from the intent cookie plus the live guest
+   session, and invite signup uses the live guest session when `convert=1`.
+6. **`loginWithCredential` `created` determination.** It checks
+   `CredentialAccountID` in a read-only transaction before `startSession` and
+   returns the account id `startSession` resolves from `CredentialAccount`.
+
+### Tests
+
+- `internal/server/database/convert_test.go`: `TestUnionPermissions`,
+  `TestPreviewAccountMergeCounts`, `TestMergeHandlesAllAccountForeignKeys`,
+  `TestConvertValidationErrors`, `TestAccountIsAnonymous`,
+  `TestPublishedSiteCollisionConflict`.
+- `internal/server/main/conversion_test.go`:
+  `TestGuestConversionPreservesOwnedGrainAndShare`,
+  `TestGuestMergeMovesGrantsWithoutDuplicates`,
+  `TestGuestConversionRequiresAuthenticatedTarget`,
+  `TestGuestMergeCannotEscalateRole`,
+  `TestGuestConversionSwitchesSessionAndRejectsOldDesktopSession`,
+  `TestGuestMergeConflictReportedWithoutPartialCommit`,
+  `TestConversionPendingCookieValidation`,
+  `TestConversionIntentRequiresLiveGuestSession`,
+  `TestProviderConversionCarriesGuestIDInState`,
+  `TestSignupConvertCheckbox`, `TestConversionRoutesRequireCSRF`.
+- JS tests in `internal/server/embed/jstest/shell_view.test.js` and
+  `account_pages.test.js` cover the guest CTA (intent POST then login), the
+  conversion page (modes, counts, conflicts, confirm reload, cancel and
+  missing-preview navigation) and the guest account notice CTA.
+- RED proven by seven mutations: pending-cookie target binding, guest-anonymity
+  check, guest-session revocation, keyring permission union, target-role
+  preservation, the `DeleteAccount` call and conversion-intent/session match.
+  The restored tree passes `make build`, `./scripts/run-tests.sh -count=1
+  -timeout 30m`, `./scripts/run-js-tests.sh` (190 pass) and
+  `./scripts/doc-check.sh`; the manual browser/launcher DoD was not run and is
+  covered by the Go and JS tests.

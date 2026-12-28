@@ -25,7 +25,8 @@ handoff to app sessions), `M17-16` (prompt revocation of capabilities on
 already-open app connections), `M17-17`/`M17-18` (per-view keyring rows and the
 multi-view shell list/sharing UI), `M17-19` (legacy ApiSession session type,
 legacy WebKey delivery and consumer-side powerbox ApiSession exposure) and
-`M17-20` (UDP relay support in the IpNetwork capability) are
+`M17-20` (UDP relay support in the IpNetwork capability) and
+`M17-21` (guest account conversion and explicit merge) are
 implemented and the rest is
 not implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,

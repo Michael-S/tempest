@@ -212,7 +212,7 @@ name; look the table up in the migration that creates it.
 | `M17-18` | implemented |
 | `M17-19` | implemented |
 | `M17-20` | implemented |
-| `M17-21` | planned |
+| `M17-21` | implemented |
 | `M17-22` | planned |
 | `M17-23` | planned |
 | `M17-24` | planned |
@@ -3657,7 +3657,7 @@ Ordering notes:
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
   **`M17-17` followed it (below); `M17-18` followed it (implemented below);
   `M17-19` followed it (implemented below); `M17-20` followed it (implemented
-  below); `M17-21` is next in plan order.**
+  below); `M17-22` is next in plan order.**
   See `M17-16`'s Implementation notes.
 - `M17-17` (multi-view keyring model) is implemented and was next in plan order
   once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
@@ -3681,7 +3681,7 @@ Ordering notes:
   `./scripts/doc-check.sh` pass; see `M17-17`'s Implementation notes.
   Next free migration version is **26**; `M17-18` followed it (implemented
   below); `M17-19` followed it (implemented below); `M17-20` followed it
-  (implemented below); `M17-21` is next in plan order.
+  (implemented below); `M17-22` is next in plan order.
 - `M17-18` (multi-view shell list and sharing UI) is implemented and was next in
   plan order once `M17-17` merged. `cookie.GrainSession.viewId @5` carries a
   saved view id; `GET /shell/api/grains` keeps `grains`/`trashed` and adds
@@ -3760,7 +3760,7 @@ Ordering notes:
   database migration. `doc/develop/api-compat.md`, `doc/powerbox.md`,
   `doc/configure.md` and `env.sh.example` were updated in the code commit.
   Next free migration version is **26**; `M17-20` followed it (implemented
-  below); `M17-21` is next in plan order.
+  below); `M17-22` is next in plan order.
 - M17-19 resolved choices (formerly in `design_choices.md`, now folded into
   `M17-19-api-session-and-webkey-compatibility.md`; the handoff was applied and
   deleted), all using the recorded recommendations: (1) implement Sandstorm's
@@ -3801,7 +3801,38 @@ Ordering notes:
   `M7-05a` table are unchanged; next free migration version stays **26**.
   `doc/develop/api-compat.md`, `doc/develop/sandbox.md`, `doc/hardening.md`,
   `doc/powerbox.md` and `doc/roadmap.md` were updated in the code commit.
-  **`M17-21` is next in plan order.**
+  `M17-21` (guest account conversion and explicit merge) is implemented and
+  was next in plan order once `M17-20` merged. It adds the sealed
+  `tempest-convert-intent`/`tempest-conversion-pending` cookies (with
+  `cookie.AuthState.guestAccountId @6` for provider redirects),
+  `internal/server/database/convert.go` (`AccountIsAnonymous`,
+  `PreviewAccountMerge` via a rolled-back savepoint, `MergeAccountResources`,
+  `ConvertAnonymousAccount`, target-wins conflicts with permission unions) and
+  the root-host JSON routes `/account/convert-intent`, `/account/conversion`,
+  `/account/conversion/confirm`, `/account/conversion/cancel` (POSTs require
+  `X-Tempest-CSRF`; pending cookie bound to the target session). All login
+  paths (`completeLogin`/`loginWithInvite` returning the account id and
+  `created`, `startSession` returning the account id, `loginWithCredential`
+  returning the account id and `created`, LDAP/provider/SAML callbacks and
+  signup with the checkbox) end in `finishLoginRedirect`. The shell gets the
+  guest `guest-banner__keep` "Save your progress" CTA, `#/account/convert`,
+  state actions/messages, router route, `en.json` keys and JS string-allowlist
+  entries; the signup template adds the convert checkbox when a live guest
+  session is present. Confirm commits the moves, the guest deletion and one
+  `account.convert`/`account.merge` audit row in one transaction, then revokes
+  the guest session ids in `session.Validator` and `revokeCapabilities`;
+  cancel clears the pending cookie only. Deviations (in the step's
+  Implementation notes): org conflicts report an empty `grainId` with the org
+  name, guest-as-grantee-from-target grants are also dropped as self-grants,
+  and published-site/notification-id collision branches are defensive because
+  the existing unique index/PK make them unreachable today. Tests are the
+  named and supporting tests in `internal/server/database/convert_test.go`
+  and `internal/server/main/conversion_test.go` plus JS tests in
+  `shell_view.test.js`/`account_pages.test.js`; RED proven by seven mutations.
+  No database schema change, so the importer and `M7-05a` table are unchanged;
+  next free migration version stays **26**. `doc/sharing.md`, `doc/users.md`,
+  `doc/develop/shell-bridge.md` and `doc/roadmap.md` were updated in the docs
+  commit. **`M17-22` is next in plan order.**
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
