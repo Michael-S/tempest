@@ -5,7 +5,7 @@ Plan item: M17.26
 Depends on: M5-02, M5-05a, M5-05b
 Blocks: M17-27
 Size: 3-4 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -178,6 +178,79 @@ No database schema change; no import mapping. Update operator docs only.
 `make build`; `./scripts/run-tests.sh`; `./scripts/doc-check.sh`.
 Bundle smoke test runs with a temp prefix and no service installation; the
 privileged installer smoke check is documented and env-gated.
+
+## Implementation notes
+
+Implemented. New host-testable `internal/server/bundle` package (`bundle.go`,
+`unit.go`) owns bundle build/verification, fresh install, upgrade glue,
+ownership manifest and uninstall; `make bundle` (`internal/make/bundle.go`)
+builds `_build/tempest-<version>-bundle.tar.zst`, its sibling manifest and the
+detached `.json.sig`; `cmd/tempest/bundle.go` (`installCommand`/
+`uninstallCommand`) exposes `tempest install --bundle ...` and
+`tempest uninstall ...`. `capnp/settings.capnp` appends `UPDATE_CHANNEL`
+(default `stable`) and `UPDATE_MANIFEST_URL` (default empty), validated in
+`internal/server/settings`; no database schema change, so `import.go` and the
+`M7-05a` parity table are unchanged (next free migration version stays **27**).
+
+`internal/server/update` adds `KeyFingerprint`, `TrustedKeyFingerprints`,
+`ResolveChannel`, `ResolveManifestURLSetting`, the trusted-key allowlist check
+in `ReleaseKey`, build-time pins `pinnedDefaultChannel`/`pinnedTrustedKeys`,
+`ApplyOptions.ArchivePath` (local bundle archive; SHA-256 still checked),
+`Layout.CurrentVersion`, `VerifyArchiveSHA256` and `ExtractVerified`. `ldflagsFor`
+now stamps `pinnedReleaseKey` only when `TEMPEST_BUILD_MANIFEST_URL` is set and
+passes `TEMPEST_BUILD_DEFAULT_CHANNEL`/`TEMPEST_BUILD_TRUSTED_KEYS`; the CLI
+reads `UPDATE_CHANNEL`/`UPDATE_MANIFEST_URL` from process env, env file, then
+the database (`cmd/tempest/install_setting.go`) and prints channel, manifest URL
+and key fingerprint in `check-update`/`update` output.
+
+Deviations and implementation choices:
+
+1. A local bundle manifest's `url` is the archive file name (there is no
+   official release host); `update.Manifest.Validate` only requires a non-empty
+   URL and bundle upgrades pass `ArchivePath` so nothing is downloaded.
+2. `bundle.ValidateManifest` accepts a non-semver version such as `dev` for
+   local bundles; the `--upgrade` path still goes through `update.Apply` and its
+   semver/`minFromVersion` rules, so release upgrades remain semver-gated.
+3. `make bundle` treats `TEMPEST_BUILD_RELEASE_KEY`/`TEMPEST_RELEASE_KEY` as the
+   Ed25519 private signing key, writes the detached `.sig` when one is set,
+   warns (writing an unsigned bundle) when neither is set, and fails when
+   `ARGS=--sign` is passed without a key. `tempest install` and
+   `check-update`/`update` still resolve a public key from those variables as
+   before. The manifest/archive/URL never supply a key.
+4. The shipped `tempest.service` and `tempest.conf.example` are templates
+   (`@USER@`, `@GROUP@`, `@ENVFILE@`, `@BINDIR@`, `@LOCALSTATEDIR@`,
+   `@TEMPDIR@`/`@ENVFILE@`) rendered at install time for the requested prefix,
+   user and group. `internal/make` now renders its unit/env example through the
+   same bundle helpers.
+5. The release archive excludes `doc/plan-steps/` from the doc tree and ships
+   `license.txt` at `<prefix>/doc/license.txt`; the installed doc tree is
+   `<prefix>/doc`. `make bundle` also excludes `test-app`,
+   `sandstorm-import-tool` and `tempest-release-key` as required.
+6. An unprivileged `tempest install` skips chown and setcap with warnings (a
+   temp-prefix smoke run); as root it applies ownership and file capabilities.
+   The privileged systemd install smoke was not run on this host.
+7. After a successful `--upgrade`, `bundle.Install` refreshes
+   `<prefix>/bundle-install.json` to record the new version directory (so a
+   later uninstall removes the active release); this is beyond the step text.
+   A failed/rolled-back upgrade leaves the old ownership manifest and version
+   in place.
+8. `check-update`/`update` print the full resolved manifest URL (the step said
+   host); this is a superset for auditability.
+9. Tests: the six named tests (`TestBundleManifestVerifiesAndTamperFails`,
+   `TestBundleInstallWritesOwnershipManifestAndService`,
+   `TestBundleUninstallPreservesDataAndRefusesWithoutForce`,
+   `TestBundleUpgradeRollsBackOnHealthFailure`,
+   `TestUpdateChannelSelectionRejectsUnknownKey`,
+   `TestSourceInstallNotClobberedByBundleUninstall`) plus
+   `TestBundleUpgradeSuccessUpdatesOwnership` and
+   `TestInstallUninstallCommandsUseTempPrefix` (CLI temp-prefix install,
+   existing-install refusal, data-safe uninstall). `make build`,
+   `./scripts/run-tests.sh -count=1 -timeout 30m` and `./scripts/doc-check.sh`
+   pass; a signed-bundle temp-prefix install/uninstall smoke ran without
+   starting a service. Operator docs (`doc/install.md`, `doc/upgrade.md`,
+   `doc/configure.md`, `README.md`, `env.sh.example`) are in the code commit.
+   Systemd is required for bundle install/upgrade; alternative init systems
+   remain `M17-27`.
 
 ## Pitfalls
 

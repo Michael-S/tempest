@@ -217,7 +217,7 @@ name; look the table up in the migration that creates it.
 | `M17-23` | implemented |
 | `M17-24` | implemented |
 | `M17-25` | implemented |
-| `M17-26` | planned |
+| `M17-26` | implemented |
 | `M17-27` | planned |
 | `M17-28` | planned |
 | `M17-29` | planned |
@@ -3657,7 +3657,7 @@ Ordering notes:
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
   **`M17-17` followed it (below); `M17-18` followed it (implemented below);
   `M17-19` followed it (implemented below); `M17-20` followed it (implemented
-  below); `M17-24` followed and is implemented (below); `M17-25` followed and is implemented (below); `M17-26` is next in plan order.**
+  below); `M17-24` followed and is implemented (below); `M17-25` followed and is implemented (below); `M17-27` is next in plan order.**
   See `M17-16`'s Implementation notes.
 - `M17-17` (multi-view keyring model) is implemented and was next in plan order
   once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
@@ -3682,7 +3682,7 @@ Ordering notes:
   Next free migration version is **27**; `M17-18` followed it (implemented
   below); `M17-19` followed it (implemented below); `M17-20` followed it
   (implemented below); `M17-24` followed and is implemented (below);
-  `M17-25` followed and is implemented (below); `M17-26` is next in plan order.
+  `M17-25` followed and is implemented (below); `M17-27` is next in plan order.
 - `M17-18` (multi-view shell list and sharing UI) is implemented and was next in
   plan order once `M17-17` merged. `cookie.GrainSession.viewId @5` carries a
   saved view id; `GET /shell/api/grains` keeps `grains`/`trashed` and adds
@@ -3762,7 +3762,7 @@ Ordering notes:
   `doc/configure.md` and `env.sh.example` were updated in the code commit.
   Next free migration version is **27**; `M17-20` followed it (implemented
   below); `M17-23` followed it (implemented below); `M17-24` followed and is
-  implemented (below); `M17-25` followed and is implemented (below); `M17-26` is next in plan order.
+  implemented (below); `M17-25` followed and is implemented (below); `M17-27` is next in plan order.
 - M17-19 resolved choices (formerly in `design_choices.md`, now folded into
   `M17-19-api-session-and-webkey-compatibility.md`; the handoff was applied and
   deleted), all using the recorded recommendations: (1) implement Sandstorm's
@@ -3861,7 +3861,7 @@ Ordering notes:
   migration version stays **27**. `doc/develop/packaging.md`, `doc/install.md`,
   `doc/develop/testing.md`, `doc/develop/ci.md` and `doc/roadmap.md` were
   updated. **`M17-23` followed it (implemented below); `M17-24` followed and
-  is implemented (below); `M17-25` followed and is implemented (below); `M17-26` is next in plan order** (`Depends on: M5-02, M5-05a, M5-05b`; all merged).
+  is implemented (below); `M17-25` followed and is implemented (below); `M17-27` is next in plan order** (`Depends on: M5-02, M17-26`; both merged).
 - `M17-23` (spk dev, publish, and app-index query) is implemented.
   `pkg/exp/spk/dev.go` adds the local dev runner behind `spk dev`: it resolves the manifest
   command's sandstorm-http-bridge wrapper, refuses executable paths outside the
@@ -3908,8 +3908,8 @@ Ordering notes:
   cap is extra. All five named tests plus a concurrency test pass; RED proven
   by eight mutations. No schema change, so `import.go`/`M7-05a` are untouched;
   next free migration version stays **27**. **`M17-25` followed and is
-  implemented (below); `M17-26` is next in plan order** (`Depends on: M5-02,
-  M5-05a, M5-05b`; all merged).
+  implemented (below); `M17-27` is next in plan order** (`Depends on: M5-02,
+  M17-26`; both merged).
 - `M17-25` (organization-scoped administration) is implemented and was next in
   plan order once `M17-24` merged. Migration 26 adds the `orgAdmins(orgId,
   accountId, createdAt)` designation table and `auditLog.orgId` (plain id, no
@@ -3937,6 +3937,43 @@ Ordering notes:
   `./scripts/run-tests.sh` (one pre-existing TempDir-cleanup flake in
   `TestShellNotifications`, passes standalone) and `./scripts/doc-check.sh`
   pass. See `M17-25`'s Implementation notes.
+- `M17-26` (self-contained installer bundle, uninstall, and update channels) is
+  implemented and was next in plan order once `M17-25` merged. A host-testable
+  `internal/server/bundle` package (`bundle.go`, `unit.go`) builds/verifies the
+  signed `.tar.zst` bundle, lays a fresh install into a prefix, runs the M5-05b
+  swap on `--upgrade`, writes `<prefix>/bundle-install.json`, and uninstalls
+  only recorded paths (refusing a source-install tree, never deleting a newer
+  version directory, keeping data unless `--yes`/`--purge`). `make bundle`
+  (`internal/make/bundle.go`) writes
+  `_build/tempest-<version>-bundle.tar.zst` plus the sibling signed
+  `update.Manifest`-shaped `tempest-<version>-bundle.json` and detached `.sig`;
+  `tempest install --bundle ...` and `tempest uninstall ...`
+  (`cmd/tempest/bundle.go`) are the CLI. `capnp/settings.capnp` appends
+  `UPDATE_CHANNEL`/`UPDATE_MANIFEST_URL`; `internal/server/update` gains
+  channel/URL resolution (`ResolveChannel`, `ResolveManifestURLSetting`,
+  `TEMPEST_UPDATE_CHANNEL`/`TEMPEST_BUILD_DEFAULT_CHANNEL`), the
+  `TEMPEST_TRUSTED_KEYS`/`TEMPEST_BUILD_TRUSTED_KEYS` fingerprint allowlist in
+  `ReleaseKey`, `ApplyOptions.ArchivePath` for local bundle upgrades, and
+  `VerifyArchiveSHA256`/`ExtractVerified`. `check-update`/`update` print the
+  channel, manifest URL and key fingerprint. `ldflagsFor` now stamps
+  `pinnedReleaseKey` only with `TEMPEST_BUILD_MANIFEST_URL` and adds the two
+  new pins. Deviations (in its Implementation notes): local manifest `url` is
+  the archive file name, bundle validation allows non-semver versions such as
+  `dev` while upgrade stays semver-gated, `make bundle` treats the release-key
+  env vars as a private signing key (`ARGS=--sign` requires one; unsigned
+  bundles are refused by install), the unit/env example ship as placeholders
+  rendered at install, `doc/plan-steps` is excluded from the bundle docs tree,
+  unprivileged install skips chown/setcap with warnings, and a successful
+  upgrade refreshes the ownership manifest. No database schema change, so
+  `import.go`/`M7-05a` are untouched; next free migration version stays **27**.
+  All six named tests plus `TestBundleUpgradeSuccessUpdatesOwnership` and
+  `TestInstallUninstallCommandsUseTempPrefix` pass; `make build`,
+  `./scripts/run-tests.sh -count=1 -timeout 30m` and `./scripts/doc-check.sh`
+  pass, and a signed-bundle temp-prefix install/uninstall smoke ran without
+  starting a service. `doc/install.md`, `doc/upgrade.md`, `doc/configure.md`,
+  `README.md` and `env.sh.example` were updated in the code commit. Systemd is
+  required for this step; **`M17-27` is next in plan order** (`Depends on:
+  M5-02, M17-26`; both merged). See `M17-26`'s Implementation notes.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
