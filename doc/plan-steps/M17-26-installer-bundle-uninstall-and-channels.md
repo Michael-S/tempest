@@ -16,6 +16,101 @@ uninstall command, or default signed release channel. Sandstorm ships an
 installer bundle with install/uninstall/service management and a default
 release key/channel. Line numbers are as of Tempest commit `9e1fb85`.
 
+## Resolved design choices
+
+Formerly in `design_choices.md`; all five questions use the recorded
+recommendations (option A for each) and the handoff was applied and deleted. Do
+not recreate it.
+
+1. **CLI installer/uninstaller surface (Q1 option A).** Add `tempest install`/
+   `tempest uninstall` subcommands backed by a host-testable
+   `internal/server/bundle` package. `tempest install --bundle PATH [--manifest
+   FILE] [--prefix DIR] [--systemd-dir DIR] [--user USER] [--group GROUP]
+   [--force] [--upgrade] [--yes]`; `tempest uninstall [--purge] [--yes]
+   [--prefix DIR]`. No shell installer is shipped. `make bundle` is the only
+   new Make target.
+2. **Bundle layout, format, and signing (Q2 option A).** `make bundle` writes
+   to `_build/`:
+   - `tempest-<version>-bundle.tar.zst` with root entries: `tempest`,
+     `tempest-sandbox-launcher`, `tempest-grain-agent`, `spk`,
+     `tempest-make-user`, `tempest-make-invite`, `tempest-dev-login`,
+     `tempest.service` (unit template), `tempest.conf.example` (systemd env
+     template), the `doc/...` tree, and `license.txt`. Excluded: `test-app`,
+     `sandstorm-import-tool`, `tempest-release-key`.
+   - a sibling signed manifest `tempest-<version>-bundle.json` in the existing
+     `update.Manifest` shape (`version`, `channel`, `url`, `sha256`, `files`
+     with archive-relative file hashes plus the archive hash), and a detached
+     `tempest-<version>-bundle.json.sig` when a release signing key is
+     available (`TEMPEST_BUILD_RELEASE_KEY`/`TEMPEST_RELEASE_KEY`). `make
+     bundle` fails if signing is requested without a key, and install refuses
+     an unsigned manifest; there is no warning-only path.
+   The manifest is not inside the tarball (it cannot hash itself without a
+   circularity); the bundle output directory is the tarball plus manifest plus
+   optional signature. Install verifies the manifest signature and archive
+   `sha256` before extracting, then verifies each file's `sha256`, rejecting
+   path traversal, symlinks, hardlinks and unlisted entries.
+3. **Update channel, manifest URL, and trusted-key config (Q3 option A).**
+   - Append `UPDATE_CHANNEL` (string, default `stable`, validated
+     `stable`/`beta`) and `UPDATE_MANIFEST_URL` (string, default empty,
+     `{channel}` allowed) to `capnp/settings.capnp`, documented in
+     `doc/configure.md`; no database schema change, so no importer mapping.
+   - Resolution order: channel = explicit `--channel` >
+     `TEMPEST_UPDATE_CHANNEL` > `UPDATE_CHANNEL` setting/env-file > build-time
+     default channel > `stable`; manifest URL = explicit `--manifest-url` >
+     `TEMPEST_MANIFEST_URL` > `UPDATE_MANIFEST_URL` setting/env-file >
+     build-time pinned URL. No default URL is baked into the build, so with
+     none configured the first check exits 2 and requires `--manifest-url`.
+   - Build-time defaults: `TEMPEST_BUILD_DEFAULT_CHANNEL` -> `-X
+     zenhack.net/go/tempest/internal/server/update.pinnedDefaultChannel` and
+     `TEMPEST_BUILD_MANIFEST_URL` -> `...pinnedManifestURL`.
+   - Trusted-key allowlist: `TEMPEST_TRUSTED_KEYS` (comma-separated
+     fingerprints, each the 64-hex SHA-256 of the raw 32-byte Ed25519 public
+     key, optional `sha256:` prefix) plus a build-time
+     `TEMPEST_BUILD_TRUSTED_KEYS` pin (`-X update.pinnedTrustedKeys`). When
+     the allowlist is non-empty, `ReleaseKey()` accepts a key (from
+     `TEMPEST_RELEASE_KEY` or the pinned key) only if its fingerprint is
+     listed; otherwise it fails closed. The manifest, archive and URL never
+     supply a key. `ldflagsFor` only stamps `pinnedReleaseKey` when
+     `TEMPEST_BUILD_MANIFEST_URL` is also set.
+   - A manifest whose `channel` differs from the requested one remains a hard
+     error, and a key outside the allowlist is rejected. `check-update` and
+     `update` print the channel, manifest URL host and key fingerprint in
+     their plain-text output for auditability; no `--json` flag is added.
+4. **Uninstall ownership and data semantics (Q4 option A).** Install writes
+   `<prefix>/bundle-install.json` listing every path it installed (release
+   version dir, symlinks, unit file if it wrote it, `tempest.conf.example`,
+   docs, ownership manifest). Uninstall removes only recorded paths and never
+   deletes a version directory newer than the recorded one. A missing
+   ownership manifest on a tree that looks like a source install
+   (`latest`/`tempest-<version>`/`config.json` present) is refused with
+   "this looks like a source install; use `make uninstall`" (exit 1) without
+   touching anything. When `<localstatedir>/sandstorm` contains data (or
+   backups/temp exist), uninstall refuses unless `--yes` (proceed, keep data,
+   report the path) or `--purge` (proceed and delete
+   `<localstatedir>/sandstorm` and `<tempdir>`; `--purge` implies
+   confirmation). With no data, uninstall proceeds.
+5. **Bundle install vs upgrade and service behavior (Q5 option A).** A fresh
+   `tempest install --bundle` lays files into `<prefix>/tempest-<version>` and
+   the stable symlinks, creates state directories, installs the unit (an
+   existing unit is preserved unless `--force`), writes the ownership
+   manifest, and prints `systemctl daemon-reload && systemctl enable --now
+   tempest` without starting a service. On an existing install, `--upgrade`
+   runs the M5-05b swap sequence through shared `update.Apply` helpers
+   (pre-update database backup, stop unit, swap `latest`, start, 60 s
+   `/health` poll, roll back to the old version directory on start/health
+   failure); an existing install without `--upgrade` is a usage error telling
+   the operator to pass `--upgrade`. Systemd is required for this step
+   (sysvinit is M17-27). Tests inject fake service/health/backup/setcap
+   dependencies and never call the host service manager.
+
+| Question | Choice |
+| --- | --- |
+| Installer surface | A: `tempest install`/`uninstall` CLI, no shell installer |
+| Bundle format/signing | A: `.tar.zst` + signed sibling `update.Manifest` + detached `.sig`, verify before extract |
+| Channel/key config | A: `UPDATE_CHANNEL`/`UPDATE_MANIFEST_URL` settings, build-time/env pins, fingerprint allowlist |
+| Uninstall semantics | A: ownership manifest, refuse source installs, `--yes` keeps data, `--purge` deletes it |
+| Install/upgrade service behavior | A: fresh install lays files down; `--upgrade` runs M5-05b swap/health/rollback |
+
 ## Goal
 
 An operator can install, upgrade, and uninstall Tempest from a self-contained
