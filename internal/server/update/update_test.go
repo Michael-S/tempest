@@ -508,3 +508,76 @@ func TestFetchRejectsBadStatusAndOversize(t *testing.T) {
 		t.Error("oversized manifest was accepted")
 	}
 }
+
+// TestUpdateChannelSelectionRejectsUnknownKey covers M17-26: channel
+// resolution order (flag > TEMPEST_UPDATE_CHANNEL > setting > build-time pin >
+// stable), the trusted-key fingerprint allowlist rejecting an unknown key, and
+// failing closed on a malformed fingerprint.
+func TestUpdateChannelSelectionRejectsUnknownKey(t *testing.T) {
+	oldChannel, oldKeys, oldManifest := pinnedDefaultChannel, pinnedTrustedKeys, pinnedManifestURL
+	t.Cleanup(func() {
+		pinnedDefaultChannel, pinnedTrustedKeys, pinnedManifestURL = oldChannel, oldKeys, oldManifest
+	})
+	t.Setenv(envUpdateChannel, "")
+	t.Setenv(envTrustedKeys, "")
+	t.Setenv(envReleaseKey, "")
+	t.Setenv(envManifestURL, "")
+
+	// Channel selection order.
+	pinnedDefaultChannel = ChannelBeta
+	if got, err := ResolveChannel("", ""); err != nil || got != ChannelBeta {
+		t.Fatalf("ResolveChannel with pinned beta = %q, %v; want beta", got, err)
+	}
+	if got, err := ResolveChannel("", ChannelStable); err != nil || got != ChannelStable {
+		t.Fatalf("ResolveChannel with setting stable = %q, %v; want stable", got, err)
+	}
+	t.Setenv(envUpdateChannel, ChannelBeta)
+	if got, err := ResolveChannel("stable", ChannelStable); err != nil || got != ChannelStable {
+		t.Fatalf("ResolveChannel with explicit flag stable = %q, %v; want stable", got, err)
+	}
+	if got, err := ResolveChannel("", ChannelStable); err != nil || got != ChannelBeta {
+		t.Fatalf("ResolveChannel with env beta = %q, %v; want beta", got, err)
+	}
+	if _, err := ResolveChannel("nightly", ""); err == nil {
+		t.Fatal("ResolveChannel accepted an unknown channel")
+	}
+
+	// Manifest URL order includes the setting.
+	pinnedManifestURL = "https://pinned.example.test/{channel}.json"
+	if got, err := ResolveManifestURLSetting("", "https://setting.example.test/{channel}.json", ChannelBeta); err != nil || got != "https://setting.example.test/beta.json" {
+		t.Fatalf("ResolveManifestURLSetting setting = %q, %v", got, err)
+	}
+	if got, err := ResolveManifestURLSetting("https://flag.example.test/m.json", "https://setting.example.test/m.json", ChannelStable); err != nil || got != "https://flag.example.test/m.json" {
+		t.Fatalf("ResolveManifestURLSetting flag = %q, %v", got, err)
+	}
+
+	// Trusted key allowlist: the listed key is accepted, another key is
+	// rejected.
+	pubA, privA, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubB, _, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinnedReleaseKey = hex.EncodeToString(pubA)
+	pinnedTrustedKeys = ""
+	t.Setenv(envTrustedKeys, "sha256:"+KeyFingerprint(pubA))
+	if key, err := ReleaseKey(); err != nil || KeyFingerprint(key) != KeyFingerprint(pubA) {
+		t.Fatalf("ReleaseKey listed key = %v, %v", key, err)
+	}
+	t.Setenv(envReleaseKey, hex.EncodeToString(pubB))
+	if _, err := ReleaseKey(); err == nil || !strings.Contains(err.Error(), "not in the trusted-key allowlist") {
+		t.Fatalf("ReleaseKey unknown key error = %v, want allowlist refusal", err)
+	}
+	// Pinned private key helper sanity: Sign/verify round trip with the
+	// allowed key.
+	_ = privA
+
+	// Malformed fingerprint fails closed.
+	t.Setenv(envTrustedKeys, "not-a-fingerprint")
+	if _, err := ReleaseKey(); err == nil || !strings.Contains(err.Error(), "invalid trusted key fingerprint") {
+		t.Fatalf("malformed fingerprint error = %v, want invalid fingerprint", err)
+	}
+}

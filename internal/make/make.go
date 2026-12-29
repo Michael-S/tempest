@@ -452,7 +452,8 @@ func goBuildArgs(name string, now time.Time) []string {
 	return args
 }
 
-// ldflagsFor returns the -ldflags arguments for the named executable (M5-05a).
+// ldflagsFor returns the -ldflags arguments for the named executable
+// (M5-05a, M17-26).
 //
 // `tempest` always gets the build date for `tempest version --json` (R3). The
 // release signing key and default manifest URL are pinned only when the
@@ -460,16 +461,30 @@ func goBuildArgs(name string, now time.Time) []string {
 // empty because no Tempest release key exists yet, and a missing key makes
 // check-update fail clearly rather than trust an unverified manifest. Values
 // must not contain whitespace: the go command splits -ldflags on spaces.
+//
+// M17-26 adds the build-time default channel and trusted-key allowlist pins.
+// pinnedReleaseKey is stamped only when a manifest URL pin is also set (so a
+// build without an official manifest URL never carries a pinned key).
 func ldflagsFor(name string, now time.Time) []string {
 	if name != "tempest" {
 		return nil
 	}
 	flags := "-X main.buildDate=" + now.UTC().Format(time.RFC3339)
 	if key := strings.TrimSpace(os.Getenv("TEMPEST_BUILD_RELEASE_KEY")); key != "" {
-		flags += " -X zenhack.net/go/tempest/internal/server/update.pinnedReleaseKey=" + key
+		// M17-26: a pinned key is only meaningful (and only stamped) when an
+		// official manifest URL is also pinned.
+		if strings.TrimSpace(os.Getenv("TEMPEST_BUILD_MANIFEST_URL")) != "" {
+			flags += " -X zenhack.net/go/tempest/internal/server/update.pinnedReleaseKey=" + key
+		}
 	}
 	if url := strings.TrimSpace(os.Getenv("TEMPEST_BUILD_MANIFEST_URL")); url != "" {
 		flags += " -X zenhack.net/go/tempest/internal/server/update.pinnedManifestURL=" + url
+	}
+	if channel := strings.TrimSpace(os.Getenv("TEMPEST_BUILD_DEFAULT_CHANNEL")); channel != "" {
+		flags += " -X zenhack.net/go/tempest/internal/server/update.pinnedDefaultChannel=" + channel
+	}
+	if keys := strings.TrimSpace(os.Getenv("TEMPEST_BUILD_TRUSTED_KEYS")); keys != "" {
+		flags += " -X zenhack.net/go/tempest/internal/server/update.pinnedTrustedKeys=" + keys
 	}
 	return []string{"-ldflags", flags}
 }
@@ -605,6 +620,8 @@ func run(args ...string) {
 		run("build")
 		chkfatal(buildTestSpk())
 		chkfatal(buildTestSpkV2())
+	case "bundle":
+		runBundle(args[1:])
 	case "export-import":
 		maybeConfigure()
 		run("build")

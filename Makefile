@@ -1,5 +1,5 @@
 all: build
-build install uninstall dev test-app export-import:
+build install uninstall dev test-app export-import bundle:
 	@# Just shell out to make.go.
 	go run ./internal/make $@ $(ARGS)
 update-deps:
@@ -45,4 +45,4 @@ check: all test-app
 nuke: clean
 	rm -f config.json
 
-.PHONY: all configure build run check clean nuke install uninstall dev test-app export-import update-deps
+.PHONY: all configure build run check clean nuke install uninstall dev test-app export-import bundle update-deps

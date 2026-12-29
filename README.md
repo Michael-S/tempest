@@ -25,8 +25,11 @@ sudo systemctl enable --now tempest
 ```
 
 See [Install](doc/install.md) for prerequisites, the `sandstorm` user and data
-directories, DNS, and creating the first administrator, and
-[Configure](doc/configure.md) for every setting.
+directories, DNS, and creating the first administrator. Release bundles can be
+built with `make bundle` and installed with `tempest install --bundle PATH`
+(and removed with `tempest uninstall`); see [Install](doc/install.md) and
+[Configure](doc/configure.md) for every setting, including the update channel
+(`UPDATE_CHANNEL`, `UPDATE_MANIFEST_URL`).
 
 ## Documentation
 

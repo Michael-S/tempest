@@ -109,6 +109,11 @@ func (l Layout) OldDir(version string) string {
 	return filepath.Join(l.Root, VersionName(version)+".old")
 }
 
+// CurrentVersion reads the version the latest symlink points at.
+func (l Layout) CurrentVersion() (string, error) {
+	return l.currentVersion()
+}
+
 // currentVersion reads the version the latest symlink points at.
 func (l Layout) currentVersion() (string, error) {
 	target, err := os.Readlink(l.CurrentLink())
@@ -164,6 +169,10 @@ type ApplyOptions struct {
 	Now func() time.Time
 	// HTTPClient downloads the release archive.
 	HTTPClient *http.Client
+	// ArchivePath, when non-empty, is a local .tar.zst archive to apply
+	// instead of downloading from Manifest.URL (M17-26 bundle upgrades). Its
+	// SHA-256 is still verified against the manifest before extraction.
+	ArchivePath string
 	// Log receives progress lines; nil discards them.
 	Log *slog.Logger
 }
@@ -287,11 +296,18 @@ func Apply(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 	}
 	defer cleanupStaging()
 
-	archivePath := filepath.Join(layout.StagingRoot(), "."+m.Version+".tar.zst")
-	if err := downloadArchive(ctx, client, m.URL, archivePath, m.SHA256); err != nil {
-		return res, err
+	archivePath := opts.ArchivePath
+	if archivePath != "" {
+		if err := verifyFileSHA256(archivePath, m.SHA256); err != nil {
+			return res, err
+		}
+	} else {
+		archivePath = filepath.Join(layout.StagingRoot(), "."+m.Version+".tar.zst")
+		if err := downloadArchive(ctx, client, m.URL, archivePath, m.SHA256); err != nil {
+			return res, err
+		}
+		defer func() { _ = os.Remove(archivePath) }()
 	}
-	defer func() { _ = os.Remove(archivePath) }()
 	if err := extractVerified(archivePath, staging, m.Files); err != nil {
 		return res, err
 	}
@@ -521,6 +537,42 @@ func downloadArchive(ctx context.Context, client *http.Client, url, dest, wantSH
 		return fmt.Errorf("download %s: %w", url, err)
 	}
 	return nil
+}
+
+// VerifyArchiveSHA256 verifies that the file at archivePath has the given hex
+// SHA-256 digest (M17-26: bundles verify the archive before extracting it).
+func VerifyArchiveSHA256(archivePath, wantSHA string) error {
+	return verifyFileSHA256(archivePath, wantSHA)
+}
+
+func verifyFileSHA256(archivePath, wantSHA string) error {
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return fmt.Errorf("opening archive %s: %w", archivePath, err)
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, maxArchiveBytes+1))
+	if err != nil {
+		return fmt.Errorf("reading archive %s: %w", archivePath, err)
+	}
+	if n > maxArchiveBytes {
+		return fmt.Errorf("archive %s exceeds %d bytes", archivePath, maxArchiveBytes)
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(got, wantSHA) {
+		return fmt.Errorf("archive sha256 mismatch: got %s, want %s", got, wantSHA)
+	}
+	return nil
+}
+
+// ExtractVerified extracts a tar.zst archive into dest, accepting only the
+// regular files listed in files and verifying each file's SHA-256 against the
+// manifest. Directories and entries not listed in the manifest are refused.
+// It is exported for the release-bundle installer (M17-26), which uses the
+// same verification rules as the in-place updater.
+func ExtractVerified(archivePath, dest string, files map[string]string) error {
+	return extractVerified(archivePath, dest, files)
 }
 
 // extractVerified extracts a tar.zst archive into dest, accepting only the

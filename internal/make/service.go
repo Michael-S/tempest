@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"zenhack.net/go/tempest/internal/server/bundle"
 )
 
 // stagedPath prefixes path with DESTDIR when the caller is staging an
@@ -40,41 +42,14 @@ func stagedPath(path string) string {
 // systemd unit remains in control of the service's cgroup and KillMode etc.
 // DelegateSubgroup requires systemd 254 or newer.
 func systemdUnit(c Config) string {
-	return fmt.Sprintf(`[Unit]
-Description=Tempest
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=%s
-Group=%s
-EnvironmentFile=-%s
-ExecStart=%s/tempest
-Delegate=yes
-DelegateSubgroup=supervisor
-Restart=on-failure
-RestartSec=2
-LimitNOFILE=65536
-
-# Hardening. ProtectControlGroups and PrivateTmp must stay disabled:
-# the sandbox needs a cgroup namespace and its own pivot_root mounts.
-# NoNewPrivileges is intentionally not set: the kernel ignores the sandbox
-# launcher's file capabilities on exec when that directive is enabled, and the
-# launcher needs them for namespaces/mounts/cgroups and disk quotas. It sets
-# PR_SET_NO_NEW_PRIVS itself inside the grain sandbox.
-PrivateTmp=no
-ProtectSystem=strict
-ReadWritePaths=%s/sandstorm %s
-ProtectHome=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectControlGroups=no
-RestrictSUIDSGID=yes
-
-[Install]
-WantedBy=multi-user.target
-`, c.User, c.Group, c.EnvFile, c.Bindir, c.Localstatedir, c.TempDir)
+	return bundle.RenderServiceUnit(bundle.ServiceUnitTemplate(), bundle.ServiceConfig{
+		User:          c.User,
+		Group:         c.Group,
+		Bindir:        c.Bindir,
+		Localstatedir: c.Localstatedir,
+		TempDir:       c.TempDir,
+		EnvFile:       c.EnvFile,
+	})
 }
 
 // sysvinitScript renders an LSB init script that starts the server with
@@ -151,23 +126,7 @@ exit 0
 // systemd EnvironmentFile example. systemd's parser is not a shell: it takes
 // KEY=VALUE lines, does not accept "export", and does not interpolate.
 func systemdEnvExample(envFile, src string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, `# Tempest environment file for systemd's EnvironmentFile=.
-# This is NOT a shell script: write one KEY=VALUE per line, do not use
-# "export", and do not rely on shell interpolation ($VAR is not expanded).
-# systemd treats double-quoted values specially; single quotes are literal.
-# Copy this file to %s and edit it. It is optional (the unit uses
-# EnvironmentFile=-%s).
-`, envFile, envFile)
-	for _, line := range strings.Split(src, "\n") {
-		trimmed := strings.TrimLeft(line, " \t")
-		if strings.HasPrefix(trimmed, "export ") {
-			line = strings.TrimPrefix(trimmed, "export ")
-		}
-		b.WriteString(line)
-		b.WriteByte('\n')
-	}
-	return b.String()
+	return bundle.SystemdEnvExample(envFile, src)
 }
 
 // writeFileIfAbsent writes content to path with mode, unless path exists.

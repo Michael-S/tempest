@@ -601,4 +601,23 @@ const adminSettings: List(Setting) = [
     type = (bool = void),
     default = (bool = false),
   ),
+
+  ( # Default release channel for the update commands (M17-26): "stable" or
+    # "beta". Resolution order is --channel, TEMPEST_UPDATE_CHANNEL, this
+    # setting (environment file or database), the build-time default channel,
+    # then "stable". Any other value is a configuration error.
+    name = "UPDATE_CHANNEL",
+    type = (text = void),
+    default = (text = "stable"),
+  ),
+  ( # Default signed release manifest URL for check-update/update (M17-26).
+    # Empty means none is configured, so the first check requires
+    # --manifest-url (or TEMPEST_MANIFEST_URL). A "{channel}" placeholder is
+    # replaced with the resolved channel. Resolution order is --manifest-url,
+    # TEMPEST_MANIFEST_URL, this setting (environment file or database), then
+    # the build-time pinned URL. No URL is baked into the build by default.
+    name = "UPDATE_MANIFEST_URL",
+    type = (text = void),
+    default = (text = ""),
+  ),
 ];

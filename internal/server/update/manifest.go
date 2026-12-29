@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -38,6 +39,12 @@ const (
 	// envManifestURL supplies the release manifest URL when --manifest-url is
 	// not given.
 	envManifestURL = "TEMPEST_MANIFEST_URL"
+	// envUpdateChannel selects the release channel (M17-26) when --channel is
+	// not given.
+	envUpdateChannel = "TEMPEST_UPDATE_CHANNEL"
+	// envTrustedKeys is the comma-separated allowlist of trusted release-key
+	// fingerprints (M17-26).
+	envTrustedKeys = "TEMPEST_TRUSTED_KEYS"
 	// channelPlaceholder is replaced with the requested channel in a resolved
 	// manifest URL, if present.
 	channelPlaceholder = "{channel}"
@@ -50,13 +57,18 @@ const (
 // Build-time pins, set by internal/make with
 //
 //	-ldflags "-X zenhack.net/go/tempest/internal/server/update.pinnedReleaseKey=... \
-//	          -X zenhack.net/go/tempest/internal/server/update.pinnedManifestURL=..."
+//	          -X zenhack.net/go/tempest/internal/server/update.pinnedManifestURL=... \
+//	          -X zenhack.net/go/tempest/internal/server/update.pinnedDefaultChannel=... \
+//	          -X zenhack.net/go/tempest/internal/server/update.pinnedTrustedKeys=..."
 //
-// Both start empty: there is no pinned release key or default release host yet
-// (see M5-05a Implementation notes).
+// All start empty: there is no pinned release key, default release host,
+// default channel or trusted-key allowlist yet (see M5-05a/M17-26
+// Implementation notes).
 var (
-	pinnedReleaseKey  string
-	pinnedManifestURL string
+	pinnedReleaseKey     string
+	pinnedManifestURL    string
+	pinnedDefaultChannel string
+	pinnedTrustedKeys    string
 )
 
 var (
@@ -163,10 +175,54 @@ func isSHA256Hex(s string) bool {
 	return err == nil
 }
 
+// KeyFingerprint returns the SHA-256 of the raw 32-byte Ed25519 public key as
+// lowercase hex. It is the identifier the trusted-key allowlist uses
+// (M17-26).
+func KeyFingerprint(key ed25519.PublicKey) string {
+	sum := sha256.Sum256(key)
+	return hex.EncodeToString(sum[:])
+}
+
+// TrustedKeyFingerprints parses the trusted-key allowlist from
+// TEMPEST_TRUSTED_KEYS and the build-time pinned list. Each entry is a 64-hex
+// SHA-256 fingerprint of the raw Ed25519 public key, optionally prefixed with
+// "sha256:". An invalid entry is an error (fail closed). An empty result means
+// no allowlist is configured.
+func TrustedKeyFingerprints() ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	raw := strings.TrimSpace(os.Getenv(envTrustedKeys))
+	if raw == "" {
+		raw = strings.TrimSpace(pinnedTrustedKeys)
+	} else if pinned := strings.TrimSpace(pinnedTrustedKeys); pinned != "" {
+		raw = raw + "," + pinned
+	}
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(entry), "sha256:") {
+			entry = entry[len("sha256:"):]
+		}
+		entry = strings.ToLower(strings.TrimSpace(entry))
+		if !isSHA256Hex(entry) {
+			return nil, fmt.Errorf("%s: invalid trusted key fingerprint %q (want 64 hex digits, optional sha256: prefix)", envTrustedKeys, entry)
+		}
+		if !seen[entry] {
+			seen[entry] = true
+			out = append(out, entry)
+		}
+	}
+	return out, nil
+}
+
 // ReleaseKey resolves the Ed25519 release public key: TEMPEST_RELEASE_KEY
 // (hex or base64) overrides the key pinned at build time. An error is returned
 // when neither is configured, rather than falling back to an unverified
-// manifest.
+// manifest. When a trusted-key allowlist is configured (TEMPEST_TRUSTED_KEYS
+// or the build-time pin), the resolved key must match one of its fingerprints
+// or ReleaseKey fails closed (M17-26).
 func ReleaseKey() (ed25519.PublicKey, error) {
 	raw := strings.TrimSpace(os.Getenv(envReleaseKey))
 	source := envReleaseKey
@@ -180,6 +236,23 @@ func ReleaseKey() (ed25519.PublicKey, error) {
 	key, err := ParsePublicKey(raw)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", source, err)
+	}
+	allowed, err := TrustedKeyFingerprints()
+	if err != nil {
+		return nil, err
+	}
+	if len(allowed) > 0 {
+		fp := KeyFingerprint(key)
+		ok := false
+		for _, want := range allowed {
+			if fp == want {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return nil, fmt.Errorf("%s: release key fingerprint sha256:%s is not in the trusted-key allowlist", source, fp)
+		}
 	}
 	return key, nil
 }
@@ -197,17 +270,46 @@ func ParsePublicKey(s string) (ed25519.PublicKey, error) {
 	return nil, fmt.Errorf("release key must be a %d-byte Ed25519 public key in hex or base64", ed25519.PublicKeySize)
 }
 
+// ResolveChannel resolves the release channel (M17-26): an explicit flag wins
+// over TEMPEST_UPDATE_CHANNEL, which wins over the stored/environment-file
+// setting, which wins over the build-time pinned default, which wins over
+// "stable". An unknown channel is an error.
+func ResolveChannel(flagValue, settingValue string) (string, error) {
+	candidates := []string{flagValue, os.Getenv(envUpdateChannel), settingValue, pinnedDefaultChannel, DefaultChannel}
+	channel := ""
+	for _, c := range candidates {
+		if c = strings.TrimSpace(c); c != "" {
+			channel = c
+			break
+		}
+	}
+	if err := ValidateChannel(channel); err != nil {
+		return "", err
+	}
+	return channel, nil
+}
+
 // ResolveManifestURL resolves the manifest URL for channel: the --manifest-url
 // flag value wins over TEMPEST_MANIFEST_URL, which wins over the build-time
 // pinned default. A "{channel}" placeholder in the result is replaced with
 // channel (so one pinned template can serve both channels).
 func ResolveManifestURL(flagValue, channel string) (string, error) {
+	return ResolveManifestURLSetting(flagValue, "", channel)
+}
+
+// ResolveManifestURLSetting is ResolveManifestURL with the stored/environment-
+// file UPDATE_MANIFEST_URL setting (M17-26) between TEMPEST_MANIFEST_URL and
+// the build-time pin.
+func ResolveManifestURLSetting(flagValue, settingValue, channel string) (string, error) {
 	if err := ValidateChannel(channel); err != nil {
 		return "", err
 	}
 	u := strings.TrimSpace(flagValue)
 	if u == "" {
 		u = strings.TrimSpace(os.Getenv(envManifestURL))
+	}
+	if u == "" {
+		u = strings.TrimSpace(settingValue)
 	}
 	if u == "" {
 		u = strings.TrimSpace(pinnedManifestURL)

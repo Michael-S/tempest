@@ -51,35 +51,39 @@ func (v versionInfo) String() string {
 // injectable so dispatch can be tested without starting a server or invoking
 // systemd.
 type cliDeps struct {
-	serve          func()
-	migrate        func(stdout, stderr io.Writer, args []string) int
-	backup         func(stdout, stderr io.Writer, args []string) int
-	restore        func(stdout, stderr io.Writer, args []string) int
-	checkUpdate    func(stdout, stderr io.Writer, args []string) int
-	update         func(stdout, stderr io.Writer, args []string) int
-	installPackage func(stdout, stderr io.Writer, args []string) int
-	importSnapshot func(stdout, stderr io.Writer, args []string) int
-	cert           func(stdout, stderr io.Writer, args []string) int
-	stats          func(stdout, stderr io.Writer, args []string) int
-	lookPath       func(string) (string, error)
-	systemdRunning func() bool
-	runCommand     func(stdout, stderr io.Writer, name string, args ...string) error
-	version        versionInfo
+	serve           func()
+	migrate         func(stdout, stderr io.Writer, args []string) int
+	backup          func(stdout, stderr io.Writer, args []string) int
+	restore         func(stdout, stderr io.Writer, args []string) int
+	checkUpdate     func(stdout, stderr io.Writer, args []string) int
+	update          func(stdout, stderr io.Writer, args []string) int
+	installBundle   func(stdout, stderr io.Writer, args []string) int
+	uninstallBundle func(stdout, stderr io.Writer, args []string) int
+	installPackage  func(stdout, stderr io.Writer, args []string) int
+	importSnapshot  func(stdout, stderr io.Writer, args []string) int
+	cert            func(stdout, stderr io.Writer, args []string) int
+	stats           func(stdout, stderr io.Writer, args []string) int
+	lookPath        func(string) (string, error)
+	systemdRunning  func() bool
+	runCommand      func(stdout, stderr io.Writer, name string, args ...string) error
+	version         versionInfo
 }
 
 func defaultDeps() cliDeps {
 	return cliDeps{
-		serve:          servermain.Main,
-		migrate:        migrateCommand,
-		backup:         backupCommand,
-		restore:        restoreCommand,
-		checkUpdate:    checkUpdateCommand,
-		update:         updateCommand,
-		installPackage: installPackageCommand,
-		importSnapshot: importCommand,
-		cert:           certCommand,
-		stats:          statsCommand,
-		lookPath:       exec.LookPath,
+		serve:           servermain.Main,
+		migrate:         migrateCommand,
+		backup:          backupCommand,
+		restore:         restoreCommand,
+		checkUpdate:     checkUpdateCommand,
+		update:          updateCommand,
+		installBundle:   installCommand,
+		uninstallBundle: uninstallCommand,
+		installPackage:  installPackageCommand,
+		importSnapshot:  importCommand,
+		cert:            certCommand,
+		stats:           statsCommand,
+		lookPath:        exec.LookPath,
 		systemdRunning: func() bool {
 			fi, err := os.Stat("/run/systemd/system")
 			return err == nil && fi.IsDir()
@@ -112,6 +116,8 @@ Commands:
   restore PATH   restore from a backup
   check-update   check for a newer release (--channel, --manifest-url)
   update         update to the newest release (--check-only, --yes, --allow-major)
+  install        install a release bundle (--bundle PATH, --prefix DIR, --upgrade)
+  uninstall      uninstall a bundle install (--purge, --yes, --prefix DIR)
   install-package FILE.spk  install an app package from a local file (offline installs)
   import         import a Sandstorm MongoDB snapshot (--snapshot-dir, --sqlite-path, --dry-run)
   stats [--format table|json|prometheus] [--control-socket PATH]  show the running server's resource usage
@@ -194,6 +200,16 @@ func runCLI(args []string, stdout, stderr io.Writer, deps cliDeps) int {
 			deps.update = updateCommand
 		}
 		return deps.update(stdout, stderr, rest)
+	case "install":
+		if deps.installBundle == nil {
+			deps.installBundle = installCommand
+		}
+		return deps.installBundle(stdout, stderr, rest)
+	case "uninstall":
+		if deps.uninstallBundle == nil {
+			deps.uninstallBundle = uninstallCommand
+		}
+		return deps.uninstallBundle(stdout, stderr, rest)
 	case "install-package":
 		if deps.installPackage == nil {
 			deps.installPackage = installPackageCommand

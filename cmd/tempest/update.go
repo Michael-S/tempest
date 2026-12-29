@@ -92,8 +92,8 @@ func updateCommand(stdout, stderr io.Writer, args []string) int {
 func runUpdate(stdout, stderr io.Writer, args []string, deps updateDeps) int {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	channel := fs.String("channel", update.DefaultChannel, `release channel: "stable" or "beta"`)
-	manifestURL := fs.String("manifest-url", "", "URL of the signed release manifest (default $TEMPEST_MANIFEST_URL)")
+	channelFlag := fs.String("channel", "", `release channel: "stable" (default) or "beta"`)
+	manifestURL := fs.String("manifest-url", "", "URL of the signed release manifest (default $TEMPEST_MANIFEST_URL, then UPDATE_MANIFEST_URL)")
 	checkOnly := fs.Bool("check-only", false, "same as check-update: report only and write nothing")
 	yes := fs.Bool("yes", false, "apply without prompting (required when stdin is not a TTY)")
 	allowMajor := fs.Bool("allow-major", false, "allow a major-version jump")
@@ -108,12 +108,19 @@ func runUpdate(stdout, stderr io.Writer, args []string, deps updateDeps) int {
 		usageError(stderr, "usage: tempest update [--check-only] [--yes] [--allow-major] [--channel stable|beta] [--manifest-url URL]")
 		return 2
 	}
+	channel, err := update.ResolveChannel(*channelFlag, installSetting("UPDATE_CHANNEL", *sandstormDir, *envFile))
+	if err != nil {
+		usageError(stderr, err.Error())
+		return 2
+	}
 
 	// R3: update --check-only is check-update.
 	if *checkOnly {
 		return checkUpdateCommand(stdout, stderr, []string{
-			"--channel", *channel,
+			"--channel", channel,
 			"--manifest-url", *manifestURL,
+			"--sandstorm-dir", *sandstormDir,
+			"--env-file", *envFile,
 		})
 	}
 
@@ -124,10 +131,12 @@ func runUpdate(stdout, stderr io.Writer, args []string, deps updateDeps) int {
 		return 1
 	}
 
-	m, code := fetchVerifiedRelease(stderr, "update", *channel, *manifestURL, *sandstormDir, *envFile)
+	rel, code := fetchVerifiedRelease(stderr, "update", channel, *manifestURL, *sandstormDir, *envFile)
 	if code != 0 {
 		return code
 	}
+	m := rel.Manifest
+	printReleaseAudit(stdout, channel, rel)
 
 	current := updateRunningVersion()
 	report := update.Check(current, m)
@@ -157,7 +166,6 @@ func runUpdate(stdout, stderr io.Writer, args []string, deps updateDeps) int {
 	logger.Info("starting update", "from", current, "to", m.Version)
 
 	var healthCheck func(context.Context) error
-	var err error
 	if *healthURL != "" {
 		healthCheck, err = httpHealthCheck(*healthURL, "")
 	} else {

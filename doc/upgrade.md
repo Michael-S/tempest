@@ -20,18 +20,33 @@ the updater will extract).
 
 Configuration:
 
-- `--manifest-url URL` or `TEMPEST_MANIFEST_URL` (a `{channel}` placeholder is
-  replaced with the requested channel). **No default manifest URL is baked
-  into the build**; with none configured, update commands exit 2 as a usage
-  error.
+- `--channel stable|beta` or `TEMPEST_UPDATE_CHANNEL`; when neither is set the
+  `UPDATE_CHANNEL` setting (env file or database) is used, then the build-time
+  default channel, then `stable`. Any other channel is an error.
+- `--manifest-url URL`, `TEMPEST_MANIFEST_URL`, or the `UPDATE_MANIFEST_URL`
+  setting (env file or database); a `{channel}` placeholder is replaced with
+  the requested channel. **No default manifest URL is baked into the build**;
+  with none configured, update commands exit 2 as a usage error.
 - Release public key: `TEMPEST_RELEASE_KEY` (hex or base64 32-byte Ed25519
   public key) overrides a key pinned at build time with
   `TEMPEST_BUILD_RELEASE_KEY`. A release build may also pin
-  `TEMPEST_BUILD_MANIFEST_URL`. If no key is configured, verification fails
-  (exit 1) rather than trusting an unsigned manifest.
+  `TEMPEST_BUILD_MANIFEST_URL` (the pinned key is only stamped when this URL is
+  also set), `TEMPEST_BUILD_DEFAULT_CHANNEL` and `TEMPEST_BUILD_TRUSTED_KEYS`.
+  If no key is configured, verification fails (exit 1) rather than trusting an
+  unsigned manifest.
+- Trusted-key allowlist: `TEMPEST_TRUSTED_KEYS` (comma-separated fingerprints,
+  each the 64-hex SHA-256 of the raw 32-byte public key, optional `sha256:`
+  prefix) plus the build-time `TEMPEST_BUILD_TRUSTED_KEYS` pin. When the
+  allowlist is non-empty, the resolved key must match one of its fingerprints
+  or verification fails closed. The manifest, archive and URL never supply a
+  key.
 - `tempest-release-key keygen` prints a public/private pair; `tempest-release-key
   sign --key KEY MANIFEST` prints a hex signature. It is a build-tree release
   tool (`_build/tempest-release-key`), not installed by `make install`.
+
+Both `check-update` and `update` print the resolved channel, manifest URL and
+key fingerprint in their plain-text output so an operator can audit what was
+trusted.
 
 ## Checking for updates
 
@@ -140,6 +155,36 @@ connection.
 
 If `minFromVersion` refuses your running version, upgrade to the named
 intermediate release first; migrations and manifest rules are forward-only.
+
+## Release bundles
+
+`make bundle` builds a self-contained release bundle in `_build/`:
+
+- `tempest-<version>-bundle.tar.zst` holding the binaries (`tempest`,
+  `tempest-sandbox-launcher`, `tempest-grain-agent`, `spk`,
+  `tempest-make-user`, `tempest-make-invite`, `tempest-dev-login`), the
+  `tempest.service` unit template, the `tempest.conf.example` env example
+  template, the operator `doc/` tree and `license.txt`;
+- `tempest-<version>-bundle.json`, a signed `update.Manifest`-shaped manifest
+  with the archive SHA-256 and every archive-relative file hash;
+- `tempest-<version>-bundle.json.sig` when a release signing key is available
+  (`TEMPEST_BUILD_RELEASE_KEY` or `TEMPEST_RELEASE_KEY`). `make bundle
+  ARGS=--sign` fails unless one of those keys is set; an unsigned bundle is
+  refused by `tempest install`.
+
+The manifest is the tarball's sibling, not inside it (it cannot hash itself).
+`tempest install --bundle PATH` verifies the manifest signature, the archive
+`sha256` and each file's `sha256` before extracting, and rejects path
+traversal, symlinks, hardlinks and unlisted entries. See
+[Install](install.md#install-from-a-release-bundle).
+
+On an existing installation, `tempest install --bundle PATH --upgrade` runs the
+same swap sequence as `tempest update`: it takes the pre-update database
+backup, stops the `tempest` systemd unit, swaps the `latest` symlink, starts
+the unit, polls `/health` for up to 60 seconds and rolls back to the old
+release directory on start or health failure. An existing installation without
+`--upgrade` is a usage error. Systemd is required for this step; alternative
+init systems are planned separately (M17-27).
 
 ## Source upgrade
 

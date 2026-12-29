@@ -138,6 +138,45 @@ The launcher carries the file capabilities
 `cap_net_bind_service+ep` so it can bind ports 80 and 443 without root. Run the
 server as the unprivileged `sandstorm` user, never as root.
 
+## Install from a release bundle
+
+A release bundle is a self-contained, signed `.tar.zst` plus its sibling
+manifest (`tempest-<version>-bundle.json`) and detached signature
+(`.json.sig`). Build one from a checkout with:
+
+```sh
+make bundle
+```
+
+This writes `_build/tempest-<version>-bundle.tar.zst` and its manifest; set
+`TEMPEST_BUILD_RELEASE_KEY` (or `TEMPEST_RELEASE_KEY`) to sign it, or pass
+`make bundle ARGS=--sign` to require a key (the build fails without one).
+Install it with:
+```sh
+sudo tempest install --bundle _build/tempest-<version>-bundle.tar.zst
+```
+
+`tempest install` verifies the manifest signature, the archive `sha256` and
+each file's `sha256` before extracting, and rejects path traversal, symlinks,
+hardlinks and unlisted entries. It lays the binaries into
+`<prefix>/tempest-<version>`, creates the stable `latest` and
+`bin/{tempest,spk}` symlinks, creates the state directories, renders the
+systemd unit (an existing unit is preserved unless `--force` is passed),
+writes `<prefix>/tempest.conf.example`, installs the docs under
+`<prefix>/doc`, and records every installed path in
+`<prefix>/bundle-install.json`. Flags: `--bundle PATH`, `--manifest FILE`,
+`--prefix DIR` (default `/opt/tempest`), `--systemd-dir DIR`, `--user USER`,
+`--group GROUP`, `--force`, `--upgrade`, `--yes`.
+
+A fresh install lays files down and prints `systemctl daemon-reload &&
+systemctl enable --now tempest`; it does not start the service. This release
+bundle path requires systemd (alternative init systems are planned in a
+separate step). To upgrade an existing installation, pass `--upgrade`; using
+`tempest install --bundle` without `--upgrade` over an existing install is a
+usage error. An upgrade takes the pre-update database backup, stops the
+service, swaps `latest`, starts it, polls `/health` for up to 60 seconds and
+rolls back to the old version directory on start or health failure.
+
 ## Configure the essentials
 
 Edit `/opt/tempest/tempest.conf`. systemd's environment file format is one `KEY=VALUE`
@@ -240,3 +279,21 @@ Pass `ARGS=--purge` to also delete `<localstatedir>/sandstorm` and
 ```sh
 sudo env PATH="$PATH" HOME="$HOME" make uninstall ARGS=--purge
 ```
+
+For a bundle installation, use `tempest uninstall` instead:
+
+```sh
+sudo tempest uninstall
+sudo tempest uninstall --yes
+sudo tempest uninstall --purge
+```
+
+`tempest uninstall` reads `<prefix>/bundle-install.json` and removes only the
+paths that bundle installed (never a newer `<prefix>/tempest-<version>`
+directory). A tree with no ownership manifest that looks like a source install
+(`latest`, `tempest-<version>` or `config.json` present) is refused with a
+message pointing at `make uninstall`. When `<localstatedir>/sandstorm` contains
+data (or backups/temp exist), uninstall refuses unless `--yes` (proceed and
+keep the data, reporting its path) or `--purge` (proceed and delete
+`<localstatedir>/sandstorm` and `<tempdir>`) is given; `--purge` implies
+confirmation. `--prefix DIR` selects a non-default prefix.

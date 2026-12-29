@@ -385,6 +385,14 @@ func validateValue(name, value string) error {
 				return fmt.Errorf("settings: APP_INDEX_FORMAT must be %q or %q, got %q",
 					AppIndexFormatSigned, AppIndexFormatSandstormMarket, value)
 			}
+		case "UPDATE_CHANNEL":
+			switch value {
+			case "", "stable", "beta":
+				return nil
+			default:
+				return fmt.Errorf("settings: UPDATE_CHANNEL must be %q or %q, got %q",
+					"stable", "beta", value)
+			}
 		case "MEMORY_MAX":
 			return cgroup.ValidateMemoryMax(value)
 		case "CPU_MAX":
