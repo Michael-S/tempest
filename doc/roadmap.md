@@ -6,6 +6,15 @@ whenever a plan step lands or is added.
 
 # Current status
 
+The M18 database concurrency and observability series (`M18-01` through
+`M18-06`) is planned in `doc/plan-steps/` and not implemented yet. It follows
+the SQLite architecture review at commit `09a73b8`: immediate write
+transactions and uniform busy retry (`M18-01`), bounded bulk maintenance
+writes (`M18-02`), missing indexes with a query-plan gate (`M18-03`), audit
+log retention purge (`M18-04`), database contention metrics in `tempest stats`
+(`M18-05`), and SQLite dialect quarantine with portability notes (`M18-06`).
+SQLite stays the application database; no engine switch is planned.
+
 The M17 Sandstorm parity completion series (`M17-01` through `M17-29`) is
 planned in `doc/plan-steps/`; `M17-01` (generic OpenID Connect login provider),
 `M17-02` (LDAP login and group-to-role mapping), `M17-03` (SAML 2.0 login),

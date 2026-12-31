@@ -221,6 +221,12 @@ name; look the table up in the migration that creates it.
 | `M17-27` | planned |
 | `M17-28` | planned |
 | `M17-29` | planned |
+| `M18-01` | planned |
+| `M18-02` | planned |
+| `M18-03` | planned |
+| `M18-04` | planned |
+| `M18-05` | planned |
+| `M18-06` | planned |
 
 Update this table in the same commit as the step.
 
@@ -335,6 +341,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | M15 HTTP/3 and QUIC | 3 | P2 | Added 2026-12-23: opt-in HTTP/3 (QUIC) listener on UDP `HTTPS_PORT`, handler chain compatibility and `Alt-Svc` advertisement, integration tests and operator docs. See "M15 HTTP/3 and QUIC" below. |
 | M16 accessibility audit fixes | 6 | P1/P2 | Added 2026-12-23 from the accessibility review of commit `763b228` (session audit plus live axe-core 4.10.2 run): shell metadata/landmarks/route focus, form labels/submission, live regions/action names/modal isolation, server template accessibility, non-text contrast, regression gates and audit record. See "M16 accessibility audit fixes" below. |
 | M17 Sandstorm parity | 29 | P1 | Added 2026-12-24 from the refreshed comparison against Sandstorm `dev` (`560c2ab4`): remaining identity providers, inbound mail, transfers, standby, powerbox/identity/revocation gaps, multi-view keyrings, legacy ApiSession, UDP, guest conversion, spk CLI, admin logs, org admins, packaging/init/ARM64. See "M17 Sandstorm parity completion" below. |
+| M18 database concurrency | 6 | P1 | Added 2026-12-30 from the SQLite concurrency/architecture review at commit `09a73b8`: immediate write transactions and busy retry, bounded bulk writes, missing indexes, audit-log retention, database contention metrics, SQLite dialect quarantine. See "M18 Database concurrency and observability" below. |
 
 ## Critical path
 
@@ -355,6 +362,9 @@ M17-17 -> M17-18
 M17-22 -> M17-23
 M17-26 -> M17-27
 M17-01..M17-28 -> M17-29
+M18-01 -> M18-02 -> M18-04
+M18-01 -> M18-03
+M18-01 -> M18-05 -> M18-06
 ```
 
 Notes on ordering that differ from the plan's numbering:
@@ -4039,6 +4049,63 @@ Ordering notes:
   otherwise; actor=target, target=guest id, counts detail) is written in the
   transaction. No database schema change (next free migration version stays
   **27**) and no legacy-import mapping.
+
+## M18 Database concurrency and observability
+
+Added 2026-12-30 from an architecture and performance review of Tempest's
+SQLite usage at commit `09a73b8` (compared with Sandstorm's MongoDB-backed
+shell). SQLite remains the chosen engine: Tempest is a single-process,
+single-host self-hosted server whose database is the metadata/control plane,
+while grain app data lives in each grain's sandbox filesystem. MongoDB is
+rejected (it would reintroduce document-drift, lose relational integrity, and
+add a daemon to the flat single-binary install). PostgreSQL is the eventual
+escape hatch only if Tempest gains multi-node or high-write multi-tenant
+hosting; these steps fix the concrete SQLite concurrency issues and keep the
+database layer portable so that port stays mechanical.
+
+Cross-cutting rules:
+
+- Keep the engine and dependencies unchanged; no new database driver or
+  daemon in this milestone.
+- All new SQL stays inside `internal/server/database`; handlers pass
+  transactions/contexts, never raw connections. Do not read settings or open
+  a second connection while holding a transaction.
+- Write transactions use the M18-01 immediate path
+  (`BeginWriteTx`/`BeginWrite`, `RetryWrite`); read transactions keep
+  deferred `BeginTx`/`Begin`. Periodic maintenance work batches its writes
+  (M18-02); user-visible atomic mutations (legacy import, account merge)
+  stay single-transaction.
+- Schema changes follow the legacy import parity rule below. M18-03 adds
+  migration **27** (indexes only, next free becomes **28**); no other M18
+  step changes the schema and no step adds an import mapping.
+- New operator output/metrics follow the existing `tempest stats` control
+  socket and `doc/troubleshoot.md` documentation; no `/metrics` HTTP
+  listener and no new settings entry.
+- Tests requiring concurrent connections or background loops use a
+  file-backed temp database (the `:memory:` pool is one connection).
+
+| Step | File | Work | Priority | Depends on |
+|---|---|---|---|---|
+| `M18-01` | `M18-01-immediate-write-transactions-and-busy-retry.md` | Immediate write transactions, writer handle, `database.IsBusy`, uniform `RetryWrite`, convert write handlers | P1 | M0-02, M5-03 |
+| `M18-02` | `M18-02-chunk-bulk-write-transactions.md` | Batched disk-quota writes and bounded purge deletes; keep import/merge atomic | P1 | M18-01 |
+| `M18-03` | `M18-03-missing-indexes-and-query-plans.md` | Migration 27 indexes for owner/trash/grain-deletion queries plus EXPLAIN QUERY PLAN gate | P1 | M18-01 |
+| `M18-04` | `M18-04-audit-log-retention-purge.md` | One-year audit log retention purge using bounded deletes | P2 | M18-02 |
+| `M18-05` | `M18-05-database-contention-metrics.md` | Database pool/transaction/busy/WAL metrics in `resourcemon` snapshot, `tempest stats`, Prometheus | P2 | M18-01 |
+| `M18-06` | `M18-06-sqlite-dialect-quarantine-and-portability-notes.md` | `doc/develop/database.md`, helper consolidation, driver/SQLite-token gate test | P2 | M18-01, M18-05 |
+
+Ordering notes:
+
+- Run the steps in numeric order. M18-01 settles the write-transaction and
+  retry API the later steps build on (M18-02 uses `BeginWriteTx` for batches;
+  M18-05 instruments those transaction paths; M18-06 gates the resulting
+  driver surface). M18-03 and M18-05 depend only on M18-01, so they can run
+  in parallel if needed, but M18-03's migration-number note (`next free
+  migration version is 27`) must be maintained by whichever implementation
+  runs first.
+- Out of scope for M18: switching engines (MongoDB or PostgreSQL), adding a
+  replication/HA layer, changing the `:memory:` test setup, adding retention
+  setting knobs to `capnp/settings.capnp`, or adding an HTTP metrics
+  endpoint.
 
 ## Step file template
 
