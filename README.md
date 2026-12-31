@@ -3,12 +3,12 @@
 Tempest is an experimental self-hosted web application platform and
 replacement for [Sandstorm](https://sandstorm.org). It runs sandboxed apps
 ("grains") behind a web shell with accounts, sharing, organizations, TLS,
-backup/restore, and signed in-place updates.
+backup/restore, and signed in-place updates. Tempest builds and runs on
+x86_64 and arm64/aarch64 Linux hosts.
 
 This is a fork of zenhack's Tempest. My main goal is reaching feature
 parity with the original Sandstorm. Additional goals, in any order:
 
-- ARM64 support
 - A lighter weight front end, if possible
 - Support for additional init systems and operating systems besides
   systemd and Linux

@@ -137,28 +137,33 @@ func repoRoot(t *testing.T) string {
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
 }
 
-// TestUnsupportedArchFailsBuild covers M6-06 R4: the sandbox launcher's
-// seccomp filter is x86_64-only, so c/Makefile must refuse to build for any
+// TestUnsupportedArchFailsBuild covers M6-06 R4 and M17-28 R1: the sandbox
+// launcher supports x86_64 and arm64/aarch64, and c/Makefile must refuse any
 // other architecture with a clear message instead of producing a sandbox
 // whose filter does not match the kernel ABI.
 func TestUnsupportedArchFailsBuild(t *testing.T) {
 	cDir := filepath.Join(repoRoot(t), "c")
 
-	// The native x86_64 tree still configures.
-	cmd := exec.Command("make", "-C", cDir, "-n")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("make -n on the native architecture failed: %v\n%s", err, out)
+	// The native tree and the ARM64 target both configure (M17-28).
+	for _, args := range [][]string{
+		{"-C", cDir, "-n"},
+		{"-C", cDir, "ARCH=aarch64-linux-gnu", "-n"},
+	} {
+		cmd := exec.Command("make", args...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("make %v failed: %v\n%s", args, err, out)
+		}
 	}
 
-	// A non-x86_64 target fails at parse time with a clear message.
-	cmd = exec.Command("make", "-C", cDir, "ARCH=aarch64-linux-gnu", "-n")
+	// A target with no filter/syscall table fails at parse time.
+	cmd := exec.Command("make", "-C", cDir, "ARCH=riscv64-linux-gnu", "-n")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
-		t.Fatalf("make with ARCH=aarch64-linux-gnu succeeded, want a build refusal:\n%s", out)
+		t.Fatalf("make with ARCH=riscv64-linux-gnu succeeded, want a build refusal:\n%s", out)
 	}
 	if !strings.Contains(string(out), "Unsupported architecture") ||
-		!strings.Contains(string(out), "x86_64 only") {
-		t.Fatalf("refusal does not explain the supported architecture:\n%s", out)
+		!strings.Contains(string(out), "x86_64 and aarch64/arm64") {
+		t.Fatalf("refusal does not explain the supported architectures:\n%s", out)
 	}
 }
 

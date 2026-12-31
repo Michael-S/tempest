@@ -61,12 +61,18 @@ Inside the namespaces:
   the grain agent exited on its own (normal exit or crash). The server treats
   status 2 as a grain exit, not a launcher failure, and retries `waitpid` on
   `EINTR`.
-- the seccomp filter (`c/filter.s`) is an x86_64 syscall allowlist. The
-  `c/Makefile` **refuses to build on non-x86_64 hosts** with a clear error
-  rather than shipping an unfiltered or non-matching sandbox, and the filter's
-  little-endian layout assumption is a compile-time error on big-endian
-  targets (`tempest_arm64_support.md`). An ARM64 filter is not implemented
-  yet; porting it is the work described in that document.
+- the seccomp filter is a syscall allowlist with equivalent policies for
+  x86_64 (`c/filter-x86_64.s`) and arm64/aarch64 (`c/filter-arm64.s`) sharing
+  `c/filter-common.h`; each filter checks its own `AUDIT_ARCH_*` token and
+  uses the target architecture's syscall table (`<sys/syscall.h>` on x86_64,
+  the `asm-generic` table arm64 uses). `c/Makefile` refuses other
+  architectures with a clear error rather than shipping an unfiltered or
+  non-matching sandbox, and the filter's little-endian layout assumption is a
+  compile-time error on big-endian targets. `make cross-check` assembles and
+  tests both filters on any host, and cross-compiles the launcher for arm64
+  when an `aarch64-linux-gnu-gcc` toolchain is installed; a cross-compile pass
+  does not prove kernel sandbox behavior, so the privileged sandbox suite must
+  still be run on an ARM64 host.
 
 The launcher validates package and grain ids and passes the app a capnp RPC
 socket over the supervisor channel; the server mediates sessions, permissions,
@@ -217,8 +223,8 @@ runs in `make check` and fails on any new marker or stale allowlist entry.
 
 Other accepted risks from the same audit (no marker in code):
 
-- Seccomp does not filter syscall argument flags (`c/filter.s`), as described
-  under *Seccomp is an allow/deny list* above.
+- Seccomp does not filter syscall argument flags (`c/filter-common.h`), as
+  described under *Seccomp is an allow/deny list* above.
 - Session key rotation is manual: move the current key bytes to slot 1 of
   `<localstatedir>/sandstorm/session-key` and restart; a
   `--rotate-session-key` command was deferred in `M5-05b`.

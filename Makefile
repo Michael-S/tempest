@@ -36,7 +36,9 @@ clean:
 		\( -path ./.git -o -path './.git/*' -o -path ./_build -o -path './_build/*' \
 		-o -path ./node_modules -o -path './node_modules/*' \) -o \
 		-type d -empty -exec rmdir {} +
-check: all test-app
+cross-check:
+	./scripts/check-arm64-build.sh
+check: all test-app cross-check
 	./scripts/doc-check.sh
 	./scripts/check-fixmes.sh
 	./scripts/run-tests.sh
@@ -45,4 +47,4 @@ check: all test-app
 nuke: clean
 	rm -f config.json
 
-.PHONY: all configure build run check clean nuke install uninstall dev test-app export-import bundle update-deps
+.PHONY: all configure build run check clean nuke install uninstall dev test-app export-import bundle update-deps cross-check

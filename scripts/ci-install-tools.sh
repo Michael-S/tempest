@@ -40,6 +40,29 @@ repo_root=$(cd "$(dirname "$0")/.." && pwd)
 prefix=${TEMPEST_CI_PREFIX:-$HOME/.local}
 mkdir -p "$prefix/bin" "$prefix/ci-bpf"
 
+# Tempest builds and runs on x86_64 and arm64/aarch64 Linux. Map uname to the
+# release archive names used by Go and the lint tools.
+case "$(uname -m)" in
+    x86_64|amd64)
+        go_arch=amd64
+        golangci_arch=amd64
+        actionlint_arch=amd64
+        sandstorm_bundle_supported=1
+        ;;
+    aarch64|arm64)
+        go_arch=arm64
+        golangci_arch=arm64
+        actionlint_arch=arm64
+        # The Sandstorm bundle (compatibility spk, schemas, and the x86_64
+        # sandstorm-http-bridge) is amd64-only.
+        sandstorm_bundle_supported=0
+        ;;
+    *)
+        echo "ci-install-tools: unsupported architecture $(uname -m); supported: x86_64, arm64" >&2
+        exit 1
+        ;;
+esac
+
 GO_VERSION=1.27.5
 SANDSTORM_BUNDLE_BUILD=308
 LINUX_SOURCE_VERSION=6.3.1
@@ -62,7 +85,7 @@ if [ ! -x "$go_dir/bin/go" ] ||
     ! "$go_dir/bin/go" version | grep -q "go${GO_VERSION} "; then
     echo "ci-install-tools: installing Go $GO_VERSION"
     rm -rf "$go_dir"
-    fetch "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" "$tmpdir/go.tar.gz"
+    fetch "https://go.dev/dl/go${GO_VERSION}.linux-${go_arch}.tar.gz" "$tmpdir/go.tar.gz"
     tar -xzf "$tmpdir/go.tar.gz" -C "$prefix"
 fi
 export PATH="$go_dir/bin:$PATH"
@@ -86,11 +109,11 @@ if [ ! -x "$prefix/bin/golangci-lint" ] ||
     ! "$prefix/bin/golangci-lint" version 2>/dev/null |
     grep -q "version ${GOLANGCI_LINT_VERSION} "; then
     echo "ci-install-tools: installing golangci-lint $GOLANGCI_LINT_VERSION"
-    fetch "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64.tar.gz" \
+    fetch "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-${golangci_arch}.tar.gz" \
         "$tmpdir/golangci-lint.tar.gz"
     tar -xzf "$tmpdir/golangci-lint.tar.gz" -C "$tmpdir"
     install -m 0755 \
-        "$tmpdir/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint" \
+        "$tmpdir/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-${golangci_arch}/golangci-lint" \
         "$prefix/bin/golangci-lint"
 fi
 
@@ -99,7 +122,7 @@ if [ ! -x "$prefix/bin/actionlint" ] ||
     ! "$prefix/bin/actionlint" -version 2>/dev/null |
     grep -q "^${ACTIONLINT_VERSION}$"; then
     echo "ci-install-tools: installing actionlint $ACTIONLINT_VERSION"
-    fetch "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+    fetch "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_${actionlint_arch}.tar.gz" \
         "$tmpdir/actionlint.tar.gz"
     tar -xzf "$tmpdir/actionlint.tar.gz" -C "$tmpdir" actionlint
     install -m 0755 "$tmpdir/actionlint" "$prefix/bin/actionlint"
@@ -117,7 +140,9 @@ fi
 # spk (the Sandstorm bundle binary) and the package schemas it imports.
 include_dir="$prefix/share/tempest-ci/sandstorm-${SANDSTORM_BUNDLE_BUILD}/usr/include"
 if [ "$minimal" -eq 0 ]; then
-    if [ ! -x "$prefix/bin/spk" ] ||
+    if [ "$sandstorm_bundle_supported" -eq 0 ]; then
+        echo "ci-install-tools: the Sandstorm bundle (schemas, compatibility spk and sandstorm-http-bridge) is x86_64-only; skipping it on $(uname -m). Tempest builds its own spk; set SANDSTORM_INCLUDE and SANDSTORM_HTTP_BRIDGE to arm64 app packaging inputs for make test-app." >&2
+    elif [ ! -x "$prefix/bin/spk" ] ||
         [ ! -x "$prefix/bin/sandstorm-http-bridge" ] ||
         [ ! -f "$include_dir/sandstorm/package.capnp" ]; then
         echo "ci-install-tools: installing spk and Sandstorm schemas (bundle $SANDSTORM_BUNDLE_BUILD)"

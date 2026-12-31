@@ -40,6 +40,7 @@ Installs the build toolchain with `scripts/ci-install-tools.sh` (Go 1.27.5,
 ```sh
 make build
 make test-app
+./scripts/check-arm64-build.sh
 ./scripts/run-tests.sh -race -coverprofile=_build/coverage.out -covermode=atomic
 ./scripts/coverage.sh --check-file _build/coverage.out
 ./scripts/run-js-tests.sh
@@ -284,8 +285,13 @@ delegation is not available).
 
 ### Kernel and OS requirements
 
-- x86_64 Linux. The sandbox seccomp filter is x86_64 only (`c/Makefile`
-  refuses to build on other architectures).
+- x86_64 or arm64/aarch64 Linux. The sandbox seccomp filter has equivalent
+  allowlists for both (`c/filter-x86_64.s`, `c/filter-arm64.s`), and
+  `c/Makefile` refuses other architectures. Run the privileged suite on the
+  matching host architecture; an x86_64 runner can additionally run
+  `make cross-check` to assemble/test both filters and cross-compile the
+  launcher when `gcc-aarch64-linux-gnu` is installed. A cross-compile pass does
+  not replace privileged execution on ARM64.
 - Ubuntu 24.04 (or a similar distribution with systemd, namespaces,
   pivot_root, seccomp, and cgroup v2 enabled).
 - cgroup v2 unified hierarchy mounted at `/sys/fs/cgroup`. Check with:
@@ -304,8 +310,9 @@ delegation is not available).
   capabilities (`cap_sys_admin,cap_net_admin,cap_mknod+ep`) for namespaces,
   mounts, and cgroups, so Ubuntu's AppArmor restriction on unprivileged user
   namespaces does not have to be disabled.
-- `bpf_asm` is a build-time tool (it turns `c/filter.s` into the seccomp filter
-  include); it is built from the Linux 6.3.1 source tree by
+- `bpf_asm` is a build-time tool (it turns the architecture's filter source
+  `c/filter-x86_64.s` or `c/filter-arm64.s` into the seccomp filter include);
+  it is built from the Linux 6.3.1 source tree by
   `scripts/ci-install-tools.sh` and installed as `/usr/local/ci-bpf/bpf_asm`.
   `bison`, `flex`, and `make` are needed for that build on a fresh VM.
 
@@ -319,6 +326,10 @@ sudo apt-get install -y --no-install-recommends \
   build-essential bison flex ca-certificates curl xz-utils git \
   capnproto libcap2-bin sqlite3 python3
 ```
+
+On an x86_64 runner that also runs the ARM64 cross-compile gate, add
+`gcc-aarch64-linux-gnu` to that install line. An ARM64 runner needs no cross
+toolchain.
 
 Create the server user and group (same as [Install](../install.md)):
 

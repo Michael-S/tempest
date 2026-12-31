@@ -42,15 +42,16 @@ download with single-use tokens at `/admin/logs`), `M17-25`
 (organization-scoped administration with org admins, scoped `/admin/orgs` and
 `/admin/audit`, member re-add and org-admin designation), `M17-26`
 (self-contained signed release bundles, `tempest install`/`tempest uninstall`,
-and the default update channel/trusted-key configuration) and `M17-27`
+and the default update channel/trusted-key configuration), `M17-27`
 (systemd/sysvinit/OpenRC service abstraction, `tempest install-service`, and
-bounded log-file fallback for `tempest logs`) are implemented and
-the rest is not implemented yet. It covers the remaining
-self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
-inbound email, Sandstorm-format grain backups and transfers, grain standby,
-multi-view keyrings, legacy ApiSession,
-guest account conversion, admin
-system-log download, and ARM64 sandbox support. See "M17 Sandstorm parity
+bounded log-file fallback for `tempest logs`), and `M17-28` (arm64/aarch64
+sandbox seccomp filter and launcher build with architecture-neutral filter
+tests) are implemented and the rest (`M17-29`, the parity audit and close) is
+not implemented yet. It covers the remaining self-hosted gaps from the
+2026-12-24 comparison: generic OIDC, LDAP/SAML, inbound email,
+Sandstorm-format grain backups and transfers, grain standby, multi-view
+keyrings, legacy ApiSession, guest account conversion, admin system-log
+download, and the parity audit. See "M17 Sandstorm parity
 completion" in the plan index; the design choices recorded in
 `design_choices.md` are already applied to the step files.
 
@@ -119,7 +120,8 @@ Implemented app-facing platform features (see `doc/develop/api-compat.md`):
 - Market: signed app index and opt-in Sandstorm App Market index, install,
   update, reinstall, install-by-URL.
 - Sandbox resources: cgroup v2 memory/CPU/PID limits, disk quotas, Cap'n Proto
-  message limits, sandbox hardening.
+  message limits, sandbox hardening, and x86_64 plus arm64/aarch64 seccomp
+  allowlists with architecture-neutral filter tests.
 
 Known app-facing gaps (tracked in `doc/develop/api-compat.md`):
 
@@ -173,6 +175,7 @@ branding, organization-scoped org admins (M17-25), audit log.
 - M6-07 payments / hosted market / Oasis: out of scope.
 - M7-02 hosted CI workflows: postponed; local `make check`, `scripts/ci-lint.sh`
   and the privileged/e2e scripts remain.
-- Longer-term project goals from the README: ARM64 support, and support for
-  init systems and operating systems beyond systemd and Linux. (The lighter
-  front end goal was addressed by the M12 JavaScript shell.)
+- Longer-term project goals from the README: support for init systems and
+  operating systems beyond systemd and Linux. (The lighter front end goal was
+  addressed by the M12 JavaScript shell; ARM64/aarch64 Linux support landed in
+  M17-28.)

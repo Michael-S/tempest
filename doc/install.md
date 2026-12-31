@@ -4,6 +4,20 @@ This page installs Tempest on a Debian or Ubuntu host from a source checkout,
 using the systemd service, and creates the first administrator. Commands assume
 a checkout at the current directory and the default prefix `/opt/tempest`.
 
+Tempest supports x86_64 and arm64/aarch64 Linux hosts. The sandbox launcher
+and its seccomp filter are built for the host architecture
+(`c/filter-x86_64.s` or `c/filter-arm64.s`); the same commands below work with
+a native compiler on an arm64 host. On an x86_64 host, `make cross-check`
+assembles and tests both filters and cross-compiles the launcher for arm64 when
+an `aarch64-linux-gnu-gcc` toolchain is installed (on Ubuntu/Debian, the
+`gcc-aarch64-linux-gnu` package). A cross-compile pass does not prove kernel
+sandbox behavior; the privileged sandbox tests must still run on an ARM64 host.
+
+Existing Sandstorm `.spk` packages bundle x86_64 binaries (the app runtime and
+`sandstorm-http-bridge`) and will not execute inside an arm64 sandbox unless the
+app is rebuilt for arm64. Tempest's own binaries and locally built packages
+(such as the test app) are native to the host architecture.
+
 ## Prerequisites
 
 Build tools and libraries:
@@ -40,7 +54,9 @@ cd -
 
 The download is about 130 MiB. Any recent kernel source tree works; 6.3.1 is
 the version CI pins. The `sha256sum -c` step checks the tarball before
-unpacking it.
+unpacking it. `bpf_asm` assembles the seccomp filter for either supported
+architecture (`x86_64` or `arm64`); one build of `bpf_asm` is enough on either
+host.
 
 Tempest builds its own `spk` CLI as part of `make build` and installs it beside
 `tempest`. `make test-app` uses it; packing the test app also needs a Sandstorm

@@ -113,9 +113,10 @@ capability (`M4-09b`), which relays approved destinations on the server side
 - all capability sets are zeroed with the raw `capset` syscall before the
   seccomp filter is installed (the filter answers `capset` with `ENOSYS`, so
   the ordering matters);
-- a seccomp-BPF filter (`c/filter.s`, preprocessed and assembled at build
-  time into the generated `_build/bpf_filter.h` that the launcher includes) is
-  installed with `SECCOMP_SET_MODE_FILTER`;
+- a seccomp-BPF filter (`c/filter-x86_64.s` or `c/filter-arm64.s` over the
+  shared `c/filter-common.h`, preprocessed and assembled at build time into the
+  generated `_build/bpf_filter.h` that the launcher includes) is installed with
+  `SECCOMP_SET_MODE_FILTER`;
 - the sandbox's init (pid 1 in the new PID namespace) forks the grain agent,
   then blocks all signals and reaps descendants; the agent is put in its own
   session with `setsid()`;
@@ -192,9 +193,11 @@ capability (`M4-09b`), which relays approved destinations on the server side
   network shaping.
 - **No fallback mode.** A kernel or container runtime that blocks `unshare`,
   `mount`, `pivot_root` or cgroup access cannot run grains. The seccomp filter
-  is an x86_64 syscall allowlist; `c/Makefile` refuses to build on other
-  architectures rather than shipping a non-matching filter, and the
-  little-endian layout assumption is a compile-time error on big-endian targets.
+  has an equivalent allowlist for x86_64 and arm64/aarch64
+  (`c/filter-x86_64.s`, `c/filter-arm64.s`, shared `c/filter-common.h`);
+  `c/Makefile` refuses other architectures rather than shipping a
+  non-matching filter, and the little-endian layout assumption is a
+  compile-time error on big-endian targets.
 - **No syscall argument filtering.** The seccomp filter matches mostly by
   syscall number (`madvise`, `mmap`, `mprotect`, `recvfrom`/`recvmsg`/`sendmsg`/
   `sendto`, `setsockopt` are allowed with any flags/options); this is a

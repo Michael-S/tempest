@@ -88,8 +88,9 @@ Gained:
 - Memory-safety and fault isolation by construction: a WASM module cannot
   touch host memory or make raw syscalls; all filesystem/network/clock/random
   access goes through host imports. This removes the app's kernel syscall
-  attack surface (the current seccomp filter is a coarse x86_64 allowlist that
-  even admits `mmap`/`mprotect` with any flags -- a documented accepted risk).
+  attack surface (the current seccomp filter is a coarse x86_64/arm64
+  allowlist that even admits `mmap`/`mprotect` with any flags -- a documented
+  accepted risk).
 - Much finer capability control: preopen only the read-only package image and
   the grain's `/var`; export no network imports; no `/proc` or devices to
   expose. No privileged C launcher, no `setcap`, no namespaces needed.

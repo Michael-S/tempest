@@ -135,6 +135,19 @@
 #include <linux/fs.h>
 #include <sys/quota.h>
 
+/* The launcher has no architecture-specific assembly: it uses the kernel's
+   syscall ABI only through <sys/syscall.h> and libc wrappers, and the seccomp
+   policy offsets assume little-endian struct seccomp_data. Fail at compile
+   time rather than producing a launcher whose filter or constants do not
+   match the host. */
+#if !defined(__x86_64__) && !defined(__aarch64__)
+#error "tempest-sandbox-launcher supports x86_64 and aarch64 Linux only"
+#endif
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
+    __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "tempest-sandbox-launcher assumes a little-endian architecture"
+#endif
+
 #define SANDSTORM_STATE   LOCALSTATEDIR "/sandstorm"
 #define TEMPEST_LATEST    PREFIX       "/latest"
 

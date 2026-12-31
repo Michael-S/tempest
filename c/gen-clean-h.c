@@ -10,6 +10,7 @@
 
 #define _GNU_SOURCE
 // For various constants:
+#include <string.h>
 #include <linux/audit.h>
 #include <linux/fiemap.h>
 #include <linux/fs.h>
@@ -20,13 +21,21 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 
-// The BPF offsets in filter.s assume the little-endian layout of struct
+// The BPF offsets in the filter assume the little-endian layout of struct
 // seccomp_data. That holds for x86_64 and standard (little-endian) aarch64;
 // fail loudly on big-endian targets instead of silently reading the wrong
-// fields (tempest_arm64_support.md section 3.1).
+// fields (see doc/hardening.md).
 #if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
     __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error "the seccomp filter assumes a little-endian architecture"
+#endif
+
+// gen-clean-h runs on the build host and may be asked to emit the constants
+// for the other supported filter architecture (cross-builds: `--arch=arm64`
+// on an x86_64 host). The host itself must still be one of the two supported
+// sandbox architectures.
+#if !defined(__x86_64__) && !defined(__aarch64__)
+#error "unsupported build host architecture; supported: x86_64, aarch64"
 #endif
 
 // error code constants:
@@ -34,6 +43,7 @@
 
 // printf:
 #include <stdio.h>
+#include <stdlib.h>
 
 // size_t:
 #include <stddef.h>
@@ -81,10 +91,52 @@
   | CLONE_VM \
   )
 
-int main(void) {
+// Select the architecture whose seccomp ABI the generated header describes.
+// Normally it is the native host architecture; `--arch <name>` lets a host
+// build generate constants for the other supported architecture (used by
+// cross-builds and by the filter tests, which assemble both filters on one
+// host). See c/filter-x86_64.s and c/filter-arm64.s.
+enum filter_arch { FILTER_ARCH_X86_64, FILTER_ARCH_ARM64 };
+
+static enum filter_arch parse_arch(const char *arg) {
+  if (strcmp(arg, "x86_64") == 0 || strcmp(arg, "amd64") == 0)
+    return FILTER_ARCH_X86_64;
+  if (strcmp(arg, "arm64") == 0 || strcmp(arg, "aarch64") == 0)
+    return FILTER_ARCH_ARM64;
+  fprintf(stderr, "gen-clean-h: unsupported architecture \"%s\" "
+                  "(supported: x86_64, arm64)\n", arg);
+  exit(2);
+}
+
+int main(int argc, char **argv) {
+  enum filter_arch arch;
+#if defined(__aarch64__)
+  arch = FILTER_ARCH_ARM64;
+#else
+  arch = FILTER_ARCH_X86_64;
+#endif
+  if (argc == 3 && strcmp(argv[1], "--arch") == 0) {
+    arch = parse_arch(argv[2]);
+  } else if (argc == 2 && strncmp(argv[1], "--arch=", 7) == 0) {
+    arch = parse_arch(argv[1] + 7);
+  } else if (argc != 1) {
+    fprintf(stderr, "usage: gen-clean-h [--arch x86_64|arm64]\n");
+    return 2;
+  }
+
   // constants from linux/audit.h -- architecture constants
   DEF(AUDIT_ARCH_I386);
   DEF(AUDIT_ARCH_X86_64);
+  DEF(AUDIT_ARCH_AARCH64);
+
+  // The architecture token the filter checks against seccomp_data.arch.
+  if (arch == FILTER_ARCH_ARM64) {
+    printf("#define AUDIT_ARCH_NATIVE 0x%x\n", AUDIT_ARCH_AARCH64);
+    printf("#define TEMPEST_FILTER_ARCH_ARM64 1\n");
+  } else {
+    printf("#define AUDIT_ARCH_NATIVE 0x%x\n", AUDIT_ARCH_X86_64);
+    printf("#define TEMPEST_FILTER_ARCH_X86_64 1\n");
+  }
 
   // constants from linux/seccomp.h -- seccomp return values
   DEF(SECCOMP_RET_ALLOW);
