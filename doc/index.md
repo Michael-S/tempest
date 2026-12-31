@@ -12,7 +12,7 @@ This directory is the operator and developer documentation. Start with
 
 | Page | What it covers |
 |---|---|
-| [Install](install.md) | prerequisites, build, `make install`, systemd, DNS, first admin |
+| [Install](install.md) | prerequisites, build, `make install`, systemd/sysvinit/OpenRC services, DNS, first admin |
 | [Configure](configure.md) | every setting, environment vs database, restart markers |
 | [TLS](tls.md) | ACME DNS-01, wildcard DNS, reverse proxy, self-signed certificates |
 | [Users](users.md) | invites, login providers, roles, disabling/deleting, organizations |

@@ -13,6 +13,14 @@ journalctl -u tempest --since "30 min ago"
 The logger runs at debug level; secrets whose setting names end in `_SECRET`,
 `_PASSWORD`, or `_KEY` are redacted as `[REDACTED]`.
 
+On sysvinit and OpenRC hosts there is no journald: the service script writes
+stdout/stderr to the bounded log file `<prefix>/var/sandstorm/tempest.log`
+(configure it with `tempest install-service --log-file PATH`), and `tempest
+logs` falls back to printing the last 64 KiB of that file. Use
+`tempest logs --log-file PATH` or `TEMPEST_LOG_FILE` if the log lives elsewhere.
+`tempest logs` still prefers `journalctl -u tempest` whenever systemd and
+journalctl are available.
+
 Administrators can also download a bounded copy of the server log in a browser
 from `/admin/logs` (linked from `/admin`). The page warns that the log may
 contain sensitive operational data. Clicking **Download system log** requests a

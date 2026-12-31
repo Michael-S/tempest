@@ -40,15 +40,17 @@ init, keygen, listkeys, getkey, pack, verify and unpack), `M17-23` (`spk` dev
 proxy, publish and app-index query workflow), `M17-24` (admin system-log
 download with single-use tokens at `/admin/logs`), `M17-25`
 (organization-scoped administration with org admins, scoped `/admin/orgs` and
-`/admin/audit`, member re-add and org-admin designation) and `M17-26`
+`/admin/audit`, member re-add and org-admin designation), `M17-26`
 (self-contained signed release bundles, `tempest install`/`tempest uninstall`,
-and the default update channel/trusted-key configuration) are implemented and
+and the default update channel/trusted-key configuration) and `M17-27`
+(systemd/sysvinit/OpenRC service abstraction, `tempest install-service`, and
+bounded log-file fallback for `tempest logs`) are implemented and
 the rest is not implemented yet. It covers the remaining
 self-hosted gaps from the 2026-12-24 comparison: generic OIDC, LDAP/SAML,
 inbound email, Sandstorm-format grain backups and transfers, grain standby,
 multi-view keyrings, legacy ApiSession,
 guest account conversion, admin
-system-log download, alternative init support, and ARM64 sandbox support. See "M17 Sandstorm parity
+system-log download, and ARM64 sandbox support. See "M17 Sandstorm parity
 completion" in the plan index; the design choices recorded in
 `design_choices.md` are already applied to the step files.
 

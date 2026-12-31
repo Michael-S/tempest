@@ -169,13 +169,56 @@ writes `<prefix>/tempest.conf.example`, installs the docs under
 `--group GROUP`, `--force`, `--upgrade`, `--yes`.
 
 A fresh install lays files down and prints `systemctl daemon-reload &&
-systemctl enable --now tempest`; it does not start the service. This release
-bundle path requires systemd (alternative init systems are planned in a
-separate step). To upgrade an existing installation, pass `--upgrade`; using
+systemctl enable --now tempest`; it does not start the service. The bundle
+installer writes the systemd unit by default; on a sysvinit or OpenRC host use
+`tempest install-service` (below) to write the service definition for your
+init system. To upgrade an existing installation, pass `--upgrade`; using
 `tempest install --bundle` without `--upgrade` over an existing install is a
 usage error. An upgrade takes the pre-update database backup, stops the
 service, swaps `latest`, starts it, polls `/health` for up to 60 seconds and
 rolls back to the old version directory on start or health failure.
+
+## Alternative init systems (sysvinit and OpenRC)
+
+`tempest start`, `tempest stop`, `tempest restart` and `tempest status` work
+with systemd, sysvinit and OpenRC.
+It selects systemd when `/run/systemd/system` exists, otherwise a configured
+`/etc/init.d/tempest` script (OpenRC when `/run/openrc` exists, otherwise
+sysvinit), and fails with an actionable message when no supported init system
+is present. Write a service definition for the chosen init system with:
+
+```sh
+sudo tempest install-service --type systemd
+sudo tempest install-service --type sysvinit
+sudo tempest install-service --type openrc
+```
+
+`install-service` accepts `--prefix DIR` (default `/opt/tempest`),
+`--systemd-dir DIR`, `--init-dir DIR` (default `/etc/init.d`), `--user USER`,
+`--group GROUP`, `--log-file PATH` (sysvinit/OpenRC, default
+`<prefix>/var/sandstorm/tempest.log`), and `--force` to overwrite an existing
+file that Tempest does not own. It records the written path in
+`<prefix>/service-install.json`; `tempest uninstall` removes only service files
+recorded there and leaves a pre-existing unowned file untouched. The sysvinit
+script is LSB-compatible, and both non-systemd templates run the server as the
+unprivileged `sandstorm` user through the `<prefix>/bin/tempest` symlink.
+
+| | systemd | sysvinit / OpenRC |
+|---|---|---|
+| Service unit | `tempest.service` (`Delegate=yes`, `DelegateSubgroup=supervisor`) | `/etc/init.d/tempest` (LSB sysvinit or OpenRC script) |
+| Start/stop | `systemctl start tempest` | `service tempest start` / `rc-service tempest start` |
+| Logs | journald (`tempest logs` runs `journalctl -u tempest`) | bounded file `<prefix>/var/sandstorm/tempest.log`, `tempest logs` prints its last 64 KiB |
+| Per-grain cgroup limits | delegated unit cgroup gives cpu/memory/pids limits and live usage | systemd cgroup delegation is unavailable; grains fall back to running **without** resource limits and the shell shows no live usage (a warning is logged at startup) |
+| Sandbox file capabilities | launcher keeps `cap_sys_admin,cap_net_admin,cap_mknod+ep` | same; do not add `NoNewPrivileges` or strip the capabilities |
+| In-place `tempest update` / bundle `--upgrade` | supported | not supported; the updater refuses rather than killing a process it does not manage. Upgrade by installing the new release files and restarting with `tempest restart` |
+
+On sysvinit and OpenRC hosts, the launcher still requires its file
+capabilities (`setcap` them if you copied binaries yourself) and the sandbox
+setup still needs the namespace/mount privileges those capabilities grant.
+Without systemd delegation, per-grain CPU/memory/process limits and the shell's
+live resource panel are unavailable; configure `RESOURCE_*` limits knowing they
+are not enforced as cgroups, and see [Hardening](hardening.md) for the sandbox
+guarantees that remain.
 
 ## Configure the essentials
 

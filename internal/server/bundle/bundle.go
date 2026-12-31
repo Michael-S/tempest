@@ -45,6 +45,9 @@ const (
 	DocsDir = "doc"
 	// OwnershipFileName is the ownership manifest written under <prefix>.
 	OwnershipFileName = "bundle-install.json"
+	// ServiceOwnershipFileName records service definitions written by
+	// `tempest install-service` so uninstall removes only files it owns.
+	ServiceOwnershipFileName = "service-install.json"
 )
 
 // Binaries is the complete set of executables a release bundle contains, with
@@ -778,6 +781,85 @@ type Ownership struct {
 	Paths       []string `json:"paths"`
 }
 
+// ServiceOwnership is the service-install.json manifest: the service
+// definition paths (systemd unit, sysvinit or OpenRC script) that
+// `tempest install-service` wrote for this prefix. Uninstall removes only the
+// paths recorded here, so a pre-existing unowned file is left alone.
+type ServiceOwnership struct {
+	Type         string   `json:"type,omitempty"`
+	ServicePaths []string `json:"servicePaths"`
+}
+
+// RecordServicePath adds path to <prefix>/service-install.json (creating it if
+// needed), recording the service type when given. It refuses paths whose base
+// name is not a Tempest service file.
+func RecordServicePath(prefix, kind, path string) error {
+	if prefix == "" {
+		return errors.New("bundle: no install prefix")
+	}
+	if !ownedServiceBase(filepath.Base(path)) {
+		return fmt.Errorf("bundle: refusing to record service path %q (unexpected base name)", path)
+	}
+	manifestPath := filepath.Join(prefix, ServiceOwnershipFileName)
+	var own ServiceOwnership
+	if body, err := os.ReadFile(manifestPath); err == nil {
+		if err := json.Unmarshal(body, &own); err != nil {
+			return fmt.Errorf("parsing %s: %w", manifestPath, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("reading %s: %w", manifestPath, err)
+	}
+	clean := filepath.Clean(path)
+	found := false
+	for _, p := range own.ServicePaths {
+		if filepath.Clean(p) == clean {
+			found = true
+			break
+		}
+	}
+	if !found {
+		own.ServicePaths = append(own.ServicePaths, clean)
+	}
+	if kind != "" {
+		own.Type = kind
+	}
+	if err := os.MkdirAll(prefix, 0755); err != nil {
+		return err
+	}
+	body, err := json.MarshalIndent(own, "", "  ")
+	if err != nil {
+		return err
+	}
+	body = append(body, '\n')
+	return os.WriteFile(manifestPath, body, 0644)
+}
+
+// ReadServiceOwnership loads <prefix>/service-install.json. A missing manifest
+// returns an empty ownership value and nil error.
+func ReadServiceOwnership(prefix string) (ServiceOwnership, error) {
+	var own ServiceOwnership
+	manifestPath := filepath.Join(prefix, ServiceOwnershipFileName)
+	body, err := os.ReadFile(manifestPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return own, nil
+		}
+		return own, err
+	}
+	if err := json.Unmarshal(body, &own); err != nil {
+		return own, fmt.Errorf("parsing %s: %w", manifestPath, err)
+	}
+	return own, nil
+}
+
+func ownedServiceBase(base string) bool {
+	switch base {
+	case "tempest", "tempest.service":
+		return true
+	}
+	return false
+}
+
 // UninstallOptions configures Uninstall.
 type UninstallOptions struct {
 	Prefix string
@@ -807,9 +889,37 @@ func Uninstall(opts UninstallOptions) (UninstallResult, error) {
 		opts.Stdout = io.Discard
 	}
 	manifestPath := filepath.Join(opts.Prefix, OwnershipFileName)
+	cleanPrefix := filepath.Clean(opts.Prefix)
+	serviceOwn, err := ReadServiceOwnership(cleanPrefix)
+	if err != nil {
+		return res, err
+	}
+	serviceManifestPath := filepath.Join(cleanPrefix, ServiceOwnershipFileName)
+	removeServiceFiles := func() error {
+		for _, p := range serviceOwn.ServicePaths {
+			p = filepath.Clean(p)
+			if !ownedServiceBase(filepath.Base(p)) {
+				continue
+			}
+			if err := removePath(p); err != nil {
+				return err
+			}
+			res.Removed = append(res.Removed, p)
+		}
+		if len(serviceOwn.ServicePaths) > 0 {
+			if err := os.Remove(serviceManifestPath); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("removing %s: %w", serviceManifestPath, err)
+			}
+			res.Removed = append(res.Removed, serviceManifestPath)
+		}
+		return nil
+	}
 	body, err := os.ReadFile(manifestPath)
 	if err != nil {
 		if os.IsNotExist(err) {
+			if len(serviceOwn.ServicePaths) > 0 {
+				return res, removeServiceFiles()
+			}
 			if looksLikeSourceInstall(opts.Prefix) {
 				return res, ErrSourceInstall
 			}
@@ -872,6 +982,9 @@ func Uninstall(opts UninstallOptions) (UninstallResult, error) {
 		return res, fmt.Errorf("removing %s: %w", manifestPath, err)
 	}
 	res.Removed = append(res.Removed, manifestPath)
+	if err := removeServiceFiles(); err != nil {
+		return res, err
+	}
 
 	if opts.Purge {
 		if err := os.RemoveAll(sandstormDir); err != nil {

@@ -53,73 +53,18 @@ func systemdUnit(c Config) string {
 }
 
 // sysvinitScript renders an LSB init script that starts the server with
-// start-stop-daemon. It is installed only when --with-sysvinit is set.
+// start-stop-daemon. It is installed only when --with-sysvinit is set. The
+// template is shared with `tempest install-service --type sysvinit`.
 func sysvinitScript(c Config) string {
-	return fmt.Sprintf(`#!/bin/sh
-### BEGIN INIT INFO
-# Provides:          tempest
-# Required-Start:    $network $remote_fs $syslog
-# Required-Stop:     $network $remote_fs $syslog
-# Default-Start:     2 3 4 5
-# Default-Stop:      0 1 6
-# Short-Description: Tempest server
-# Description:       Self-hosted web application platform.
-### END INIT INFO
-
-NAME=tempest
-DAEMON=%s/tempest
-USER=%s
-GROUP=%s
-PIDFILE=/run/tempest.pid
-ENVFILE=%s
-
-. /lib/lsb/init-functions
-
-load_env() {
-	if [ -f "$ENVFILE" ]; then
-		set -a
-		. "$ENVFILE"
-		set +a
-	fi
-}
-
-case "$1" in
-	start)
-		log_daemon_msg "Starting $NAME" "$NAME"
-		load_env
-		start-stop-daemon --start --quiet --background --make-pidfile \
-			--pidfile "$PIDFILE" --chuid "$USER:$GROUP" \
-			--exec "$DAEMON" -- $NAME serve
-		log_end_msg $?
-		;;
-	stop)
-		log_daemon_msg "Stopping $NAME" "$NAME"
-		start-stop-daemon --stop --quiet --retry=TERM/30/KILL/5 \
-			--pidfile "$PIDFILE" --exec "$DAEMON"
-		rc=$?
-		rm -f "$PIDFILE"
-		log_end_msg $rc
-		;;
-	restart|force-reload)
-		"$0" stop
-		"$0" start
-		;;
-	status)
-		if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
-			echo "$NAME is running"
-			exit 0
-		fi
-		echo "$NAME is not running"
-		exit 3
-		;;
-	*)
-		echo "Usage: $0 {start|stop|restart|status}" >&2
-		exit 2
-		;;
-esac
-
-exit 0
-`, c.Bindir, c.User, c.Group, c.EnvFile)
+	return bundle.RenderSysvinitScript(bundle.SysvinitScriptTemplate(), bundle.ServiceConfig{
+		User:          c.User,
+		Group:         c.Group,
+		Bindir:        c.Bindir,
+		Localstatedir: c.Localstatedir,
+		TempDir:       c.TempDir,
+		EnvFile:       c.EnvFile,
+		LogFile:       filepath.Join(c.Localstatedir, "sandstorm", "tempest.log"),
+	})
 }
 
 // systemdEnvExample converts a shell env file (env.sh.example) into a

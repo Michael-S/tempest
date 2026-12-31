@@ -183,8 +183,14 @@ same swap sequence as `tempest update`: it takes the pre-update database
 backup, stops the `tempest` systemd unit, swaps the `latest` symlink, starts
 the unit, polls `/health` for up to 60 seconds and rolls back to the old
 release directory on start or health failure. An existing installation without
-`--upgrade` is a usage error. Systemd is required for this step; alternative
-init systems are planned separately (M17-27).
+`--upgrade` is a usage error. The in-place upgrade step requires systemd
+(it stops and starts the unit); on a sysvinit or OpenRC host, install a release
+bundle with `tempest install --bundle` into a fresh prefix or unpack the new
+release and restart with `tempest restart` — see
+[Alternative init systems](install.md#alternative-init-systems-sysvinit-and-openrc).
+`tempest start`, `tempest stop`, `tempest restart` and `tempest status`
+themselves work with sysvinit and OpenRC, and
+`tempest install-service --type sysvinit|openrc` writes the service script.
 
 ## Source upgrade
 

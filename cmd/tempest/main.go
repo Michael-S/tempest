@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime/debug"
+	"strings"
 
 	servermain "zenhack.net/go/tempest/internal/server/main"
 )
@@ -63,10 +64,18 @@ type cliDeps struct {
 	importSnapshot  func(stdout, stderr io.Writer, args []string) int
 	cert            func(stdout, stderr io.Writer, args []string) int
 	stats           func(stdout, stderr io.Writer, args []string) int
+	installService  func(stdout, stderr io.Writer, args []string) int
 	lookPath        func(string) (string, error)
 	systemdRunning  func() bool
 	runCommand      func(stdout, stderr io.Writer, name string, args ...string) error
-	version         versionInfo
+	// Service detection seams for tests (M17-27): an explicit init script
+	// path, an OpenRC presence probe, a file-existence check, and the log file
+	// `tempest logs` reads when journald is unavailable.
+	initScriptPath string
+	openrcRunning  func() bool
+	fileExists     func(string) bool
+	logFilePath    string
+	version        versionInfo
 }
 
 func defaultDeps() cliDeps {
@@ -83,6 +92,7 @@ func defaultDeps() cliDeps {
 		importSnapshot:  importCommand,
 		cert:            certCommand,
 		stats:           statsCommand,
+		installService:  installServiceCommand,
 		lookPath:        exec.LookPath,
 		systemdRunning: func() bool {
 			fi, err := os.Stat("/run/systemd/system")
@@ -105,11 +115,12 @@ Runs the Tempest server when given no command.
 
 Commands:
   serve          run the server in the foreground (default)
-  start          start the tempest systemd service
-  stop           stop the tempest systemd service
-  restart        restart the tempest systemd service
-  status         show the tempest systemd service status
-  logs [-f]      show the service's journal log
+  start          start the tempest service
+  stop           stop the tempest service
+  restart        restart the tempest service
+  status         show the tempest service status
+  logs [-f]      show the service's journal or log file (--log-file PATH)
+  install-service  write a systemd, sysvinit or OpenRC service definition (--type)
   version        print the Tempest version; --json adds commit and build date
   migrate        apply pending migrations; --dry-run lists them
   backup PATH    back up the server
@@ -148,7 +159,7 @@ func runCLI(args []string, stdout, stderr io.Writer, deps cliDeps) int {
 		deps.serve()
 		return 0
 	case "start", "stop", "restart", "status":
-		return systemctlCommand(cmd, rest, stdout, stderr, deps)
+		return serviceCommand(cmd, rest, stdout, stderr, deps)
 	case "logs":
 		return logsCommand(rest, stdout, stderr, deps)
 	case "version":
@@ -230,6 +241,11 @@ func runCLI(args []string, stdout, stderr io.Writer, deps cliDeps) int {
 			deps.stats = statsCommand
 		}
 		return deps.stats(stdout, stderr, rest)
+	case "install-service":
+		if deps.installService == nil {
+			deps.installService = installServiceCommand
+		}
+		return deps.installService(stdout, stderr, rest)
 	default:
 		fmt.Fprintf(stderr, "tempest: unknown command %q\n", cmd)
 		fmt.Fprint(stderr, usageText)
@@ -242,45 +258,54 @@ func usageError(stderr io.Writer, msg string) {
 	fmt.Fprint(stderr, usageText)
 }
 
-func systemctlCommand(verb string, rest []string, stdout, stderr io.Writer, deps cliDeps) int {
+func serviceCommand(verb string, rest []string, stdout, stderr io.Writer, deps cliDeps) int {
 	if len(rest) != 0 {
 		usageError(stderr, verb+" takes no arguments")
 		return 2
 	}
-	if _, err := deps.lookPath("systemctl"); err != nil {
-		fmt.Fprintln(stderr, "tempest: systemd is not available: systemctl not found")
-		return 1
-	}
-	if deps.systemdRunning != nil && !deps.systemdRunning() {
-		fmt.Fprintln(stderr, "tempest: systemd is not running on this system (no /run/systemd/system)")
-		return 1
-	}
-	if err := deps.runCommand(stdout, stderr, "systemctl", verb, "tempest"); err != nil {
-		return commandExitCode(err)
-	}
-	return 0
+	return selectService(deps).Run(verb, stdout, stderr, deps)
 }
 
 func logsCommand(rest []string, stdout, stderr io.Writer, deps cliDeps) int {
 	follow := false
-	switch {
-	case len(rest) == 0:
-	case len(rest) == 1 && rest[0] == "-f":
-		follow = true
-	default:
-		usageError(stderr, "usage: tempest logs [-f]")
-		return 2
+	logFile := ""
+	for i := 0; i < len(rest); i++ {
+		switch {
+		case rest[i] == "-f":
+			follow = true
+		case rest[i] == "--log-file":
+			if i+1 >= len(rest) {
+				usageError(stderr, "usage: tempest logs [-f] [--log-file PATH]")
+				return 2
+			}
+			i++
+			logFile = rest[i]
+		case strings.HasPrefix(rest[i], "--log-file="):
+			logFile = strings.TrimPrefix(rest[i], "--log-file=")
+		default:
+			usageError(stderr, "usage: tempest logs [-f] [--log-file PATH]")
+			return 2
+		}
 	}
-	if _, err := deps.lookPath("journalctl"); err != nil {
-		fmt.Fprintln(stderr, "tempest: journalctl not found (systemd is not available)")
+	if logFile == "" {
+		logFile = serviceLogFile(deps)
+	}
+	svc := selectService(deps)
+	if svc.Kind() == serviceSystemd {
+		if _, err := deps.lookPath("journalctl"); err == nil {
+			args := []string{"-u", "tempest"}
+			if follow {
+				args = append(args, "-f")
+			}
+			if err := deps.runCommand(stdout, stderr, "journalctl", args...); err != nil {
+				return commandExitCode(err)
+			}
+			return 0
+		}
+	}
+	if err := tailLogFile(logFile, follow, stdout); err != nil {
+		fmt.Fprintf(stderr, "tempest: logs: %v\n", err)
 		return 1
-	}
-	args := []string{"-u", "tempest"}
-	if follow {
-		args = append(args, "-f")
-	}
-	if err := deps.runCommand(stdout, stderr, "journalctl", args...); err != nil {
-		return commandExitCode(err)
 	}
 	return 0
 }
