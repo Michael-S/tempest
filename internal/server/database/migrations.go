@@ -62,6 +62,40 @@ var migrations = []Migration{
 	{Version: 24, Description: "sturdyRefs.attenuatedPermissions", Up: upgradeSturdyRefPermissions},
 	{Version: 25, Description: "keyringEntries per-view columns and root backfill", Up: upgradeKeyringViews},
 	{Version: 26, Description: "orgAdmins and auditLog.orgId", Up: upgradeOrgAdmins},
+	{Version: 27, Description: "indexes for owner, trash, grain deletion and admin grain queries", Up: upgradeQueryIndexes},
+}
+
+// upgradeQueryIndexes adds the indexes that back the owner, trash-purge,
+// grain-deletion and admin grain queries (M18-03):
+//
+//   - grains_owner(ownerId, id): GrainsOwnedBy selects a user's grains ordered
+//     by id, TransferGrains updates by ownerId, and DeleteAccount counts by
+//     ownerId; the (ownerId, id) key serves all three without a temp B-tree.
+//   - grains_deletedAt(deletedAt) WHERE deletedAt IS NOT NULL: GrainsTrashedBefore
+//     scans for trashed grains older than a cutoff; the partial predicate keeps
+//     live grains out of the index.
+//   - activity_grain(grainId): PermanentlyDeleteGrain deletes a grain's feed.
+//   - scheduledJobs_grain(grainId): PermanentlyDeleteGrain deletes a grain's
+//     scheduled jobs.
+//   - sturdyRefs_grain(grainId): PermanentlyDeleteGrain and keyring lookups
+//     filter sturdyRefs by grainId; the partial sturdyrefs_grain_object index
+//     requires an ownerType/objectId predicate these statements lack.
+//
+// CREATE INDEX IF NOT EXISTS makes a rerun on an already-indexed database a
+// no-op; the migration runs inside the normal migration transaction.
+func upgradeQueryIndexes(tx *sql.Tx) error {
+	for _, stmt := range []string{
+		`CREATE INDEX IF NOT EXISTS grains_owner ON grains(ownerId, id)`,
+		`CREATE INDEX IF NOT EXISTS grains_deletedAt ON grains(deletedAt) WHERE deletedAt IS NOT NULL`,
+		`CREATE INDEX IF NOT EXISTS activity_grain ON activity(grainId)`,
+		`CREATE INDEX IF NOT EXISTS scheduledJobs_grain ON scheduledJobs(grainId)`,
+		`CREATE INDEX IF NOT EXISTS sturdyRefs_grain ON sturdyRefs(grainId)`,
+	} {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // upgradeOrgAdmins adds organization-scoped administration (M17-25): the

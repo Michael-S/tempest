@@ -461,3 +461,77 @@ func TestForeignKeyCascadeAndNoCascade(t *testing.T) {
 	).Scan(&n))
 	assert.Equal(t, 0, n, "ON DELETE CASCADE did not fire")
 }
+
+// assertMigration27Indexes checks every index named by migration 27 exists in
+// sqlite_master on the expected table.
+func assertMigration27Indexes(t *testing.T, sqlDB *sql.DB) {
+	t.Helper()
+	want := map[string]string{
+		"grains_owner":        "grains",
+		"grains_deletedAt":    "grains",
+		"activity_grain":      "activity",
+		"scheduledJobs_grain": "scheduledJobs",
+		"sturdyRefs_grain":    "sturdyRefs",
+	}
+	for name, table := range want {
+		var tbl string
+		err := sqlDB.QueryRow(
+			`SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?`, name,
+		).Scan(&tbl)
+		require.NoError(t, err, "index %s is missing", name)
+		assert.Equal(t, table, tbl, "index %s is on the wrong table", name)
+	}
+}
+
+// TestMigration27AddsIndexesOnFreshDatabase checks that a brand-new database
+// lands at version 27 and has all five M18-03 indexes.
+func TestMigration27AddsIndexesOnFreshDatabase(t *testing.T) {
+	db, err := OpenPath(filepath.Join(t.TempDir(), "fresh-m27.sqlite3"))
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	var version int
+	require.NoError(t, db.sqlDB.QueryRow(`SELECT MAX(version) FROM schemaVersion`).Scan(&version))
+	assert.Equal(t, 27, version)
+	assert.Equal(t, 27, LatestVersion())
+
+	assertMigration27Indexes(t, db.sqlDB)
+}
+
+// TestMigration27UpgradesV26DatabaseAndIsIdempotent checks that a database at
+// version 26 gains the indexes when migration 27 applies, that the version is
+// recorded once, and that repeated Migrate calls and a rerun of the migration
+// body are no-ops.
+func TestMigration27UpgradesV26DatabaseAndIsIdempotent(t *testing.T) {
+	sqlDB, _ := openMigrateTestDB(t)
+	// Stop before migration 27.
+	require.NoError(t, migrateList(sqlDB, quietLog(), migrations[:26]))
+
+	var version int
+	require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schemaVersion`).Scan(&version))
+	assert.Equal(t, 26, version)
+	var n int
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, "grains_owner",
+	).Scan(&n))
+	assert.Zero(t, n, "grains_owner must not exist before migration 27")
+
+	require.NoError(t, Migrate(sqlDB, quietLog()))
+	require.NoError(t, sqlDB.QueryRow(`SELECT MAX(version) FROM schemaVersion`).Scan(&version))
+	assert.Equal(t, 27, version)
+	assertMigration27Indexes(t, sqlDB)
+
+	// A second Migrate sees nothing pending and records nothing new.
+	require.NoError(t, Migrate(sqlDB, quietLog()))
+	require.NoError(t, sqlDB.QueryRow(
+		`SELECT COUNT(*) FROM schemaVersion WHERE version = 27`,
+	).Scan(&n))
+	assert.Equal(t, 1, n, "migration 27 must be recorded exactly once")
+
+	// Rerunning the migration body directly is also a no-op.
+	tx, err := sqlDB.Begin()
+	require.NoError(t, err)
+	require.NoError(t, upgradeQueryIndexes(tx))
+	require.NoError(t, tx.Commit())
+	assertMigration27Indexes(t, sqlDB)
+}
