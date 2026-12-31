@@ -5,7 +5,7 @@ Plan item: M18.1
 Depends on: M0-02, M5-03
 Blocks: M18-02, M18-03, M18-04, M18-05, M18-06
 Size: 3-4 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -222,3 +222,82 @@ make build
   do not treat a busy failure as a permanent failure without rollback, and
   keep contexts propagated into `BeginWriteTx` so a canceled request does not
   wait out the timeout.
+
+## Implementation notes
+
+- `internal/server/database/database.go` adds `writeDB` to `DB`,
+  `BeginWriteTx`/`BeginWrite` (single-connection `_txlock=immediate` handle),
+  `IsBusy`, and `RetryWrite` (five attempts, 10/20/40/80 ms backoff, context
+  cancellation aborts and returns the last error). `sqliteDSNMode` keeps the
+  production DSN (foreign keys, WAL, synchronous, busy timeout) and appends
+  `_txlock`. `Close` closes both handles once; `InitDB` keeps the existing
+  single handle for in-memory databases.
+- `openWriteHandle` in `schema.go` discovers the file path with
+  `PRAGMA database_list` and opens the writer with `SetMaxOpenConns(1)`. It
+  mirrors the reader handle's effective `PRAGMA foreign_keys` and
+  `PRAGMA journal_mode` so a raw `sql.Open` test fixture (SQLite defaults)
+  and production `OpenSQL` (FK on, WAL) each keep matching semantics on both
+  handles; the production writer still gets all the flags in `sqliteDSN`.
+- `storeSavedObject` now uses `database.RetryWrite`; the existing read-before-
+  write lookup and the `findExistingGrainObject` unique-index fallback are
+  preserved. `isSQLiteBusy` and the `go-sqlite3` import were removed from
+  `servermain`; the driver is imported only by
+  `internal/server/database/database.go` (test-file blank imports were
+  removed too).
+- Existing `TestSaveConcurrent` already exercised the capnp save path under
+  concurrency; added `TestStoreSavedObjectConcurrentSavesReturnSameToken` to
+  drive `storeSavedObject` directly. Database tests added in
+  `internal/server/database/database_test.go`:
+  `TestBeginWriteTxAcquiresWriteLockBeforeRead`,
+  `TestRetryWriteRetriesBusyAndStopsOnContextCancel`,
+  `TestRetryWriteDoesNotRetryNonBusyError`,
+  `TestBeginWriteTxOnMemoryDatabase`, plus `TestIsBusy` and
+  `TestSQLiteDSNWriterKeepsSettings`. Total open connections for a file
+  database remain 8 readers + 1 writer (9).
+- Database/CLI write helpers converted: `database.SetSettingValue`
+  (`queries_settings.go`) and the legacy importer's single transaction
+  (`database/legacy/import.go`). The migration runner's raw
+  `sqlDB.Begin()` in `migrations.go` remains deferred deliberately: it runs
+  before `InitDB` creates the writer handle and applies migrations
+  sequentially at startup, before any request concurrency. No handler read
+  then writes through a second transaction to avoid upgrades (the
+  `storeSavedObject` split read is the allowed unique-index re-read).
+
+### Write-transaction conversion audit (R5)
+
+Converted files (all now use `BeginWriteTx`/`BeginWrite` for transactions that
+write, including transactions that may create an account through
+`CredentialAccount`):
+
+- `cmd/tempest-dev-login/main.go`, `cmd/tempest-make-invite/main.go`,
+  `cmd/tempest-make-user/main.go`, `internal/e2e/harness.go`,
+  `internal/server/mail/mail.go`
+- `internal/server/main/`: `admin.go`, `admin_apps.go`, `admin_grains.go`,
+  `admin_ldap.go`, `admin_mail.go`, `admin_ops.go`, `admin_session.go`,
+  `admin_transfers.go`, `anonymous.go`, `apitoken.go`, `attenuation.go`,
+  `auth.go`, `conversion.go`, `demo.go`, `diskquota.go`, `email.go`,
+  `email_login.go`, `external-api.go`, `grain_standby.go`, `inbound.go`,
+  `install-app.go`, `install_package.go`, `invites.go`, `ipnetwork.go`,
+  `market.go`, `orgs.go`, `package-metadata.go`, `powerbox.go`, `profile.go`,
+  `publish.go`, `purge.go`, `restore.go`, `saml.go`, `sandstorm-api.go`,
+  `schedule.go`, `server.go`, `session-context.go`, `sessions.go`,
+  `sharecap.go`, `sharing.go`, `shell_bridge_activity.go`,
+  `shell_bridge_apps.go`, `shell_bridge_auth.go`, `shell_bridge_grains.go`,
+  `shell_bridge_sharing.go`, `shell_bridge_views.go`, `stayawake.go`,
+  `systemlog.go`, `transfers.go`, `viewcontroller.go`, `viewregistry.go`
+
+Files whose transactions stayed deferred (read-only, or read-only after
+account lookup; verified by call graph):
+
+- `internal/e2e/app.go`, `internal/server/backup/backup.go`,
+  `internal/server/backup/restore.go`, `internal/server/container/container.go`
+- `internal/server/main/`: `admin_grain_resources.go`, `admin_resources.go`,
+  `avatar.go`, `backup.go`, `icons.go`, `limits.go`, `mail.go`, `notify.go`,
+  `permwatch.go`, `powerbox_api_session.go`, `powerbox_provider_handlers.go`,
+  `powerbox_session.go`, `shell_bridge.go`, `shell_bridge_powerbox.go`,
+  `shell_bridge_standby.go`, `standby.go`, `tied.go`
+
+(`admin.go` also has the read-only delete-confirmation branch;
+`viewcontroller.go` uses the write path for authorization transactions because
+`CredentialAccount` may create an account, and still commits/rolls back that
+transaction before stopping a grain for `updateApp`.)
