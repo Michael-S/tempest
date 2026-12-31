@@ -160,6 +160,51 @@ func TestDeleteActivityBeforeBatchRespectsLimitAndCutoff(t *testing.T) {
 	})
 }
 
+// TestDeleteAuditLogBeforeBatchRespectsLimitAndCutoff covers M18-04's bounded
+// audit delete: at most limit rows per call, strict cutoff comparison (a row
+// exactly at the cutoff stays), and repeated calls drain only the old rows.
+func TestDeleteAuditLogBeforeBatchRespectsLimitAndCutoff(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		now := time.Now()
+		cutoff := now.Add(-48 * time.Hour)
+		mk := func(at time.Time, action string) {
+			require.NoError(t, tx.WriteAudit(AuditEntry{
+				At:     at,
+				Action: action,
+			}))
+		}
+		for i := 1; i <= 5; i++ {
+			mk(cutoff.Add(-time.Duration(i)*time.Hour), "old.audit")
+		}
+		mk(cutoff, "at-cutoff.audit")
+		mk(cutoff.Add(time.Hour), "recent.audit")
+		require.Equal(t, 7, countRows(t, tx, "auditLog"))
+
+		n, err := tx.DeleteAuditLogBeforeBatch(cutoff, 2)
+		require.NoError(t, err)
+		assert.Equal(t, 2, n, "one batch deletes at most limit rows")
+		assert.Equal(t, 5, countRows(t, tx, "auditLog"))
+
+		n, err = tx.DeleteAuditLogBeforeBatch(cutoff, 0)
+		require.NoError(t, err)
+		assert.Zero(t, n, "limit <= 0 deletes nothing")
+		n, err = tx.DeleteAuditLogBeforeBatch(cutoff, -1)
+		require.NoError(t, err)
+		assert.Zero(t, n, "a negative limit must not act as unbounded")
+		assert.Equal(t, 5, countRows(t, tx, "auditLog"))
+
+		for {
+			n, err = tx.DeleteAuditLogBeforeBatch(cutoff, 10)
+			require.NoError(t, err)
+			if n == 0 {
+				break
+			}
+		}
+		assert.Equal(t, 2, countRows(t, tx, "auditLog"),
+			"only rows strictly before the cutoff are deleted")
+	})
+}
+
 // TestDeleteSessionsRevokedBeforeBatch covers the sessions batch helper: live
 // rows and revocations at/after the cutoff stay.
 func TestDeleteSessionsRevokedBeforeBatch(t *testing.T) {

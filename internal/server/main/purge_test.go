@@ -271,6 +271,118 @@ func TestPurgeActivityDeletesInBoundedBatches(t *testing.T) {
 	assert.Equal(t, 2, remaining, "recent activity rows remain")
 }
 
+// seedAuditRows writes n audit rows with the given timestamp in one
+// transaction, all with the same action label.
+func seedAuditRows(t *testing.T, db database.DB, at time.Time, action string, n int) {
+	t.Helper()
+	tx, err := db.BeginWrite()
+	require.NoError(t, err)
+	for i := 0; i < n; i++ {
+		require.NoError(t, tx.WriteAudit(database.AuditEntry{At: at, Action: action}))
+	}
+	require.NoError(t, tx.Commit())
+}
+
+// auditActions returns the action labels of every audit row, newest first.
+func auditActions(t *testing.T, db database.DB) []string {
+	t.Helper()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	rows, err := tx.ListAudit(1000)
+	require.NoError(t, err)
+	actions := make([]string, 0, len(rows))
+	for _, row := range rows {
+		actions = append(actions, row.Action)
+	}
+	return actions
+}
+
+// TestPurgeAuditLogBeforeDeletesOnlyExpiredRows covers M18-04 R2/R3: rows
+// older than the cutoff go in a reported batch, rows at or after it stay.
+func TestPurgeAuditLogBeforeDeletesOnlyExpiredRows(t *testing.T) {
+	db, _ := openTestDBFile(t)
+	now := time.Now()
+	cutoff := now.Add(-auditLogRetention)
+	seedAuditRows(t, db, cutoff.Add(-time.Hour), "old.audit", 1)
+	seedAuditRows(t, db, cutoff.Add(time.Hour), "recent.audit", 1)
+
+	oldSeam := onPurgeBatch
+	var auditBatches []int64
+	onPurgeBatch = func(kind string, deleted int64) {
+		if kind == "audit log" {
+			auditBatches = append(auditBatches, deleted)
+		}
+	}
+	t.Cleanup(func() { onPurgeBatch = oldSeam })
+
+	srv, _ := newTestServer(t, db)
+	srv.purgeAuditLogBefore(cutoff)
+
+	require.Len(t, auditBatches, 1, "one batch committed and was reported")
+	assert.Equal(t, int64(1), auditBatches[0], "only the expired row was deleted")
+	assert.Equal(t, []string{"recent.audit"}, auditActions(t, db),
+		"the recent audit row must stay")
+}
+
+// TestPurgeLoopIncludesAuditLogRetention covers M18-04 R3: one purgeOnce tick
+// (the body of purgeLoop) calls the audit purge with now-auditLogRetention.
+func TestPurgeLoopIncludesAuditLogRetention(t *testing.T) {
+	db, _ := openTestDBFile(t)
+	now := time.Now()
+	seedAuditRows(t, db, now.Add(-auditLogRetention-time.Hour), "old.audit", 1)
+	seedAuditRows(t, db, now.Add(-auditLogRetention+time.Hour), "recent.audit", 1)
+
+	srv, _ := newTestServer(t, db)
+	srv.purgeOnce(now)
+
+	assert.Equal(t, []string{"recent.audit"}, auditActions(t, db),
+		"the loop tick deletes only audit rows older than one year")
+}
+
+// TestPurgeAuditLogBeforeStopsOnErrorAndKeepsEarlierBatches covers M18-04's
+// error path: a failing batch stops the pass, keeps the committed batch, and
+// leaves the rest for the next hourly tick. The failure is injected by closing
+// the database after the first committed batch.
+func TestPurgeAuditLogBeforeStopsOnErrorAndKeepsEarlierBatches(t *testing.T) {
+	db, path := openTestDBFile(t)
+	now := time.Now()
+	const oldRows = purgeDeleteBatchSize + 1
+	seedAuditRows(t, db, now.Add(-auditLogRetention-time.Hour), "old.audit", oldRows)
+
+	srv, _ := newTestServer(t, db)
+
+	oldSeam := onPurgeBatch
+	var auditBatches []int64
+	closed := false
+	onPurgeBatch = func(kind string, deleted int64) {
+		if kind != "audit log" {
+			return
+		}
+		auditBatches = append(auditBatches, deleted)
+		if !closed {
+			closed = true
+			require.NoError(t, db.Close())
+		}
+	}
+	t.Cleanup(func() { onPurgeBatch = oldSeam })
+
+	srv.purgeAuditLogBefore(now.Add(-auditLogRetention))
+
+	require.Len(t, auditBatches, 1, "the pass must stop after the failing batch")
+	assert.Equal(t, int64(purgeDeleteBatchSize), auditBatches[0],
+		"the first batch stays committed")
+
+	reopened := reopenTestDB(t, path)
+	tx, err := reopened.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	rows, err := tx.ListAudit(1000)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1,
+		"the backlog above one batch remains after the failure")
+}
+
 // TestPurgeSessionsDeletesInBoundedBatches covers M18-02 R2 for sessions: an
 // expired-revocation backlog drains in bounded transactions while live and
 // recent-revoked rows stay.

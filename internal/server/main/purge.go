@@ -24,6 +24,10 @@ const (
 	// short write transaction, so the single writer lock is released between
 	// batches and partial progress survives a failure.
 	purgeDeleteBatchSize = 1000
+
+	// auditLogRetention is how long an auditLog row is kept before the purge
+	// loop deletes it (M18-04). One year; not user-configurable.
+	auditLogRetention = 365 * 24 * time.Hour
 )
 
 // onPurgeBatch runs after each committed retention-delete batch with the purge
@@ -67,19 +71,27 @@ func (s *server) purgeLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			s.purgeTrashedBefore(now.Add(-grainPurgeRetention))
-			s.purgeSessionsBefore(now.Add(-sessionPurgeRetention))
-			s.purgeActivityBefore(now.Add(-activityRetention))
-			s.purgePublishedSitesBefore(now.Add(-publishedSiteRetention))
-			// M17-08: expire stale outgoing transfer tokens and delete old
-			// finished transfer history.
-			s.expireAndCleanupTransfers(now)
-			// stayAwake handles the app never dropped (M4-05) are
-			// released here; the registry logs each one at warning
-			// level, since a held handle is an app bug.
-			s.stayAwakes.expireStale(now)
+			s.purgeOnce(now)
 		}
 	}
+}
+
+// purgeOnce runs every retention purge for one clock tick. Split out of
+// purgeLoop so tests can exercise the cutoff wiring without waiting for the
+// hourly ticker.
+func (s *server) purgeOnce(now time.Time) {
+	s.purgeTrashedBefore(now.Add(-grainPurgeRetention))
+	s.purgeSessionsBefore(now.Add(-sessionPurgeRetention))
+	s.purgeActivityBefore(now.Add(-activityRetention))
+	s.purgeAuditLogBefore(now.Add(-auditLogRetention))
+	s.purgePublishedSitesBefore(now.Add(-publishedSiteRetention))
+	// M17-08: expire stale outgoing transfer tokens and delete old
+	// finished transfer history.
+	s.expireAndCleanupTransfers(now)
+	// stayAwake handles the app never dropped (M4-05) are
+	// released here; the registry logs each one at warning
+	// level, since a held handle is an app bug.
+	s.stayAwakes.expireStale(now)
 }
 
 // purgeTrashedBefore permanently deletes every grain trashed before cutoff.
@@ -134,6 +146,20 @@ func (s *server) purgeActivityBefore(cutoff time.Time) {
 	})
 	if n > 0 {
 		s.log.Info("Purged old activity", "count", n)
+	}
+}
+
+// purgeAuditLogBefore deletes auditLog rows recorded strictly before cutoff.
+// Deletes run in bounded batches (M18-04, reusing M18-02's purgeInBatches);
+// errors are logged and the loop continues. The one-year window is a fixed
+// product limit, not a per-install setting.
+func (s *server) purgeAuditLogBefore(cutoff time.Time) {
+	n := s.purgeInBatches("audit log", func(tx database.Tx) (int64, error) {
+		deleted, err := tx.DeleteAuditLogBeforeBatch(cutoff, purgeDeleteBatchSize)
+		return int64(deleted), err
+	})
+	if n > 0 {
+		s.log.Info("Purged old audit log rows", "count", n)
 	}
 }
 

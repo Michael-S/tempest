@@ -203,8 +203,9 @@ Admins use `/admin` (linked from the shell's Administration nav item):
   invites (the invites themselves are kept). Deleting refuses while grains
   remain unless you choose a grain mode.
 - **Audit log** (`/admin/audit`): every administrative mutation is recorded
-  with the actor, action, target, and detail. Admin forms require a per-session
-  CSRF token.
+  with the actor, action, target, and detail. Entries older than one year are
+  removed by the hourly maintenance purge; the one-year retention is fixed and
+  not configurable. Admin forms require a per-session CSRF token.
 - **Settings** (`/admin/settings`): effective configuration, source, live
   edits, and an SMTP test (see [Configure](configure.md)).
 - **Apps** (`/admin/apps`): installed packages, grain counts, uninstall.

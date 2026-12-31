@@ -549,3 +549,26 @@ func scanAuditRows(rows *sql.Rows, label string) ([]AuditEntry, error) {
 	}
 	return ret, exc.WrapError(label, rows.Err())
 }
+
+// DeleteAuditLogBeforeBatch deletes at most limit audit rows recorded strictly
+// before cutoff and returns how many went (M18-04). The hourly retention purge
+// loops it, one transaction per batch, so a large backlog never holds the
+// single writer lock for long. A limit <= 0 deletes nothing.
+func (tx Tx) DeleteAuditLogBeforeBatch(cutoff time.Time, limit int) (int, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	res, err := tx.sqlTx.Exec(
+		`DELETE FROM auditLog WHERE rowid IN
+			(SELECT rowid FROM auditLog WHERE at < ? LIMIT ?)`,
+		cutoff.Unix(), limit,
+	)
+	if err != nil {
+		return 0, exc.WrapError("DeleteAuditLogBeforeBatch", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, exc.WrapError("DeleteAuditLogBeforeBatch: rows affected", err)
+	}
+	return int(n), nil
+}
