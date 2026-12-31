@@ -218,7 +218,7 @@ name; look the table up in the migration that creates it.
 | `M17-24` | implemented |
 | `M17-25` | implemented |
 | `M17-26` | implemented |
-| `M17-27` | planned |
+| `M17-27` | implemented |
 | `M17-28` | planned |
 | `M17-29` | planned |
 | `M18-01` | planned |
@@ -3667,7 +3667,7 @@ Ordering notes:
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
   **`M17-17` followed it (below); `M17-18` followed it (implemented below);
   `M17-19` followed it (implemented below); `M17-20` followed it (implemented
-  below); `M17-24` followed and is implemented (below); `M17-25` followed and is implemented (below); `M17-27` is next in plan order.**
+  below); `M17-24` followed and is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-28` is next in plan order.**
   See `M17-16`'s Implementation notes.
 - `M17-17` (multi-view keyring model) is implemented and was next in plan order
   once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
@@ -3692,7 +3692,7 @@ Ordering notes:
   Next free migration version is **27**; `M17-18` followed it (implemented
   below); `M17-19` followed it (implemented below); `M17-20` followed it
   (implemented below); `M17-24` followed and is implemented (below);
-  `M17-25` followed and is implemented (below); `M17-27` is next in plan order.
+  `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-28` is next in plan order.
 - `M17-18` (multi-view shell list and sharing UI) is implemented and was next in
   plan order once `M17-17` merged. `cookie.GrainSession.viewId @5` carries a
   saved view id; `GET /shell/api/grains` keeps `grains`/`trashed` and adds
@@ -3772,7 +3772,7 @@ Ordering notes:
   `doc/configure.md` and `env.sh.example` were updated in the code commit.
   Next free migration version is **27**; `M17-20` followed it (implemented
   below); `M17-23` followed it (implemented below); `M17-24` followed and is
-  implemented (below); `M17-25` followed and is implemented (below); `M17-27` is next in plan order.
+  implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-28` is next in plan order.
 - M17-19 resolved choices (formerly in `design_choices.md`, now folded into
   `M17-19-api-session-and-webkey-compatibility.md`; the handoff was applied and
   deleted), all using the recorded recommendations: (1) implement Sandstorm's
@@ -3871,7 +3871,7 @@ Ordering notes:
   migration version stays **27**. `doc/develop/packaging.md`, `doc/install.md`,
   `doc/develop/testing.md`, `doc/develop/ci.md` and `doc/roadmap.md` were
   updated. **`M17-23` followed it (implemented below); `M17-24` followed and
-  is implemented (below); `M17-25` followed and is implemented (below); `M17-27` is next in plan order** (`Depends on: M5-02, M17-26`; both merged).
+  is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-28` is next in plan order** (`Depends on: M6-06`; implemented).
 - `M17-23` (spk dev, publish, and app-index query) is implemented.
   `pkg/exp/spk/dev.go` adds the local dev runner behind `spk dev`: it resolves the manifest
   command's sandstorm-http-bridge wrapper, refuses executable paths outside the
@@ -3918,8 +3918,7 @@ Ordering notes:
   cap is extra. All five named tests plus a concurrency test pass; RED proven
   by eight mutations. No schema change, so `import.go`/`M7-05a` are untouched;
   next free migration version stays **27**. **`M17-25` followed and is
-  implemented (below); `M17-27` is next in plan order** (`Depends on: M5-02,
-  M17-26`; both merged).
+  implemented (below); `M17-27` followed and is implemented (below); `M17-28` is next in plan order** (`Depends on: M6-06`; implemented).
 - `M17-25` (organization-scoped administration) is implemented and was next in
   plan order once `M17-24` merged. Migration 26 adds the `orgAdmins(orgId,
   accountId, createdAt)` designation table and `auditLog.orgId` (plain id, no
@@ -3981,9 +3980,46 @@ Ordering notes:
   `./scripts/run-tests.sh -count=1 -timeout 30m` and `./scripts/doc-check.sh`
   pass, and a signed-bundle temp-prefix install/uninstall smoke ran without
   starting a service. `doc/install.md`, `doc/upgrade.md`, `doc/configure.md`,
-  `README.md` and `env.sh.example` were updated in the code commit. Systemd is
-  required for this step; **`M17-27` is next in plan order** (`Depends on:
-  M5-02, M17-26`; both merged). See `M17-26`'s Implementation notes.
+  `README.md` and `env.sh.example` were updated in the code commit. Bundle
+  install/upgrade is still systemd-only (recorded in the docs); `M17-27`
+  followed and added the sysvinit/OpenRC service abstraction and
+  `tempest install-service`. **`M17-28` is next in plan order** (`Depends on:
+  M6-06`; implemented). See `M17-26`'s Implementation notes.
+- `M17-27` (alternative init and service management) is implemented.
+  `cmd/tempest/service.go` adds the `initService` abstraction with systemd,
+  sysvinit, OpenRC and no-service implementations: selection prefers systemd
+  when `/run/systemd/system` exists, otherwise a configured
+  `/etc/init.d/tempest` script (OpenRC when `/run/openrc` exists, else
+  sysvinit), else an actionable no-service error naming
+  `tempest install-service`. systemd behavior/flags are unchanged. Service
+  templates live in `internal/server/bundle/unit.go`
+  (`SysvinitScriptTemplate`, `OpenRCServiceTemplate`, `RenderServiceTemplate`)
+  with `@USER@`/`@GROUP@`/`@BINDIR@`/`@LOGFILE@` placeholders; `make install`'s
+  `--with-sysvinit` now shares the sysvinit template (its args were corrected
+  to `serve` and stdout/stderr goes to the log file via
+  `start-stop-daemon --output`). `tempest install-service --type
+  systemd|sysvinit|openrc` renders the selected template, refuses to overwrite
+  an unowned file without `--force`, and records the path in
+  `<prefix>/service-install.json`; `tempest uninstall` removes only recorded
+  service paths (`bundle.Uninstall` works from that manifest even without
+  `bundle-install.json`). `logs` still prefers journalctl when systemd is
+  selected and journalctl is on PATH, else prints a bounded (last 64 KiB,
+  line-aligned) tail of the configured log file (default
+  `<prefix>/var/sandstorm/tempest.log`, `--log-file`/`TEMPEST_LOG_FILE`
+  override). No schema change, so `import.go`/`M7-05a` are untouched. Tests
+  are the five named in the step (`TestServiceSelectsSystemdThenSysvinit`,
+  `TestServiceMissingInitGivesActionableError`,
+  `TestInstallServiceWritesOwnedTemplateAndUninstallRemoves`,
+  `TestServiceStartStopStatusDispatch`, `TestLogsFallbackBoundAndReadable`)
+  in `cmd/tempest/service_test.go`; RED proven by three mutations (selection,
+  unowned-overwrite guard, log tail bound). Docs `doc/install.md` (comparison
+  and non-systemd cgroup-limits caveat), `doc/upgrade.md`,
+  `doc/troubleshoot.md`, `doc/index.md` and `doc/roadmap.md` were updated in
+  the code commit.
+  `tempest update`/bundle `--upgrade` remain systemd-only (documented).
+  `make build`, `./scripts/run-tests.sh` and `./scripts/doc-check.sh` pass.
+  **`M17-28` is next in plan order** (`Depends on: M6-06`; implemented). See
+  `M17-27`'s Implementation notes.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol

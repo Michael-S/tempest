@@ -218,5 +218,5 @@ Tests:
 
 Definition of done: `make build`, `./scripts/run-tests.sh -count=1 -timeout
 30m` and `./scripts/doc-check.sh` pass. `M17-24` followed it (implemented in
-its own step file) and `M17-25` (implemented); the next step in plan order is
-`M17-27` (`Depends on: M5-02, M17-26`; both implemented).
+its own step file), `M17-25`, `M17-26` and `M17-27` (implemented); the next
+step in plan order is `M17-28` (`Depends on: M6-06`; implemented).

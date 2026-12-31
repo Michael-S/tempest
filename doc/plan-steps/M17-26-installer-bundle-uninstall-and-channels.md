@@ -250,7 +250,8 @@ Deviations and implementation choices:
    starting a service. Operator docs (`doc/install.md`, `doc/upgrade.md`,
    `doc/configure.md`, `README.md`, `env.sh.example`) are in the code commit.
    Systemd is required for bundle install/upgrade; alternative init systems
-   remain `M17-27`.
+   were completed in `M17-27` (the CLI and `install-service` support systemd,
+   sysvinit and OpenRC; in-place upgrade remains systemd-only).
 
 ## Pitfalls
 

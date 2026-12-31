@@ -180,5 +180,6 @@ disabling the `-p` bridge wrapper fails `TestSpkInitWritesPkgdefAndKeyring`.
 
 No database schema change, so `import.go` and the `M7-05a` parity table were
 not touched. `M17-23` followed it (implemented in its own step file), then
-`M17-24` and `M17-25`; the next step in plan order is `M17-27` (`Depends on:
-M5-02, M17-26`; both implemented).
+`M17-24` and `M17-25`; `M17-26` and `M17-27` followed (both implemented in
+their own step files), and the next step in plan order is `M17-28`
+(`Depends on: M6-06`; implemented).
