@@ -220,7 +220,7 @@ name; look the table up in the migration that creates it.
 | `M17-26` | implemented |
 | `M17-27` | implemented |
 | `M17-28` | implemented |
-| `M17-29` | planned |
+| `M17-29` | implemented |
 | `M18-01` | planned |
 | `M18-02` | planned |
 | `M18-03` | planned |
@@ -3667,7 +3667,7 @@ Ordering notes:
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
   **`M17-17` followed it (below); `M17-18` followed it (implemented below);
   `M17-19` followed it (implemented below); `M17-20` followed it (implemented
-  below); `M17-24` followed and is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` is next in plan order.**
+  below); `M17-24` followed and is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` closed M17 (below); `M18-01` is next in plan order.**
   See `M17-16`'s Implementation notes.
 - `M17-17` (multi-view keyring model) is implemented and was next in plan order
   once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
@@ -3692,7 +3692,7 @@ Ordering notes:
   Next free migration version is **27**; `M17-18` followed it (implemented
   below); `M17-19` followed it (implemented below); `M17-20` followed it
   (implemented below); `M17-24` followed and is implemented (below);
-  `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` is next in plan order.
+  `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` closed M17 (below); `M18-01` is next in plan order.
 - `M17-18` (multi-view shell list and sharing UI) is implemented and was next in
   plan order once `M17-17` merged. `cookie.GrainSession.viewId @5` carries a
   saved view id; `GET /shell/api/grains` keeps `grains`/`trashed` and adds
@@ -3772,7 +3772,7 @@ Ordering notes:
   `doc/configure.md` and `env.sh.example` were updated in the code commit.
   Next free migration version is **27**; `M17-20` followed it (implemented
   below); `M17-23` followed it (implemented below); `M17-24` followed and is
-  implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` is next in plan order.
+  implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` closed M17 (below); `M18-01` is next in plan order.
 - M17-19 resolved choices (formerly in `design_choices.md`, now folded into
   `M17-19-api-session-and-webkey-compatibility.md`; the handoff was applied and
   deleted), all using the recorded recommendations: (1) implement Sandstorm's
@@ -3871,7 +3871,7 @@ Ordering notes:
   migration version stays **27**. `doc/develop/packaging.md`, `doc/install.md`,
   `doc/develop/testing.md`, `doc/develop/ci.md` and `doc/roadmap.md` were
   updated. **`M17-23` followed it (implemented below); `M17-24` followed and
-  is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` is next in plan order** (`Depends on: M17-01..M17-28`; all implemented).
+  is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` closed M17 (below); **`M18-01` is next in plan order** (`Depends on: M0-02, M5-03`; both implemented).
 - `M17-23` (spk dev, publish, and app-index query) is implemented.
   `pkg/exp/spk/dev.go` adds the local dev runner behind `spk dev`: it resolves the manifest
   command's sandstorm-http-bridge wrapper, refuses executable paths outside the
@@ -3983,8 +3983,9 @@ Ordering notes:
   `README.md` and `env.sh.example` were updated in the code commit. Bundle
   install/upgrade is still systemd-only (recorded in the docs); `M17-27`
   followed and added the sysvinit/OpenRC service abstraction and
-  `tempest install-service`. **`M17-29` is next in plan order** (`Depends on:
-  M17-01..M17-28`; all implemented). See `M17-26`'s Implementation notes.
+  `tempest install-service`. **`M17-29` closed M17 (below); `M18-01` is next
+  in plan order** (`Depends on: M0-02, M5-03`; both implemented). See
+  `M17-26`'s Implementation notes.
 - `M17-27` (alternative init and service management) is implemented.
   `cmd/tempest/service.go` adds the `initService` abstraction with systemd,
   sysvinit, OpenRC and no-service implementations: selection prefers systemd
@@ -4018,8 +4019,9 @@ Ordering notes:
   the code commit.
   `tempest update`/bundle `--upgrade` remain systemd-only (documented).
   `make build`, `./scripts/run-tests.sh` and `./scripts/doc-check.sh` pass.
-  **`M17-29` is next in plan order** (`Depends on: M17-01..M17-28`; all
-  implemented). See `M17-27`'s Implementation notes.
+  **`M17-29` closed M17 (below); `M18-01` is next in plan order**
+  (`Depends on: M0-02, M5-03`; both implemented). See `M17-27`'s
+  Implementation notes.
 - `M17-28` (ARM64 sandbox support) is implemented and was next in plan order
   once `M17-27` merged. `c/filter-common.h` holds the shared seccomp policy
   with `__NR_*` names and `#ifdef` guards for legacy syscalls absent on arm64;
@@ -4051,6 +4053,12 @@ Ordering notes:
   change, so `import.go`/`M7-05a` are untouched; next free migration version
   stays **27**. `make build`, `./scripts/run-tests.sh -count=1`,
   `./scripts/check-arm64-build.sh` and `./scripts/doc-check.sh` pass.
+- `M17-29` (parity audit and milestone close) is implemented and closed M17.
+  It reconciled `doc/roadmap.md`, `doc/develop/api-compat.md`,
+  `~/Documents/projects/tempest_plan.md` and this index against the tree; all
+  `M17-01`..`M17-28` are implemented. No production code or schema change;
+  next free migration version stays **27**. **`M18-01` is next in plan
+  order** (`Depends on: M0-02, M5-03`; both implemented).
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol
