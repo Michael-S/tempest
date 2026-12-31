@@ -276,4 +276,4 @@ migration version (27) are untouched.
   -count=1`, `go test ./internal/server/main -run
   'TestMeasureGrainDisks|TestDiskQuota|TestPurge' -count=1`, `make build`,
   `./scripts/run-tests.sh -count=1 -timeout 30m` (all packages ok, exit 0), and
-  `./scripts/doc-check.sh` (OK). Next step in plan order is `M18-04`.
+  `./scripts/doc-check.sh` (OK). Next step in plan order is `M18-05`.

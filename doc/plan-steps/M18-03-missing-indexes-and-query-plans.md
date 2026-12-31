@@ -3,7 +3,7 @@
 Milestone: M18 - Database concurrency and observability
 Plan item: M18.3
 Depends on: M18-01
-Blocks: M18-04
+Blocks: nothing
 Size: 1-2 days
 Status: implemented
 

@@ -3,9 +3,9 @@
 Milestone: M18 - Database concurrency and observability
 Plan item: M18.4
 Depends on: M18-02
-Blocks: M18-05
+Blocks: nothing
 Size: 1-2 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -161,3 +161,45 @@ make build
 - Any test that seeds rows and runs the purge must use a file-backed temp
   database if it exercises a background loop, because `:memory:` connections
   are per-pool-connection databases.
+
+## Implementation notes
+
+- Implemented as specified. `auditLogRetention = 365 * 24 * time.Hour` lives
+  in the const block of `internal/server/main/purge.go` beside
+  `purgeDeleteBatchSize`; it is not a settings entry and there is no schema
+  change (next free migration version stays **28**).
+- `DeleteAuditLogBeforeBatch(cutoff, limit)` in
+  `internal/server/database/admin.go` uses the M18-02 rowid-subquery pattern
+  (`DELETE FROM auditLog WHERE rowid IN (SELECT rowid FROM auditLog WHERE
+  at < ? LIMIT ?)`), compares `cutoff.Unix()` with strict `<`, returns rows
+  affected, and deletes nothing for `limit <= 0`. `auditLog_at` serves the
+  subquery.
+- `purgeAuditLogBefore(cutoff)` in `internal/server/main/purge.go` reuses
+  `purgeInBatches("audit log", ...)` with `purgeDeleteBatchSize`, so a batch
+  failure logs `purging audit log` and stops the pass while earlier batches
+  stay committed, and a successful pass logs `Purged old audit log rows` with
+  the count when > 0. `onPurgeBatch` reports the `"audit log"` kind.
+- The purge loop body was extracted into `(*server).purgeOnce(now)` (called by
+  `purgeLoop` on each hourly tick) so tests can assert the loop wiring without
+  waiting for the ticker; `purgeOnce` calls
+  `purgeAuditLogBefore(now.Add(-auditLogRetention))` alongside the other
+  purges.
+- Documentation: `doc/users.md`'s admin Audit log bullet now states the
+  one-year fixed retention and the hourly purge; no doc claimed audit rows
+  were kept forever.
+- Tests: `TestDeleteAuditLogBeforeBatchRespectsLimitAndCutoff`
+  (`database/purge_test.go`) covers the limit, strict cutoff and
+  `limit <= 0`; `TestPurgeAuditLogBeforeDeletesOnlyExpiredRows` covers cutoff
+  and the reported batch count; `TestPurgeLoopIncludesAuditLogRetention` calls
+  `purgeOnce` and asserts the `now - auditLogRetention` boundary;
+  `TestPurgeAuditLogBeforeStopsOnErrorAndKeepsEarlierBatches` seeds
+  `purgeDeleteBatchSize+1` rows and closes the database from `onPurgeBatch`
+  after the first committed batch, asserting the pass stops with one batch
+  kept and the remaining row still present on reopen. RED was proven by four
+  mutations: `at < ?` -> `at <= ?` in the database helper, removing the
+  `purgeAuditLogBefore` call from `purgeOnce`, changing the batch limit in
+  `purgeAuditLogBefore` to 0, and replacing `return total` with `continue` in
+  `purgeInBatches`'s error branch.
+- Dependency correction: the header's `Blocks: M18-05` contradicted M18-05's
+  own `Depends on: M18-01` (the index ordering note already says M18-05 runs
+  in parallel and does not need this step), so it now reads `Blocks: nothing`.
