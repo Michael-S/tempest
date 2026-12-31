@@ -163,4 +163,5 @@ before the final run. No database schema change, so the legacy importer and
 `M7-05a` parity table are untouched. Baseline and final `make build`,
 `./scripts/run-tests.sh` and `./scripts/doc-check.sh` pass;
 `make build` was run before edits and all three DoD commands after the final
-edit. Next step in plan order is `M17-28` (`Depends on: M6-06`; implemented).
+edit. Next step in plan order is `M17-29` (`Depends on: M17-01..M17-28`;
+all implemented).

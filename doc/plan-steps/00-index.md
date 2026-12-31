@@ -219,7 +219,7 @@ name; look the table up in the migration that creates it.
 | `M17-25` | implemented |
 | `M17-26` | implemented |
 | `M17-27` | implemented |
-| `M17-28` | planned |
+| `M17-28` | implemented |
 | `M17-29` | planned |
 | `M18-01` | planned |
 | `M18-02` | planned |
@@ -3667,7 +3667,7 @@ Ordering notes:
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
   **`M17-17` followed it (below); `M17-18` followed it (implemented below);
   `M17-19` followed it (implemented below); `M17-20` followed it (implemented
-  below); `M17-24` followed and is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-28` is next in plan order.**
+  below); `M17-24` followed and is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` is next in plan order.**
   See `M17-16`'s Implementation notes.
 - `M17-17` (multi-view keyring model) is implemented and was next in plan order
   once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
@@ -3692,7 +3692,7 @@ Ordering notes:
   Next free migration version is **27**; `M17-18` followed it (implemented
   below); `M17-19` followed it (implemented below); `M17-20` followed it
   (implemented below); `M17-24` followed and is implemented (below);
-  `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-28` is next in plan order.
+  `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` is next in plan order.
 - `M17-18` (multi-view shell list and sharing UI) is implemented and was next in
   plan order once `M17-17` merged. `cookie.GrainSession.viewId @5` carries a
   saved view id; `GET /shell/api/grains` keeps `grains`/`trashed` and adds
@@ -3772,7 +3772,7 @@ Ordering notes:
   `doc/configure.md` and `env.sh.example` were updated in the code commit.
   Next free migration version is **27**; `M17-20` followed it (implemented
   below); `M17-23` followed it (implemented below); `M17-24` followed and is
-  implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-28` is next in plan order.
+  implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` is next in plan order.
 - M17-19 resolved choices (formerly in `design_choices.md`, now folded into
   `M17-19-api-session-and-webkey-compatibility.md`; the handoff was applied and
   deleted), all using the recorded recommendations: (1) implement Sandstorm's
@@ -3871,7 +3871,7 @@ Ordering notes:
   migration version stays **27**. `doc/develop/packaging.md`, `doc/install.md`,
   `doc/develop/testing.md`, `doc/develop/ci.md` and `doc/roadmap.md` were
   updated. **`M17-23` followed it (implemented below); `M17-24` followed and
-  is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-28` is next in plan order** (`Depends on: M6-06`; implemented).
+  is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` is next in plan order** (`Depends on: M17-01..M17-28`; all implemented).
 - `M17-23` (spk dev, publish, and app-index query) is implemented.
   `pkg/exp/spk/dev.go` adds the local dev runner behind `spk dev`: it resolves the manifest
   command's sandstorm-http-bridge wrapper, refuses executable paths outside the
@@ -3918,7 +3918,7 @@ Ordering notes:
   cap is extra. All five named tests plus a concurrency test pass; RED proven
   by eight mutations. No schema change, so `import.go`/`M7-05a` are untouched;
   next free migration version stays **27**. **`M17-25` followed and is
-  implemented (below); `M17-27` followed and is implemented (below); `M17-28` is next in plan order** (`Depends on: M6-06`; implemented).
+  implemented (below); `M17-27` followed and is implemented (below); `M17-29` is next in plan order** (`Depends on: M17-01..M17-28`; all implemented).
 - `M17-25` (organization-scoped administration) is implemented and was next in
   plan order once `M17-24` merged. Migration 26 adds the `orgAdmins(orgId,
   accountId, createdAt)` designation table and `auditLog.orgId` (plain id, no
@@ -3983,8 +3983,8 @@ Ordering notes:
   `README.md` and `env.sh.example` were updated in the code commit. Bundle
   install/upgrade is still systemd-only (recorded in the docs); `M17-27`
   followed and added the sysvinit/OpenRC service abstraction and
-  `tempest install-service`. **`M17-28` is next in plan order** (`Depends on:
-  M6-06`; implemented). See `M17-26`'s Implementation notes.
+  `tempest install-service`. **`M17-29` is next in plan order** (`Depends on:
+  M17-01..M17-28`; all implemented). See `M17-26`'s Implementation notes.
 - `M17-27` (alternative init and service management) is implemented.
   `cmd/tempest/service.go` adds the `initService` abstraction with systemd,
   sysvinit, OpenRC and no-service implementations: selection prefers systemd
@@ -4018,8 +4018,39 @@ Ordering notes:
   the code commit.
   `tempest update`/bundle `--upgrade` remain systemd-only (documented).
   `make build`, `./scripts/run-tests.sh` and `./scripts/doc-check.sh` pass.
-  **`M17-28` is next in plan order** (`Depends on: M6-06`; implemented). See
-  `M17-27`'s Implementation notes.
+  **`M17-29` is next in plan order** (`Depends on: M17-01..M17-28`; all
+  implemented). See `M17-27`'s Implementation notes.
+- `M17-28` (ARM64 sandbox support) is implemented and was next in plan order
+  once `M17-27` merged. `c/filter-common.h` holds the shared seccomp policy
+  with `__NR_*` names and `#ifdef` guards for legacy syscalls absent on arm64;
+  `c/filter-x86_64.s` uses `<sys/syscall.h>` and `c/filter-arm64.s` uses
+  `c/arm64-syscalls.h` (arm64's `__ARCH_WANT_*` options over the kernel
+  `asm-generic/unistd.h`). `gen-clean-h --arch` emits `AUDIT_ARCH_NATIVE`
+  (`AUDIT_ARCH_X86_64` or `AUDIT_ARCH_AARCH64`) and rejects unsupported/
+  big-endian hosts; `c/Makefile` accepts `ARCH=x86_64|aarch64`, supports
+  `BUILD_DIR`, uses `HOSTCC` for the host-run generator, and refuses other
+  architectures. The generated x86_64 filter is byte-identical to the pre-step
+  output; the launcher gained compile-time arch/endianness guards.
+  `internal/make/filter_test.go` adds a classic-BPF interpreter with
+  `TestSandboxFilterArchGuard`, `TestSandboxFilterAllowsExpectedBaselineSyscalls`
+  and `TestSandboxPolicyDeniesExpectedSyscalls` over both generated filters,
+  plus `TestArm64SyscallNumbersMatchNativeHeader` (arm64 hosts only) and
+  `TestArm64LauncherCrossCompile`; RED proven by two mutations.
+  `TestUnsupportedArchFailsBuild` now accepts arm64 and rejects riscv64.
+  `scripts/check-arm64-build.sh` / `make cross-check` (in `make check`) run
+  both filter tests and cross-compile the launcher when
+  `aarch64-linux-gnu-gcc` is available; `scripts/ci-install-tools.sh` maps
+  amd64/arm64 tool archives and skips the x86_64 Sandstorm bundle on arm64.
+  Deviations (in its Implementation notes): arm64 table via an asm-generic
+  wrapper instead of a cross libc, Go BPF interpreter instead of a privileged
+  kernel load, no new modern syscalls (equivalence only), and no privileged
+  ARM64 run because this host has neither an ARM64 kernel nor a cross compiler
+  (the gate reports that skip explicitly). Docs `doc/install.md`,
+  `doc/hardening.md`, `doc/develop/ci.md`, `doc/develop/sandbox.md`,
+  `README.md` and `doc/roadmap.md` were updated in the code commit. No schema
+  change, so `import.go`/`M7-05a` are untouched; next free migration version
+  stays **27**. `make build`, `./scripts/run-tests.sh -count=1`,
+  `./scripts/check-arm64-build.sh` and `./scripts/doc-check.sh` pass.
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
 - Transfers depend on the Sandstorm backup format; do not ship the protocol

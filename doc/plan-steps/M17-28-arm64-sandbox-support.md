@@ -5,7 +5,7 @@ Plan item: M17.28
 Depends on: M6-06
 Blocks: nothing
 Size: 3-4 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -80,3 +80,91 @@ host; a cross-compile pass alone is not proof of kernel sandbox behavior.
 - `AUDIT_ARCH` and syscall arg register conventions differ; test the filter
   itself, not just compilation.
 - TinyGo/wasm unrelated paths must remain unaffected.
+
+## Implementation notes
+
+Implemented the ARM64/aarch64 sandbox support without widening the syscall
+allowlist. The C build now produces an architecture-matched filter and launcher
+for `x86_64` and `aarch64`/`arm64`, and rejects other architectures at parse
+time.
+
+- `c/filter-common.h` carries the shared allow/deny policy and offsets; it uses
+  `__NR_*` names and guards every legacy syscall that arm64's table lacks with
+  `#ifdef __NR_*` (the 33 names listed in `tempest_arm64_support.md` plus
+  `renameat`, which arm64 also omits; an unguarded missing name fails
+  preprocessing/bpf_asm loudly). `c/filter-x86_64.s` includes `<sys/syscall.h>`;
+  `c/filter-arm64.s` includes `c/arm64-syscalls.h`, which sets arm64's
+  `__ARCH_WANT_NEW_STAT`/`SET_GET_RLIMIT`/`TIME32_SYSCALLS`/`SYS_CLONE3`
+  options and includes the kernel's `asm-generic/unistd.h` (arm64's syscall
+  table). The generated x86_64 filter is byte-identical to the pre-step
+  `_build/bpf_filter.h`.
+- `c/gen-clean-h.c` emits `AUDIT_ARCH_X86_64`, `AUDIT_ARCH_AARCH64`,
+  `AUDIT_ARCH_NATIVE` selected by `--arch x86_64|arm64` (default native) and a
+  `TEMPEST_FILTER_ARCH_*` token; it rejects unsupported hosts and big-endian
+  targets at compile time. `c/Makefile` maps `ARCH` (from `cc -dumpmachine` or
+  the `ARCH=`/`CC=` recipe), supports `BUILD_DIR`, compiles the host-run
+  `gen-clean-h` with `HOSTCC` even for cross-builds, tracks the selected
+  architecture in a stamp so switching `ARCH` regenerates constants/filter, and
+  keeps `ARCH=aarch64-linux-gnu` selecting `aarch64-linux-gnu-gcc` when `CC`
+  is not overridden. Unsupported architectures still fail with a clear error.
+- `c/sandbox-launcher.c` has no assembly or register assumptions; it now has
+  compile-time `#error` guards for architecture (x86_64/aarch64 only) and
+  byte order, matching gen-clean-h. All directly used syscalls (`pivot_root`,
+  `seccomp`, `capset`, `execveat`; `quotactl_fd` already guarded) exist on
+  arm64.
+- `internal/make/filter_test.go` adds a small classic-BPF interpreter and the
+  named tests `TestSandboxFilterArchGuard`,
+  `TestSandboxFilterAllowsExpectedBaselineSyscalls` and
+  `TestSandboxPolicyDeniesExpectedSyscalls`, which assemble both filters in a
+  temp build dir and execute them with literal x86_64/arm64 syscall numbers and
+  seccomp_data layouts (no privileges or matching kernel needed). RED was
+  proven by mutating `AUDIT_ARCH_NATIVE` to x86_64 in the shared filter and by
+  copying x86_64's `write` number into the arm64 table; both failed the named
+  tests and were restored byte-for-byte. `TestUnsupportedArchFailsBuild` now
+  expects `ARCH=aarch64-linux-gnu` to configure and rejects `riscv64-linux-gnu`.
+  `TestArm64SyscallNumbersMatchNativeHeader` compares the arm64 table with
+  native `<sys/syscall.h>` when run on arm64.
+- `scripts/check-arm64-build.sh` and the root `make cross-check` target are the
+  cross-build gate: they run the filter tests for both architectures and
+  `TestArm64LauncherCrossCompile` (cross-compiles the launcher when
+  `aarch64-linux-gnu-gcc` is on PATH, or builds natively on arm64, and checks
+  the ELF machine is `EM_AARCH64`). `make check` includes `cross-check`.
+  `scripts/ci-install-tools.sh` now picks amd64/arm64 archives for Go,
+  golangci-lint and actionlint and skips the x86_64-only Sandstorm bundle on
+  arm64 with an explicit note.
+
+Deviations (numbered):
+
+1. The step's Design named `filter-common.h` plus per-arch `.s` files; the
+   shared policy lives in `filter-common.h` and the `.s` files only supply the
+   architecture's syscall-number include/definition. `arm64-syscalls.h` is an
+   extra wrapper around the kernel UAPI `asm-generic/unistd.h` so an x86_64
+   host can generate and test the arm64 filter without a cross libc; the
+   native-header comparison test covers real-arm64 agreement.
+2. The step named a "unit/emu fixture" for the allow/deny tests; they are
+   implemented with a Go BPF interpreter over the assembled instruction array
+   instead of a privileged kernel load, so they run in `./scripts/run-tests.sh`
+   on any host.
+3. No new modern syscalls (`clone3`, `rseq`, `openat2`, etc.) were added:
+   R1/R5 require equivalent behavior and unchanged x86_64 semantics; auditing
+   and adding them remains a separate security decision.
+4. No ARM64 host or `aarch64-linux-gnu-gcc` toolchain is present on this
+   development host, so privileged ARM64 sandbox execution was **not** run and
+   the launcher cross-compile step was skipped by the gate with an explicit
+   note. Filter generation/assembly and policy tests ran for both
+   architectures; the cross-compile and privileged runs are documented as
+   required on an ARM64 or cross-toolchain host (`doc/develop/ci.md`).
+5. Documentation is operator-facing in the code commit (`doc/install.md`,
+   `doc/hardening.md`, `doc/develop/ci.md`, `doc/develop/sandbox.md`,
+   `README.md`, `doc/roadmap.md`); plan-status updates are in the separate docs
+   commit.
+
+No database schema change, so `import.go` and the `M7-05a` parity table are
+unchanged.
+
+Verified: `make build`, `go test ./internal/make -count=1`,
+`./scripts/check-arm64-build.sh`, `./scripts/doc-check.sh` and
+`./scripts/run-tests.sh -count=1` pass. `make cross-check` reports the ARM64
+cross-compile skip because `aarch64-linux-gnu-gcc` is absent; both filter ABIs
+were assembled and tested. Privileged ARM64 kernel behavior remains unverified
+on this host.
