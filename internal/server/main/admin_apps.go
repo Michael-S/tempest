@@ -158,7 +158,7 @@ func (s *server) handleAdminUninstallApp(w http.ResponseWriter, req *http.Reques
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("admin app uninstall: beginning transaction", "error", err)
 		http.Error(w, "could not uninstall the app", http.StatusInternalServerError)
@@ -367,7 +367,7 @@ func (s *server) handleAdminSettingsSave(w http.ResponseWriter, req *http.Reques
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("admin settings: beginning transaction", "error", err)
 		http.Error(w, "could not save the settings", http.StatusInternalServerError)
@@ -482,7 +482,7 @@ func (s *server) handleAdminSMTPTest(w http.ResponseWriter, req *http.Request) {
 	if sendErr != nil {
 		detail = "failed: " + sendErr.Error()
 	}
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("admin smtp test: beginning transaction", "error", err)
 	} else {

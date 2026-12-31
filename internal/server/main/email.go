@@ -197,7 +197,7 @@ func (e emailSendPortImpl) audit(msg outgoingEmail) {
 	detail := fmt.Sprintf("recipients=%d subject=%s",
 		msg.recipientCount(),
 		truncateString(foldLine(msg.subject), emailAuditSubjectLimit))
-	tx, err := e.server.db.Begin()
+	tx, err := e.server.db.BeginWrite()
 	if err != nil {
 		e.server.log.Error("email: beginning audit transaction", "error", err)
 		return

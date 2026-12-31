@@ -307,7 +307,7 @@ func (s *server) handleAdminTransfersSave(w http.ResponseWriter, req *http.Reque
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("admin transfers: beginning transaction", "error", err)
 		http.Error(w, "could not save the transfer policy", http.StatusInternalServerError)

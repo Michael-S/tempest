@@ -26,7 +26,7 @@ func main() {
 	db, err := database.Open()
 	util.Chkfatal(err)
 	defer func() { _ = db.Close() }()
-	tx, err := db.Begin()
+	tx, err := db.BeginWrite()
 	util.Chkfatal(err)
 	defer tx.Rollback()
 	util.Chkfatal(tx.AddAccount(database.NewAccount{

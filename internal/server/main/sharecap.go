@@ -57,7 +57,7 @@ func (api sandstormApiImpl) ShareCap(ctx context.Context, p grain.SandstormApi_s
 	}
 	displayTitle = foldCapabilityLabel(displayTitle)
 
-	tx, err := api.db.BeginTx(ctx)
+	tx, err := api.db.BeginWriteTx(ctx)
 	if err != nil {
 		return exc.WrapError("SandstormApi.shareCap", err)
 	}

@@ -169,7 +169,7 @@ func (s *server) handleGrainStandbyUpdate(w http.ResponseWriter, req *http.Reque
 	}
 	override.Disabled = payload.Disabled
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("grain standby: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not save standby settings")

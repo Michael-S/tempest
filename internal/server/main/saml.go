@@ -41,7 +41,7 @@ func (s *server) auditSAMLConfigFailure(stage string, err error) {
 	if err != nil {
 		detail = truncateString(foldLine(stage+": "+err.Error()), 300)
 	}
-	tx, txErr := s.db.Begin()
+	tx, txErr := s.db.BeginWrite()
 	if txErr != nil {
 		if s.log != nil {
 			s.log.Error("saml config audit: beginning transaction", "error", txErr)

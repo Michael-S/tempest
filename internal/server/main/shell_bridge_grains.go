@@ -463,7 +463,7 @@ func (s *server) createGrainFromPackage(
 		diskQuotaAvailable := projectQuotaAvailable(s.grainsDir())
 		var projectID int64
 
-		tx, err := s.db.BeginTx(ctx)
+		tx, err := s.db.BeginWriteTx(ctx)
 		exn.WrapThrow(th, "creating database transaction", err)
 		defer tx.Rollback()
 
@@ -770,7 +770,7 @@ func (s *server) handleShellRenameGrain(w http.ResponseWriter, req *http.Request
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("shell rename: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not rename grain")

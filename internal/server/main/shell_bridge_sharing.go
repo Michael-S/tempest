@@ -156,7 +156,7 @@ func (s *server) handleShellMakeSharingToken(w http.ResponseWriter, req *http.Re
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("shell make sharing token: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not create sharing link")
@@ -233,7 +233,7 @@ func (s *server) handleShellRevokeSharingToken(w http.ResponseWriter, req *http.
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("shell revoke sharing token: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not revoke sharing link")
@@ -310,7 +310,7 @@ func (s *server) handleShellListGrants(w http.ResponseWriter, req *http.Request)
 	sess, _ := shellSession(req)
 	id := types.GrainID(mux.Vars(req)["id"])
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("shell list grants: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not list grants")
@@ -371,7 +371,7 @@ func (s *server) handleShellAddGrant(w http.ResponseWriter, req *http.Request) {
 		perms = []bool{}
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("shell add grant: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not add grant")
@@ -407,7 +407,7 @@ func (s *server) handleShellRemoveGrant(w http.ResponseWriter, req *http.Request
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("shell remove grant: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not remove grant")
@@ -492,7 +492,7 @@ func (s *server) handleShellRedeemShareLink(w http.ResponseWriter, req *http.Req
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("shell redeem share link: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not redeem share link")

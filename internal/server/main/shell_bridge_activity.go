@@ -157,7 +157,7 @@ func (s *server) handleShellMarkActivityRead(w http.ResponseWriter, req *http.Re
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("shell mark activity read: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not mark activity read")

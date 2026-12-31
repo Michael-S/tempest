@@ -167,7 +167,7 @@ func (s *server) stopInboundSMTP() {
 // auditInbound records a listener lifecycle/rejection audit row. It never
 // includes message bodies or headers.
 func (s *server) auditInbound(action, target, detail string) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("inbound SMTP audit: begin", "error", err)
 		return
@@ -256,7 +256,7 @@ func (s *server) deliverInboundMessage(ctx context.Context, mailboxes []database
 // together so a failure leaves no partial notification; only the untrusted
 // subject and envelope sender are included, never the raw message body.
 func (s *server) insertInboundActivities(ctx context.Context, msgs []database.MailMessage, parsed mail.ParsedMessage, now time.Time) error {
-	tx, err := s.db.BeginTx(ctx)
+	tx, err := s.db.BeginWriteTx(ctx)
 	if err != nil {
 		return err
 	}

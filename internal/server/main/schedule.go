@@ -112,7 +112,7 @@ func (api sandstormApiImpl) Schedule(ctx context.Context, p grain.SandstormApi_s
 		return exc.New(exc.Failed, "SandstormApi.schedule", "no schedule was set")
 	}
 
-	tx, err := api.db.BeginTx(ctx)
+	tx, err := api.db.BeginWriteTx(ctx)
 	if err != nil {
 		return exc.WrapError("SandstormApi.schedule", err)
 	}
@@ -346,7 +346,7 @@ func (s *server) failScheduledJob(job database.ScheduledJob, now time.Time, caus
 // notifyJobDropped records one activity row for the grain owner. Failure to
 // record is logged, not fatal: the job is already gone.
 func (s *server) notifyJobDropped(job database.ScheduledJob, cause error) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Warn("notifying the owner of a dropped job", "err", err)
 		return
@@ -375,7 +375,7 @@ func (s *server) notifyJobDropped(job database.ScheduledJob, cause error) {
 }
 
 func (s *server) updateScheduledJob(id int64, nextRunNs, lastRunNs int64, failures int) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("updating scheduled job", "job", id, "err", err)
 		return
@@ -394,7 +394,7 @@ func (s *server) updateScheduledJob(id int64, nextRunNs, lastRunNs int64, failur
 // other job still refers to that object. Otherwise a one-shot job would leave a
 // saved capability the owner keeps seeing in the grain's capability list.
 func (s *server) deleteScheduledJob(job database.ScheduledJob, reason string) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("deleting scheduled job", "job", job.ID, "err", err)
 		return

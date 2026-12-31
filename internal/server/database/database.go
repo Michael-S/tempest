@@ -5,18 +5,23 @@
 // objects for the database & transactions, which have methods for the
 // queries we want to support.
 //
-// File-backed databases run in WAL mode with a bounded connection pool so
-// readers do not block the single writer; in-memory databases stay on the
-// rollback journal with one connection, because each connection to ":memory:"
-// is a separate database.
+// File-backed databases run in WAL mode with a bounded reader connection pool
+// so readers do not block the single writer. Write transactions use a separate
+// single-connection handle opened with BEGIN IMMEDIATE (see BeginWriteTx), so
+// they take the write lock up front and wait on _busy_timeout instead of
+// failing a deferred transaction's read-to-write upgrade. In-memory databases
+// stay on the rollback journal with one connection, because each connection to
+// ":memory:" is a separate database.
 package database
 
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
+	"time"
 
-	_ "github.com/mattn/go-sqlite3" // registers the sqlite3 database/sql driver
+	sqlite3 "github.com/mattn/go-sqlite3" // registers the sqlite3 database/sql driver
 
 	"zenhack.net/go/tempest/internal/config"
 )
@@ -70,13 +75,35 @@ func isMemorySQLitePath(path string) bool {
 //     persistent in the database file, and setting it on each connection makes
 //     the intent explicit and ensures a fresh file starts in WAL.
 func sqliteDSN(path string) string {
+	return sqliteDSNMode(path, "")
+}
+
+// sqliteDSNMode is sqliteDSN with an optional go-sqlite3 _txlock mode
+// ("immediate" for the dedicated writer handle). An empty mode leaves the
+// driver's default deferred BEGIN.
+func sqliteDSNMode(path, txlock string) string {
+	return sqliteDSNWith(path, txlock, true, true)
+}
+
+// sqliteDSNWith builds the connection DSN with explicit enforcement and WAL
+// flags. openWriteHandle uses it to mirror the reader handle's effective
+// settings (a database opened outside OpenSQL may not enforce foreign keys or
+// use WAL), while production callers get foreign_keys=on and WAL.
+func sqliteDSNWith(path, txlock string, foreignKeys, wal bool) string {
 	sep := "?"
 	if strings.Contains(path, "?") {
 		sep = "&"
 	}
-	dsn := path + sep + "_foreign_keys=on&_busy_timeout=5000"
-	if !isMemorySQLitePath(path) {
+	dsn := path + sep
+	if foreignKeys {
+		dsn += "_foreign_keys=on&"
+	}
+	dsn += "_busy_timeout=5000"
+	if wal && !isMemorySQLitePath(path) {
 		dsn += "&_journal_mode=WAL&_synchronous=NORMAL"
+	}
+	if txlock != "" {
+		dsn += "&_txlock=" + txlock
 	}
 	return dsn
 }
@@ -118,8 +145,15 @@ func Open() (DB, error) {
 }
 
 // Wrapper object around a SQL database.
+//
+// writeDB is a second handle opened with _txlock=immediate and a single
+// connection for file-backed databases, so write transactions take SQLite's
+// write lock at BEGIN and wait on _busy_timeout instead of failing a lazy
+// upgrade. For in-memory databases writeDB is the same handle as sqlDB,
+// because each pooled connection to ":memory:" is a separate database.
 type DB struct {
-	sqlDB *sql.DB
+	sqlDB   *sql.DB
+	writeDB *sql.DB
 }
 
 // Transaction
@@ -142,6 +176,87 @@ func (db DB) Begin() (Tx, error) {
 	return db.BeginTx(context.Background())
 }
 
+// BeginWriteTx begins a transaction that acquires SQLite's write lock at BEGIN
+// (BEGIN IMMEDIATE) and is canceled when ctx is canceled. Use it for every
+// transaction that performs an INSERT, UPDATE or DELETE; read-only
+// transactions should keep using BeginTx so concurrent readers are not
+// serialized behind the writer.
+func (db DB) BeginWriteTx(ctx context.Context) (Tx, error) {
+	handle := db.writeDB
+	if handle == nil {
+		handle = db.sqlDB
+	}
+	tx, err := handle.BeginTx(ctx, nil)
+	return Tx{sqlTx: tx}, err
+}
+
+// BeginWrite wraps BeginWriteTx with context.Background().
+func (db DB) BeginWrite() (Tx, error) {
+	return db.BeginWriteTx(context.Background())
+}
+
+// IsBusy reports whether err is SQLite's transient lock contention
+// (SQLITE_BUSY / SQLITE_LOCKED), as opposed to a real failure. It is the
+// single busy-error predicate in the codebase.
+func IsBusy(err error) bool {
+	var sqlErr sqlite3.Error
+	if errors.As(err, &sqlErr) {
+		return sqlErr.Code == sqlite3.ErrBusy || sqlErr.Code == sqlite3.ErrLocked
+	}
+	var sqlErrPtr *sqlite3.Error
+	if errors.As(err, &sqlErrPtr) && sqlErrPtr != nil {
+		return sqlErrPtr.Code == sqlite3.ErrBusy || sqlErrPtr.Code == sqlite3.ErrLocked
+	}
+	return false
+}
+
+// RetryWrite runs fn inside a fresh BeginWriteTx transaction, committing on a
+// nil return and rolling back otherwise. It retries only when the failure is
+// SQLite lock contention (up to 5 attempts, 10/20/40/80 ms backoff), aborting
+// early when ctx is canceled and returning the last error. A non-busy error
+// is returned immediately. Nothing is committed by a failed attempt, so
+// retrying the whole transaction is safe.
+func RetryWrite(ctx context.Context, db DB, fn func(Tx) error) error {
+	const attempts = 5
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		err := runWriteAttempt(ctx, db, fn)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !IsBusy(err) || attempt == attempts-1 {
+			return err
+		}
+		timer := time.NewTimer(time.Duration(10<<attempt) * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return lastErr
+		case <-timer.C:
+		}
+	}
+	return lastErr
+}
+
+// runWriteAttempt runs one BeginWriteTx transaction and reports the first
+// failure from begin, fn, or commit.
+func runWriteAttempt(ctx context.Context, db DB, fn func(Tx) error) error {
+	tx, err := db.BeginWriteTx(ctx)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return nil
+}
+
 // Rollback wraps sql.Tx.Commit
 func (tx Tx) Commit() error {
 	return tx.sqlTx.Commit()
@@ -152,8 +267,16 @@ func (tx Tx) Rollback() error {
 	return tx.sqlTx.Rollback()
 }
 
-// Closes the underlying database
+// Close closes the database handles. The writer handle is only closed
+// separately when it is a distinct *sql.DB.
 func (db DB) Close() error {
+	if db.writeDB != nil && db.writeDB != db.sqlDB {
+		err := db.writeDB.Close()
+		if err2 := db.sqlDB.Close(); err == nil {
+			err = err2
+		}
+		return err
+	}
 	return db.sqlDB.Close()
 }
 

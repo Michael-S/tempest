@@ -697,7 +697,7 @@ func (s *server) writeNetworkAudit(action string, grainID types.GrainID, account
 	if s == nil {
 		return
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.logAuditFailure(grainID, err)
 		return

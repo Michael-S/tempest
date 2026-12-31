@@ -46,7 +46,7 @@ var (
 // cache miss, so lastSeenAt is at most one TTL stale; that is the price of not
 // writing to SQLite on every asset request.
 func (s *server) lookupSession(id string) (string, bool, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		return "", false, err
 	}
@@ -116,7 +116,7 @@ func (s *server) startSession(req *http.Request, cred types.Credential) (session
 	}
 	now := time.Now()
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		return session.UserSession{}, "", err
 	}
@@ -170,7 +170,7 @@ func (s *server) startSession(req *http.Request, cred types.Credential) (session
 // row itself. Logout calls it; the id is the caller's own, so there is no
 // ownership question to ask.
 func (s *server) revokeCurrentSession(id string, at time.Time) error {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		return err
 	}
@@ -295,7 +295,7 @@ func (s *server) handleRevokeSession(w http.ResponseWriter, req *http.Request) {
 	target := mux.Vars(req)["id"]
 	current := session.IDKey(sess.SessionID)
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("revoke session: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not revoke session")
@@ -340,7 +340,7 @@ func (s *server) handleRevokeAllSessions(w http.ResponseWriter, req *http.Reques
 	}
 	current := session.IDKey(sess.SessionID)
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("revoke all sessions: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not revoke sessions")
@@ -390,7 +390,7 @@ func (s *server) handleRevokeAllSessions(w http.ResponseWriter, req *http.Reques
 // re-login just to use the admin pages.
 func (s *server) csrfToken(sess session.UserSession) (string, error) {
 	id := session.IDKey(sess.SessionID)
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		return "", err
 	}

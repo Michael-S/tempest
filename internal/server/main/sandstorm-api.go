@@ -11,7 +11,6 @@ import (
 	"capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/exc"
 	cpserver "capnproto.org/go/capnp/v3/server"
-	sqlite3 "github.com/mattn/go-sqlite3"
 	"zenhack.net/go/tempest/capnp/grain"
 	"zenhack.net/go/tempest/internal/common/types"
 	"zenhack.net/go/tempest/internal/server/database"
@@ -191,11 +190,9 @@ func (api sandstormApiImpl) storeSavedObject(ctx context.Context, objectID capnp
 	}
 
 	// Look for an existing row in its own read transaction. The write below
-	// must not start by reading: SQLite returns SQLITE_BUSY immediately when
-	// a deferred transaction that has already taken a read snapshot tries
-	// to upgrade to a write while another saver holds the write lock, even
-	// with a busy timeout set. A transaction whose first statement is the
-	// INSERT waits on the write lock properly instead.
+	// goes through database.RetryWrite, which uses BEGIN IMMEDIATE so the
+	// transaction takes the write lock up front and waits on _busy_timeout
+	// instead of failing a lazy upgrade to SQLITE_BUSY.
 	readTx, err := api.db.BeginTx(ctx)
 	if err != nil {
 		return nil, exc.WrapError("SandstormApi.save", err)
@@ -221,14 +218,8 @@ func (api sandstormApiImpl) storeSavedObject(ctx context.Context, objectID capnp
 	}
 	key.Token = []byte(token)
 
-	const saveAttempts = 5
-	var lastErr error
-	for attempt := 0; attempt < saveAttempts; attempt++ {
-		tx, err := api.db.BeginTx(ctx)
-		if err != nil {
-			return nil, exc.WrapError("SandstormApi.save", err)
-		}
-		_, err = tx.SaveSturdyRef(key, database.SturdyRefValue{
+	err = database.RetryWrite(ctx, api.db, func(tx database.Tx) error {
+		_, err := tx.SaveSturdyRef(key, database.SturdyRefValue{
 			// Grain-held capabilities never expire; drop() removes them.
 			Expires:     time.Unix(math.MaxInt64, 0),
 			GrainID:     api.grainID,
@@ -236,43 +227,21 @@ func (api sandstormApiImpl) storeSavedObject(ctx context.Context, objectID capnp
 			Label:       label,
 			SealedToken: sealed,
 		})
-		if err == nil {
-			cerr := tx.Commit()
-			if cerr == nil {
-				return []byte(token), nil
-			}
-			lastErr = cerr
-			tx.Rollback()
-		} else {
-			lastErr = err
-			tx.Rollback()
-		}
-		// A concurrent save of the same object may have won the unique
-		// index (or committed after our lock race). Hand back its token
-		// instead; our row was never committed.
-		if winner, ok := api.findExistingGrainObject(objectID); ok {
-			return winner, nil
-		}
-		if !isSQLiteBusy(lastErr) {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return nil, exc.WrapError("SandstormApi.save", ctx.Err())
-		case <-time.After(time.Duration(attempt+1) * 10 * time.Millisecond):
-		}
+		return err
+	})
+	if err == nil {
+		return []byte(token), nil
 	}
-	return nil, exc.New(exc.Failed, "SandstormApi.save", "storing the capability: "+lastErr.Error())
-}
-
-// isSQLiteBusy reports whether err is SQLite's transient lock contention
-// (SQLITE_BUSY / SQLITE_LOCKED), as opposed to a real failure.
-func isSQLiteBusy(err error) bool {
-	var sqlErr sqlite3.Error
-	if errors.As(err, &sqlErr) {
-		return sqlErr.Code == sqlite3.ErrBusy || sqlErr.Code == sqlite3.ErrLocked
+	// A concurrent save of the same object may have won the unique index
+	// (or committed after our lock race). Hand back its token instead; our
+	// row was never committed.
+	if winner, ok := api.findExistingGrainObject(objectID); ok {
+		return winner, nil
 	}
-	return false
+	if ctx.Err() != nil {
+		return nil, exc.WrapError("SandstormApi.save", ctx.Err())
+	}
+	return nil, exc.New(exc.Failed, "SandstormApi.save", "storing the capability: "+err.Error())
 }
 
 // findExistingGrainObject re-reads a saved object after a concurrent insert
@@ -677,7 +646,7 @@ func (api sandstormApiImpl) Drop(ctx context.Context, p grain.SandstormApi_drop)
 	if err != nil {
 		return exc.WrapError("SandstormApi.drop", err)
 	}
-	tx, err := api.db.BeginTx(ctx)
+	tx, err := api.db.BeginWriteTx(ctx)
 	if err != nil {
 		return exc.WrapError("SandstormApi.drop", err)
 	}
@@ -741,7 +710,7 @@ func (api sandstormApiImpl) Deleted(ctx context.Context, p grain.SandstormApi_de
 		return exc.New(exc.Failed, "SandstormApi.deleted",
 			"the object id is not a struct; Tempest can only persist struct object ids")
 	}
-	tx, err := api.db.BeginTx(ctx)
+	tx, err := api.db.BeginWriteTx(ctx)
 	if err != nil {
 		return exc.WrapError("SandstormApi.deleted", err)
 	}
@@ -895,7 +864,7 @@ func (api sandstormApiImpl) BackgroundActivity(ctx context.Context, p grain.Sand
 	if err != nil {
 		return err
 	}
-	tx, err := api.db.BeginTx(ctx)
+	tx, err := api.db.BeginWriteTx(ctx)
 	if err != nil {
 		return err
 	}

@@ -152,7 +152,7 @@ func (s *server) adminDeleteUser(
 		}
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		return nil, len(grainIDs), err
 	}

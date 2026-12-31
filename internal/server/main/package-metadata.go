@@ -24,7 +24,7 @@ import (
 // A row whose manifest cannot be read is warned about and skipped rather than
 // failing startup: one broken package directory must not keep the server down.
 func backfillPackageMetadata(db database.DB, log *slog.Logger) error {
-	tx, err := db.Begin()
+	tx, err := db.BeginWrite()
 	if err != nil {
 		return fmt.Errorf("backfill: beginning transaction: %w", err)
 	}

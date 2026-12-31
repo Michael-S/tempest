@@ -76,7 +76,7 @@ func createInvite(db database.DB, opts inviteOptions, baseURL string, now time.T
 	}
 	token := tokenutil.Gen128Base64()
 
-	tx, err := db.Begin()
+	tx, err := db.BeginWrite()
 	if err != nil {
 		return "", err
 	}

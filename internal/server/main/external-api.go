@@ -123,7 +123,7 @@ func (api externalApiImpl) Restore(ctx context.Context, p external.ExternalApi_r
 		throw(err)
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := api.server.db.BeginTx(ctx)
+		tx, err := api.server.db.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(api.userSession.Credential)
@@ -385,7 +385,7 @@ func cacheGrainViewInfo(
 		known = true
 		throw(err)
 
-		tx, err := db.BeginTx(ctx)
+		tx, err := db.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(tx.SetGrainViewInfo(string(grainID), viewInfo))
@@ -445,7 +445,7 @@ func (vp viewsPuller) Sync(ctx context.Context, p collection.Puller_sync) error 
 	return exn.Try0(func(throw exn.Thrower) {
 		// TODO(cleanup): update our wrapper to support one-off queries without having to
 		// create a whole transaction; this is too much boilerplate.
-		tx, err := vp.server.db.BeginTx(ctx)
+		tx, err := vp.server.db.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(vp.userSession.Credential)
@@ -528,7 +528,7 @@ func (vp viewsPuller) Attach(ctx context.Context, p external.UiView_Keyring_atta
 		return fmt.Errorf("not a view controller impl (type %T)", srv)
 	}
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := vp.server.db.BeginTx(ctx)
+		tx, err := vp.server.db.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(ctrl.Session.Credential)
@@ -549,7 +549,7 @@ func (s userSessionImpl) ListPackages(ctx context.Context, p external.UserSessio
 	p.Go()
 	into := p.Args().Into()
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := s.visitor.server.db.BeginTx(ctx)
+		tx, err := s.visitor.server.db.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		dbPkgs, err := tx.CredentialPackages(s.visitor.userSession.Credential)
@@ -594,7 +594,7 @@ func (s userSessionImpl) UninstallPackage(ctx context.Context, p external.UserSe
 			throw(results.SetReason(reason))
 		}
 
-		tx, err := s.visitor.server.db.BeginTx(ctx)
+		tx, err := s.visitor.server.db.BeginWriteTx(ctx)
 		exn.WrapThrow(throw, "starting transaction", err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
@@ -741,7 +741,7 @@ func (s userSessionImpl) ListSharingTokens(ctx context.Context, p external.UserS
 	return exn.Try0(func(throw exn.Thrower) {
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := s.visitor.server.db.BeginTx(ctx)
+		tx, err := s.visitor.server.db.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
@@ -798,7 +798,7 @@ func (s userSessionImpl) Activity(ctx context.Context, p external.UserSession_ac
 		since := int64(p.Args().Since())
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := s.visitor.server.db.BeginTx(ctx)
+		tx, err := s.visitor.server.db.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
@@ -829,7 +829,7 @@ func (s userSessionImpl) UnreadCount(ctx context.Context, p external.UserSession
 	return exn.Try0(func(throw exn.Thrower) {
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := s.visitor.server.db.BeginTx(ctx)
+		tx, err := s.visitor.server.db.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
@@ -851,7 +851,7 @@ func (s userSessionImpl) MarkActivityRead(ctx context.Context, p external.UserSe
 		}
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := s.visitor.server.db.BeginTx(ctx)
+		tx, err := s.visitor.server.db.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
@@ -873,7 +873,7 @@ func (s userSessionImpl) OngoingNotifications(ctx context.Context, p external.Us
 	return exn.Try0(func(throw exn.Thrower) {
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := s.visitor.server.db.BeginTx(ctx)
+		tx, err := s.visitor.server.db.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(s.visitor.userSession.Credential)
@@ -903,7 +903,7 @@ func (s userSessionImpl) OngoingNotifications(ctx context.Context, p external.Us
 // may click a notification the app cancelled between polls. Shared by
 // ExternalApi.dismissNotification and the shell bridge.
 func dismissOngoingNotification(ctx context.Context, srv *server, cred types.Credential, id string) error {
-	tx, err := srv.db.BeginTx(ctx)
+	tx, err := srv.db.BeginWriteTx(ctx)
 	if err != nil {
 		return err
 	}

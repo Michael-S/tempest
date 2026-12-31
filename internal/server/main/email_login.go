@@ -199,7 +199,7 @@ func (s *server) handleEmailLoginPost(w http.ResponseWriter, req *http.Request) 
 // email address it names. On failure it writes the error response and
 // returns ok=false. None of its log lines include the token or the address.
 func (s *server) consumeEmailLoginToken(w http.ResponseWriter, req *http.Request, token string) (string, bool) {
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		s.log.Error("failed to open database transaction", "error", err)

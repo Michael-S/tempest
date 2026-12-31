@@ -15,8 +15,6 @@ import (
 	"time"
 
 	"capnproto.org/go/capnp/v3"
-	_ "github.com/mattn/go-sqlite3" // registers the sqlite3 database/sql driver
-
 	"go.mongodb.org/mongo-driver/bson"
 	"zenhack.net/go/tempest/capnp/identity"
 	spk "zenhack.net/go/tempest/capnp/package"
@@ -126,7 +124,7 @@ func importWithExpectation(
 		defer func() { _ = sqlDB.Close() }()
 		db, err := database.InitDB(sqlDB)
 		throw(err)
-		tx, err := db.Begin()
+		tx, err := db.BeginWrite()
 		throw(err)
 		defer tx.Rollback()
 		if err := tx.CheckImportTargetEmpty(); err != nil {

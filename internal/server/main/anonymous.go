@@ -97,7 +97,7 @@ func (s *server) mintAnonymousSession(
 		return session.UserSession{}, fmt.Errorf("building guest profile: %w", err)
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		return session.UserSession{}, err
 	}

@@ -131,7 +131,7 @@ func (s *server) measureGrainDisks() {
 // each grain's hard project quota limit current. Errors on one grain are
 // logged and do not stop the pass.
 func (s *server) measureGrainDisksAt(root string) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("disk quota pass: beginning transaction", "error", err)
 		return
@@ -188,7 +188,7 @@ func (s *server) measureGrainDisksAt(root string) {
 	if len(updates) == 0 {
 		return
 	}
-	tx, err = s.db.Begin()
+	tx, err = s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("disk quota pass: beginning update transaction", "error", err)
 		return
@@ -207,7 +207,7 @@ func (s *server) measureGrainDisksAt(root string) {
 // allocateGrainProjectID assigns and persists the next free filesystem
 // project quota id for a grain.
 func (s *server) allocateGrainProjectID(grainID types.GrainID) (int64, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		return 0, err
 	}

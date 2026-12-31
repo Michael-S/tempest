@@ -78,7 +78,7 @@ func (s *server) grainsTrashedBefore(cutoff time.Time) ([]types.GrainID, error) 
 // purgeSessionsBefore deletes session rows revoked before cutoff. Live rows are
 // never touched, however old. Errors are logged and the loop continues.
 func (s *server) purgeSessionsBefore(cutoff time.Time) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("purging sessions: beginning transaction", "err", err)
 		return
@@ -103,7 +103,7 @@ func (s *server) purgeSessionsBefore(cutoff time.Time) {
 // the product limit (M4-06a R6), not a per-user preference. Errors are logged
 // and the loop continues.
 func (s *server) purgeActivityBefore(cutoff time.Time) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("purging activity: beginning transaction", "err", err)
 		return
@@ -146,7 +146,7 @@ func (s *server) purgeGrain(grainID types.GrainID) error {
 		return fmt.Errorf("removing grain directory %s: %w", dir, err)
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		return err
 	}

@@ -174,7 +174,7 @@ func (s *server) installPackageFromReader(
 
 		id := types.ID[external.Package](meta.Hash.ID())
 
-		tx, err := s.db.BeginTx(ctx)
+		tx, err := s.db.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		// Sandstorm packages are signed by an app key; the AppID is only
@@ -238,7 +238,7 @@ func (s *server) installPackageFromReader(
 			}
 			// Otherwise it is already installed; nothing to move.
 
-			tx, err = s.db.BeginTx(ctx)
+			tx, err = s.db.BeginWriteTx(ctx)
 			throw(err)
 			defer tx.Rollback()
 			throw(tx.ReadyPackage(types.ID[database.Package](id)))

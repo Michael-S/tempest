@@ -121,7 +121,7 @@ func (s *server) handleAdminLDAPAdd(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("admin ldap: beginning transaction", "error", err)
 		http.Error(w, "could not add the mapping", http.StatusInternalServerError)
@@ -163,7 +163,7 @@ func (s *server) handleAdminLDAPDelete(w http.ResponseWriter, req *http.Request)
 	if !ok {
 		return
 	}
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("admin ldap: beginning transaction", "error", err)
 		http.Error(w, "could not remove the mapping", http.StatusInternalServerError)
@@ -211,7 +211,7 @@ func (s *server) handleAdminLDAPConfirm(w http.ResponseWriter, req *http.Request
 		http.Error(w, "only admin mappings require confirmation", http.StatusBadRequest)
 		return
 	}
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("admin ldap: beginning transaction", "error", err)
 		http.Error(w, "could not confirm the mapping", http.StatusInternalServerError)

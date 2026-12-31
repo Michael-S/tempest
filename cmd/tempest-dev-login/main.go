@@ -341,7 +341,7 @@ func mintEmailLoginToken(db database.DB, addr string, now time.Time) (string, er
 	}
 	token := tokenutil.Gen128Base64()
 
-	tx, err := db.Begin()
+	tx, err := db.BeginWrite()
 	if err != nil {
 		return "", err
 	}
@@ -409,7 +409,7 @@ func mintSessionCookie(
 	}
 
 	sessionID := session.GenSessionID()
-	tx, err := db.Begin()
+	tx, err := db.BeginWrite()
 	if err != nil {
 		return "", types.Credential{}, err
 	}

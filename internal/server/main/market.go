@@ -320,7 +320,7 @@ func (s *server) handleAdminInstallURL(w http.ResponseWriter, req *http.Request)
 		http.Error(w, msg, status)
 		return
 	}
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err == nil {
 		detail := fmt.Sprintf("appId=%s version=%d source=url", resp.AppID, resp.AppVersion)
 		if auditErr := s.writeAudit(tx, actor, auditActionAppInstall, resp.PackageID, detail); auditErr != nil {

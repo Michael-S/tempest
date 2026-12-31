@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/mattn/go-sqlite3"
+	_ "zenhack.net/go/tempest/internal/server/database" // registers the sqlite3 driver for the session scrub test
 )
 
 // TestCheckTestSkipsGate covers the M7-02 fail-on-skip gate:

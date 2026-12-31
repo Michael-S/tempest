@@ -324,7 +324,7 @@ func (s *server) finishLoginOutcome(
 // recordOrgMembership adds the account behind cred to every organization whose
 // domain matches email, if it is not already a member (and was never removed).
 func (s *server) recordOrgMembership(cred types.Credential, email string) error {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		return err
 	}
@@ -360,7 +360,7 @@ func (s *server) completeLogin(
 ) (session.UserSession, types.AccountID, bool, error) {
 	now := time.Now()
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		return session.UserSession{}, "", false, err
 	}

@@ -272,7 +272,7 @@ func (a *attenuatedUIView) deleteAttachmentRow(ctx context.Context) {
 	if len(a.attachmentHash) == 0 {
 		return
 	}
-	tx, err := a.db.BeginTx(ctx)
+	tx, err := a.db.BeginWriteTx(ctx)
 	if err != nil {
 		return
 	}

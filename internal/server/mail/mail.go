@@ -70,7 +70,7 @@ func (s *Store) Dir() string { return s.dir }
 // CreateMailbox creates the grain's active mailbox. ErrMailboxExists is
 // returned when one already exists; RotateMailbox replaces it.
 func (s *Store) CreateMailbox(ctx context.Context, grainID types.GrainID, now time.Time) (database.Mailbox, error) {
-	tx, err := s.db.BeginTx(ctx)
+	tx, err := s.db.BeginWriteTx(ctx)
 	if err != nil {
 		return database.Mailbox{}, err
 	}
@@ -85,7 +85,7 @@ func (s *Store) CreateMailbox(ctx context.Context, grainID types.GrainID, now ti
 // RotateMailbox revokes the grain's active mailbox (if any) and creates a new
 // active one; the old address stops resolving immediately.
 func (s *Store) RotateMailbox(ctx context.Context, grainID types.GrainID, now time.Time) (database.Mailbox, error) {
-	tx, err := s.db.BeginTx(ctx)
+	tx, err := s.db.BeginWriteTx(ctx)
 	if err != nil {
 		return database.Mailbox{}, err
 	}
@@ -100,7 +100,7 @@ func (s *Store) RotateMailbox(ctx context.Context, grainID types.GrainID, now ti
 // RevokeMailbox revokes the grain's active address, keeping the row and any
 // stored messages for history.
 func (s *Store) RevokeMailbox(ctx context.Context, grainID types.GrainID, now time.Time) error {
-	tx, err := s.db.BeginTx(ctx)
+	tx, err := s.db.BeginWriteTx(ctx)
 	if err != nil {
 		return err
 	}
@@ -230,7 +230,7 @@ func (s *Store) StoreMessage(
 		Subject:    meta.Subject,
 	}
 
-	tx, err := s.db.BeginTx(ctx)
+	tx, err := s.db.BeginWriteTx(ctx)
 	if err != nil {
 		cleanup()
 		return database.MailMessage{}, err
@@ -294,7 +294,7 @@ func (s *Store) MessagesForGrain(ctx context.Context, grainID types.GrainID) ([]
 
 // MarkMessageRead marks a message read.
 func (s *Store) MarkMessageRead(ctx context.Context, id string, now time.Time) error {
-	tx, err := s.db.BeginTx(ctx)
+	tx, err := s.db.BeginWriteTx(ctx)
 	if err != nil {
 		return err
 	}
@@ -307,7 +307,7 @@ func (s *Store) MarkMessageRead(ctx context.Context, id string, now time.Time) e
 
 // DeleteMessage deletes one message row and its .eml file (after the commit).
 func (s *Store) DeleteMessage(ctx context.Context, id string) error {
-	tx, err := s.db.BeginTx(ctx)
+	tx, err := s.db.BeginWriteTx(ctx)
 	if err != nil {
 		return err
 	}
@@ -325,7 +325,7 @@ func (s *Store) DeleteMessage(ctx context.Context, id string) error {
 
 // DeleteMailbox deletes a mailbox, its message rows and their files.
 func (s *Store) DeleteMailbox(ctx context.Context, id string) error {
-	tx, err := s.db.BeginTx(ctx)
+	tx, err := s.db.BeginWriteTx(ctx)
 	if err != nil {
 		return err
 	}

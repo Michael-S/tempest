@@ -491,7 +491,7 @@ func (s *server) handleAdminCreateOrg(w http.ResponseWriter, req *http.Request) 
 		Domain:    domain,
 		CreatedAt: time.Now(),
 	}
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("create org: beginning transaction", "error", err)
 		http.Error(w, "could not create the organization", http.StatusInternalServerError)
@@ -683,7 +683,7 @@ func (s *server) handleAdminUpdateOrg(w http.ResponseWriter, req *http.Request) 
 	}
 	policy := req.FormValue("disallowOutsideCollaboration") == "on"
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("update org: beginning transaction", "error", err)
 		http.Error(w, "could not update the organization", http.StatusInternalServerError)
@@ -813,7 +813,7 @@ func (s *server) handleAdminOrgBranding(kind string) http.HandlerFunc {
 			return
 		}
 
-		tx, err := s.db.BeginTx(req.Context())
+		tx, err := s.db.BeginWriteTx(req.Context())
 		if err != nil {
 			s.log.Error("org branding: beginning transaction", "error", err)
 			http.Error(w, "could not save the image", http.StatusInternalServerError)
@@ -879,7 +879,7 @@ func (s *server) handleAdminRemoveOrgMember(w http.ResponseWriter, req *http.Req
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("remove org member: beginning transaction", "error", err)
 		http.Error(w, "could not update the organization", http.StatusInternalServerError)
@@ -940,7 +940,7 @@ func (s *server) handleAdminReaddOrgMember(w http.ResponseWriter, req *http.Requ
 		http.Error(w, "missing account id", http.StatusBadRequest)
 		return
 	}
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("readd org member: beginning transaction", "error", err)
 		http.Error(w, "could not update the organization", http.StatusInternalServerError)
@@ -1002,7 +1002,7 @@ func (s *server) handleAdminAddOrgAdmin(w http.ResponseWriter, req *http.Request
 		http.Error(w, "account id is required", http.StatusBadRequest)
 		return
 	}
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("add org admin: beginning transaction", "error", err)
 		http.Error(w, "could not update the organization", http.StatusInternalServerError)
@@ -1061,7 +1061,7 @@ func (s *server) handleAdminRemoveOrgAdmin(w http.ResponseWriter, req *http.Requ
 		http.Error(w, "missing account id", http.StatusBadRequest)
 		return
 	}
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("remove org admin: beginning transaction", "error", err)
 		http.Error(w, "could not update the organization", http.StatusInternalServerError)
@@ -1111,7 +1111,7 @@ func (s *server) handleAdminDeleteOrg(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 	id := mux.Vars(req)["id"]
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("delete org: beginning transaction", "error", err)
 		http.Error(w, "could not delete the organization", http.StatusInternalServerError)
@@ -1220,7 +1220,7 @@ func writeOrgImageAt(root, rel string, img image.Image) error {
 // best effort: a failure is reported by the caller and retried on the next
 // start; a user's next login also syncs their membership.
 func backfillOrgMembership(db database.DB) (int, error) {
-	tx, err := db.Begin()
+	tx, err := db.BeginWrite()
 	if err != nil {
 		return 0, err
 	}

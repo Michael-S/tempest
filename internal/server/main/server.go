@@ -474,7 +474,7 @@ func newServer(cfg Config, lg *slog.Logger, db database.DB, sessionStore session
 	// Ongoing notifications do not survive a restart (R6): the app
 	// capabilities they refer to died with the previous process, so every
 	// row is stale and the app re-registers by calling stayAwake again.
-	if tx, err := db.Begin(); err != nil {
+	if tx, err := db.BeginWrite(); err != nil {
 		lg.Error("clearing stale ongoing notifications: beginning transaction", "error", err)
 	} else {
 		if err := tx.DeleteAllOngoingNotifications(); err != nil {
@@ -1483,7 +1483,7 @@ func (s *server) getWebSessionWithOptions(
 			if err != nil {
 				return orerr.New(websession.WebSession{}, err)
 			}
-			tx, err := s.db.BeginTx(ctx)
+			tx, err := s.db.BeginWriteTx(ctx)
 			if err != nil {
 				return orerr.New(websession.WebSession{}, err)
 			}

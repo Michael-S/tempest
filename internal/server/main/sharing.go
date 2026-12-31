@@ -45,7 +45,7 @@ func (api sandstormApiImpl) ShareView(ctx context.Context, p grain.SandstormApi_
 		}
 	}
 
-	tx, err := api.db.BeginTx(ctx)
+	tx, err := api.db.BeginWriteTx(ctx)
 	if err != nil {
 		return exc.WrapError("SandstormApi.shareView", err)
 	}
@@ -177,7 +177,7 @@ func (l *viewSharingLinkImpl) Shutdown() {
 	if l.db == (database.DB{}) {
 		return
 	}
-	tx, err := l.db.Begin()
+	tx, err := l.db.BeginWrite()
 	if err != nil {
 		l.logf("revoking shareView link", err)
 		return

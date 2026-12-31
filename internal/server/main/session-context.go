@@ -500,7 +500,7 @@ func (c sessionCtxImpl) Activity(ctx context.Context, p grain.SessionContext_act
 	if err != nil {
 		return err
 	}
-	tx, err := c.server.db.BeginTx(ctx)
+	tx, err := c.server.db.BeginWriteTx(ctx)
 	if err != nil {
 		return err
 	}

@@ -167,7 +167,7 @@ func (r *stayAwakeRegistry) register(grainID types.GrainID, accountID types.Acco
 // fails the registration: a notification the shell cannot list is one the
 // owner can never dismiss, and the keepalive would leak.
 func (r *stayAwakeRegistry) insertRow(n database.OngoingNotification) error {
-	tx, err := r.db.Begin()
+	tx, err := r.db.BeginWrite()
 	if err != nil {
 		return err
 	}
@@ -183,7 +183,7 @@ func (r *stayAwakeRegistry) insertRow(n database.OngoingNotification) error {
 // the in-memory entry is already gone and the shell's next poll stops listing
 // the notification either way.
 func (r *stayAwakeRegistry) deleteRow(id string) {
-	tx, err := r.db.Begin()
+	tx, err := r.db.BeginWrite()
 	if err == nil {
 		err = tx.DeleteOngoingNotificationByID(id)
 		if err == nil {

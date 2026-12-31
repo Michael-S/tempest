@@ -330,7 +330,7 @@ func (s *server) handleAdminLogToken(w http.ResponseWriter, req *http.Request) {
 			http.StatusTooManyRequests)
 		return
 	}
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("admin log token: beginning transaction", "error", err)
 		http.Error(w, "could not create a log download token", http.StatusInternalServerError)
@@ -406,7 +406,7 @@ func (s *server) handleAdminLogDownload(w http.ResponseWriter, req *http.Request
 // auditLogDownload records one download in its own short transaction. The row
 // names the acting admin and never the token.
 func (s *server) auditLogDownload(ctx context.Context, actor types.AccountID) error {
-	tx, err := s.db.BeginTx(ctx)
+	tx, err := s.db.BeginWriteTx(ctx)
 	if err != nil {
 		return err
 	}

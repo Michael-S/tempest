@@ -705,7 +705,7 @@ func (c *connSubs) subscribe(sink external.ServerEvents) error {
 		sink.Release()
 		return ErrNotLoggedIn
 	}
-	tx, err := c.srv.db.Begin()
+	tx, err := c.srv.db.BeginWrite()
 	if err != nil {
 		sink.Release()
 		return err
@@ -995,7 +995,7 @@ func (api externalApiImpl) PendingOffers(ctx context.Context, p external.Externa
 // connection always carries a live cookie (the guest identity is minted before
 // the websocket upgrade), so an empty credential is checked by the callers.
 func (api externalApiImpl) accountID() (types.AccountID, error) {
-	tx, err := api.server.db.Begin()
+	tx, err := api.server.db.BeginWrite()
 	if err != nil {
 		return "", err
 	}
@@ -1215,7 +1215,7 @@ func attachOfferToTargetGrain(
 				newCap = padded
 			}
 		}
-		wtx, err := srv.db.BeginTx(ctx)
+		wtx, err := srv.db.BeginWriteTx(ctx)
 		if err != nil {
 			return err
 		}
@@ -1241,7 +1241,7 @@ func attachOfferToTargetGrain(
 	if err != nil {
 		return exc.WrapError("ExternalApi.acceptOffer", err)
 	}
-	wtx, err := srv.db.BeginTx(ctx)
+	wtx, err := srv.db.BeginWriteTx(ctx)
 	if err != nil {
 		return err
 	}

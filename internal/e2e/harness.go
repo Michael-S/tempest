@@ -372,7 +372,7 @@ func (h *Harness) seedDevAccount(
 	cred types.Credential,
 	name string,
 ) error {
-	tx, err := h.DB.Begin()
+	tx, err := h.DB.BeginWrite()
 	if err != nil {
 		return err
 	}

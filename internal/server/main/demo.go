@@ -248,7 +248,7 @@ func (s *server) demoReset() error {
 		invitesN    int64
 	)
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		return err
 	}

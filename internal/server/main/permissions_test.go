@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"capnproto.org/go/capnp/v3"
-	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"zenhack.net/go/tempest/capnp/identity"

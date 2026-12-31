@@ -249,7 +249,7 @@ func (c uiViewControllerImpl) MakeSharingToken(ctx context.Context, p external.U
 
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := c.DB.BeginTx(ctx)
+		tx, err := c.DB.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(c.Session.Credential)
@@ -267,7 +267,7 @@ func (c uiViewControllerImpl) ListSharingTokens(ctx context.Context, p external.
 	return exn.Try0(func(throw exn.Thrower) {
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := c.DB.BeginTx(ctx)
+		tx, err := c.DB.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(c.Session.Credential)
@@ -290,7 +290,7 @@ func (c uiViewControllerImpl) RevokeSharingToken(ctx context.Context, p external
 	return exn.Try0(func(throw exn.Thrower) {
 		id, err := p.Args().Id()
 		throw(err)
-		tx, err := c.DB.BeginTx(ctx)
+		tx, err := c.DB.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		accountID, err := tx.CredentialAccount(c.Session.Credential)
@@ -307,7 +307,7 @@ func (c uiViewControllerImpl) RevokeSharingToken(ctx context.Context, p external
 // Reading is side-effect free: the ring is not consumed, and a caller that
 // passes the returned nextSeq as the next sinceSeq sees only new lines.
 func (c uiViewControllerImpl) debugLogSince(ctx context.Context, since uint64) ([]logging.Line, uint64, error) {
-	tx, err := c.DB.BeginTx(ctx)
+	tx, err := c.DB.BeginWriteTx(ctx)
 	if err != nil {
 		return nil, 0, exc.WrapError("beginning transaction", err)
 	}
@@ -357,7 +357,7 @@ func (c uiViewControllerImpl) GetDebugLog(ctx context.Context, p external.UiView
 // the grain (owner or admin). It is shared by GetUsage and the shell bridge's
 // usage endpoint; it never starts a container.
 func (c uiViewControllerImpl) usageSnapshot(ctx context.Context) (cgroup.Usage, grainDiskStatus, error) {
-	tx, err := c.DB.BeginTx(ctx)
+	tx, err := c.DB.BeginWriteTx(ctx)
 	if err != nil {
 		return cgroup.Usage{}, grainDiskStatus{}, exc.WrapError("beginning transaction", err)
 	}
@@ -438,7 +438,7 @@ func (c uiViewControllerImpl) Rename(ctx context.Context, p external.UiView_Cont
 	return exn.Try0(func(throw exn.Thrower) {
 		title, err := p.Args().Title()
 		throw(err)
-		tx, err := c.DB.BeginTx(ctx)
+		tx, err := c.DB.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(renameGrain(tx, c.Session.Credential, c.GrainID, title))
@@ -448,7 +448,7 @@ func (c uiViewControllerImpl) Rename(ctx context.Context, p external.UiView_Cont
 
 func (c uiViewControllerImpl) Trash(ctx context.Context, p external.UiView_Controller_trash) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := c.DB.BeginTx(ctx)
+		tx, err := c.DB.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -471,7 +471,7 @@ func (c uiViewControllerImpl) Trash(ctx context.Context, p external.UiView_Contr
 
 func (c uiViewControllerImpl) Restore(ctx context.Context, p external.UiView_Controller_restore) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := c.DB.BeginTx(ctx)
+		tx, err := c.DB.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -487,7 +487,7 @@ func (c uiViewControllerImpl) Restore(ctx context.Context, p external.UiView_Con
 // same path the 30-day purge uses.
 func (c uiViewControllerImpl) DeletePermanently(ctx context.Context, p external.UiView_Controller_deletePermanently) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := c.DB.BeginTx(ctx)
+		tx, err := c.DB.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -517,7 +517,7 @@ var errNoServer = errors.New("controller has no server")
 // too).
 func (c uiViewControllerImpl) Restart(ctx context.Context, p external.UiView_Controller_restart) error {
 	return exn.Try0(func(throw exn.Thrower) {
-		tx, err := c.DB.BeginTx(ctx)
+		tx, err := c.DB.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -610,7 +610,7 @@ func (c uiViewControllerImpl) UpdateApp(ctx context.Context, p external.UiView_C
 // refusal outcomes as ok=false with a message rather than an error.
 func (c uiViewControllerImpl) updateApp(ctx context.Context) (ok bool, message string, err error) {
 	err = exn.Try0(func(throw exn.Thrower) {
-		tx, err := c.DB.BeginTx(ctx)
+		tx, err := c.DB.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(authorizeGrainWrite(tx, c.Session.Credential, c.GrainID))
@@ -690,7 +690,7 @@ func (c uiViewControllerImpl) updateApp(ctx context.Context) (ok bool, message s
 			throw(exc.WrapError("writing grain backup", err))
 		}
 
-		writeTx, err := c.DB.BeginTx(ctx)
+		writeTx, err := c.DB.BeginWriteTx(ctx)
 		throw(err)
 		defer writeTx.Rollback()
 		throw(grainPackageSwitcher(writeTx, c.GrainID, target.ID))
@@ -780,7 +780,7 @@ func (c uiViewControllerImpl) AddGrant(ctx context.Context, p external.UiView_Co
 			perms[i] = permList.At(i)
 		}
 
-		tx, err := c.DB.BeginTx(ctx)
+		tx, err := c.DB.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(addNamedGrant(tx, c.Session.Credential, c.GrainID, grantee, perms, note))
@@ -829,7 +829,7 @@ func (c uiViewControllerImpl) ListGrants(ctx context.Context, p external.UiView_
 	return exn.Try0(func(throw exn.Thrower) {
 		results, err := p.AllocResults()
 		throw(err)
-		tx, err := c.DB.BeginTx(ctx)
+		tx, err := c.DB.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		grants, err := listNamedGrants(tx, c.Session.Credential, c.GrainID)
@@ -885,7 +885,7 @@ func (c uiViewControllerImpl) RemoveGrant(ctx context.Context, p external.UiView
 	return exn.Try0(func(throw exn.Thrower) {
 		grantee, err := p.Args().Grantee()
 		throw(err)
-		tx, err := c.DB.BeginTx(ctx)
+		tx, err := c.DB.BeginWriteTx(ctx)
 		throw(err)
 		defer tx.Rollback()
 		throw(removeNamedGrant(tx, c.Session.Credential, c.GrainID, grantee))
@@ -905,7 +905,7 @@ func (c uiViewControllerImpl) RemoveGrant(ctx context.Context, p external.UiView
 // listCapabilities is the shared implementation behind ListCapabilities and
 // the shell bridge's capabilities endpoint.
 func (c uiViewControllerImpl) listCapabilities(ctx context.Context) ([]powerbox.OfferedCapability, []database.SavedCapability, error) {
-	tx, err := c.DB.BeginTx(ctx)
+	tx, err := c.DB.BeginWriteTx(ctx)
 	if err != nil {
 		return nil, nil, exc.WrapError("beginning transaction", err)
 	}
@@ -995,7 +995,7 @@ func (c uiViewControllerImpl) revokeCapability(ctx context.Context, prefix []byt
 		}, nil
 	}
 
-	tx, err := c.DB.BeginTx(ctx)
+	tx, err := c.DB.BeginWriteTx(ctx)
 	if err != nil {
 		return capabilityRevokeResult{}, exc.WrapError("beginning transaction", err)
 	}

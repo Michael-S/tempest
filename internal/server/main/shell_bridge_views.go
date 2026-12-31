@@ -83,7 +83,7 @@ func (s *server) handleShellRenameView(w http.ResponseWriter, req *http.Request)
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("shell rename view: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not rename view")
@@ -131,7 +131,7 @@ func (s *server) handleShellDropView(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("shell drop view: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not drop view")

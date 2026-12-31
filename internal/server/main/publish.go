@@ -101,7 +101,7 @@ func (c sessionCtxImpl) GetPublicId(ctx context.Context, p hacksession.HackSessi
 	if c.grainID == "" {
 		return exc.New(exc.Failed, "HackSessionContext.getPublicId", "no grain")
 	}
-	tx, err := c.server.db.BeginTx(ctx)
+	tx, err := c.server.db.BeginWriteTx(ctx)
 	if err != nil {
 		return exc.New(exc.Failed, "HackSessionContext.getPublicId", err.Error())
 	}
@@ -372,7 +372,7 @@ func (s *server) handlePublishSite(w http.ResponseWriter, req *http.Request) {
 		s.writeJSONError(w, http.StatusBadRequest, "grainId is required")
 		return
 	}
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("publishing site: begin", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not publish site")
@@ -409,7 +409,7 @@ func (s *server) handleUnpublishSite(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	publicID := mux.Vars(req)["publicId"]
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("unpublishing site: begin", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not unpublish site")
@@ -436,7 +436,7 @@ func (s *server) handleUnpublishSite(w http.ResponseWriter, req *http.Request) {
 // purgePublishedSitesBefore deletes revoked site rows older than cutoff. The
 // purge loop calls it with now - 30 days (R6).
 func (s *server) purgePublishedSitesBefore(cutoff time.Time) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("purging published sites: begin", "error", err)
 		return

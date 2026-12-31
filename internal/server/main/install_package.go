@@ -51,7 +51,7 @@ func InstallPackageFile(
 
 	id := types.ID[database.Package](meta.Hash.ID())
 
-	tx, err := db.Begin()
+	tx, err := db.BeginWrite()
 	if err != nil {
 		return "", err
 	}
@@ -90,7 +90,7 @@ func InstallPackageFile(
 	// Otherwise it is already installed on disk; keep the existing copy and
 	// let the deferred cleanup remove the fresh one.
 
-	tx, err = db.Begin()
+	tx, err = db.BeginWrite()
 	if err != nil {
 		return "", err
 	}

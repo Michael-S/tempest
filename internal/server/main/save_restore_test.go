@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"capnproto.org/go/capnp/v3"
-	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"zenhack.net/go/tempest/capnp/grain"
@@ -240,6 +239,40 @@ func TestSaveConcurrent(t *testing.T) {
 		},
 	)
 	require.Error(t, err, "the unique index must reject a second row for the same object")
+}
+
+// TestStoreSavedObjectConcurrentSavesReturnSameToken drives the write path
+// directly (without the capnp server) to cover the RetryWrite conversion:
+// every concurrent saver of one object must return the same token and none may
+// fail with a SQLITE_BUSY error.
+func TestStoreSavedObjectConcurrentSavesReturnSameToken(t *testing.T) {
+	db, _ := openTestDBFile(t)
+	defer func() { _ = db.Close() }()
+	store := session.NewStore([][32]byte{{}})
+	api, _, _ := newSaveTestAPI(db, store, "grain123")
+
+	_, seg := capnp.NewSingleSegmentMessage(nil)
+	oid, err := capnp.NewStruct(seg, capnp.ObjectSize{DataSize: 8})
+	require.NoError(t, err)
+	oid.SetUint64(0, 1234)
+
+	const n = 10
+	tokens := make([][]byte, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			tokens[i], errs[i] = api.storeSavedObject(context.Background(), oid, "board")
+		}(i)
+	}
+	wg.Wait()
+	for i := 0; i < n; i++ {
+		require.NoError(t, errs[i])
+		assert.Equal(t, tokens[0], tokens[i],
+			"every concurrent save of one object must return the same token")
+	}
 }
 
 func TestRestoreWrongGrainFails(t *testing.T) {

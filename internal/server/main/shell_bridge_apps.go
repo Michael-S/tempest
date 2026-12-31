@@ -55,7 +55,7 @@ type shellAppsResponse struct {
 func (s *server) handleShellApps(w http.ResponseWriter, req *http.Request) {
 	sess, _ := shellSession(req)
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("shell apps: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not list apps")
@@ -245,7 +245,7 @@ func (s *server) handleShellUninstallPackage(w http.ResponseWriter, req *http.Re
 	sess, _ := shellSession(req)
 	pkgID := types.ID[database.Package](mux.Vars(req)["id"])
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("shell uninstall package: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not uninstall package")

@@ -308,7 +308,7 @@ func (s *server) recordAPITokenDenied(ctx context.Context, presented, reason str
 		}
 	}
 	detail := truncateString(foldLine(reason+" "+req.Method+" "+req.URL.Path), 200)
-	tx, err := s.db.BeginTx(ctx)
+	tx, err := s.db.BeginWriteTx(ctx)
 	if err != nil {
 		s.log.Error("auditing denied API token use: begin", "error", err,
 			"hashPrefix", target)
@@ -519,7 +519,7 @@ func (s *server) touchAPIToken(hash []byte, key string) {
 	if !s.apiTokenTouchLimiter.Allow(key) {
 		return
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("updating API token last-used time: begin", "error", err,
 			"hashPrefix", apiTokenIDPrefix(hash))
@@ -550,7 +550,7 @@ func (s *server) recordAPITokenUse(auth authenticatedAPIToken, req *http.Request
 		return
 	}
 	detail := truncateString(foldLine(req.Method+" "+req.URL.Path), 200)
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("auditing API token use: begin", "error", err,
 			"hashPrefix", apiTokenIDPrefix(auth.token.TokenHash))
@@ -766,7 +766,7 @@ func (s *server) handleAPITokenCreate(w http.ResponseWriter, req *http.Request) 
 	grainID := types.GrainID(strings.TrimSpace(body.GrainID))
 
 	now := time.Now()
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("creating API token: begin", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not create API token")
@@ -912,7 +912,7 @@ func (s *server) handleAPITokenRevoke(w http.ResponseWriter, req *http.Request) 
 		s.writeJSONError(w, http.StatusBadRequest, "invalid API token id")
 		return
 	}
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("revoking API token: begin", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not revoke API token")

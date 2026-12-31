@@ -220,7 +220,7 @@ func (s *server) handleUpdateProfile(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("update profile: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not save your profile")

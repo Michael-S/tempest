@@ -96,7 +96,7 @@ func (s *server) sendEmailAuthToken(ctx context.Context, rawAddress, sourceKey s
 		}
 	}
 
-	tx, err := s.db.BeginTx(ctx)
+	tx, err := s.db.BeginWriteTx(ctx)
 	if err != nil {
 		return &shellEmailLoginError{
 			status:  http.StatusInternalServerError,

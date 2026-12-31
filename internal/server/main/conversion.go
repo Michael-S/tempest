@@ -260,7 +260,7 @@ func (s *server) handleConversionGet(w http.ResponseWriter, req *http.Request) {
 	}
 	guestID := types.AccountID(pending.GuestAccountID)
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("conversion preview: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not load the pending conversion")
@@ -314,7 +314,7 @@ func (s *server) handleConversionConfirm(w http.ResponseWriter, req *http.Reques
 	guestID := types.AccountID(pending.GuestAccountID)
 	mode := conversionMode(pending.TargetCreated)
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("conversion confirm: beginning transaction", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not convert your guest account")

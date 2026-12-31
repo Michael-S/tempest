@@ -168,7 +168,7 @@ var errRestoreNeedsUserRole = errors.New("restoring a grain requires the user ro
 // restoreAccountID resolves the session's account and role, and checks that
 // the account holds the user role.
 func (s *server) restoreAccountID(sess session.UserSession) (types.AccountID, types.Role, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		return "", "", err
 	}
@@ -423,7 +423,7 @@ func (s *server) restoreGrainData(
 		return "", err
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		_ = os.RemoveAll(grainDir)
 		return "", err

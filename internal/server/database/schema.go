@@ -3,6 +3,7 @@ package database
 import (
 	"database/sql"
 	"log/slog"
+	"strings"
 	"time"
 
 	spk "zenhack.net/go/tempest/capnp/package"
@@ -46,5 +47,43 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 	if err := Migrate(sqlDB, slog.Default()); err != nil {
 		return DB{}, err
 	}
-	return DB{sqlDB: sqlDB}, nil
+	writeDB, err := openWriteHandle(sqlDB)
+	if err != nil {
+		return DB{}, err
+	}
+	return DB{sqlDB: sqlDB, writeDB: writeDB}, nil
+}
+
+// openWriteHandle opens the single-connection BEGIN IMMEDIATE handle for a
+// file-backed database. In-memory databases have no cross-connection upgrade
+// race and each connection is a separate database, so they reuse sqlDB.
+func openWriteHandle(sqlDB *sql.DB) (*sql.DB, error) {
+	path, err := databaseFilePath(sqlDB)
+	if err != nil {
+		return nil, err
+	}
+	if path == "" || isMemorySQLitePath(path) {
+		return sqlDB, nil
+	}
+	// Mirror the reader handle's effective connection settings. A database
+	// opened through OpenSQL has foreign keys on and WAL; a raw sql.Open in a
+	// test may have the SQLite defaults (off, delete), and the writer must
+	// agree with it so the two handles see the same schema semantics.
+	foreignKeys := 1
+	if err := sqlDB.QueryRow(`PRAGMA foreign_keys`).Scan(&foreignKeys); err != nil {
+		return nil, err
+	}
+	var journalMode string
+	if err := sqlDB.QueryRow(`PRAGMA journal_mode`).Scan(&journalMode); err != nil {
+		return nil, err
+	}
+	dsn := sqliteDSNWith(path, "immediate", foreignKeys != 0, strings.EqualFold(journalMode, "wal"))
+	writeDB, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		return nil, err
+	}
+	writeDB.SetMaxOpenConns(1)
+	writeDB.SetMaxIdleConns(1)
+	writeDB.SetConnMaxLifetime(0)
+	return writeDB, nil
 }

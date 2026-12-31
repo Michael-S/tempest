@@ -618,7 +618,7 @@ func (s *server) handleTransferOutgoingCreate(w http.ResponseWriter, req *http.R
 		}
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("creating outgoing transfer: begin", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not create transfer")
@@ -1043,7 +1043,7 @@ func (s *server) handleTransferIncoming(w http.ResponseWriter, req *http.Request
 		return
 	}
 
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("incoming transfer: begin", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not start transfer")
@@ -1358,7 +1358,7 @@ func (s *server) handleTransferRetry(w http.ResponseWriter, req *http.Request) {
 	policy := s.transferPolicyFieldsSnapshot()
 
 	// Phase 3: re-validate and update in one write transaction.
-	tx, err := s.db.BeginTx(req.Context())
+	tx, err := s.db.BeginWriteTx(req.Context())
 	if err != nil {
 		s.log.Error("retrying transfer: begin", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "could not retry transfer")
@@ -1532,7 +1532,7 @@ func (s *server) handleTransferCancel(direction string) http.HandlerFunc {
 			return
 		}
 		id := mux.Vars(req)["id"]
-		tx, err := s.db.BeginTx(req.Context())
+		tx, err := s.db.BeginWriteTx(req.Context())
 		if err != nil {
 			s.log.Error("cancelling transfer: begin", "error", err)
 			s.writeJSONError(w, http.StatusInternalServerError, "could not cancel transfer")
@@ -1872,7 +1872,7 @@ func (s *server) transferIsCancelled(id string) bool {
 }
 
 func (s *server) markTransferRunning(id string) error {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		return err
 	}
@@ -1898,7 +1898,7 @@ func (s *server) setGrainStatus(
 	status, reason string,
 	localGrainID types.GrainID,
 ) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("incoming transfer: updating grain status: begin",
 			"error", err, "transfer", transferID, "grain", grainID)
@@ -1917,7 +1917,7 @@ func (s *server) setGrainStatus(
 }
 
 func (s *server) markPendingGrainsCancelled(transferID string) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("incoming transfer: cancelling grains: begin",
 			"error", err, "transfer", transferID)
@@ -1938,7 +1938,7 @@ func (s *server) markPendingGrainsCancelled(transferID string) {
 // failIncomingTransfer marks every pending grain failed with reason and
 // finishes the transfer as failed.
 func (s *server) failIncomingTransfer(id, reason string) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("incoming transfer: failing: begin", "error", err, "transfer", id)
 		return
@@ -1976,7 +1976,7 @@ func (s *server) failIncomingTransfer(id, reason string) {
 // per-grain rows: cancelled stays cancelled, any restored grain completes the
 // transfer (per-grain failures are reported in the rows), otherwise it failed.
 func (s *server) finalizeIncomingTransfer(id string) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("incoming transfer: finalize: begin", "error", err, "transfer", id)
 		return
@@ -2122,7 +2122,7 @@ func transferFailureReason(err error) string {
 
 // auditTransfer writes one standalone audit row (no caller transaction).
 func (s *server) auditTransfer(actor types.AccountID, action, target, detail string) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("transfer audit: begin", "error", err)
 		return
@@ -2141,7 +2141,7 @@ func (s *server) auditTransfer(actor types.AccountID, action, target, detail str
 // past their expiry expired and deletes old finished transfer rows (with their
 // grain rows). Errors are logged and the loop continues.
 func (s *server) expireAndCleanupTransfers(now time.Time) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("purging transfers: begin", "error", err)
 		return

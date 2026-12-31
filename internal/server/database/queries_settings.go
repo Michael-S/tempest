@@ -135,7 +135,7 @@ func (db DB) SettingNames() ([]string, error) {
 }
 
 func (db DB) SetSettingValue(name, value, updatedBy string) error {
-	tx, err := db.Begin()
+	tx, err := db.BeginWrite()
 	if err != nil {
 		return exc.WrapError("SetSettingValue", err)
 	}
