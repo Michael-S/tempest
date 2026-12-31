@@ -4,9 +4,9 @@ Tempest implements Sandstorm app API version **0**. This page tracks the
 compatibility target (decision 1 in `doc/plan-steps/00-index.md`: `cmd/test-app`,
 EtherCalc, Davros, Wekan, ttrss) and the known gaps.
 
-Status as of 2026-12-16, measured at Tempest commit `6d2775f` (on top of
-`M7-03b`, during the `M7-04` documentation step). Update the date and commit
-line whenever you re-measure the matrix. The four real-app smoke tests
+Status as of 2026-12-30, after the M17 parity completion series at Tempest
+commit `e8a2b78`. Update the date and commit line whenever you re-measure the
+matrix. The four real-app smoke tests
 (`internal/e2e/apps_test.go`, `scripts/run-e2e.sh -apps`) need their `.spk`
 files, `TEMPEST_PRIVILEGED_TESTS=1` and an installed sandbox launcher; they were
 **not run** on the authoring host (`M7-01b` added them, `M7-02` added the
@@ -33,7 +33,8 @@ it is not a claim that the third-party package was run end to end here.
 - **Sharing:** link sharing tokens (permissions, note, expiry, list/revoke),
   named account grants (`addGrant`, `listGrants`, `removeGrant`), permissions
   union and re-resolution, organization domain policy, guest/anonymous
-  identities (no account conversion). The shell also surfaces per-view keyring
+  identities with guest-to-account conversion and explicit merge (`M17-21`).
+  The shell also surfaces per-view keyring
   rows: `GET /shell/api/grains` includes a `views` array (root and saved views
   with icons, permissions, `sharingScope: "grain"` and a freshly sealed
   `GrainSession`), saved views open at `#/view/<viewId>` from the saved
@@ -87,6 +88,11 @@ it is not a claim that the third-party package was run end to end here.
 - **Scheduling/notifications:** `stayAwake` with ongoing notifications, `schedule`
   for one-shot/periodic jobs, `backgroundActivity`, `activity` activity feed,
   per-account email digest, `dismissNotification`, `ongoingNotifications`.
+- **Inbound email:** per-grain mailbox addresses with rotate/enable/disable
+  (`M17-04`), an SMTP listener with STARTTLS and MIME parsing (`M17-05`),
+  session-authenticated `/grain/{id}/mail` fetch/read/delete routes and
+  `HackEmailSession` delivery, plus the shell mailbox panel and `/admin/mail`
+  status/policy page (`M17-06`).
 - **Email from apps:** `EmailSendPort` via `HackSessionContext` downcast:
   forced sender, Reply-To, Bcc envelope-only, MIME multipart/alternative +
   attachments, header-injection and size checks, per-grain rate limits, audit
@@ -165,12 +171,12 @@ it is not a claim that the third-party package was run end to end here.
 | Capabilities on an already-open connection | implemented | Capabilities the platform hands to an app (session context, tied/claimed capabilities, restored saved views, `shareCap` membranes, session `Identity`) are tracked in a per-server registry (`M17-16`). Removing a grant, revoking a session, disabling/deleting an account, dropping/deleting a saved view or trashing/purging a grain revokes the matching entries, so the app's next RPC on the already-open connection fails with a clear permission/revoked error and owned inner references are released. Calls already in flight when revocation lands may still complete; the capability is not physically torn out of the peer's table until the connection closes. |
 | Activity `users[].identity` mentions | implemented | Apps receive the acting user's `Identity` capability in `UserInfo.identity` (M17-15); mentions of server-minted identities resolve to that account, while foreign, malformed or revoked identities are skipped. There is no contact picker/powerbox Identity source, so an app can only mention identities it was handed. |
 | Renamed grain title in the app | not visible | Matches upstream Sandstorm's open TODO; the app keeps the title it was given at session start. |
-| Inbound email (`M6-04`) | not implemented | Conditional plan item skipped; outbound email from apps and digests work. |
+| Inbound email (`M6-04`) | implemented | Per-grain mailbox addresses, SMTP delivery with STARTTLS/MIME parsing, the `/grain/{id}/mail` fetch/read/delete routes and `HackEmailSession` delivery (`M17-04`/`M17-05`), plus the grain mailbox panel and `/admin/mail` status/policy page (`M17-06`). Outbound email from apps and digests also work. |
 | LDAP login (`M17-02`) | implemented | `/login/ldap` form login over `ldaps://`/StartTLS with `/admin/ldap` group-to-role mappings (admin mappings need confirmation; roles refresh each login). |
 | SAML login (`M3-06`, `M17-03`) | implemented | SP-initiated SAML 2.0 at `/login/saml` with SP metadata at `/saml/metadata`, signed AuthnRequests, mandatory assertion signatures and one-time request IDs; groups share `/admin/ldap` role mappings (no auto-admin). |
 | `ApiSession` capability | implemented | Provider-side dispatch over a grain's `WebSession` (M17-12): per-call permission intersection and `X-Sandstorm-Api`/`X-Sandstorm-Permissions` headers. Consumer-side HTTP exposure (M17-19): `SandstormApi.save` recognises a claimed `ApiSession`, records a `system.PlatformObjectId` sturdyRef and keeps the live capability in a per-server registry; `SandstormApi.restore` returns it through a revocable membrane so the sandbox `sandstorm-http-bridge` proxy's `Authorization: Bearer <token>` flow works, and `drop`/revocation/grain teardown releases it. The saved capability is live-only and does not survive a server restart. Token sessions open the app with the `ApiSession` session type and fall back to `WebSession` (`basePath` `https://sandbox`) when the app answers `Unimplemented`. Legacy WebKey delivery (`Basic`, `/.sandstorm-token/<token>/<path>`) is gated behind `API_TOKEN_LEGACY_AUTH` (off by default) on token hosts only; legacy share-link WebKeys and query-string tokens are unsupported. There is no capnp token-authenticated grain-list or session-creation RPC (upstream has none either); API tokens are managed over the shell's HTTP JSON routes. |
 | `getUdpPort` on `IpNetwork` | implemented | A `UdpPort` relays datagrams through a server-managed socket keyed by grain/session/destination with per-grain packet/byte/socket limits and `network.udp` audit rows; replies are delivered only from the pinned approved destination, and the socket closes on release, revocation, idle timeout or shutdown. |
-| Guest identity conversion | not implemented | `M2-05` R5 (`convertAnonymous`/`mergeAccounts`) was skipped; an anonymous visitor can redeem a link but cannot become a named account. |
+| Guest identity conversion | implemented | Guest accounts can convert to a named account and explicitly merge into an existing account preserving grains and shares (`M17-21`): CTA plus sealed intent/pending cookies, guest id carried in provider auth state, `#/account/convert` and `/account/conversion*` JSON routes, and target-wins permission-union merge helpers. |
 | Payments / hosted market / Oasis (`M6-07`) | out of scope | Apps are installed from `.spk` files or an app index (signed, or the opt-in legacy Sandstorm market index); no purchase step, and Tempest does not host a market service. |
 
 The compatibility matrix for release readiness is the five apps in the table

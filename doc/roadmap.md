@@ -16,7 +16,7 @@ log retention purge (`M18-04`), database contention metrics in `tempest stats`
 SQLite stays the application database; no engine switch is planned.
 
 The M17 Sandstorm parity completion series (`M17-01` through `M17-29`) is
-planned in `doc/plan-steps/`; `M17-01` (generic OpenID Connect login provider),
+implemented: `M17-01` (generic OpenID Connect login provider),
 `M17-02` (LDAP login and group-to-role mapping), `M17-03` (SAML 2.0 login),
 `M17-04` (inbound email addresses and mailbox model), `M17-05` (inbound
 SMTP delivery and grain mail routes), `M17-06` (inbound email shell
@@ -46,17 +46,17 @@ and the default update channel/trusted-key configuration), `M17-27`
 (systemd/sysvinit/OpenRC service abstraction, `tempest install-service`, and
 bounded log-file fallback for `tempest logs`), and `M17-28` (arm64/aarch64
 sandbox seccomp filter and launcher build with architecture-neutral filter
-tests) are implemented and the rest (`M17-29`, the parity audit and close) is
-not implemented yet. It covers the remaining self-hosted gaps from the
-2026-12-24 comparison: generic OIDC, LDAP/SAML, inbound email,
-Sandstorm-format grain backups and transfers, grain standby, multi-view
-keyrings, legacy ApiSession, guest account conversion, admin system-log
-download, and the parity audit. See "M17 Sandstorm parity
-completion" in the plan index; the design choices recorded in
-`design_choices.md` are already applied to the step files.
+tests), with `M17-29` closing the series via the parity audit and documentation
+sync. It covers the remaining self-hosted gaps from the 2026-12-24 comparison:
+generic OIDC, LDAP/SAML, inbound email, Sandstorm-format grain backups and
+transfers, grain standby, multi-view keyrings, legacy ApiSession, guest
+account conversion, admin system-log download, and the parity audit. See
+"M17 Sandstorm parity completion" in the plan index; the design choices
+recorded in `design_choices.md` are already applied to the step files.
 
-All milestones in `doc/plan-steps/` through M16 are implemented except the
-items listed under "Remaining and deferred" below. The M16 accessibility audit
+All milestones in `doc/plan-steps/` through M17 are implemented except the
+items listed under "Remaining and deferred" below; M18 (`M18-01` through
+`M18-06`) is planned and not yet implemented. The M16 accessibility audit
 fix series (`M16-01` through `M16-06`) is implemented: it covers the
 accessibility review of commit `763b228` — document language/viewport,
 landmarks, skip link, route announcement and headings (`M16-01`), form labels
