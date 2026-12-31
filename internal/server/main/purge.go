@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"zenhack.net/go/tempest/internal/common/types"
+	"zenhack.net/go/tempest/internal/server/database"
 )
 
 const (
@@ -17,7 +18,42 @@ const (
 
 	// grainPurgeInterval is how often the purge looks for expired trash.
 	grainPurgeInterval = time.Hour
+
+	// purgeDeleteBatchSize bounds one retention-delete transaction (M18-02):
+	// each loop iteration deletes at most this many matching rows in its own
+	// short write transaction, so the single writer lock is released between
+	// batches and partial progress survives a failure.
+	purgeDeleteBatchSize = 1000
 )
+
+// onPurgeBatch runs after each committed retention-delete batch with the purge
+// name and the number of rows deleted; test-only seam.
+var onPurgeBatch = func(kind string, deleted int64) {}
+
+// purgeInBatches runs del in bounded write transactions until it deletes
+// fewer than purgeDeleteBatchSize rows (or zero), logging the total. A batch
+// failure is logged and stops this pass; earlier committed batches stay
+// committed and the next hourly pass resumes (M18-02).
+func (s *server) purgeInBatches(name string, del func(tx database.Tx) (int64, error)) int64 {
+	var total int64
+	for batch := 0; ; batch++ {
+		var n int64
+		err := database.RetryWrite(context.Background(), s.db, func(tx database.Tx) error {
+			var err error
+			n, err = del(tx)
+			return err
+		})
+		if err != nil {
+			s.log.Error("purging "+name, "batch", batch, "deleted", total, "err", err)
+			return total
+		}
+		total += n
+		onPurgeBatch(name, n)
+		if n < purgeDeleteBatchSize {
+			return total
+		}
+	}
+}
 
 // purgeLoop runs the trash purge until ctx is canceled. The ticker only
 // supplies the clock; the body is purgeTrashedBefore, which tests call
@@ -76,23 +112,12 @@ func (s *server) grainsTrashedBefore(cutoff time.Time) ([]types.GrainID, error) 
 }
 
 // purgeSessionsBefore deletes session rows revoked before cutoff. Live rows are
-// never touched, however old. Errors are logged and the loop continues.
+// never touched, however old. Deletes run in bounded batches (M18-02); errors
+// are logged and the loop continues.
 func (s *server) purgeSessionsBefore(cutoff time.Time) {
-	tx, err := s.db.BeginWrite()
-	if err != nil {
-		s.log.Error("purging sessions: beginning transaction", "err", err)
-		return
-	}
-	defer tx.Rollback()
-	n, err := tx.DeleteSessionsRevokedBefore(cutoff)
-	if err != nil {
-		s.log.Error("purging sessions", "err", err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		s.log.Error("purging sessions: commit", "err", err)
-		return
-	}
+	n := s.purgeInBatches("sessions", func(tx database.Tx) (int64, error) {
+		return tx.DeleteSessionsRevokedBeforeBatch(cutoff, purgeDeleteBatchSize)
+	})
 	if n > 0 {
 		s.log.Info("Purged revoked sessions", "count", n)
 	}
@@ -100,24 +125,13 @@ func (s *server) purgeSessionsBefore(cutoff time.Time) {
 
 // purgeActivityBefore deletes feed rows older than cutoff. Read state lives in
 // the row, so an old read or unread event is equally gone; the 90-day window is
-// the product limit (M4-06a R6), not a per-user preference. Errors are logged
-// and the loop continues.
+// the product limit (M4-06a R6), not a per-user preference. Deletes run in
+// bounded batches (M18-02); errors are logged and the loop continues.
 func (s *server) purgeActivityBefore(cutoff time.Time) {
-	tx, err := s.db.BeginWrite()
-	if err != nil {
-		s.log.Error("purging activity: beginning transaction", "err", err)
-		return
-	}
-	defer tx.Rollback()
-	n, err := tx.DeleteActivityBefore(cutoff)
-	if err != nil {
-		s.log.Error("purging activity", "err", err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		s.log.Error("purging activity: commit", "err", err)
-		return
-	}
+	n := s.purgeInBatches("activity", func(tx database.Tx) (int64, error) {
+		deleted, err := tx.DeleteActivityBeforeBatch(cutoff, purgeDeleteBatchSize)
+		return int64(deleted), err
+	})
 	if n > 0 {
 		s.log.Info("Purged old activity", "count", n)
 	}

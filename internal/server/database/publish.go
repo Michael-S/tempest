@@ -301,8 +301,33 @@ func (tx Tx) OwnedGrainsBy(accountID types.AccountID) ([]OwnedGrain, error) {
 	return grains, nil
 }
 
-// DeleteRevokedSitesBefore deletes revoked sites whose revocation is older
-// than cutoff and returns the count. R6 keeps a revoked row for 30 days.
+// DeleteRevokedSitesBeforeBatch deletes at most limit revoked sites whose
+// revocation is older than cutoff and returns the count (M18-02). R6 keeps a
+// revoked row for 30 days. A limit <= 0 deletes nothing.
+func (tx Tx) DeleteRevokedSitesBeforeBatch(cutoff time.Time, limit int) (int64, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	res, err := tx.sqlTx.Exec(
+		`DELETE FROM publishedSites WHERE rowid IN
+			(SELECT rowid FROM publishedSites
+			 WHERE revokedAt IS NOT NULL AND revokedAt < ? LIMIT ?)`,
+		cutoff.Unix(), limit,
+	)
+	if err != nil {
+		return 0, exc.WrapError("DeleteRevokedSitesBeforeBatch", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, exc.WrapError("DeleteRevokedSitesBeforeBatch: rows", err)
+	}
+	return n, nil
+}
+
+// DeleteRevokedSitesBefore deletes all revoked sites whose revocation is older
+// than cutoff in one unbounded statement and returns the count. Kept for
+// callers and tests that want one shot; periodic maintenance uses
+// DeleteRevokedSitesBeforeBatch instead (M18-02).
 func (tx Tx) DeleteRevokedSitesBefore(cutoff time.Time) (int64, error) {
 	res, err := tx.sqlTx.Exec(
 		`DELETE FROM publishedSites WHERE revokedAt IS NOT NULL AND revokedAt < ?`,

@@ -182,8 +182,28 @@ func (tx Tx) ListSessions(accountID types.AccountID) ([]Session, error) {
 	return ret, exc.WrapError("ListSessions", rows.Err())
 }
 
-// DeleteSessionsRevokedBefore deletes rows revoked before cutoff and returns
-// how many were removed. Live rows are never touched, however old.
+// DeleteSessionsRevokedBeforeBatch deletes at most limit session rows revoked
+// before cutoff and returns how many were removed (M18-02). Live rows are
+// never touched, however old. A limit <= 0 deletes nothing.
+func (tx Tx) DeleteSessionsRevokedBeforeBatch(cutoff time.Time, limit int) (int64, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	res, err := tx.sqlTx.Exec(
+		`DELETE FROM sessions WHERE rowid IN
+			(SELECT rowid FROM sessions
+			 WHERE revokedAt IS NOT NULL AND revokedAt < ? LIMIT ?)`,
+		cutoff.Unix(), limit)
+	if err != nil {
+		return 0, exc.WrapError("DeleteSessionsRevokedBeforeBatch", err)
+	}
+	return res.RowsAffected()
+}
+
+// DeleteSessionsRevokedBefore deletes all rows revoked before cutoff in one
+// unbounded statement and returns how many were removed. Kept for callers and
+// tests that want one shot; periodic maintenance uses
+// DeleteSessionsRevokedBeforeBatch instead (M18-02).
 func (tx Tx) DeleteSessionsRevokedBefore(cutoff time.Time) (int64, error) {
 	res, err := tx.sqlTx.Exec(
 		`DELETE FROM sessions WHERE revokedAt IS NOT NULL AND revokedAt < ?`,

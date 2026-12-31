@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"zenhack.net/go/tempest/internal/common/types"
 )
 
 // TestGrainDiskQuotaCRUD covers M6-05b's persistence methods: fresh grain
@@ -79,4 +80,46 @@ func TestGrainDiskQuotaCRUD(t *testing.T) {
 	_, err = tx.AllocateGrainProjectID("no_such_grain")
 	assert.ErrorIs(t, err, ErrNoSuchGrain)
 	require.NoError(t, tx.Rollback())
+}
+
+// TestWriteGrainDiskBatch covers M18-02's batch write: it stores usage rows and
+// allocates project ids in the same transaction, in deterministic grain order,
+// without opening a nested transaction per grain.
+func TestWriteGrainDiskBatch(t *testing.T) {
+	testWithTx(t, func(tx Tx) {
+		addTestData(t, tx)
+		require.NoError(t, tx.AddGrain(NewGrain{
+			GrainID: "grain456", PkgID: "pkg123", OwnerID: "id_alice", Title: "Second",
+		}))
+		require.NoError(t, tx.AddGrain(NewGrain{
+			GrainID: "grain789", PkgID: "pkg123", OwnerID: "id_alice", Title: "Third",
+		}))
+
+		allocated, err := tx.WriteGrainDiskBatch([]GrainDiskUpdate{
+			{GrainID: "grain123", Used: 10, OverQuota: true, AllocateProjectID: true},
+			{GrainID: "grain456", Used: 20},
+			{GrainID: "grain789", Used: 30, AllocateProjectID: true},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, map[types.GrainID]int64{
+			"grain123": 1,
+			"grain789": 2,
+		}, allocated, "project ids are allocated in batch order without nesting")
+
+		rec, err := tx.GrainDisk("grain123")
+		require.NoError(t, err)
+		assert.Equal(t, uint64(10), rec.DiskUsed)
+		assert.True(t, rec.DiskOverQuota)
+		assert.Equal(t, int64(1), rec.ProjectID)
+
+		rec, err = tx.GrainDisk("grain456")
+		require.NoError(t, err)
+		assert.Equal(t, uint64(20), rec.DiskUsed)
+		assert.Zero(t, rec.ProjectID, "rows without allocation keep no project id")
+
+		rec, err = tx.GrainDisk("grain789")
+		require.NoError(t, err)
+		assert.Equal(t, uint64(30), rec.DiskUsed)
+		assert.Equal(t, int64(2), rec.ProjectID)
+	})
 }

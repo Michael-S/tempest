@@ -2,6 +2,8 @@ package servermain
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -386,4 +388,136 @@ func TestGetUsageReportsDiskUsage(t *testing.T) {
 	_, quota, _, enforced = read()
 	assert.Equal(t, uint64(500), quota)
 	assert.True(t, enforced)
+}
+
+// seedDiskQuotaGrains creates n grains owned by id_alice, each with a 10-byte
+// file in its sandbox under root, and returns their IDs in grain-id order.
+func seedDiskQuotaGrains(t *testing.T, db database.DB, root string, n int) []types.GrainID {
+	t.Helper()
+	tx, err := db.BeginWrite()
+	require.NoError(t, err)
+	addTestAccount(t, tx, "id_alice")
+	ids := make([]types.GrainID, 0, n)
+	for i := 1; i <= n; i++ {
+		id := types.GrainID(fmt.Sprintf("grain%03d", i))
+		addTestGrain(t, tx, id, "id_alice")
+		ids = append(ids, id)
+		sandbox := filepath.Join(root, string(id), "sandbox")
+		require.NoError(t, os.MkdirAll(sandbox, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(sandbox, "data"), make([]byte, 10), 0o600))
+	}
+	require.NoError(t, tx.Commit())
+	return ids
+}
+
+// TestMeasureGrainDisksWritesInBoundedBatches covers M18-02 R1: a pass over
+// more than one batch of grains updates every row, allocates project ids in
+// the batch transactions, and observes more than one committed batch, none
+// larger than diskQuotaWriteBatchSize.
+func TestMeasureGrainDisksWritesInBoundedBatches(t *testing.T) {
+	db, _ := openTestDBFile(t)
+	srv, _ := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	root := t.TempDir()
+	const n = 150
+	if n <= diskQuotaWriteBatchSize {
+		t.Fatalf("test needs more than one batch: %d <= %d", n, diskQuotaWriteBatchSize)
+	}
+	seedDiskQuotaGrains(t, db, root, n)
+
+	oldQuotaAvailable := projectQuotaAvailable
+	projectQuotaAvailable = func(string) bool { return true }
+	t.Cleanup(func() { projectQuotaAvailable = oldQuotaAvailable })
+	oldApply := applyProjectQuota
+	var recursiveCalls int
+	applyProjectQuota = func(dir string, projid uint32, limit string, recursive bool) error {
+		if recursive {
+			recursiveCalls++
+		}
+		return nil
+	}
+	t.Cleanup(func() { applyProjectQuota = oldApply })
+	oldSeam := onDiskQuotaBatch
+	var sizes []int
+	onDiskQuotaBatch = func(batchSize int) { sizes = append(sizes, batchSize) }
+	t.Cleanup(func() { onDiskQuotaBatch = oldSeam })
+
+	srv.measureGrainDisksAt(root)
+
+	require.Greater(t, len(sizes), 1, "the pass must commit more than one batch")
+	total := 0
+	for _, size := range sizes {
+		assert.LessOrEqual(t, size, diskQuotaWriteBatchSize)
+		assert.Greater(t, size, 0)
+		total += size
+	}
+	assert.Equal(t, n, total, "every grain appears in exactly one committed batch")
+	assert.Equal(t, n, recursiveCalls, "every grain got its first project quota assignment")
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	rows, err := tx.ListGrainDisks()
+	require.NoError(t, err)
+	require.Len(t, rows, n)
+	seenProjectIDs := make(map[int64]bool, n)
+	for _, rec := range rows {
+		assert.Equal(t, uint64(10), rec.DiskUsed, "grain %s", rec.ID)
+		assert.False(t, rec.DiskOverQuota, "grain %s", rec.ID)
+		assert.NotZero(t, rec.ProjectID, "grain %s must get a project id", rec.ID)
+		assert.False(t, seenProjectIDs[rec.ProjectID], "duplicate project id %d", rec.ProjectID)
+		seenProjectIDs[rec.ProjectID] = true
+	}
+}
+
+// TestDiskQuotaBatchFailureContinuesWithRemainingBatches covers M18-02 R1's
+// partial-progress rule: a failing batch is logged and rolled back, earlier
+// committed batches stay committed, and later batches still commit.
+func TestDiskQuotaBatchFailureContinuesWithRemainingBatches(t *testing.T) {
+	db, _ := openTestDBFile(t)
+	srv, _ := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+
+	root := t.TempDir()
+	const n = 250
+	ids := seedDiskQuotaGrains(t, db, root, n)
+	failID := types.GrainID("grain150") // second of three batches
+
+	oldQuotaAvailable := projectQuotaAvailable
+	projectQuotaAvailable = func(string) bool { return false }
+	t.Cleanup(func() { projectQuotaAvailable = oldQuotaAvailable })
+	oldSeam := onDiskQuotaBatch
+	var sizes []int
+	onDiskQuotaBatch = func(batchSize int) { sizes = append(sizes, batchSize) }
+	t.Cleanup(func() { onDiskQuotaBatch = oldSeam })
+	oldWrite := writeGrainDiskBatch
+	writeGrainDiskBatch = func(tx database.Tx, batch []database.GrainDiskUpdate) (map[types.GrainID]int64, error) {
+		for _, u := range batch {
+			if u.GrainID == failID {
+				return nil, errors.New("injected batch failure")
+			}
+		}
+		return tx.WriteGrainDiskBatch(batch)
+	}
+	t.Cleanup(func() { writeGrainDiskBatch = oldWrite })
+
+	srv.measureGrainDisksAt(root)
+
+	assert.Equal(t, []int{diskQuotaWriteBatchSize, n - 2*diskQuotaWriteBatchSize},
+		sizes, "only the committed batches are reported")
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	for i, id := range ids {
+		rec, err := tx.GrainDisk(id)
+		require.NoError(t, err)
+		switch {
+		case i < diskQuotaWriteBatchSize, i >= 2*diskQuotaWriteBatchSize:
+			assert.Equal(t, uint64(10), rec.DiskUsed, "committed batch row %s", id)
+		default:
+			assert.Zero(t, rec.DiskUsed, "rolled-back batch row %s", id)
+		}
+	}
 }

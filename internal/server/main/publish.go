@@ -433,24 +433,12 @@ func (s *server) handleUnpublishSite(w http.ResponseWriter, req *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// purgePublishedSitesBefore deletes revoked site rows older than cutoff. The
-// purge loop calls it with now - 30 days (R6).
+// purgePublishedSitesBefore deletes revoked site rows older than cutoff in
+// bounded batches (M18-02). The purge loop calls it with now - 30 days (R6).
 func (s *server) purgePublishedSitesBefore(cutoff time.Time) {
-	tx, err := s.db.BeginWrite()
-	if err != nil {
-		s.log.Error("purging published sites: begin", "error", err)
-		return
-	}
-	defer tx.Rollback()
-	n, err := tx.DeleteRevokedSitesBefore(cutoff)
-	if err != nil {
-		s.log.Error("purging published sites", "error", err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		s.log.Error("purging published sites: commit", "error", err)
-		return
-	}
+	n := s.purgeInBatches("published sites", func(tx database.Tx) (int64, error) {
+		return tx.DeleteRevokedSitesBeforeBatch(cutoff, purgeDeleteBatchSize)
+	})
 	if n > 0 {
 		s.log.Info("Purged revoked published sites", "count", n)
 	}

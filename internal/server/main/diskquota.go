@@ -37,11 +37,28 @@ func isReadOnlyMethod(method string) bool {
 	}
 }
 
+// diskQuotaWriteBatchSize is the most grains whose measurements one write
+// transaction stores (M18-02). The pass measures every grain outside any
+// transaction, then commits results in batches of at most this many rows so
+// the single writer lock is released between batches.
+const diskQuotaWriteBatchSize = 100
+
 // Seams so tests can exercise the project-quota path without a quota-capable
-// filesystem or the installed launcher. Production never reassigns these.
+// filesystem or the installed launcher, and can observe or inject batch
+// writes without timing. Production never reassigns these.
 var (
 	projectQuotaAvailable = diskquota.ProjectQuotaAvailable
 	applyProjectQuota     = container.ApplyProjectQuota
+
+	// onDiskQuotaBatch runs after each committed write batch, with the number
+	// of grain rows in it.
+	onDiskQuotaBatch = func(batchSize int) {}
+
+	// writeGrainDiskBatch stores one batch's rows inside the batch
+	// transaction; tests may wrap it to fail one batch.
+	writeGrainDiskBatch = func(tx database.Tx, batch []database.GrainDiskUpdate) (map[types.GrainID]int64, error) {
+		return tx.WriteGrainDiskBatch(batch)
+	}
 )
 
 // diskQuotaSetting returns the server-wide DISK_QUOTA_BYTES value, validated.
@@ -110,11 +127,20 @@ func resolveGrainDiskQuota(
 	return effectiveDiskQuota(rec.DiskQuota, def, grainID, lg)
 }
 
-// grainDiskUpdate is one measurement to store after a pass.
+// grainDiskUpdate is one measurement to store after a pass, plus the
+// filesystem project-quota work to apply once its batch has committed.
 type grainDiskUpdate struct {
 	id   types.GrainID
 	used uint64
 	over bool
+
+	// Filesystem project-quota work; always applied outside any transaction,
+	// after the batch that stored the row committed.
+	dir               string
+	limit             string
+	projectID         int64 // existing id when applyQuota is set
+	allocateProjectID bool
+	applyQuota        bool
 }
 
 // measureGrainDisks measures every grain under the current grains directory.
@@ -124,14 +150,20 @@ func (s *server) measureGrainDisks() {
 	s.measureGrainDisksAt(s.grainsDir())
 }
 
-// measureGrainDisksAt is the periodic size check (R2). It walks every grain's
-// sandbox off the request path, stores the measured bytes and whether the
-// grain is over its effective quota, and — when the filesystem supports
+// measureGrainDisksAt is the periodic size check (R2, M18-02). It walks every
+// grain's sandbox off the request path, stores the measured bytes and whether
+// the grain is over its effective quota, and — when the filesystem supports
 // project quotas — assigns a project id to grains that lack one and keeps
 // each grain's hard project quota limit current. Errors on one grain are
 // logged and do not stop the pass.
+//
+// Measurements are stored in batches of at most diskQuotaWriteBatchSize
+// grains, each batch in its own write transaction (with its project-id
+// allocations inside that same transaction), so the single writer lock is
+// released between batches and a failed batch does not discard earlier
+// committed ones.
 func (s *server) measureGrainDisksAt(root string) {
-	tx, err := s.db.BeginWrite()
+	tx, err := s.db.Begin()
 	if err != nil {
 		s.log.Error("disk quota pass: beginning transaction", "error", err)
 		return
@@ -158,68 +190,71 @@ func (s *server) measureGrainDisksAt(root string) {
 			s.log.Warn("measuring grain disk usage", "grainID", rec.ID, "error", err)
 			continue
 		}
-		over := diskquota.OverQuota(used, limit)
-		updates = append(updates, grainDiskUpdate{id: rec.ID, used: used, over: over})
+		u := grainDiskUpdate{
+			id:   rec.ID,
+			used: used,
+			over: diskquota.OverQuota(used, limit),
+		}
+		if quotaEnabled && dirExists {
+			u.dir = dir
+			u.limit = limit
+			if rec.ProjectID == 0 {
+				u.allocateProjectID = true
+			} else {
+				u.projectID = rec.ProjectID
+				u.applyQuota = true
+			}
+		}
+		updates = append(updates, u)
+	}
 
-		if !quotaEnabled || !dirExists {
+	for start, batchIdx := 0, 0; start < len(updates); start, batchIdx = start+diskQuotaWriteBatchSize, batchIdx+1 {
+		end := start + diskQuotaWriteBatchSize
+		if end > len(updates) {
+			end = len(updates)
+		}
+		batch := updates[start:end]
+		dbBatch := make([]database.GrainDiskUpdate, len(batch))
+		for i, u := range batch {
+			dbBatch[i] = database.GrainDiskUpdate{
+				GrainID:           u.id,
+				Used:              u.used,
+				OverQuota:         u.over,
+				AllocateProjectID: u.allocateProjectID,
+			}
+		}
+		var assigned map[types.GrainID]int64
+		err := database.RetryWrite(context.Background(), s.db, func(tx database.Tx) error {
+			ids, err := writeGrainDiskBatch(tx, dbBatch)
+			assigned = ids
+			return err
+		})
+		if err != nil {
+			s.log.Error("disk quota pass: storing batch",
+				"batch", batchIdx, "start", start, "size", len(batch), "error", err)
 			continue
 		}
-		projid := rec.ProjectID
-		if projid == 0 {
-			id, err := s.allocateGrainProjectID(rec.ID)
-			if err != nil {
-				s.log.Warn("allocating grain project id", "grainID", rec.ID, "error", err)
-				continue
+		for _, u := range batch {
+			switch {
+			case u.allocateProjectID:
+				projid, ok := assigned[u.id]
+				if !ok {
+					continue
+				}
+				// First assignment: tag existing files and directories too.
+				if err := applyProjectQuota(u.dir, uint32(projid), u.limit, true); err != nil {
+					s.log.Warn("assigning grain project quota",
+						"grainID", u.id, "projectId", projid, "error", err)
+				}
+			case u.applyQuota:
+				if err := applyProjectQuota(u.dir, uint32(u.projectID), u.limit, false); err != nil {
+					s.log.Warn("updating grain project quota",
+						"grainID", u.id, "projectId", u.projectID, "error", err)
+				}
 			}
-			projid = id
-			// First assignment: tag existing files and directories too.
-			if err := applyProjectQuota(dir, uint32(projid), limit, true); err != nil {
-				s.log.Warn("assigning grain project quota",
-					"grainID", rec.ID, "projectId", projid, "error", err)
-			}
-			continue
 		}
-		if err := applyProjectQuota(dir, uint32(projid), limit, false); err != nil {
-			s.log.Warn("updating grain project quota",
-				"grainID", rec.ID, "projectId", projid, "error", err)
-		}
+		onDiskQuotaBatch(len(batch))
 	}
-
-	if len(updates) == 0 {
-		return
-	}
-	tx, err = s.db.BeginWrite()
-	if err != nil {
-		s.log.Error("disk quota pass: beginning update transaction", "error", err)
-		return
-	}
-	defer tx.Rollback()
-	for _, u := range updates {
-		if err := tx.SetGrainDiskUsage(u.id, u.used, u.over); err != nil {
-			s.log.Error("storing grain disk measurement", "grainID", u.id, "error", err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		s.log.Error("disk quota pass: commit", "error", err)
-	}
-}
-
-// allocateGrainProjectID assigns and persists the next free filesystem
-// project quota id for a grain.
-func (s *server) allocateGrainProjectID(grainID types.GrainID) (int64, error) {
-	tx, err := s.db.BeginWrite()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	id, err := tx.AllocateGrainProjectID(grainID)
-	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	return id, nil
 }
 
 // diskQuotaLoop runs the periodic size check until ctx is canceled (R2). The

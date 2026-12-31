@@ -12,6 +12,13 @@
 // failing a deferred transaction's read-to-write upgrade. In-memory databases
 // stay on the rollback journal with one connection, because each connection to
 // ":memory:" is a separate database.
+//
+// Transaction granularity rule (M18-02): periodic, repeatable maintenance work
+// (disk-usage measurements, retention deletes) writes in bounded batches, each
+// in its own short write transaction, so the single writer lock is released
+// between batches and partial progress survives a failure. Externally visible
+// atomic mutations (the legacy importer, account merge/convert) deliberately
+// stay one transaction, because callers observe all-or-nothing behavior.
 package database
 
 import (

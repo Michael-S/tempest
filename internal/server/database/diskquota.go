@@ -89,6 +89,36 @@ func (tx Tx) SetGrainDiskUsage(grainID types.GrainID, used uint64, overQuota boo
 	return nil
 }
 
+// GrainDiskUpdate is one grain's measured disk state for a batch write.
+type GrainDiskUpdate struct {
+	GrainID           types.GrainID
+	Used              uint64
+	OverQuota         bool
+	AllocateProjectID bool
+}
+
+// WriteGrainDiskBatch stores one batch of disk-usage measurements in the given
+// transaction (M18-02). For an update with AllocateProjectID set, it allocates
+// the next free project quota id in the same transaction and returns the ids
+// keyed by grain id, so callers need no nested transaction per grain. The
+// caller commits; any error rolls the whole batch back.
+func (tx Tx) WriteGrainDiskBatch(updates []GrainDiskUpdate) (map[types.GrainID]int64, error) {
+	allocated := make(map[types.GrainID]int64)
+	for _, u := range updates {
+		if err := tx.SetGrainDiskUsage(u.GrainID, u.Used, u.OverQuota); err != nil {
+			return nil, err
+		}
+		if u.AllocateProjectID {
+			id, err := tx.AllocateGrainProjectID(u.GrainID)
+			if err != nil {
+				return nil, err
+			}
+			allocated[u.GrainID] = id
+		}
+	}
+	return allocated, nil
+}
+
 // SetGrainDiskQuota stores a per-grain disk quota override. An empty string
 // stores NULL (clears the override, reverting to DISK_QUOTA_BYTES).
 func (tx Tx) SetGrainDiskQuota(grainID types.GrainID, quota string) error {

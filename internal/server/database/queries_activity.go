@@ -214,9 +214,33 @@ func (tx Tx) MarkActivityRead(accountID types.AccountID, ids []int64, now time.T
 	return int(n), nil
 }
 
-// DeleteActivityBefore deletes activity created strictly before cutoff and
-// returns how many rows went. The 90-day retention purge (M4-06a R6) calls it
-// from the same loop that expires trash and sessions.
+// DeleteActivityBeforeBatch deletes at most limit activity rows created
+// strictly before cutoff and returns how many went (M18-02). The 90-day
+// retention purge loops it, one transaction per batch, to bound how long the
+// single writer lock is held. A limit <= 0 deletes nothing.
+func (tx Tx) DeleteActivityBeforeBatch(cutoff time.Time, limit int) (int, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	res, err := tx.sqlTx.Exec(
+		`DELETE FROM activity WHERE rowid IN
+			(SELECT rowid FROM activity WHERE createdAt < ? LIMIT ?)`,
+		cutoff.Unix(), limit,
+	)
+	if err != nil {
+		return 0, exc.WrapError("DeleteActivityBeforeBatch", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, exc.WrapError("DeleteActivityBeforeBatch: rows affected", err)
+	}
+	return int(n), nil
+}
+
+// DeleteActivityBefore deletes all activity created strictly before cutoff in
+// one unbounded statement and returns how many rows went. Kept for callers
+// and tests that want one shot; periodic maintenance uses
+// DeleteActivityBeforeBatch instead (M18-02).
 func (tx Tx) DeleteActivityBefore(cutoff time.Time) (int, error) {
 	res, err := tx.sqlTx.Exec(
 		`DELETE FROM activity WHERE createdAt < ?`, cutoff.Unix(),

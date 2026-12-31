@@ -2139,8 +2139,12 @@ func (s *server) auditTransfer(actor types.AccountID, action, target, detail str
 
 // expireAndCleanupTransfers runs from the purge loop: it marks outgoing tokens
 // past their expiry expired and deletes old finished transfer rows (with their
-// grain rows). Errors are logged and the loop continues.
+// grain rows) in bounded batches (M18-02). Errors are logged and the loop
+// continues.
 func (s *server) expireAndCleanupTransfers(now time.Time) {
+	// Expiring is a single status UPDATE over active outgoing tokens (the
+	// active working set), not an unbounded history delete, so it stays one
+	// transaction.
 	tx, err := s.db.BeginWrite()
 	if err != nil {
 		s.log.Error("purging transfers: begin", "error", err)
@@ -2152,11 +2156,6 @@ func (s *server) expireAndCleanupTransfers(now time.Time) {
 		s.log.Error("expiring transfers", "error", err)
 		return
 	}
-	deleted, err := tx.DeleteFinishedTransfersBefore(now.Add(-transferCompletedRetention))
-	if err != nil {
-		s.log.Error("purging finished transfers", "error", err)
-		return
-	}
 	if err := tx.Commit(); err != nil {
 		s.log.Error("purging transfers: commit", "error", err)
 		return
@@ -2164,6 +2163,11 @@ func (s *server) expireAndCleanupTransfers(now time.Time) {
 	if expired > 0 {
 		s.log.Info("Expired outgoing transfer tokens", "count", expired)
 	}
+
+	cutoff := now.Add(-transferCompletedRetention)
+	deleted := s.purgeInBatches("transfers", func(tx database.Tx) (int64, error) {
+		return tx.DeleteFinishedTransfersBeforeBatch(cutoff, purgeDeleteBatchSize)
+	})
 	if deleted > 0 {
 		s.log.Info("Purged finished transfers", "count", deleted)
 	}

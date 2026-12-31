@@ -2,6 +2,7 @@ package servermain
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -207,4 +208,132 @@ func TestDeletePermanentlyController(t *testing.T) {
 		context.Background(), external.UiView_Controller_deletePermanently{},
 	))
 	assertGrainGone(t, db, grainDir)
+}
+
+// TestPurgeActivityDeletesInBoundedBatches covers M18-02 R2 for activity: a
+// backlog larger than purgeDeleteBatchSize drains across more than one
+// committed transaction, expired rows are gone, and recent rows remain.
+func TestPurgeActivityDeletesInBoundedBatches(t *testing.T) {
+	db, _ := openTestDBFile(t)
+	seedGrain(t, db, "id_alice", "id_bob")
+	grantGrain(t, db, "id_bob", []bool{true})
+
+	now := time.Now()
+	const oldRows = purgeDeleteBatchSize + 1
+	tx, err := db.BeginWrite()
+	require.NoError(t, err)
+	oldAt := now.Add(-activityRetention - time.Hour)
+	for i := 0; i < oldRows; i++ {
+		require.NoError(t, tx.InsertActivity(database.NewActivity{
+			GrainID:   "grain123",
+			AccountID: "id_bob",
+			Title:     "old",
+			CreatedAt: oldAt,
+		}))
+	}
+	for i := 0; i < 2; i++ {
+		require.NoError(t, tx.InsertActivity(database.NewActivity{
+			GrainID:   "grain123",
+			AccountID: "id_bob",
+			Title:     "recent",
+			CreatedAt: now.Add(-time.Hour),
+		}))
+	}
+	require.NoError(t, tx.Commit())
+
+	oldSeam := onPurgeBatch
+	var activityBatches []int64
+	onPurgeBatch = func(kind string, deleted int64) {
+		if kind == "activity" {
+			activityBatches = append(activityBatches, deleted)
+		}
+	}
+	t.Cleanup(func() { onPurgeBatch = oldSeam })
+
+	srv, _ := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+	srv.purgeActivityBefore(now.Add(-activityRetention))
+
+	require.Greater(t, len(activityBatches), 1,
+		"a backlog over the batch size must take more than one transaction")
+	var deleted int64
+	for _, n := range activityBatches {
+		assert.LessOrEqual(t, n, int64(purgeDeleteBatchSize))
+		deleted += n
+	}
+	assert.Equal(t, int64(oldRows), deleted)
+
+	tx, err = db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	remaining, err := tx.UnreadActivityCount("id_bob")
+	require.NoError(t, err)
+	assert.Equal(t, 2, remaining, "recent activity rows remain")
+}
+
+// TestPurgeSessionsDeletesInBoundedBatches covers M18-02 R2 for sessions: an
+// expired-revocation backlog drains in bounded transactions while live and
+// recent-revoked rows stay.
+func TestPurgeSessionsDeletesInBoundedBatches(t *testing.T) {
+	db, _ := openTestDBFile(t)
+	now := time.Now()
+	const oldRows = purgeDeleteBatchSize + 1
+
+	tx, err := db.BeginWrite()
+	require.NoError(t, err)
+	addTestAccount(t, tx, "id_alice")
+	revokedAt := now.Add(-sessionPurgeRetention - time.Hour)
+	mk := func(id string, at time.Time) {
+		require.NoError(t, tx.CreateSession(database.Session{
+			ID: id, AccountID: "id_alice",
+			CreatedAt:  now.Add(-90 * 24 * time.Hour),
+			LastSeenAt: now.Add(-60 * 24 * time.Hour),
+		}))
+		ok, err := tx.RevokeSession(id, "id_alice", at)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	for i := 0; i < oldRows; i++ {
+		mk(fmt.Sprintf("old-%d", i), revokedAt)
+	}
+	mk("recent-revoked", now.Add(-sessionPurgeRetention+time.Hour))
+	require.NoError(t, tx.CreateSession(database.Session{
+		ID: "live", AccountID: "id_alice",
+		CreatedAt: now, LastSeenAt: now,
+	}))
+	require.NoError(t, tx.Commit())
+
+	oldSeam := onPurgeBatch
+	var sessionBatches []int64
+	onPurgeBatch = func(kind string, deleted int64) {
+		if kind == "sessions" {
+			sessionBatches = append(sessionBatches, deleted)
+		}
+	}
+	t.Cleanup(func() { onPurgeBatch = oldSeam })
+
+	srv, _ := newTestServer(t, db)
+	t.Cleanup(srv.Release)
+	srv.purgeSessionsBefore(now.Add(-sessionPurgeRetention))
+
+	require.Greater(t, len(sessionBatches), 1,
+		"a backlog over the batch size must take more than one transaction")
+	var deleted int64
+	for _, n := range sessionBatches {
+		assert.LessOrEqual(t, n, int64(purgeDeleteBatchSize))
+		deleted += n
+	}
+	assert.Equal(t, int64(oldRows), deleted)
+
+	tx, err = db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	live, err := tx.ListSessions("id_alice")
+	require.NoError(t, err)
+	require.Len(t, live, 1)
+	assert.Equal(t, "live", live[0].ID, "a live session is never purged")
+	_, err = tx.SessionByID("recent-revoked")
+	assert.NoError(t, err, "a recent revoke is kept for the audit trail")
+	_, err = tx.SessionByID("old-0")
+	assert.ErrorIs(t, err, database.ErrNoSuchSession)
 }

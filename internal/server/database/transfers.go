@@ -12,6 +12,7 @@ package database
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"capnproto.org/go/capnp/v3/exc"
@@ -556,10 +557,65 @@ func (tx Tx) ExpireOutgoingTransfers(now time.Time) (int64, error) {
 	return n, exc.WrapError("ExpireOutgoingTransfers", err)
 }
 
-// DeleteFinishedTransfersBefore deletes terminal transfers older than cutoff
-// (by completion/cancellation time, else creation time), with their grain
-// rows. Active transfers are never deleted. It returns the number of transfer
-// rows removed.
+// DeleteFinishedTransfersBeforeBatch deletes at most limit terminal transfers
+// older than cutoff (by completion/cancellation time, else creation time),
+// with their transferGrains rows (M18-02). Active transfers are never deleted.
+// It returns the number of transfer rows removed. A limit <= 0 deletes
+// nothing.
+func (tx Tx) DeleteFinishedTransfersBeforeBatch(cutoff time.Time, limit int) (int64, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	const terminal = `status IN ('completed', 'failed', 'cancelled', 'expired')
+		AND COALESCE(completedAt, cancelledAt, createdAt) < ?`
+	rows, err := tx.sqlTx.Query(
+		`SELECT id FROM transfers WHERE `+terminal+` LIMIT ?`,
+		cutoff.Unix(), limit,
+	)
+	if err != nil {
+		return 0, exc.WrapError("DeleteFinishedTransfersBeforeBatch: ids", err)
+	}
+	var ids []any
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return 0, exc.WrapError("DeleteFinishedTransfersBeforeBatch: ids", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, exc.WrapError("DeleteFinishedTransfersBeforeBatch: ids", err)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, exc.WrapError("DeleteFinishedTransfersBeforeBatch: ids", err)
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	placeholders := strings.Repeat("?,", len(ids)-1) + "?"
+	args := append([]any{}, ids...)
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM transferGrains WHERE transferId IN (`+placeholders+`)`,
+		args...,
+	); err != nil {
+		return 0, exc.WrapError("DeleteFinishedTransfersBeforeBatch: grains", err)
+	}
+	if _, err := tx.sqlTx.Exec(
+		`DELETE FROM transfers WHERE id IN (`+placeholders+`)`,
+		append([]any{}, ids...)...,
+	); err != nil {
+		return 0, exc.WrapError("DeleteFinishedTransfersBeforeBatch", err)
+	}
+	return int64(len(ids)), nil
+}
+
+// DeleteFinishedTransfersBefore deletes all terminal transfers older than
+// cutoff (by completion/cancellation time, else creation time), with their
+// grain rows, in one unbounded transaction. Kept for callers and tests that
+// want one shot; periodic maintenance uses DeleteFinishedTransfersBeforeBatch
+// instead (M18-02).
 func (tx Tx) DeleteFinishedTransfersBefore(cutoff time.Time) (int64, error) {
 	const terminal = `status IN ('completed', 'failed', 'cancelled', 'expired')
 		AND COALESCE(completedAt, cancelledAt, createdAt) < ?`
