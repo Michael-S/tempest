@@ -223,7 +223,7 @@ name; look the table up in the migration that creates it.
 | `M17-29` | implemented |
 | `M18-01` | implemented |
 | `M18-02` | implemented |
-| `M18-03` | planned |
+| `M18-03` | implemented |
 | `M18-04` | planned |
 | `M18-05` | planned |
 | `M18-06` | planned |
@@ -3667,7 +3667,7 @@ Ordering notes:
   `doc/sharing.md` and `doc/roadmap.md` were updated in the code commit;
   **`M17-17` followed it (below); `M17-18` followed it (implemented below);
   `M17-19` followed it (implemented below); `M17-20` followed it (implemented
-  below); `M17-24` followed and is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` closed M17 (below); `M18-01` is implemented (below); `M18-02` is implemented (below); `M18-03` is next in plan order.**
+  below); `M17-24` followed and is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` closed M17 (below); `M18-01` is implemented (below); `M18-02` is implemented (below); `M18-04` is next in plan order.**
   See `M17-16`'s Implementation notes.
 - `M17-17` (multi-view keyring model) is implemented and was next in plan order
   once `M17-16` merged. Migration 25 adds `grainId`, `objectId`, `viewTitle`,
@@ -3692,7 +3692,7 @@ Ordering notes:
   Next free migration version is **27**; `M17-18` followed it (implemented
   below); `M17-19` followed it (implemented below); `M17-20` followed it
   (implemented below); `M17-24` followed and is implemented (below);
-  `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` closed M17 (below); `M18-01` is implemented (below); `M18-02` is implemented (below); `M18-03` is next in plan order.
+  `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` closed M17 (below); `M18-01` is implemented (below); `M18-02` is implemented (below); `M18-04` is next in plan order.
 - `M17-18` (multi-view shell list and sharing UI) is implemented and was next in
   plan order once `M17-17` merged. `cookie.GrainSession.viewId @5` carries a
   saved view id; `GET /shell/api/grains` keeps `grains`/`trashed` and adds
@@ -3772,7 +3772,7 @@ Ordering notes:
   `doc/configure.md` and `env.sh.example` were updated in the code commit.
   Next free migration version is **27**; `M17-20` followed it (implemented
   below); `M17-23` followed it (implemented below); `M17-24` followed and is
-  implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` closed M17 (below); `M18-01` is implemented (below); `M18-02` is implemented (below); `M18-03` is next in plan order.
+  implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` closed M17 (below); `M18-01` is implemented (below); `M18-02` is implemented (below); `M18-04` is next in plan order.
 - M17-19 resolved choices (formerly in `design_choices.md`, now folded into
   `M17-19-api-session-and-webkey-compatibility.md`; the handoff was applied and
   deleted), all using the recorded recommendations: (1) implement Sandstorm's
@@ -3871,7 +3871,7 @@ Ordering notes:
   migration version stays **27**. `doc/develop/packaging.md`, `doc/install.md`,
   `doc/develop/testing.md`, `doc/develop/ci.md` and `doc/roadmap.md` were
   updated. **`M17-23` followed it (implemented below); `M17-24` followed and
-  is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` closed M17 (below); **`M18-01` is implemented (below); `M18-02` is implemented (below); `M18-03` is next in plan order** (`Depends on: M18-01`; implemented).
+  is implemented (below); `M17-25` followed and is implemented (below); `M17-27` followed and is implemented (below); `M17-29` closed M17 (below); **`M18-01` is implemented (below); `M18-02` is implemented (below); `M18-04` is next in plan order** (`Depends on: M18-02`; implemented).
 - `M17-23` (spk dev, publish, and app-index query) is implemented.
   `pkg/exp/spk/dev.go` adds the local dev runner behind `spk dev`: it resolves the manifest
   command's sandstorm-http-bridge wrapper, refuses executable paths outside the
@@ -3984,8 +3984,8 @@ Ordering notes:
   install/upgrade is still systemd-only (recorded in the docs); `M17-27`
   followed and added the sysvinit/OpenRC service abstraction and
   `tempest install-service`. **`M17-29` closed M17 (below); `M18-01` is
-  implemented (below); `M18-02` is implemented (below); `M18-03` is next in plan order** (`Depends on:
-  M18-01`; implemented). See `M17-26`'s Implementation notes.
+  implemented (below); `M18-02` is implemented (below); `M18-04` is next in plan order** (`Depends on:
+  M18-02`; implemented). See `M17-26`'s Implementation notes.
 - `M17-27` (alternative init and service management) is implemented.
   `cmd/tempest/service.go` adds the `initService` abstraction with systemd,
   sysvinit, OpenRC and no-service implementations: selection prefers systemd
@@ -4020,7 +4020,7 @@ Ordering notes:
   `tempest update`/bundle `--upgrade` remain systemd-only (documented).
   `make build`, `./scripts/run-tests.sh` and `./scripts/doc-check.sh` pass.
   **`M17-29` closed M17 (below); `M18-01` is implemented (below); `M18-02` is
-  implemented (below); `M18-03` is next in plan order** (`Depends on: M18-01`;
+  implemented (below); `M18-04` is next in plan order** (`Depends on: M18-01`;
   implemented). See `M17-27`'s Implementation notes.
 - `M17-28` (ARM64 sandbox support) is implemented and was next in plan order
   once `M17-27` merged. `c/filter-common.h` holds the shared seccomp policy
@@ -4058,7 +4058,7 @@ Ordering notes:
   `~/Documents/projects/tempest_plan.md` and this index against the tree; all
   `M17-01`..`M17-28` are implemented. No production code or schema change;
   next free migration version stays **27**. **`M18-01` is implemented
-  (below); `M18-02` is implemented (below); `M18-03` is next in plan order** (`Depends on: M18-01`;
+  (below); `M18-02` is implemented (below); `M18-04` is next in plan order** (`Depends on: M18-01`;
   implemented).
 - Inbound mail is split into data, delivery, and UI; `M17-04`, `M17-05` and
   `M17-06` are merged, so the inbound-mail surfaces are complete.
@@ -4175,9 +4175,8 @@ Ordering notes:
   retry API the later steps build on (M18-02 uses `BeginWriteTx` for batches;
   M18-05 instruments those transaction paths; M18-06 gates the resulting
   driver surface). M18-03 and M18-05 depend only on M18-01, so they can run
-  in parallel if needed, but M18-03's migration-number note (`next free
-  migration version is 27`) must be maintained by whichever implementation
-  runs first.
+  in parallel if needed. `M18-03` added migration 27 (indexes only), so the
+  next free migration version is now **28**.
 - Out of scope for M18: switching engines (MongoDB or PostgreSQL), adding a
   replication/HA layer, changing the `:memory:` test setup, adding retention
   setting knobs to `capnp/settings.capnp`, or adding an HTTP metrics
@@ -4196,13 +4195,13 @@ Ordering notes:
   and e2e harness use the immediate path; read-only transactions stay
   deferred. The full conversion audit and the database migration-runner note
   are in the step's Implementation notes. No schema change: next free
-  migration version stays **27**. New tests are
+  migration version is **28** (after `M18-03`'s migration 27). New tests are
   `TestBeginWriteTxAcquiresWriteLockBeforeRead`,
   `TestRetryWriteRetriesBusyAndStopsOnContextCancel`,
   `TestRetryWriteDoesNotRetryNonBusyError`,
   `TestBeginWriteTxOnMemoryDatabase`,
   `TestStoreSavedObjectConcurrentSavesReturnSameToken`, plus `TestIsBusy` and
-  `TestSQLiteDSNWriterKeepsSettings`. Next step in plan order is `M18-03`.
+  `TestSQLiteDSNWriterKeepsSettings`. Next step in plan order is `M18-04`.
 - `M18-02` (bounded bulk write transactions) is implemented. Periodic
   maintenance writes now commit in bounded batches, each in its own
   `RetryWrite`/`BeginWriteTx` transaction: the disk-quota pass stores at most
@@ -4218,7 +4217,7 @@ Ordering notes:
   transfer expiry `UPDATE` stays one transaction. Legacy import and account
   merge remain single-transaction; the rule is in the database package doc
   comment (`doc/develop/database.md` comes with `M18-06`). No schema change:
-  next free migration version stays **27**. New tests are
+  next free migration version is **28** (after `M18-03`'s migration 27). New tests are
   `TestWriteGrainDiskBatch`,
   `TestDeleteActivityBeforeBatchRespectsLimitAndCutoff`,
   `TestDeleteSessionsRevokedBeforeBatch`, `TestDeleteRevokedSitesBeforeBatch`,
@@ -4227,7 +4226,24 @@ Ordering notes:
   `TestDiskQuotaBatchFailureContinuesWithRemainingBatches`,
   `TestPurgeActivityDeletesInBoundedBatches` and
   `TestPurgeSessionsDeletesInBoundedBatches`; RED proven by four mutations.
-  Next step in plan order is `M18-03`.
+  Next step in plan order is `M18-04`.
+- `M18-03` (missing indexes and query-plan gate) is implemented. Migration
+  27 creates `grains_owner(ownerId, id)`, partial
+  `grains_deletedAt(deletedAt) WHERE deletedAt IS NOT NULL`,
+  `activity_grain(grainId)`, `scheduledJobs_grain(grainId)` and
+  `sturdyRefs_grain(grainId)`. Schema version on fresh and upgraded databases
+  is 27; the next free migration version is **28**. `query_plan_test.go`
+  seeds 600 rows per table, runs `ANALYZE` on the temp database, and asserts
+  the admin owner queries, the trash-purge scan, the activity/scheduledJobs
+  deletes and the sturdyRefs by-grain lookups use their indexes without a
+  table `SCAN` or `TEMP B-TREE`; `migrations_test.go` covers the fresh v27
+  schema and the v26-upgrade/idempotency path. RED proven by removing each of
+  the five `CREATE INDEX` statements in turn. Deviation: the real
+  grain-deletion `DELETE FROM sturdyRefs WHERE grainId = ? OR (ownerType =
+  'grain' AND owner = ?)` still scans (the OR's owner branch is unindexable
+  and the partial unique index needs `objectId IS NOT NULL`), so the test
+  asserts the index-using sturdyRefs forms and the query is unchanged. See
+  the step's Implementation notes. Next step in plan order is `M18-04`.
 
 ## Step file template
 

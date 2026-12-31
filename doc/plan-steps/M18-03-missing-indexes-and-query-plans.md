@@ -5,7 +5,7 @@ Plan item: M18.3
 Depends on: M18-01
 Blocks: M18-04
 Size: 1-2 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -155,6 +155,42 @@ make build
 - Every R2 query plan assertion names an index rather than a full table
   scan.
 - 00-index notes record next free migration version 28.
+
+## Implementation notes
+
+- Implemented as specified. Migration 27 (`migrations.go:65`,
+  `upgradeQueryIndexes` at `migrations.go:67-102`) creates `grains_owner`,
+  `grains_deletedAt`, `activity_grain`, `scheduledJobs_grain` and
+  `sturdyRefs_grain` with `CREATE INDEX IF NOT EXISTS`. The v1 DDL and earlier
+  migrations are untouched. Fresh databases reach version 27; a v26 database
+  is upgraded once and repeated `Migrate` calls (and a direct rerun of
+  `upgradeQueryIndexes`) are no-ops. Next free migration version is **28**.
+- The schema comment for the new query patterns is the doc comment on
+  `upgradeQueryIndexes` (`migrations.go:67-85`), which explains each index's
+  owner query, partial predicate and why the partial `sturdyrefs_grain_object`
+  index cannot serve the grain-deletion statements.
+- Tests: `TestMigration27AddsIndexesOnFreshDatabase` and
+  `TestMigration27UpgradesV26DatabaseAndIsIdempotent` in
+  `migrations_test.go`; `TestQueryPlanUsesOwnerIndexForAdminGrainQueries`,
+  `TestQueryPlanUsesDeletedAtIndexForTrashPurge` and
+  `TestQueryPlanUsesGrainIndexesForGrainDeletion` in `query_plan_test.go`.
+  The plan test seeds 600 rows per table, runs `ANALYZE` on the temp database
+  only, and asserts the plan detail contains the index name and not a
+  `SCAN <table>` or `TEMP B-TREE` for the filtered table. RED was proven for
+  all five index DDL statements: removing each `CREATE INDEX` line in turn
+  fails the migration tests and the matching plan test.
+- Deviation 1 (sturdyRefs delete plan): the real grain-deletion statement
+  `DELETE FROM sturdyRefs WHERE grainId = ? OR (ownerType = 'grain' AND
+  owner = ?)` (`queries_grains.go:296`) still plans as `SCAN sturdyRefs`:
+  SQLite cannot combine an indexed `grainId` branch with the unindexable
+  `ownerType`/`owner` branch under one OR, and the partial
+  `sturdyrefs_grain_object` index cannot serve the second branch because its
+  `WHERE` clause requires `objectId IS NOT NULL`. Per R4 the query is left
+  unchanged, and the R2 assertion uses the index-using sturdyRefs forms
+  instead (`SELECT sha256 FROM sturdyRefs WHERE grainId = ?` and the keyring
+  lookup `WHERE grainId = ? AND objectId = ?`), both of which plan with
+  `SEARCH sturdyRefs USING INDEX sturdyRefs_grain`. The test subcase names
+  reflect this (`sturdyRefs lookup by grain`, `keyring sturdyRefs lookup`).
 
 ## Pitfalls
 
