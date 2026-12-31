@@ -5,7 +5,7 @@ Plan item: M18.2
 Depends on: M18-01
 Blocks: M18-04, M18-05
 Size: 2-3 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -196,3 +196,84 @@ make build
   so an operator can see partial progress.
 - `rowid` is available on both tables (they are ordinary rowid tables), but
   check any `WITHOUT ROWID` table before converting its delete to this form.
+
+## Implementation notes
+
+Implemented. No database schema change: `import.go`, `M7-05a` and the next free
+migration version (27) are untouched.
+
+- **Database helpers.** `internal/server/database/diskquota.go` adds
+  `GrainDiskUpdate` and `WriteGrainDiskBatch(updates)` which stores usage rows
+  and, for updates with `AllocateProjectID`, calls the existing
+  `AllocateGrainProjectID` inside the same `Tx` and returns the assigned ids
+  keyed by grain id (no nested transaction per grain). `queries_activity.go`,
+  `queries_sessions.go`, `publish.go` and `transfers.go` add
+  `DeleteActivityBeforeBatch`, `DeleteSessionsRevokedBeforeBatch`,
+  `DeleteRevokedSitesBeforeBatch` and `DeleteFinishedTransfersBeforeBatch`,
+  each with a `limit <= 0` guard and the rowid-subquery `LIMIT` form; the
+  finished-transfer batch selects the transfer ids first and deletes
+  `transferGrains` and `transfers` for exactly that id set. The existing
+  unbounded helpers (`DeleteActivityBefore`, `DeleteSessionsRevokedBefore`,
+  `DeleteRevokedSitesBefore`, `DeleteFinishedTransfersBefore`) remain for
+  one-shot callers/tests.
+- **Disk-quota pass.** `internal/server/main/diskquota.go` defines
+  `diskQuotaWriteBatchSize = 100`, the `onDiskQuotaBatch(batchSize)` seam
+  (called after each committed batch) and the test-only
+  `writeGrainDiskBatch` seam (defaults to `Tx.WriteGrainDiskBatch`). The
+  pass lists grains in a read transaction, measures every grain outside any
+  transaction, then commits rows in batches with
+  `database.RetryWrite(ctx, db, ...)` (`BeginWriteTx`); a failed batch is
+  logged with batch index/start/size and skipped, later batches still commit.
+  Filesystem project-quota work (`applyProjectQuota`, recursive on first
+  assignment) runs after the batch commits, using the ids returned by the
+  transaction. `server.allocateGrainProjectID` (the per-grain nested write
+  transaction) was removed.
+- **Retention purge.** `internal/server/main/purge.go` defines
+  `purgeDeleteBatchSize = 1000` and `purgeInBatches(name, del)`, which loops
+  `del` in `database.RetryWrite` transactions until a batch deletes fewer than
+  the limit, accumulating and logging the total; a batch error logs the purge
+  name, batch index and rows deleted so far and stops that pass while earlier
+  committed batches remain. The `onPurgeBatch(kind, deleted)` seam (test-only)
+  runs after every committed batch. `purgeSessionsBefore`, `purgeActivityBefore`,
+  `purgePublishedSitesBefore` and the finished-transfer cleanup in
+  `expireAndCleanupTransfers` all use it. Test names:
+  `TestWriteGrainDiskBatch`, `TestDeleteActivityBeforeBatchRespectsLimitAndCutoff`,
+  `TestDeleteSessionsRevokedBeforeBatch`, `TestDeleteRevokedSitesBeforeBatch`,
+  `TestDeleteFinishedTransfersBeforeBatch`,
+  `TestMeasureGrainDisksWritesInBoundedBatches`,
+  `TestDiskQuotaBatchFailureContinuesWithRemainingBatches`,
+  `TestPurgeActivityDeletesInBoundedBatches`,
+  `TestPurgeSessionsDeletesInBoundedBatches`. RED proven by four mutations:
+  batch size 10000, stop-on-batch-error (`return` instead of `continue`),
+  break the purge loop after one batch, and ignore the activity delete LIMIT.
+- **Delete audit (R2).** `purgePublishedSitesBefore` and the finished-transfer
+  history delete were both unbounded single-statement deletes and are now
+  batched through `purgeInBatches`. `ExpireOutgoingTransfers` remains one
+  `UPDATE` in its own transaction (it touches only active outgoing tokens, not
+  a growing history) and now commits before the batched history delete, so
+  expiry and history deletion are no longer one transaction — observable state
+  is unchanged (TestExpired... transfer tests and `TestRevokedSiteIs404` still
+  pass).
+- **Atomic work (R3).** No code change: `legacy/import.go` still runs its
+  single transaction and verification pass (`TestVerificationMismatchFailsImport`
+  asserts a mismatch rolls everything back with no row inserted), and account
+  merge (`MergeAccountResources`) still runs in the caller's single transaction
+  (`TestMergeHandlesAllAccountForeignKeys`, `TestPublishedSiteCollisionConflict`
+  and `TestConvertValidationErrors` cover it). No separate
+  `TestImportAndConvertRemainSingleTransaction` was added; those existing tests
+  are the all-or-nothing check. The transaction-granularity rule is documented
+  in the `internal/server/database` package doc comment (R3's
+  `doc/develop/database.md` is added later by `M18-06`).
+- **Deviations.** (1) R1 asked for a project-id method "within the given `Tx`,
+  or a batched variant": `WriteGrainDiskBatch` is that batched variant and
+  delegates to the existing `AllocateGrainProjectID` Tx method. (2) Project
+  quota application moved from measurement time to after the batch commit;
+  a failed batch now also rolls back its row updates (all-or-nothing per
+  batch), which is the intended bounded-write semantics. (3) `onPurgeBatch` is
+  an extra test seam not named in R2, used to count committed purge
+  transactions without timing.
+- **Verification.** DoD commands pass: `go test ./internal/server/database/...
+  -count=1`, `go test ./internal/server/main -run
+  'TestMeasureGrainDisks|TestDiskQuota|TestPurge' -count=1`, `make build`,
+  `./scripts/run-tests.sh -count=1 -timeout 30m` (all packages ok, exit 0), and
+  `./scripts/doc-check.sh` (OK). Next step in plan order is `M18-03`.

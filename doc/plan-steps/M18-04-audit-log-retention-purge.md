@@ -22,9 +22,13 @@ bound on a long-lived instance, slowing writes, backups and audits. It is
 never imported from Sandstorm (`doc/migrate-from-sandstorm.md` notes it
 starts empty), so its rows are entirely Tempest-generated.
 
-M18-02 adds bounded delete helpers and the batch-delete pattern; this step
-follows that pattern so an audit purge cannot hold the write lock over a
-large delete.
+`M18-02` added the bounded delete helpers (`DeleteActivityBeforeBatch`,
+`DeleteSessionsRevokedBeforeBatch`, `DeleteRevokedSitesBeforeBatch`,
+`DeleteFinishedTransfersBeforeBatch`), the `purgeInBatches` loop and shared
+`purgeDeleteBatchSize` = 1000 constant, the `onPurgeBatch` seam, and the
+rowid-subquery `LIMIT` pattern; this step follows that pattern (and reuses
+`purgeInBatches`) so an audit purge cannot hold the write lock over a large
+delete.
 
 Line numbers are as of commit `09a73b8`.
 
@@ -55,13 +59,17 @@ R2. Add a bounded delete query in `internal/server/database/queries_admin.go`
    `auditLog_at` as the supporting index.
 
 R3. Add `func (s *server) purgeAuditLogBefore(cutoff time.Time)` in
-   `internal/server/main/purge.go` (or `audit.go`): loop the batched delete
-   helper with the M18-02 batch size, opening one write transaction per
-   batch (use the M18-01 write-transaction helper), accumulating the count;
-   on error log `purging audit log` with the error and stop the pass; on
-   success log `Purged old audit log rows` with the count when > 0. Wire it
-   into `purgeLoop` with `s.purgeAuditLogBefore(now.Add(-auditLogRetention))`
-   in the same tick as the other purges.
+   `internal/server/main/purge.go` (or `audit.go`): delete in batches with
+   `DeleteAuditLogBeforeBatch(cutoff, purgeDeleteBatchSize)` inside the
+   existing `purgeInBatches` helper (or an equivalent loop that opens one
+   write transaction per batch with the M18-01 write-transaction helper),
+   accumulating the count; on error log `purging audit log` with the error and
+   stop the pass; on success log `Purged old audit log rows` with the count
+   when > 0. Wire it into `purgeLoop` with
+   `s.purgeAuditLogBefore(now.Add(-auditLogRetention))` in the same tick as the
+   other purges. If `purgeInBatches` is reused, the error log names the purge
+   as `purging audit log`; tests can observe committed batches through the
+   existing `onPurgeBatch` seam (`"audit log"` kind or whatever name is passed).
 
 R4. Preserve audit behavior: writes to `auditLog` during a purge are
    unaffected (each is its own transaction under the single-writer model);

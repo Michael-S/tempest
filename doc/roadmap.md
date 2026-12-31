@@ -9,12 +9,12 @@ whenever a plan step lands or is added.
 The M18 database concurrency and observability series (`M18-01` through
 `M18-06`) follows the SQLite architecture review at commit `09a73b8`:
 immediate write transactions and uniform busy retry (`M18-01`, implemented),
-bounded bulk maintenance writes (`M18-02`), missing indexes with a query-plan
-gate (`M18-03`), audit log retention purge (`M18-04`), database contention
-metrics in `tempest stats` (`M18-05`), and SQLite dialect quarantine with
-portability notes (`M18-06`). `M18-02` through `M18-06` remain planned in
-`doc/plan-steps/`. SQLite stays the application database; no engine switch is
-planned.
+bounded bulk maintenance writes (`M18-02`, implemented), missing indexes with
+a query-plan gate (`M18-03`), audit log retention purge (`M18-04`), database
+contention metrics in `tempest stats` (`M18-05`), and SQLite dialect
+quarantine with portability notes (`M18-06`). `M18-03` through `M18-06`
+remain planned in `doc/plan-steps/`. SQLite stays the application database; no
+engine switch is planned.
 
 The M17 Sandstorm parity completion series (`M17-01` through `M17-29`) is
 implemented: `M17-01` (generic OpenID Connect login provider),
@@ -56,8 +56,8 @@ account conversion, admin system-log download, and the parity audit. See
 recorded in `design_choices.md` are already applied to the step files.
 
 All milestones in `doc/plan-steps/` through M17 are implemented except the
-items listed under "Remaining and deferred" below; M18-01 is implemented and
-`M18-02` through `M18-06` remain planned. The M16 accessibility audit
+items listed under "Remaining and deferred" below; M18-01 and M18-02 are
+implemented and `M18-03` through `M18-06` remain planned. The M16 accessibility audit
 fix series (`M16-01` through `M16-06`) is implemented: it covers the
 accessibility review of commit `763b228` — document language/viewport,
 landmarks, skip link, route announcement and headings (`M16-01`), form labels
