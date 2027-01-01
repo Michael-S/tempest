@@ -6,6 +6,14 @@ whenever a plan step lands or is added.
 
 # Current status
 
+The M19 best-practices review follow-up series (`M19-01`, planned) comes from
+the 2027-01-01 review of commit `a52f064`: it removes the unreferenced legacy
+`spk` pkgdef emitter in `pkg/exp/spk/newApp.go` (and its private template),
+which carries a `0644` directory mode and an unchecked close in dead code. The
+other findings of that review are Medium/Low and recorded in the report at
+`~/Documents/projects/tempest-best-practices-review-2027-01-01.md`; see
+"M19 Best-practices review follow-ups" in the plan index.
+
 The M18 database concurrency and observability series (`M18-01` through
 `M18-06`) follows the SQLite architecture review at commit `09a73b8`:
 immediate write transactions and uniform busy retry (`M18-01`, implemented),
@@ -55,8 +63,9 @@ account conversion, admin system-log download, and the parity audit. See
 "M17 Sandstorm parity completion" in the plan index; the design choices
 recorded in `design_choices.md` are already applied to the step files.
 
-All milestones in `doc/plan-steps/` through M18 are implemented; the only
-remaining items are listed under "Remaining and deferred" below. The M16 accessibility audit
+All milestones in `doc/plan-steps/` through M18 are implemented; M19 has one
+planned step (`M19-01`), and the other remaining items are listed under
+"Remaining and deferred" below. The M16 accessibility audit
 fix series (`M16-01` through `M16-06`) is implemented: it covers the
 accessibility review of commit `763b228` — document language/viewport,
 landmarks, skip link, route announcement and headings (`M16-01`), form labels

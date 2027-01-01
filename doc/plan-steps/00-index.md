@@ -227,6 +227,7 @@ name; look the table up in the migration that creates it.
 | `M18-04` | implemented |
 | `M18-05` | implemented |
 | `M18-06` | implemented |
+| `M19-01` | planned |
 
 Update this table in the same commit as the step.
 
@@ -342,6 +343,7 @@ mid-step; if a step cannot meet one, stop and raise it.
 | M16 accessibility audit fixes | 6 | P1/P2 | Added 2026-12-23 from the accessibility review of commit `763b228` (session audit plus live axe-core 4.10.2 run): shell metadata/landmarks/route focus, form labels/submission, live regions/action names/modal isolation, server template accessibility, non-text contrast, regression gates and audit record. See "M16 accessibility audit fixes" below. |
 | M17 Sandstorm parity | 29 | P1 | Added 2026-12-24 from the refreshed comparison against Sandstorm `dev` (`560c2ab4`): remaining identity providers, inbound mail, transfers, standby, powerbox/identity/revocation gaps, multi-view keyrings, legacy ApiSession, UDP, guest conversion, spk CLI, admin logs, org admins, packaging/init/ARM64. See "M17 Sandstorm parity completion" below. |
 | M18 database concurrency | 6 | P1 | Added 2026-12-30 from the SQLite concurrency/architecture review at commit `09a73b8`: immediate write transactions and busy retry, bounded bulk writes, missing indexes, audit-log retention, database contention metrics, SQLite dialect quarantine. See "M18 Database concurrency and observability" below. |
+| M19 best-practices review follow-ups | 1 | P2 | Added 2027-01-01 from the follow-up review of commit `a52f064` (`~/Documents/projects/tempest-best-practices-review-2027-01-01.md`): remove the dead `spk` pkgdef emitter that carries the `0644` directory and unchecked-close defects. See "M19 Best-practices review follow-ups" below. |
 
 ## Critical path
 
@@ -2359,7 +2361,7 @@ Implementation notes for all M10 steps:
   `doc/develop/testing.md`, `CONTRIBUTING.md` and `doc/develop/ci.md` document
   them. No schema change. See its Implementation notes.
   `M10-11`, `M10-10` and `M10-12` have since been implemented (below), and
-  `M10-13` too (below; no planned steps remain, while `M6-04` stays
+  `M10-13` too (below; `M19-01` is now the only planned step, while `M6-04` stays
   conditional and unscheduled). `M10-10` is implemented: the
   generated systemd unit no
   longer sets `NoNewPrivileges=yes` (the kernel ignores the sandbox launcher's
@@ -2425,6 +2427,13 @@ Implementation notes for all M10 steps:
   `scripts/check-fixmes.sh` and `scripts/ci-lint.sh`
   (`GOVULNCHECK_OFFLINE=1`, shellcheck not installed) pass. See its
   Implementation notes.
+
+Follow-up (M19): a fresh review of commit `a52f064` (2027-01-01) found one
+remaining latent defect in dead `spk` code (the legacy `newApp.go` pkgdef
+emitter carrying a `0644` directory mode and an unchecked close). It is
+`M19-01` in "M19 Best-practices review follow-ups" below; all other M10
+items are verified addressed or superseded, see the status notes in the
+2026-12-16 review file.
 
 ## M11 Sandstorm app market compatibility
 
@@ -4201,7 +4210,7 @@ Ordering notes:
   `TestRetryWriteDoesNotRetryNonBusyError`,
   `TestBeginWriteTxOnMemoryDatabase`,
   `TestStoreSavedObjectConcurrentSavesReturnSameToken`, plus `TestIsBusy` and
-  `TestSQLiteDSNWriterKeepsSettings`. `M18-06` is implemented (below), the last planned step in the plan.
+  `TestSQLiteDSNWriterKeepsSettings`. `M18-06` is implemented (below), the last planned step of M18; `M19-01` is now the only planned step.
 - `M18-02` (bounded bulk write transactions) is implemented. Periodic
   maintenance writes now commit in bounded batches, each in its own
   `RetryWrite`/`BeginWriteTx` transaction: the disk-quota pass stores at most
@@ -4226,7 +4235,7 @@ Ordering notes:
   `TestDiskQuotaBatchFailureContinuesWithRemainingBatches`,
   `TestPurgeActivityDeletesInBoundedBatches` and
   `TestPurgeSessionsDeletesInBoundedBatches`; RED proven by four mutations.
-  `M18-06` is implemented (below), the last planned step in the plan.
+  `M18-06` is implemented (below), the last planned step of M18; `M19-01` is now the only planned step.
 - `M18-03` (missing indexes and query-plan gate) is implemented. Migration
   27 creates `grains_owner(ownerId, id)`, partial
   `grains_deletedAt(deletedAt) WHERE deletedAt IS NOT NULL`,
@@ -4243,7 +4252,7 @@ Ordering notes:
   'grain' AND owner = ?)` still scans (the OR's owner branch is unindexable
   and the partial unique index needs `objectId IS NOT NULL`), so the test
   asserts the index-using sturdyRefs forms and the query is unchanged. See
-  the step's Implementation notes. `M18-06` is implemented (below), the last planned step in the plan.
+  the step's Implementation notes. `M18-06` is implemented (below), the last planned step of M18; `M19-01` is now the only planned step.
 - `M18-04` (audit log retention purge) is implemented. `auditLogRetention =
   365 * 24 * time.Hour` (fixed, not configurable) lives in
   `internal/server/main/purge.go`; `database.Tx.DeleteAuditLogBeforeBatch`
@@ -4261,7 +4270,7 @@ Ordering notes:
   `TestPurgeAuditLogBeforeStopsOnErrorAndKeepsEarlierBatches`; RED proven by
   four mutations. Header correction: `Blocks: M18-05` was wrong (M18-05 depends
   only on M18-01) and now reads `Blocks: nothing`. `M18-06` is implemented
-  (below), the last planned step in the plan.
+  (below), the last planned step of M18; `M19-01` is now the only planned step.
 - `M18-05` (database contention metrics) is implemented and was next in plan
   order once `M18-01` merged. `internal/server/database/dbstats.go` adds
   `DBStats` and the per-DB atomic counters; `DB.Stats()` merges them with
@@ -4304,7 +4313,48 @@ Ordering notes:
   or dependency change. `go test ./internal/server/database/...`,
   `go test ./internal/server/backup/...`, `make build`,
   `./scripts/run-tests.sh -count=1 -timeout 30m` and
-  `./scripts/doc-check.sh` pass. This was the last planned step in the plan.
+  `./scripts/doc-check.sh` pass. This was the last planned step of M18; `M19-01` is now the only planned step.
+
+## M19 Best-practices review follow-ups (2027-01-01)
+
+Added 2027-01-01 from the follow-up best-practices review of commit `a52f064`;
+the full report is `~/Documents/projects/tempest-best-practices-review-2027-01-01.md`
+(parent of the repo, outside git). The same pass annotated the earlier
+2026-12-16 review (`~/Documents/projects/tempest-best-practices-review.md`)
+with the status of each finding; most were already closed by M10, M12 and
+M18, and the remaining items not turned into steps here (package-list drift,
+`make check` not running `ci-lint.sh`/coverage, hosted CI removal, large-file
+split, `.PHONY` `run` entry, `update-deps`, doc wording) are recorded as
+Medium/Low findings in that report.
+
+Cross-cutting rules:
+
+- No database or capnp schema change, so no legacy importer mapping and no
+  `M7-05a` parity-table change.
+- No new settings, CLI flags or operator-visible behavior; the only runtime
+  outcome is removing unreachable code.
+- The review's original "High" finding about `scripts/check-workflows.sh`
+  was corrected during this pass: `scripts/ci-lint.sh` already skips the
+  workflow gate when `.github/workflows/` is absent, so running
+  `check-workflows.sh` directly on a workflow-less tree is a small docs
+  wart, not a broken lint gate; no step was created for it.
+- Finding 3 of the review (unchecked `Close` in the same dead emitter) is
+  folded into `M19-01` because deleting the file closes both defects.
+
+| Step | File | Finding | Priority | Depends on |
+|---|---|---|---|---|
+| `M19-01` | `M19-01-remove-dead-spk-pkgdef-emitter.md` | Delete unreferenced `pkg/exp/spk/newApp.go` + `template.go` + embedded template (dead `PkgDefParams`/`Emit`/`NewApp`, latent `os.MkdirAll(dir, 0644)` and ignored close error) | P2 | — |
+
+Ordering notes:
+
+- `M19-01` is independent of every earlier step and touches only
+  `pkg/exp/spk/` plus one new test file. Run it whenever convenient.
+- Out of scope for M19: patching the dead emitter instead of deleting it
+  (no caller exists; `spk init` uses `init.go`), changing `cmd/spk`, and the
+  Medium/Low findings of the 2027-01-01 review listed above.
+
+Implementing a step sets its `Status:` line to `implemented`, adds
+Implementation notes to the step file, and flips its Progress row.
 
 ## Step file template
 
