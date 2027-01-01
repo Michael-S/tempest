@@ -23,6 +23,7 @@ nav:
       - Sandbox model: develop/sandbox.md
       - API compatibility: develop/api-compat.md
       - Testing: develop/testing.md
+      - Database: develop/database.md
       - Continuous integration: develop/ci.md
       - Internationalization: develop/i18n.md
       - Accessibility: develop/accessibility.md

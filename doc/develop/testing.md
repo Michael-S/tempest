@@ -15,6 +15,11 @@ the CLI helpers. The JavaScript shell's tests run under Node via
 `scripts/run-js-tests.sh` (below); `make build` no longer needs a Go/WASM
 toolchain.
 
+For the SQLite database architecture, transaction rules and the dialect gate,
+see [Database](database.md). Tests that exercise background paths, a second
+connection or path discovery need a file-backed temporary database rather than
+`:memory:` (each pooled connection to `:memory:` is a separate database).
+
 Tests that need root (namespaces, mounts, cgroups) are gated on
 `TEMPEST_PRIVILEGED_TESTS=1` and the installed launcher (`make install`):
 

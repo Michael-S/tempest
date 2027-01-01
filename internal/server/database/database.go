@@ -19,6 +19,17 @@
 // between batches and partial progress survives a failure. Externally visible
 // atomic mutations (the legacy importer, account merge/convert) deliberately
 // stay one transaction, because callers observe all-or-nothing behavior.
+//
+// Reads use BeginTx/Begin and writes use BeginWriteTx/BeginWrite; RetryWrite
+// wraps a write transaction with busy-error retries. Never read settings or
+// open a second database connection while a transaction is open.
+//
+// SQLite-specific mechanisms (the driver registration, DSN parameters, PRAGMA
+// introspection helpers, VACUUM INTO backing up, and error-code mapping in
+// IsBusy) live in this package. Features outside it must not import the
+// sqlite3 driver or embed SQLite-only SQL; dialect_gate_test.go enforces that,
+// and doc/develop/database.md documents the architecture, dialect inventory
+// and the checklist for porting to another SQL engine.
 package database
 
 import (
@@ -173,10 +184,10 @@ type DB struct {
 // stats/write/start are set by BeginTx/BeginWriteTx and let Commit/Rollback
 // record counts, durations and busy errors without any work on the query path.
 type Tx struct {
-	sqlTx  *sql.Tx
-	stats  *dbStats
-	write  bool
-	start  time.Time
+	sqlTx *sql.Tx
+	stats *dbStats
+	write bool
+	start time.Time
 }
 
 // BeginTx begins a transaction that is canceled when ctx is canceled. Callers

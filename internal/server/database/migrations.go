@@ -722,7 +722,7 @@ func backupBeforeMigration(sqlDB *sql.DB, log *slog.Logger, target int) error {
 	if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("removing stale migration backup %q: %w", dest, err)
 	}
-	if _, err := sqlDB.Exec(`VACUUM INTO ?`, dest); err != nil {
+	if err := VacuumInto(sqlDB, dest); err != nil {
 		return fmt.Errorf("backup before migration %d: %w", target, err)
 	}
 	log.Info("database backed up before migration", "path", dest, "targetVersion", target)
