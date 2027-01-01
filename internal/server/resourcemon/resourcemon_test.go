@@ -236,3 +236,61 @@ func TestPrometheusFormatStable(t *testing.T) {
 	assert.NotContains(t, out, "tempest_process_pss_bytes")
 	assert.NotContains(t, out, "tempest_process_private_bytes")
 }
+
+// TestPrometheusEmitsDatabaseMetrics covers M18-05 R4: the database block
+// appears after the interface metrics with stable names and plain decimals.
+func TestPrometheusEmitsDatabaseMetrics(t *testing.T) {
+	snap := Snapshot{
+		Database: DBStats{
+			Available:                 true,
+			PoolOpenConnections:       3,
+			PoolIdleConnections:       2,
+			PoolInUseConnections:      1,
+			PoolWaitCount:             4,
+			PoolWaitDurationSeconds:   0.0015,
+			BusyErrors:                2,
+			WriteTxCommitted:          10,
+			WriteTxRolledBack:         1,
+			WriteTxDurationSecondsSum: 0.00025,
+			WriteTxDurationSecondsMax: 0.0001,
+			ReadTxCount:               20,
+			ReadTxDurationSecondsSum:  0.00005,
+			WALBytes:                  4096,
+			WALAvailable:              true,
+		},
+	}
+	out := Prometheus(snap)
+	for _, want := range []string{
+		"tempest_db_pool_open_connections 3\n",
+		"tempest_db_pool_idle_connections 2\n",
+		"tempest_db_pool_in_use_connections 1\n",
+		"tempest_db_pool_wait_count_total 4\n",
+		"tempest_db_pool_wait_seconds_total 0.0015\n",
+		"tempest_db_busy_errors_total 2\n",
+		"tempest_db_write_tx_total 10\n",
+		"tempest_db_write_tx_rollbacks_total 1\n",
+		"tempest_db_write_tx_duration_seconds_sum 0.00025\n",
+		"tempest_db_write_tx_duration_seconds_max 0.0001\n",
+		"tempest_db_read_tx_total 20\n",
+		"tempest_db_read_tx_duration_seconds_sum 0.00005\n",
+		"tempest_db_wal_bytes 4096\n",
+	} {
+		assert.Contains(t, out, want)
+	}
+	// Database sample lines use plain decimal values, never exponents.
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "tempest_db_") {
+			value := line[strings.LastIndex(line, " ")+1:]
+			assert.NotContains(t, value, "e", "sample %q must be a plain decimal", line)
+		}
+	}
+	// Fixed order: the database block follows the interface metrics.
+	assert.Greater(t, strings.Index(out, "tempest_db_pool_open_connections 3"),
+		strings.Index(out, "tempest_interface_capnp_connections_open"))
+
+	// Unavailable section is omitted rather than reported as zeros.
+	snap.Database.Available = false
+	out = Prometheus(snap)
+	assert.NotContains(t, out, "tempest_db_pool_open_connections")
+	assert.NotContains(t, out, "tempest_db_wal_bytes")
+}

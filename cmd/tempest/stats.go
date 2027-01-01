@@ -161,6 +161,31 @@ func printStatsTable(w io.Writer, snap resourcemon.Snapshot) {
 	fmt.Fprintf(w, "  Debug rings: %d\n", snap.Tempest.DebugRings)
 	fmt.Fprintf(w, "  Debug ring bytes: %s\n", humanBytes(snap.Tempest.DebugRingBytes))
 
+	db := snap.Database
+	if db.Available {
+		fmt.Fprintln(w, "Database:")
+		fmt.Fprintf(w, "  Pool connections: %d open, %d in use, %d idle\n",
+			db.PoolOpenConnections, db.PoolInUseConnections, db.PoolIdleConnections)
+		fmt.Fprintf(w, "  Pool waits: %d (%s)\n", db.PoolWaitCount, humanSeconds(db.PoolWaitDurationSeconds))
+		avgWrite := 0.0
+		if db.WriteTxCommitted > 0 {
+			avgWrite = db.WriteTxDurationSecondsSum / float64(db.WriteTxCommitted)
+		}
+		fmt.Fprintf(w, "  Write transactions: %d committed, %d rolled back, avg %s, max %s\n",
+			db.WriteTxCommitted, db.WriteTxRolledBack,
+			humanSeconds(avgWrite), humanSeconds(db.WriteTxDurationSecondsMax))
+		fmt.Fprintf(w, "  Read transactions: %d, total %s\n",
+			db.ReadTxCount, humanSeconds(db.ReadTxDurationSecondsSum))
+		fmt.Fprintf(w, "  Busy errors: %d\n", db.BusyErrors)
+		if db.WALAvailable {
+			fmt.Fprintf(w, "  WAL size: %s\n", humanBytes(db.WALBytes))
+		} else {
+			fmt.Fprintln(w, "  WAL size: unavailable")
+		}
+	} else {
+		fmt.Fprintln(w, "Database: unavailable (no database snapshot)")
+	}
+
 	fmt.Fprintln(w, "Interface serving cost (server process):")
 	for _, c := range snap.Interfaces.Categories {
 		fmt.Fprintf(w, "  %s: %d request(s), %d active, %s in / %s out\n",
@@ -183,4 +208,13 @@ func uintToInt(v uint64) int64 {
 		return 1 << 62
 	}
 	return int64(v)
+}
+
+// humanSeconds formats a duration in seconds as milliseconds below one second
+// and as seconds above it.
+func humanSeconds(v float64) string {
+	if v < 1 {
+		return fmt.Sprintf("%.1f ms", v*1000)
+	}
+	return fmt.Sprintf("%.3f s", v)
 }

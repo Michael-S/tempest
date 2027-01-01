@@ -158,14 +158,25 @@ func Open() (DB, error) {
 // write lock at BEGIN and wait on _busy_timeout instead of failing a lazy
 // upgrade. For in-memory databases writeDB is the same handle as sqlDB,
 // because each pooled connection to ":memory:" is a separate database.
+//
+// stats is shared by pointer across copies of the DB value and records the
+// contention counters `DB.Stats()` reports (M18-05); it does not affect
+// comparability of DB (it is still comparable for the `== DB{}` checks).
 type DB struct {
 	sqlDB   *sql.DB
 	writeDB *sql.DB
+	stats   *dbStats
 }
 
 // Transaction
+//
+// stats/write/start are set by BeginTx/BeginWriteTx and let Commit/Rollback
+// record counts, durations and busy errors without any work on the query path.
 type Tx struct {
-	sqlTx *sql.Tx
+	sqlTx  *sql.Tx
+	stats  *dbStats
+	write  bool
+	start  time.Time
 }
 
 // BeginTx begins a transaction that is canceled when ctx is canceled. Callers
@@ -173,7 +184,11 @@ type Tx struct {
 // BeginTx adds no deadline of its own.
 func (db DB) BeginTx(ctx context.Context) (Tx, error) {
 	tx, err := db.sqlDB.BeginTx(ctx, nil)
-	return Tx{sqlTx: tx}, err
+	if err != nil {
+		db.stats.recordBusy(err)
+		return Tx{sqlTx: tx}, err
+	}
+	return Tx{sqlTx: tx, stats: db.stats, start: time.Now()}, nil
 }
 
 // Begin wraps sql.DB.Begin with context.Background(). It is kept for callers
@@ -194,7 +209,11 @@ func (db DB) BeginWriteTx(ctx context.Context) (Tx, error) {
 		handle = db.sqlDB
 	}
 	tx, err := handle.BeginTx(ctx, nil)
-	return Tx{sqlTx: tx}, err
+	if err != nil {
+		db.stats.recordBusy(err)
+		return Tx{sqlTx: tx}, err
+	}
+	return Tx{sqlTx: tx, stats: db.stats, write: true, start: time.Now()}, nil
 }
 
 // BeginWrite wraps BeginWriteTx with context.Background().
@@ -254,6 +273,9 @@ func runWriteAttempt(ctx context.Context, db DB, fn func(Tx) error) error {
 		return err
 	}
 	if err := fn(tx); err != nil {
+		// The fn error never passes through Begin/Commit, so count it here;
+		// begin/commit busy errors were already counted at those sites.
+		tx.stats.recordBusy(err)
 		_ = tx.Rollback()
 		return err
 	}
@@ -264,14 +286,59 @@ func runWriteAttempt(ctx context.Context, db DB, fn func(Tx) error) error {
 	return nil
 }
 
-// Rollback wraps sql.Tx.Commit
+// Commit commits the transaction and records its completion in the database
+// contention counters (M18-05). A transaction that was already finished
+// (sql.ErrTxDone, e.g. rollback after a failed commit) is not counted twice.
 func (tx Tx) Commit() error {
-	return tx.sqlTx.Commit()
+	err := tx.sqlTx.Commit()
+	switch {
+	case errors.Is(err, sql.ErrTxDone):
+		return err
+	case err == nil:
+		tx.finish(true)
+	default:
+		tx.stats.recordBusy(err)
+		tx.finish(false)
+	}
+	return err
 }
 
-// Rollback wraps sql.Tx.Rollback
+// Rollback rolls the transaction back and records its completion when it was
+// still active. Rolling back an already committed transaction (sql.ErrTxDone)
+// does not change the counters.
 func (tx Tx) Rollback() error {
-	return tx.sqlTx.Rollback()
+	err := tx.sqlTx.Rollback()
+	if errors.Is(err, sql.ErrTxDone) {
+		return err
+	}
+	tx.finish(false)
+	return err
+}
+
+// finish records one completed transaction: duration, committed/rolled-back
+// write transaction counts, read transaction counts and any busy error on the
+// completion call itself.
+func (tx Tx) finish(committed bool) {
+	if tx.stats == nil {
+		return
+	}
+	d := time.Since(tx.start)
+	if d < 0 {
+		d = 0
+	}
+	if tx.write {
+		if committed {
+			tx.stats.writeTxCommitted.Add(1)
+		} else {
+			tx.stats.writeTxRolledBack.Add(1)
+		}
+		nanos := int64(d)
+		tx.stats.writeTxDurationNanos.Add(nanos)
+		recordMax(&tx.stats.writeTxMaxNanos, nanos)
+		return
+	}
+	tx.stats.readTxCount.Add(1)
+	tx.stats.readTxDurationNanos.Add(int64(d))
 }
 
 // Close closes the database handles. The writer handle is only closed

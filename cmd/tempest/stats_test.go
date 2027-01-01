@@ -60,6 +60,23 @@ func statsTestSnapshot() resourcemon.Snapshot {
 				ConnectionsOpen: 1, InMessages: 2, OutMessages: 3, InBytes: 4, OutBytes: 5,
 			},
 		},
+		Database: resourcemon.DBStats{
+			Available:                 true,
+			PoolOpenConnections:       3,
+			PoolIdleConnections:       2,
+			PoolInUseConnections:      1,
+			PoolWaitCount:             7,
+			PoolWaitDurationSeconds:   0.0125,
+			BusyErrors:                2,
+			WriteTxCommitted:          10,
+			WriteTxRolledBack:         1,
+			WriteTxDurationSecondsSum: 0.02,
+			WriteTxDurationSecondsMax: 0.005,
+			ReadTxCount:               100,
+			ReadTxDurationSecondsSum:  0.05,
+			WALBytes:                  3 * 1024 * 1024,
+			WALAvailable:              true,
+		},
 	}
 }
 
@@ -138,6 +155,10 @@ func TestCLIStatsReadsControlSocketAndFormats(t *testing.T) {
 	assert.Equal(t, statsTestSnapshot().Tempest, got.Tempest)
 	assert.Equal(t, statsTestSnapshot().Interfaces, got.Interfaces,
 		"the JSON snapshot must include the interface section")
+	assert.Equal(t, statsTestSnapshot().Database, got.Database,
+		"the JSON snapshot must include the database section")
+	assert.Contains(t, stdout.String(), `"database"`)
+	assert.Contains(t, stdout.String(), `"walBytes":3145728`)
 	assert.Equal(t, int64(12*1024*1024), got.Process.RSSBytes)
 	assert.True(t, got.Time.Equal(statsTestSnapshot().Time))
 
@@ -150,6 +171,38 @@ func TestCLIStatsReadsControlSocketAndFormats(t *testing.T) {
 	assert.Contains(t, stdout.String(), "tempest_containers_running 1\n")
 	assert.Contains(t, stdout.String(), `tempest_interface_requests_total{interface="shell"} 5`+"\n")
 	assert.Contains(t, stdout.String(), `tempest_interface_grain_proxy_requests_total{grain="abcdefghijklmnopqrstuv"} 4`+"\n")
+}
+
+func TestCLIStatsTablePrintsDatabaseSection(t *testing.T) {
+	var stdout bytes.Buffer
+	printStatsTable(&stdout, statsTestSnapshot())
+	out := stdout.String()
+	for _, want := range []string{
+		"Database:",
+		"  Pool connections: 3 open, 1 in use, 2 idle",
+		"  Pool waits: 7 (12.5 ms)",
+		"  Write transactions: 10 committed, 1 rolled back, avg 2.0 ms, max 5.0 ms",
+		"  Read transactions: 100, total 50.0 ms",
+		"  Busy errors: 2",
+		"  WAL size: 3.0 MiB",
+	} {
+		assert.Contains(t, out, want)
+	}
+
+	// Without a database snapshot the section is labelled unavailable.
+	snap := statsTestSnapshot()
+	snap.Database = resourcemon.DBStats{}
+	stdout.Reset()
+	printStatsTable(&stdout, snap)
+	assert.Contains(t, stdout.String(), "Database: unavailable (no database snapshot)")
+
+	// An in-memory/unknown database reports the WAL as unavailable.
+	snap = statsTestSnapshot()
+	snap.Database.WALAvailable = false
+	snap.Database.WALBytes = 0
+	stdout.Reset()
+	printStatsTable(&stdout, snap)
+	assert.Contains(t, stdout.String(), "WAL size: unavailable")
 }
 
 func TestCLIStatsControlErrors(t *testing.T) {

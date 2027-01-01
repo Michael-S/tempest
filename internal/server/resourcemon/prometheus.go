@@ -3,6 +3,7 @@ package resourcemon
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -48,7 +49,47 @@ func Prometheus(s Snapshot) string {
 
 	emitInterfaceMetrics(&b, s.Interfaces)
 
+	emitDatabaseMetrics(&b, s.Database)
+
 	return b.String()
+}
+
+// emitDatabaseMetrics writes the M18-05 database pool/transaction/busy/WAL
+// metrics in one block after the interface metrics. The block is omitted when
+// the snapshot has no database section (Available=false), matching the other
+// sections: a scrape never reports a false zero. Values are plain decimals.
+func emitDatabaseMetrics(b *strings.Builder, s DBStats) {
+	if !s.Available {
+		return
+	}
+	gauge(b, "tempest_db_pool_open_connections", "Open database connections across the reader pool and writer handle.", s.PoolOpenConnections)
+	gauge(b, "tempest_db_pool_idle_connections", "Idle database connections across the reader pool and writer handle.", s.PoolIdleConnections)
+	gauge(b, "tempest_db_pool_in_use_connections", "Database connections currently in use.", s.PoolInUseConnections)
+	gauge(b, "tempest_db_pool_wait_count_total", "Number of times a database connection waited for the pool.", s.PoolWaitCount)
+	counter(b, "tempest_db_pool_wait_seconds_total", "Cumulative time spent waiting for a database connection, in seconds.", formatFloat(s.PoolWaitDurationSeconds))
+	counter(b, "tempest_db_busy_errors_total", "SQLite lock-contention (busy/locked) errors observed.", s.BusyErrors)
+	counter(b, "tempest_db_write_tx_total", "Committed write transactions.", s.WriteTxCommitted)
+	counter(b, "tempest_db_write_tx_rollbacks_total", "Rolled-back write transactions.", s.WriteTxRolledBack)
+	counter(b, "tempest_db_write_tx_duration_seconds_sum", "Cumulative duration of completed write transactions, in seconds.", formatFloat(s.WriteTxDurationSecondsSum))
+	gauge(b, "tempest_db_write_tx_duration_seconds_max", "Longest completed write transaction, in seconds.", formatFloat(s.WriteTxDurationSecondsMax))
+	counter(b, "tempest_db_read_tx_total", "Completed read transactions.", s.ReadTxCount)
+	counter(b, "tempest_db_read_tx_duration_seconds_sum", "Cumulative duration of completed read transactions, in seconds.", formatFloat(s.ReadTxDurationSecondsSum))
+	gauge(b, "tempest_db_wal_bytes", "Size of the database WAL file in bytes (0 when unavailable or in-memory).", s.WALBytes)
+}
+
+// counter writes a Prometheus counter metric: HELP, TYPE and one sample line
+// with a preformatted plain-decimal value.
+func counter(b *strings.Builder, name, help string, value any) {
+	fmt.Fprintf(b, "# HELP %s %s\n", name, help)
+	fmt.Fprintf(b, "# TYPE %s counter\n", name)
+	fmt.Fprintf(b, "%s %v\n", name, value)
+}
+
+// formatFloat renders seconds as a plain decimal number (no exponent) so the
+// Prometheus exposition values stay ordinary decimals even for microsecond
+// durations.
+func formatFloat(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
 // emitInterfaceMetrics writes the M9-06 interface-serving metrics. Label

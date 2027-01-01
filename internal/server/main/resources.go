@@ -3,6 +3,7 @@ package servermain
 import (
 	"time"
 
+	"zenhack.net/go/tempest/internal/server/database"
 	"zenhack.net/go/tempest/internal/server/logging"
 	"zenhack.net/go/tempest/internal/server/resourcemon"
 )
@@ -48,5 +49,28 @@ func (s *server) Snapshot() resourcemon.Snapshot {
 		ServiceCgroup: collectServiceCgroup(),
 		Tempest:       counters,
 		Interfaces:    s.interfaceMetrics.snapshot(),
+		Database:      mapDatabaseStats(s.db.Stats()),
+	}
+}
+
+// mapDatabaseStats copies database.DBStats into the resourcemon mirror struct
+// (same JSON field names). Zero server/closed DB values have Available=false.
+func mapDatabaseStats(st database.DBStats) resourcemon.DBStats {
+	return resourcemon.DBStats{
+		Available:                 st.Available,
+		PoolOpenConnections:       st.PoolOpenConnections,
+		PoolIdleConnections:       st.PoolIdleConnections,
+		PoolInUseConnections:      st.PoolInUseConnections,
+		PoolWaitCount:             st.PoolWaitCount,
+		PoolWaitDurationSeconds:   st.PoolWaitDurationSeconds,
+		BusyErrors:                st.BusyErrors,
+		WriteTxCommitted:          st.WriteTxCommitted,
+		WriteTxRolledBack:         st.WriteTxRolledBack,
+		WriteTxDurationSecondsSum: st.WriteTxDurationSecondsSum,
+		WriteTxDurationSecondsMax: st.WriteTxDurationSecondsMax,
+		ReadTxCount:               st.ReadTxCount,
+		ReadTxDurationSecondsSum:  st.ReadTxDurationSecondsSum,
+		WALBytes:                  st.WALBytes,
+		WALAvailable:              st.WALAvailable,
 	}
 }

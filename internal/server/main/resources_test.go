@@ -104,6 +104,42 @@ func TestControlSocketStatsReturnsJSON(t *testing.T) {
 	assert.Equal(t, int64(99), snap.ServiceCgroup.MemoryCurrentBytes)
 }
 
+// TestSnapshotIncludesDatabaseSection covers M18-05 R2: the snapshot JSON has
+// a top-level `database` object with the stable keys, and a zero server
+// reports available=false rather than panicking.
+func TestSnapshotIncludesDatabaseSection(t *testing.T) {
+	useTestServiceCgroup(t, resourcemon.ServiceCgroupStats{})
+	var zero server
+	zeroSnap := zero.Snapshot()
+	assert.False(t, zeroSnap.Database.Available)
+	zbuf, err := json.Marshal(zeroSnap)
+	require.NoError(t, err)
+	require.Contains(t, string(zbuf), `"database":{`)
+	require.Contains(t, string(zbuf), `"available":false`)
+	require.Contains(t, string(zbuf), `"walBytes":0`)
+
+	// A live database reports Available=true and the JSON carries every key.
+	db := openTestDB(t)
+	srv, _ := newTestServer(t, db)
+	snap := srv.Snapshot()
+	assert.True(t, snap.Database.Available)
+	buf, err := json.Marshal(snap)
+	require.NoError(t, err)
+	for _, key := range []string{
+		`"database"`, `"available"`, `"poolOpenConnections"`, `"poolIdleConnections"`,
+		`"poolInUseConnections"`, `"poolWaitCount"`, `"poolWaitDurationSeconds"`,
+		`"busyErrors"`, `"writeTxCommitted"`, `"writeTxRolledBack"`,
+		`"writeTxDurationSecondsSum"`, `"writeTxDurationSecondsMax"`,
+		`"readTxCount"`, `"readTxDurationSecondsSum"`, `"walBytes"`, `"walAvailable"`,
+	} {
+		assert.Contains(t, string(buf), key)
+	}
+	// Existing top-level keys stay unchanged.
+	for _, key := range []string{`"time"`, `"process"`, `"go"`, `"serviceCgroup"`, `"tempest"`, `"interfaces"`} {
+		assert.Contains(t, string(buf), key)
+	}
+}
+
 // TestControlSocketStatsRejectsArguments keeps the control protocol's usage
 // behaviour for the new command.
 func TestControlSocketStatsRejectsArguments(t *testing.T) {

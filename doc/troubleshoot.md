@@ -130,6 +130,46 @@ Prometheus series are `tempest_interface_requests_total`,
 `tempest_interface_capnp_messages_total`, `tempest_interface_capnp_bytes_total`,
 and the bounded `tempest_interface_grain_proxy_*` series.
 
+### Database contention metrics
+
+`tempest stats` (table, JSON and Prometheus) also reports SQLite pool and
+transaction health in a `database` section. SQLite has a single writer, so
+these numbers tell you whether latency comes from lock contention, pool waits
+or WAL growth:
+
+| Field (JSON / Prometheus) | Meaning |
+| --- | --- |
+| `poolOpenConnections` / `tempest_db_pool_open_connections` | Open connections across the reader pool (8 max) and the single writer handle |
+| `poolIdleConnections`, `poolInUseConnections` | Breakdown of those connections |
+| `poolWaitCount`, `poolWaitDurationSeconds` / `tempest_db_pool_wait_count_total`, `tempest_db_pool_wait_seconds_total` | How often and how long requests waited in the Go connection pool |
+| `busyErrors` / `tempest_db_busy_errors_total` | SQLite `SQLITE_BUSY`/`SQLITE_LOCKED` errors seen while beginning, committing or rolling back a transaction or retrying a write |
+| `writeTxCommitted`, `writeTxRolledBack` / `tempest_db_write_tx_total`, `tempest_db_write_tx_rollbacks_total` | Committed and rolled-back write transactions |
+| `writeTxDurationSecondsSum`, `writeTxDurationSecondsMax` / `tempest_db_write_tx_duration_seconds_sum`, `tempest_db_write_tx_duration_seconds_max` | Cumulative and longest write-transaction duration (the table shows the average and max) |
+| `readTxCount`, `readTxDurationSecondsSum` / `tempest_db_read_tx_total`, `tempest_db_read_tx_duration_seconds_sum` | Completed read transactions and their total duration |
+| `walBytes` / `tempest_db_wal_bytes` | Current size of the `-wal` file; `walAvailable` is false and the table prints `unavailable` for in-memory databases or when the file cannot be read |
+
+Interpretation:
+
+- **Rising `busyErrors`** means a write transaction could not take the write
+  lock even after the 5-second busy timeout (usually another process — the
+  CLI, a backup or a migration — or a long-running writer holds it). Writes
+  that hit a busy error through `RetryWrite` are retried with backoff; a
+  sustained increase points at a long-held lock or disk I/O stalls.
+- **Pool waits** (`poolWaitCount`, `poolWaitDurationSeconds`) mean every
+  reader connection was busy; look for slow queries or long read transactions
+  holding a connection. Because the writer has its own one-connection handle,
+  waiting there is reported as a write-transaction duration rather than a pool
+  wait.
+- **Large or growing `walBytes`** is a symptom, not something to optimize by
+  running a checkpoint from the stats path: WAL grows while a long-lived
+  reader prevents checkpoints. Look for open read transactions or a stalled
+  backup.
+
+The values are point-in-time: counters reset when the server restarts, and
+`tempest stats` never blocks request handling to collect them. A zero server
+or closed database reports `available: false` and omits the Prometheus block
+rather than failing.
+
 ## Top failures
 
 ### Grain URLs do not resolve (`ui-*` DNS)

@@ -47,21 +47,25 @@ func InitDB(sqlDB *sql.DB) (DB, error) {
 	if err := Migrate(sqlDB, slog.Default()); err != nil {
 		return DB{}, err
 	}
-	writeDB, err := openWriteHandle(sqlDB)
+	path, err := databaseFilePath(sqlDB)
 	if err != nil {
 		return DB{}, err
 	}
-	return DB{sqlDB: sqlDB, writeDB: writeDB}, nil
+	writeDB, err := openWriteHandle(sqlDB, path)
+	if err != nil {
+		return DB{}, err
+	}
+	stats := &dbStats{}
+	if path != "" && !isMemorySQLitePath(path) {
+		stats.path = path
+	}
+	return DB{sqlDB: sqlDB, writeDB: writeDB, stats: stats}, nil
 }
 
 // openWriteHandle opens the single-connection BEGIN IMMEDIATE handle for a
 // file-backed database. In-memory databases have no cross-connection upgrade
 // race and each connection is a separate database, so they reuse sqlDB.
-func openWriteHandle(sqlDB *sql.DB) (*sql.DB, error) {
-	path, err := databaseFilePath(sqlDB)
-	if err != nil {
-		return nil, err
-	}
+func openWriteHandle(sqlDB *sql.DB, path string) (*sql.DB, error) {
 	if path == "" || isMemorySQLitePath(path) {
 		return sqlDB, nil
 	}

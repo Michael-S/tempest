@@ -44,7 +44,9 @@ func IntegrityCheck(sqlDB *sql.DB) error {
 // database snapshot it just took (M5-04). Initialising that snapshot would
 // defeat the point of validating it as-is.
 func OpenExistingSQL(sqlDB *sql.DB) DB {
-	return DB{sqlDB: sqlDB}
+	// stats is allocated (with no path: this handle never reports WAL size)
+	// so DB.Stats() reports pool numbers for the snapshot without panicking.
+	return DB{sqlDB: sqlDB, stats: &dbStats{}}
 }
 
 // AllGrainIDs lists every grain row, ordered by id so a backup's progress
