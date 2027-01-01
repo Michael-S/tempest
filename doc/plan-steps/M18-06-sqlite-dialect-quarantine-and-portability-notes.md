@@ -145,9 +145,10 @@ comments and doc prose and makes the allowlist explicit for the handful of
 filename literals. Import check can use `go/parser` import specs.
 
 This step depends on M18-01 (IsBusy/DSN/txlock helpers and removal of the
-servermain driver import) and M18-05 (path discovery/Stats uses
-`database_list`), so the gate does not fight in-flight code from those
-steps.
+servermain driver import) and M18-05 (which added `database/dbstats.go` and
+reuses the `PRAGMA database_list` path discovery for the per-DB WAL path), so
+the gate does not fight in-flight code from those steps and should allowlist
+the new `dbstats.go` (no SQLite tokens beyond `os.Stat` on `-wal`).
 
 ## Steps
 

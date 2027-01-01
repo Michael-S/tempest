@@ -5,7 +5,7 @@ Plan item: M18.5
 Depends on: M18-01
 Blocks: M18-06
 Size: 2-3 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -186,3 +186,90 @@ make build
 - If `resourcemon` cannot import `database` without a cycle, do not move
   `database` code into `resourcemon`; mirror the plain struct and map it in
   `resources.go`.
+
+## Implementation notes
+
+- `internal/server/database/dbstats.go` adds the exported `DBStats` snapshot
+  struct and the unexported per-DB `dbStats` counters (typed `atomic.Int64`s;
+  max duration via a CAS loop). `DB.Stats()` reads `sqlDB.Stats()` plus the
+  writer handle's when it is a distinct `*sql.DB`, merges the counters and
+  `os.Stat`s `<path>-wal`; a nil `stats`/`sqlDB` (zero DB) returns zero
+  `DBStats{}` with `Available=false`, and a closed handle stays callable.
+- `internal/server/database/database.go`: `DB` gains a `stats *dbStats`
+  pointer (allocated once in `InitDB`, shared across DB copies; `DB` stays
+  comparable for the existing `== DB{}` checks). `Tx` carries `stats`,
+  `write` and `start`; `BeginTx`/`BeginWriteTx` record a busy begin failure and
+  start the timer, `Commit`/`Rollback` call one `finish` helper that updates
+  counts, duration sum and max, and treats `sql.ErrTxDone` as already finished
+  so a rollback after a failed commit is not counted twice. Busy errors are
+  counted at the deciding site (begin failure, commit failure, or the function
+  error inside `runWriteAttempt`) once each.
+- `internal/server/database/schema.go`: `InitDB` discovers the file path once
+  with `databaseFilePath` and passes it to `openWriteHandle`; the stats value
+  records the path for file databases and `""` for in-memory ones (so
+  `WALAvailable=false`). `OpenExistingSQL` (`backup.go`) allocates an empty
+  stats value so `Stats()` works for backup readers without a WAL path.
+- `internal/server/resourcemon/snapshot.go` mirrors the struct as
+  `resourcemon.DBStats` (identical JSON tags; no `database` import) and adds
+  top-level `Database DBStats` (`json:"database"`) to `Snapshot`, appended
+  after `interfaces` so existing JSON keys/order are unchanged.
+  `internal/server/main/resources.go` maps `s.db.Stats()` in `Snapshot()`; a
+  zero server/closed DB gives `available:false`.
+- `internal/server/resourcemon/prometheus.go`: `emitDatabaseMetrics` appends one
+  block after `emitInterfaceMetrics`, omitted entirely when `Available=false`.
+  Metrics: `tempest_db_pool_open_connections`, `_idle_connections`,
+  `_in_use_connections`, `_wait_count_total`, `_wait_seconds_total`,
+  `tempest_db_busy_errors_total`, `tempest_db_write_tx_total`,
+  `tempest_db_write_tx_rollbacks_total`,
+  `tempest_db_write_tx_duration_seconds_sum`, `tempest_db_write_tx_duration_seconds_max`,
+  `tempest_db_read_tx_total`, `tempest_db_read_tx_duration_seconds_sum`,
+  `tempest_db_wal_bytes`. Seconds are formatted with
+  `strconv.FormatFloat(..., 'f', -1, 64)` so values are plain decimals.
+- `cmd/tempest/stats.go`: `printStatsTable` adds a `Database:` section (pool
+  open/in-use/idle, pool waits, write committed/rolled back with average and
+  max duration, read count/total, busy errors, WAL size via `humanBytes`), a
+  `humanSeconds` helper, and `unavailable` labels for a missing DB snapshot or
+  WAL file.
+- `doc/troubleshoot.md` gains a "Database contention metrics" subsection under
+  "Server resource snapshot" with the field/Prometheus table and interpretation
+  guidance.
+- Tests added: `TestDBStatsTracksWriteAndReadTransactions`,
+  `TestDBStatsCountsBusyErrors`, `TestDBStatsWALBytesFromFileDatabase`,
+  `TestDBStatsPerDatabase`, `TestOpenExistingSQLStatsSafe`
+  (`internal/server/database/dbstats_test.go`);
+  `TestPrometheusEmitsDatabaseMetrics` (`resourcemon_test.go`);
+  `TestCLIStatsTablePrintsDatabaseSection` (`cmd/tempest/stats_test.go`, plus
+  the existing snapshot/JSON tests extended);
+  `TestSnapshotIncludesDatabaseSection` (servermain `resources_test.go`). RED
+  proven by six mutations (write-tx count branch, busy recording, WAL stat,
+  Prometheus emit, table `Available` branch, server mapping). `go test -race
+  ./internal/server/database/...` passes.
+
+### Deviations
+
+1. `DBStats` carries two flags beyond R1's list: `available` (an open DB was
+   snapshotted; zero server/closed DB is false) and `walAvailable` (the `-wal`
+   stat succeeded). R1/R2/Pitfalls ask for an `Available`-style flag and
+   "0/available=false" for memory/missing WAL; the second flag separates "WAL
+   is 0 bytes right now" from "no WAL file can exist".
+2. Busy errors are counted at the transaction sites, not inside `IsBusy`
+   itself: `IsBusy(err)` is a package function with no DB receiver, so it
+   cannot attribute an error to a database. Begin/commit failures and the
+   `RetryWrite` function error are counted once each; an `IsBusy` call made
+   elsewhere (e.g. a handler inspecting an error) does not increment the
+   counter.
+3. Pool numbers sum `sqlDB.Stats()` and, for file databases, the writer
+   handle's `writeDB.Stats()`, so a fully used writer connection counts toward
+   open/idle/in-use (up to 9 total). Writer-handle pool waits therefore appear
+   as pool waits as well as write-transaction duration.
+4. Write-transaction duration sum/max cover every completed write transaction
+   (committed and rolled back); the table's average divides by committed count
+   only, and a rolled-back write is counted in `writeTxRolledBack` separately.
+5. The Prometheus block adds series beyond R4's example list (idle connections,
+   write rollbacks, read duration sum) and is omitted when `available` is
+   false, matching the process/cgroup sections' no-false-zero rule.
+   `tempest_db_pool_wait_count_total` is emitted with `TYPE gauge` (it mirrors
+   `sql.DBStats.WaitCount`); the other `_total` database series are counters.
+6. `database.DBStats` and the resourcemon mirror are two structs mapped in
+   `resources.go` (the Design's suggested no-import-cycle option); JSON tags
+   are kept identical and a test asserts the keys in the server snapshot JSON.
