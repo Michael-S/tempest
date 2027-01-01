@@ -12,8 +12,8 @@ immediate write transactions and uniform busy retry (`M18-01`, implemented),
 bounded bulk maintenance writes (`M18-02`, implemented), missing indexes with
 a query-plan gate (`M18-03`, implemented), audit log retention purge (`M18-04`, implemented), database
 contention metrics in `tempest stats` (`M18-05`, implemented), and SQLite dialect
-quarantine with portability notes (`M18-06`). `M18-06`
-remains planned in `doc/plan-steps/`. SQLite stays the application database; no
+quarantine with portability notes in `doc/develop/database.md` plus the dialect
+gate (`M18-06`, implemented). SQLite stays the application database; no
 engine switch is planned.
 
 The M17 Sandstorm parity completion series (`M17-01` through `M17-29`) is
@@ -55,9 +55,8 @@ account conversion, admin system-log download, and the parity audit. See
 "M17 Sandstorm parity completion" in the plan index; the design choices
 recorded in `design_choices.md` are already applied to the step files.
 
-All milestones in `doc/plan-steps/` through M17 are implemented except the
-items listed under "Remaining and deferred" below; M18-01, M18-02, M18-03,
-M18-04 and M18-05 are implemented and `M18-06` remains planned. The M16 accessibility audit
+All milestones in `doc/plan-steps/` through M18 are implemented; the only
+remaining items are listed under "Remaining and deferred" below. The M16 accessibility audit
 fix series (`M16-01` through `M16-06`) is implemented: it covers the
 accessibility review of commit `763b228` — document language/viewport,
 landmarks, skip link, route announcement and headings (`M16-01`), form labels

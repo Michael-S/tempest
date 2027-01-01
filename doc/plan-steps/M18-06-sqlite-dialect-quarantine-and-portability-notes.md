@@ -5,7 +5,7 @@ Plan item: M18.6
 Depends on: M18-01, M18-05
 Blocks: nothing
 Size: 2-3 days
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -221,3 +221,45 @@ make build
 - Adding `doc/develop/database.md` requires a `mkdocs.yml` nav entry and a
   passing `./scripts/doc-check.sh`; check doc-check's page list rules before
   finalizing.
+
+## Implementation notes
+
+- `doc/develop/database.md` documents the architecture, transaction rules
+  (`BeginTx` reads, `BeginWriteTx` writes, `RetryWrite`, no settings/second
+  connection inside a transaction, batched maintenance vs atomic mutations),
+  the SQLite dialect inventory with file/helper references, the testing
+  guidance for `:memory:` vs file-backed databases, and the porting checklist.
+  It is linked from `mkdocs.yml` under `Developer guide` and from
+  `doc/develop/testing.md`. The `database` package doc comment in
+  `internal/server/database/database.go` now states the transaction rules and
+  points at the doc and the gate.
+- Helper consolidation (R2): the legacy importer already had no blank
+  `go-sqlite3` import (M18-01 removed it) and opens its databases through
+  `database.OpenSQL`/`InitDB`, so it needed no change. Both `VACUUM INTO`
+  sites now go through `database.VacuumInto`: `backupBeforeMigration`
+  (`migrations.go`) calls the helper instead of an inline `Exec`. Path
+  discovery already has the single `databaseFilePath` helper (`PRAGMA
+  database_list`, used by `migrations.go` and `schema.go`), and the
+  introspection pragmas stay inside their named helpers (`databaseFilePath`,
+  `addColumnIfMissing`, `IntegrityCheck`). Behavior is unchanged: the
+  destination naming, error wrapping and no-open-transaction guarantee are
+  identical.
+- Gate (R3): `internal/server/database/dialect_gate_test.go` parses non-test
+  `.go` files with `go/parser` (imports and unquoted string literals only),
+  walking up to `go.mod` and skipping `.git`, `_build`, `vendor`,
+  `node_modules`, `testdata` and `*.capnp.go`. It enforces the three named
+  tests: `TestSQLiteDriverImportedOnlyByDatabasePackage`,
+  `TestSQLiteOnlyTokensStayInsideDatabasePackage` (case-insensitive token
+  list) and `TestDialectTokenMatcherUsesAllowlist`. The only allowlist entry
+  is `internal/make/make.go`'s generated C-header literal containing
+  `#pragma once` (matched case-insensitively by `PRAGMA `; it is C, not SQL).
+  Non-SQL filename literals such as `sandstorm.sqlite3` do not match any
+  dialect token and need no entry. RED was proven by temporarily adding a
+  `zz_red_gate.go` in `internal/server/main` with a `go-sqlite3` import and a
+  `PRAGMA table_info(grains)` literal: both gate tests failed, and passed again
+  after deleting the file.
+- Verification: `go test ./internal/server/database/... -count=1` and
+  `go test ./internal/server/backup/... -count=1` pass; `make build` passes;
+  `./scripts/doc-check.sh` passes; `./scripts/run-tests.sh -count=1 -timeout
+  30m` passes. No schema, query-result or dependency change; this was the last
+  planned step in the plan.

@@ -263,7 +263,7 @@ migration version (27) are untouched.
   `TestImportAndConvertRemainSingleTransaction` was added; those existing tests
   are the all-or-nothing check. The transaction-granularity rule is documented
   in the `internal/server/database` package doc comment (R3's
-  `doc/develop/database.md` is added later by `M18-06`).
+  `doc/develop/database.md` is added by `M18-06`).
 - **Deviations.** (1) R1 asked for a project-id method "within the given `Tx`,
   or a batched variant": `WriteGrainDiskBatch` is that batched variant and
   delegates to the existing `AllocateGrainProjectID` Tx method. (2) Project
@@ -276,4 +276,5 @@ migration version (27) are untouched.
   -count=1`, `go test ./internal/server/main -run
   'TestMeasureGrainDisks|TestDiskQuota|TestPurge' -count=1`, `make build`,
   `./scripts/run-tests.sh -count=1 -timeout 30m` (all packages ok, exit 0), and
-  `./scripts/doc-check.sh` (OK). Next step in plan order is `M18-06`.
+  `./scripts/doc-check.sh` (OK). `M18-06` is implemented (below), closing the
+  plan.
