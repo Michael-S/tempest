@@ -5,7 +5,7 @@ Plan item: M19.1
 Depends on: nothing
 Blocks: nothing
 Size: 1-2 hours
-Status: planned
+Status: implemented
 
 ## Context
 
@@ -163,6 +163,34 @@ Checklist:
 - [ ] Step file `Status:` set to `implemented`, Implementation notes added,
   and the `00-index.md` Progress row flipped to `implemented` in the doc
   commit.
+
+## Implementation notes
+
+- `git rm` removed `pkg/exp/spk/newApp.go`, `pkg/exp/spk/template.go` and
+  `pkg/exp/spk/sandstorm-pkgdef.capnp.template`; `git grep` outside
+  `doc/plan-steps/` found only `doc/roadmap.md` naming `pkg/exp/spk/newApp.go`.
+- Added `pkg/exp/spk/legacy_emitter_test.go` with
+  `TestLegacyPkgDefEmitterRemoved` (file-presence checks plus a scan of non-test
+  `pkg/exp/spk/*.go` for `os.MkdirAll(...0644`). RED proven by restoring all
+  three files from `HEAD` and running the test (failed on all three file names
+  and the `newApp.go` `0644` call); copies removed and the test passed.
+- `init.go`, `init-pkgdef.template`, `cmd/spk`, `keyring.go` and
+  `GenerateKey`/`AddToFile` are untouched. `TestSpkInitWritesPkgdefAndKeyring`
+  and the existing `pkg/exp/spk` tests pass.
+- Deviation from R4: `doc/roadmap.md` had to be updated (M19-01 status and the
+  removed path reference) because `./scripts/doc-check.sh` validates
+  backticked paths and failed on the deleted `pkg/exp/spk/newApp.go`. The
+  roadmap fix and the plan-status edits are in the docs commit.
+- Final checks: `gofmt -l .` empty, `go vet ./pkg/exp/spk/... ./cmd/spk/...`
+  clean, `go test ./pkg/exp/spk/... ./cmd/spk/... -count=1` pass,
+  `go run ./internal/make build` and `./scripts/doc-check.sh` pass.
+  `./scripts/run-tests.sh -count=1 -timeout 30m` passed everywhere except four
+  pre-existing `internal/server/main` failures caused by host state: a live
+  `tempest` service is active and `/opt/tempest/var/sandstorm/mail` is owned by
+  `sandstorm` (`permission denied` in `TestPermanentDeleteStopsContainer`,
+  `TestDeletePermanentlyController`, and the 500s in
+  `TestDeleteUserDeletesGrains` / `TestShellTrashRestoreDelete`). All four
+  reproduce standalone on the unchanged host and are unrelated to `pkg/exp/spk`.
 
 ## Pitfalls
 

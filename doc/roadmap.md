@@ -6,10 +6,11 @@ whenever a plan step lands or is added.
 
 # Current status
 
-The M19 best-practices review follow-up series (`M19-01`, planned) comes from
-the 2027-01-01 review of commit `a52f064`: it removes the unreferenced legacy
-`spk` pkgdef emitter in `pkg/exp/spk/newApp.go` (and its private template),
-which carries a `0644` directory mode and an unchecked close in dead code. The
+The M19 best-practices review follow-up series (`M19-01`, implemented) comes
+from the 2027-01-01 review of commit `a52f064`: it removed the unreferenced
+legacy `spk` pkgdef emitter in `pkg/exp/spk` (and its private template), which
+carried a `0644` directory mode and an unchecked close in dead code, and added
+a guard test against its return. The
 other findings of that review are Medium/Low and recorded in the report at
 `~/Documents/projects/tempest-best-practices-review-2027-01-01.md`; see
 "M19 Best-practices review follow-ups" in the plan index.

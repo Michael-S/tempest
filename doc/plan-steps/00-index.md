@@ -227,7 +227,7 @@ name; look the table up in the migration that creates it.
 | `M18-04` | implemented |
 | `M18-05` | implemented |
 | `M18-06` | implemented |
-| `M19-01` | planned |
+| `M19-01` | implemented |
 
 Update this table in the same commit as the step.
 
@@ -2361,8 +2361,8 @@ Implementation notes for all M10 steps:
   `doc/develop/testing.md`, `CONTRIBUTING.md` and `doc/develop/ci.md` document
   them. No schema change. See its Implementation notes.
   `M10-11`, `M10-10` and `M10-12` have since been implemented (below), and
-  `M10-13` too (below; `M19-01` is now the only planned step, while `M6-04` stays
-  conditional and unscheduled). `M10-10` is implemented: the
+  `M10-13` too (below; `M19-01` is now implemented too, leaving no planned
+  steps, while `M6-04` stays conditional and unscheduled). `M10-10` is implemented: the
   generated systemd unit no
   longer sets `NoNewPrivileges=yes` (the kernel ignores the sandbox launcher's
   file capabilities on exec under it, breaking namespace/mount/cgroup setup and
@@ -4210,7 +4210,8 @@ Ordering notes:
   `TestRetryWriteDoesNotRetryNonBusyError`,
   `TestBeginWriteTxOnMemoryDatabase`,
   `TestStoreSavedObjectConcurrentSavesReturnSameToken`, plus `TestIsBusy` and
-  `TestSQLiteDSNWriterKeepsSettings`. `M18-06` is implemented (below), the last planned step of M18; `M19-01` is now the only planned step.
+  `TestSQLiteDSNWriterKeepsSettings`. `M18-06` is implemented (below), the last planned step of M18; `M19-01` is now implemented (below); no planned steps remain (`M6-04` stays
+  conditional and unscheduled).
 - `M18-02` (bounded bulk write transactions) is implemented. Periodic
   maintenance writes now commit in bounded batches, each in its own
   `RetryWrite`/`BeginWriteTx` transaction: the disk-quota pass stores at most
@@ -4235,7 +4236,8 @@ Ordering notes:
   `TestDiskQuotaBatchFailureContinuesWithRemainingBatches`,
   `TestPurgeActivityDeletesInBoundedBatches` and
   `TestPurgeSessionsDeletesInBoundedBatches`; RED proven by four mutations.
-  `M18-06` is implemented (below), the last planned step of M18; `M19-01` is now the only planned step.
+  `M18-06` is implemented (below), the last planned step of M18; `M19-01` is now implemented (below); no planned steps remain (`M6-04` stays
+  conditional and unscheduled).
 - `M18-03` (missing indexes and query-plan gate) is implemented. Migration
   27 creates `grains_owner(ownerId, id)`, partial
   `grains_deletedAt(deletedAt) WHERE deletedAt IS NOT NULL`,
@@ -4252,7 +4254,8 @@ Ordering notes:
   'grain' AND owner = ?)` still scans (the OR's owner branch is unindexable
   and the partial unique index needs `objectId IS NOT NULL`), so the test
   asserts the index-using sturdyRefs forms and the query is unchanged. See
-  the step's Implementation notes. `M18-06` is implemented (below), the last planned step of M18; `M19-01` is now the only planned step.
+  the step's Implementation notes. `M18-06` is implemented (below), the last planned step of M18; `M19-01` is now implemented (below); no planned steps remain (`M6-04` stays
+  conditional and unscheduled).
 - `M18-04` (audit log retention purge) is implemented. `auditLogRetention =
   365 * 24 * time.Hour` (fixed, not configurable) lives in
   `internal/server/main/purge.go`; `database.Tx.DeleteAuditLogBeforeBatch`
@@ -4270,7 +4273,8 @@ Ordering notes:
   `TestPurgeAuditLogBeforeStopsOnErrorAndKeepsEarlierBatches`; RED proven by
   four mutations. Header correction: `Blocks: M18-05` was wrong (M18-05 depends
   only on M18-01) and now reads `Blocks: nothing`. `M18-06` is implemented
-  (below), the last planned step of M18; `M19-01` is now the only planned step.
+  (below), the last planned step of M18; `M19-01` is now implemented (below); no planned steps remain (`M6-04` stays
+  conditional and unscheduled).
 - `M18-05` (database contention metrics) is implemented and was next in plan
   order once `M18-01` merged. `internal/server/database/dbstats.go` adds
   `DBStats` and the per-DB atomic counters; `DB.Stats()` merges them with
@@ -4313,7 +4317,8 @@ Ordering notes:
   or dependency change. `go test ./internal/server/database/...`,
   `go test ./internal/server/backup/...`, `make build`,
   `./scripts/run-tests.sh -count=1 -timeout 30m` and
-  `./scripts/doc-check.sh` pass. This was the last planned step of M18; `M19-01` is now the only planned step.
+  `./scripts/doc-check.sh` pass. This was the last planned step of M18; `M19-01` is now implemented (below); no planned steps remain (`M6-04` stays
+  conditional and unscheduled).
 
 ## M19 Best-practices review follow-ups (2027-01-01)
 
@@ -4355,6 +4360,19 @@ Ordering notes:
 
 Implementing a step sets its `Status:` line to `implemented`, adds
 Implementation notes to the step file, and flips its Progress row.
+
+### M19 implementation notes
+
+- `M19-01` (remove dead `spk` pkgdef emitter) is implemented. `git rm`
+  removed `pkg/exp/spk/newApp.go`, `pkg/exp/spk/template.go` and
+  `pkg/exp/spk/sandstorm-pkgdef.capnp.template`; the supported `spk init` API
+  (`InitOptions`/`RenderPkgDef`/`GenerateSchemaID`, `init-pkgdef.template`) and
+  `cmd/spk` are untouched. New guard test
+  `TestLegacyPkgDefEmitterRemoved` in `pkg/exp/spk/legacy_emitter_test.go`
+  fails if any of the three files reappears or a non-test package file calls
+  `os.MkdirAll` with mode `0644`; RED proven by restoring the files from
+  `HEAD`. `doc/roadmap.md` was updated for the removed path (required by
+  `./scripts/doc-check.sh`). No schema change; `M7-05a` parity table untouched.
 
 ## Step file template
 
